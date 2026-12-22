@@ -1,0 +1,307 @@
+import React, { useEffect } from 'react';
+import {
+  AlertOctagon,
+  AlertTriangle,
+  CheckCircle2,
+  CircleDot,
+  Clock,
+  Info,
+  Lock,
+  MinusCircle,
+  RefreshCw,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { ApiError } from '../api/client';
+import type { Violation } from '../api/types';
+
+export type BadgeTone = 'success' | 'warning' | 'error' | 'info' | 'neutral';
+
+const TONE_STYLES: Record<BadgeTone, string> = {
+  // WCAG AA: #198038 on #ffffff (5.02:1)
+  success: 'bg-white text-[#198038] border border-[#198038]',
+  // WCAG AA: #161616 text on #f1c21b background (12.4:1)
+  warning: 'bg-[#f1c21b] text-[#161616] border border-[#161616]',
+  // WCAG AA: #da1e28 on #ffffff (5.39:1)
+  error: 'bg-white text-[#da1e28] border border-[#da1e28]',
+  // WCAG AA: #0f62fe on #ffffff (5.17:1)
+  info: 'bg-white text-[#0f62fe] border border-[#0f62fe]',
+  // Neutral on surface-1
+  neutral: 'bg-[#f4f4f4] text-[#161616] border border-[#c6c6c6]',
+};
+
+function renderBadgeIcon(tone: BadgeTone, iconType?: 'lock' | 'minus' | 'clock' | 'info') {
+  const cls = 'w-3.5 h-3.5 shrink-0';
+  if (iconType === 'lock') return <Lock className={cls} aria-hidden="true" />;
+  if (iconType === 'minus') return <MinusCircle className={cls} aria-hidden="true" />;
+  if (iconType === 'clock') return <Clock className={cls} aria-hidden="true" />;
+  if (iconType === 'info') return <Info className={cls} aria-hidden="true" />;
+  switch (tone) {
+    case 'success':
+      return <CheckCircle2 className={cls} aria-hidden="true" />;
+    case 'warning':
+      return <AlertTriangle className={cls} aria-hidden="true" />;
+    case 'error':
+      return <XCircle className={cls} aria-hidden="true" />;
+    case 'info':
+      return <CircleDot className={cls} aria-hidden="true" />;
+    case 'neutral':
+      return <MinusCircle className={cls} aria-hidden="true" />;
+  }
+}
+
+export const StatusBadge: React.FC<{
+  tone: BadgeTone;
+  label: string;
+  iconType?: 'lock' | 'minus' | 'clock' | 'info';
+  className?: string;
+  testId?: string;
+}> = ({ tone, label, iconType, className = '', testId }) => (
+  <span
+    data-testid={testId}
+    className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium leading-tight whitespace-nowrap ${TONE_STYLES[tone]} ${className}`}
+  >
+    {renderBadgeIcon(tone, iconType)}
+    <span>{label}</span>
+  </span>
+);
+
+export type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'ghost' | 'danger';
+export type ButtonSize = 'sm' | 'md';
+
+const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
+  primary: 'bg-[#0f62fe] text-white border border-[#0f62fe] hover:bg-[#0050e6] active:bg-[#002d9c]',
+  secondary: 'bg-[#161616] text-white border border-[#161616] hover:bg-[#393939]',
+  tertiary: 'bg-white text-[#0f62fe] border border-[#0f62fe] hover:bg-[#edf5ff]',
+  ghost: 'bg-white text-[#0f62fe] border border-transparent hover:bg-[#f4f4f4]',
+  danger: 'bg-[#da1e28] text-white border border-[#da1e28] hover:bg-[#ba1b23]',
+};
+
+const BUTTON_SIZES: Record<ButtonSize, string> = {
+  sm: 'px-3 py-1.5 text-xs',
+  md: 'px-4 py-2.5 text-sm',
+};
+
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  disabledReason?: string;
+}
+
+export const Button: React.FC<ButtonProps> = ({
+  variant = 'primary',
+  size = 'md',
+  disabled,
+  disabledReason,
+  title,
+  className = '',
+  children,
+  type = 'button',
+  ...rest
+}) => (
+  <button
+    type={type}
+    disabled={disabled}
+    title={disabled && disabledReason ? disabledReason : title}
+    className={`inline-flex items-center justify-center gap-1.5 font-normal tracking-[0.16px] transition-colors whitespace-nowrap disabled:bg-[#e0e0e0] disabled:text-[#525252] disabled:border-[#c6c6c6] disabled:cursor-not-allowed ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className}`}
+    {...rest}
+  >
+    {children}
+  </button>
+);
+
+export const ErrorBanner: React.FC<{
+  error: ApiError | string | null;
+  onReload?: () => void;
+  onDismiss?: () => void;
+  onViolationClick?: (v: Violation) => void;
+}> = ({ error, onReload, onDismiss, onViolationClick }) => {
+  if (!error) return null;
+
+  if (typeof error === 'string') {
+    return (
+      <div
+        role="alert"
+        className="border border-[#da1e28] border-l-4 bg-white p-3.5 text-sm text-[#161616] flex items-start justify-between gap-3"
+      >
+        <div className="flex items-start gap-2.5">
+          <AlertOctagon className="w-4 h-4 text-[#da1e28] shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="text-[#da1e28] font-medium">{error}</p>
+        </div>
+        {onDismiss && (
+          <button
+            type="button"
+            aria-label="오류 닫기"
+            onClick={onDismiss}
+            className="text-[#525252] hover:text-[#161616] p-1"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (error.isStaleVersion) {
+    return (
+      <div
+        role="alert"
+        data-testid="stale-version-banner"
+        className="border border-[#161616] border-l-4 border-l-[#da1e28] bg-[#f4f4f4] p-4 text-sm text-[#161616]"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#da1e28] shrink-0" aria-hidden="true" />
+              <span className="font-semibold text-[#da1e28]">버전 충돌 (409 STALE_VERSION)</span>
+            </div>
+            <p className="text-[#161616]">
+              {error.message || '다른 사용자가 먼저 변경했습니다. 자동 재시도하지 않았습니다.'}
+            </p>
+            <p className="text-xs text-[#525252]">
+              최신 데이터를 다시 불러온 뒤 변경 사항을 확인하고 다시 저장하세요.
+              {error.traceId && (
+                <span className="ml-2 font-mono-num">traceId: {error.traceId}</span>
+              )}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {onReload && (
+              <Button variant="primary" size="sm" onClick={onReload} data-testid="stale-reload-btn">
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                최신 데이터 다시 불러오기
+              </Button>
+            )}
+            {onDismiss && (
+              <Button variant="tertiary" size="sm" onClick={onDismiss}>
+                닫기
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="alert"
+      data-testid="api-error-banner"
+      className="border border-[#da1e28] border-l-4 bg-white p-3.5 text-sm text-[#161616]"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <AlertOctagon className="w-4 h-4 text-[#da1e28] shrink-0" aria-hidden="true" />
+            <span className="font-mono-num text-xs font-semibold text-[#da1e28]">{error.code}</span>
+            <span className="font-medium text-[#161616]">{error.message}</span>
+          </div>
+          {error.violations.length > 0 && (
+            <ul className="space-y-1 pl-6 list-disc text-xs text-[#161616]">
+              {error.violations.map((v, idx) => (
+                <li key={`${v.code}-${v.entityId ?? idx}`}>
+                  <span className="font-mono-num text-[#da1e28] mr-1.5">{v.code}</span>
+                  {v.field && <span className="font-mono-num text-[#525252] mr-1.5">[{v.field}]</span>}
+                  {onViolationClick && v.entityId ? (
+                    <button
+                      type="button"
+                      onClick={() => onViolationClick(v)}
+                      className="text-[#0f62fe] underline hover:text-[#0043ce] text-left"
+                    >
+                      {v.message}
+                    </button>
+                  ) : (
+                    <span>{v.message}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {error.traceId && (
+            <p className="text-xs text-[#525252] pl-6 font-mono-num">traceId: {error.traceId}</p>
+          )}
+        </div>
+        {onDismiss && (
+          <button
+            type="button"
+            aria-label="오류 닫기"
+            onClick={onDismiss}
+            className="text-[#525252] hover:text-[#161616] p-1 shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const Modal: React.FC<{
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: React.ReactNode;
+  maxWidthClass?: string;
+  testId?: string;
+}> = ({ open, title, subtitle, onClose, children, maxWidthClass = 'max-w-xl', testId }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      data-testid={testId}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={`w-full ${maxWidthClass} bg-white border border-[#161616] max-h-[90vh] flex flex-col`}>
+        <div className="flex items-start justify-between gap-4 border-b border-[#e0e0e0] px-5 py-4 bg-[#f4f4f4]">
+          <div>
+            <h2 className="text-base font-semibold text-[#161616]">{title}</h2>
+            {subtitle && <p className="text-xs text-[#525252] mt-0.5">{subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            aria-label="모달 닫기"
+            onClick={onClose}
+            className="p-1 text-[#161616] hover:bg-[#e0e0e0]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-5 overflow-y-auto space-y-4">{children}</div>
+      </div>
+    </div>
+  );
+};
+
+export const LoadingState: React.FC<{ label?: string }> = ({ label = '데이터를 불러오는 중입니다...' }) => (
+  <div className="border border-[#e0e0e0] bg-[#f4f4f4] px-4 py-8 text-center text-sm text-[#525252]" role="status">
+    {label}
+  </div>
+);
+
+export const EmptyState: React.FC<{
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+}> = ({ title, description, action }) => (
+  <div className="border border-[#e0e0e0] bg-[#f4f4f4] px-6 py-8 text-center space-y-2">
+    <p className="text-sm font-semibold text-[#161616]">{title}</p>
+    {description && <p className="text-xs text-[#525252]">{description}</p>}
+    {action && <div className="pt-2">{action}</div>}
+  </div>
+);
