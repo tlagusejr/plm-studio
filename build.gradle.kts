@@ -188,7 +188,8 @@ val verifyTestBaseline = tasks.register("verifyTestBaseline") {
     dependsOn(gateCore, gatePms, gateApp)
 }
 
-// `gradlew check`가 전체 기준선까지 강제한다. `--tests` 필터 실행은 이 게이트를 거치지 않는다.
+// `gradlew check`가 전체 기준선까지 강제한다. H2 테스트의 `--tests` 필터 실행은 이 게이트를 거치지 않는다.
+// testMysql은 필터 여부와 관계없이 verifyMysqlTestXml로 마무리된다(plm-app/build.gradle.kts).
 tasks.register("check") {
     group = "verification"
     description = "모든 모듈의 check와 JUnit XML 기준선을 검증한다."
