@@ -1,0 +1,220 @@
+package studio.plm.pms.project
+
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.Nulls
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import studio.plm.core.approval.ApprovalQueryService
+import studio.plm.core.audit.AuditLogService
+import studio.plm.core.common.*
+import studio.plm.core.common.ViolationCode.*
+import studio.plm.core.link.ModuleLinkService
+import studio.plm.core.time.BusinessCalendar
+import studio.plm.core.user.Actor
+import studio.plm.core.user.UserService
+import studio.plm.pms.api.*
+import studio.plm.pms.gate.Gate
+import studio.plm.pms.gate.GateRepository
+import studio.plm.pms.wbs.*
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+data class MemberInput(val userId: String, val role: ProjectRole)
+data class MemberPut(val role: ProjectRole)
+data class ProjectCreate(
+    val code: String, val name: String, val startDate: LocalDate, val endDate: LocalDate,
+    val members: List<MemberInput> = emptyList(),
+)
+data class ProjectPatch(
+    @JsonSetter(nulls = Nulls.FAIL) val name: String? = null,
+    @JsonSetter(nulls = Nulls.FAIL) val startDate: LocalDate? = null,
+    @JsonSetter(nulls = Nulls.FAIL) val endDate: LocalDate? = null,
+)
+data class ProjectCancel(val reason: String)
+data class ProjectView(
+    val id: String, val code: String, val name: String, val ownerId: String, val status: ProjectStatus,
+    val currentStage: GateStage?, val progress: BigDecimal, val startDate: LocalDate, val endDate: LocalDate,
+    val myRole: ProjectRole?, val projectVersion: Long,
+)
+data class DashboardProject(@get:JsonUnwrapped val project: ProjectView, val overdueTaskCount: Int, val blockingCount: Int)
+data class Dashboard(
+    val activeCount: Int, val overdueTaskCount: Int, val blockingCount: Int, val pendingMyCount: Int,
+    val projects: List<DashboardProject>,
+)
+
+internal fun validatePeriod(start: LocalDate, end: LocalDate, tasks: List<Task>, gates: List<Gate>) {
+    if (start > end) throw PlmException.invalidInput(INVALID_DATE_RANGE, "endDate", "종료일은 시작일보다 빠를 수 없습니다.")
+    val issues = buildList {
+        tasks.filter { it.startDate < start || it.endDate > end }.forEach {
+            add(Violation(TASK_OUT_OF_RANGE, "프로젝트 기간을 벗어난 작업입니다.", entityId = it.id))
+        }
+        gates.filter { it.status != GateStatus.PASSED && it.dueDate !in start..end }.forEach {
+            add(Violation(GATE_DUE_OUT_OF_RANGE, "게이트 기한이 프로젝트 기간을 벗어납니다.", entityId = it.id))
+        }
+    }
+    if (issues.isNotEmpty()) throw PlmException(ErrorCode.PERIOD_CONFLICT, "프로젝트 기간을 변경할 수 없습니다.", issues)
+}
+
+@Service
+@Transactional(readOnly = true)
+class ProjectService(
+    private val projects: ProjectRepository,
+    private val access: ProjectAccessService,
+    private val members: MemberRepository,
+    private val users: UserService,
+    private val gates: GateRepository,
+    private val tasks: TaskRepository,
+    private val quality: QualityRead,
+    private val approvals: ApprovalQueryService,
+    private val audit: AuditLogService,
+    private val links: ModuleLinkService,
+    private val calendar: BusinessCalendar,
+) {
+    private fun Project.view(role: ProjectRole?, rows: List<Task>) =
+        ProjectView(id, code, name, ownerId, status, GateStage.entries.getOrNull(currentSeq - 1),
+            Wbs(rows).view(version!!).progress, startDate, endDate, role, version!!)
+
+    private fun visible(actor: Actor): List<Pair<ProjectView, List<Task>>> {
+        val all = projects.findAllByOrderByCode()
+        val readable = access.findReadable(all.map { it.id }.toSet(), actor)
+        if (readable.isEmpty()) return emptyList()
+        val rows = tasks.findAllByProjectIdIn(readable.keys).groupBy { it.projectId }
+        return all.filter { it.id in readable }.map {
+            val tree = rows[it.id].orEmpty()
+            it.view(readable.getValue(it.id).role, tree) to tree
+        }
+    }
+
+    fun list(actor: Actor) = ItemsResponse(visible(actor).map { it.first })
+
+    fun dashboard(actor: Actor): Dashboard {
+        val today = calendar.today()
+        val visible = visible(actor)
+        val ids = visible.filter { it.first.status.writable }.map { it.first.id }.toSet()
+        val counts = if (ids.isEmpty()) emptyMap() else quality.blockingCount(ids)
+        val items = visible.map { (project, rows) ->
+            val overdue = if (project.id !in ids) 0 else rows.count {
+                it.progress != null && BusinessCalendar.isOverdue(it.endDate, it.progress == 10000, today)
+            }
+            DashboardProject(project, overdue, counts[project.id] ?: 0)
+        }
+        return Dashboard(ids.size, items.sumOf { it.overdueTaskCount }, items.sumOf { it.blockingCount }, approvals.countMine(actor), items)
+    }
+
+    fun detail(id: String, actor: Actor): ProjectView {
+        val scope = access.requireRead(id, actor)
+        return access.project(id).view(scope.role, tasks.findAllByProjectId(id))
+    }
+
+    private fun validateName(name: String) {
+        if (name.isBlank() || name.length > 200) throw PlmException.invalidInput(OUT_OF_RANGE, "name", "이름은 1~200자입니다.")
+    }
+
+    @Transactional
+    fun create(actor: Actor, input: ProjectCreate): ProjectView {
+        if (!input.code.matches(Regex("[A-Za-z0-9-]{2,32}"))) throw PlmException.invalidInput(INVALID_FORMAT, "code", "프로젝트 코드를 확인하세요.")
+        val code = Normalizers.projectCode(input.code)
+        validateName(input.name)
+        validatePeriod(input.startDate, input.endDate, emptyList(), emptyList())
+        if (projects.existsByCode(code)) throw PlmException.duplicate("이미 사용 중인 프로젝트 코드입니다.")
+        val roles = input.members.associate { it.userId to it.role }
+        if (roles.size != input.members.size) throw PlmException.duplicate("중복 멤버입니다.")
+        if (roles.getOrDefault(actor.userId, ProjectRole.PM) != ProjectRole.PM)
+            throw PlmException.invalidInput(OWNER_ROLE_FIXED, "members", "소유자는 PM입니다.")
+        if (users.findActiveIds(roles.keys) != roles.keys)
+            throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "members", "활성 사용자만 등록할 수 있습니다.")
+        val p = projects.saveAndFlush(Project(code, input.name.trim(), actor.userId, input.startDate, input.endDate))
+        members.saveAll((roles + (actor.userId to ProjectRole.PM)).map { (id, role) -> ProjectMember(p.id, id, role) })
+        val days = ChronoUnit.DAYS.between(p.startDate, p.endDate) + 1
+        gates.saveAll(GateStage.entries.mapIndexed { index, stage ->
+            val seq = index + 1
+            Gate(p.id, seq, stage, p.startDate.plusDays((days * seq - 1) / 4))
+        })
+        audit.record(actor.userId, PmsRefs.scope(p.id), PmsRefs.project(p.id), "PROJECT_CREATED", afterState = p.status.name)
+        return p.view(ProjectRole.PM, emptyList())
+    }
+
+    @Transactional
+    fun patch(id: String, actor: Actor, version: Long, input: ProjectPatch): ProjectWriteResponse<ProjectView> {
+        access.lockForWrite(id, actor, version) { it.requirePm() }.requireActive()
+        val p = access.project(id)
+        if (input == ProjectPatch()) throw PlmException.invalidInput("변경할 필드가 필요합니다.")
+        val start = input.startDate ?: p.startDate
+        val end = input.endDate ?: p.endDate
+        val rows = tasks.findAllByProjectId(id)
+        validatePeriod(start, end, rows, gates.findAllByProjectIdOrderBySeq(id))
+        input.name?.let { validateName(it) }
+        p.name = input.name?.trim() ?: p.name
+        p.startDate = start
+        p.endDate = end
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_UPDATED")
+        return ProjectWriteResponse(id, access.finishWrite(id), p.view(ProjectRole.PM, rows))
+    }
+
+    @Transactional
+    fun cancel(id: String, actor: Actor, version: Long, reason: String): ProjectWriteResponse<ProjectView> {
+        access.lockForWrite(id, actor, version) {
+            it.requirePm()
+            if (actor.userId != it.ownerId) throw PlmException.forbidden()
+        }.requireActive()
+        if (reason.isBlank() || reason.length > 1000) throw PlmException.invalidInput(OUT_OF_RANGE, "reason", "취소 사유는 1~1000자입니다.")
+        if (approvals.hasPending(PmsRefs.scope(id))) throw PlmException(ErrorCode.APPROVAL_PENDING, "진행 중인 결재가 있습니다.")
+        val p = access.project(id)
+        p.status = ProjectStatus.CANCELLED
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_CANCELLED", "ACTIVE", "CANCELLED")
+        return ProjectWriteResponse(id, access.finishWrite(id), p.view(ProjectRole.PM, tasks.findAllByProjectId(id)))
+    }
+
+    fun members(id: String, actor: Actor): ProjectItemsResponse<ProjectMemberView> {
+        val scope = access.requireRead(id, actor)
+        val rows = members.findAllByProjectId(id)
+        val people = users.findViews(rows.map { it.userId })
+        return ProjectItemsResponse(scope.version, rows.map {
+            ProjectMemberView(it.userId, people.getValue(it.userId).displayName, it.memberRole)
+        }.sortedBy { it.displayName })
+    }
+
+    @Transactional
+    fun member(id: String, userId: String, actor: Actor, version: Long, role: ProjectRole?): ProjectWriteResponse<Any> {
+        var old: ProjectMember? = null
+        val scope = access.lockForWrite(id, actor, version) {
+            old = members.findByProjectIdAndUserId(id, userId)
+            if (old == null && role == null) throw PlmException.notFound()
+            it.requirePm()
+        }
+        scope.requireActive()
+        val before = old?.memberRole
+        if (before != null && before != role) {
+            val reason = when {
+                userId == scope.ownerId -> OWNER_ROLE_FIXED
+                approvals.hasUndecidedStep(PmsRefs.scope(id), userId) -> MEMBER_PENDING_APPROVER
+                tasks.existsByProjectIdAndAssigneeId(id, userId) -> MEMBER_HAS_TASKS
+                // The quality port only exposes a combined assignment flag.
+                quality.hasAssignments(id, userId) -> throw PlmException(ErrorCode.REFERENCE_IN_USE, "담당 산출물 또는 미해결 티켓이 있습니다.")
+                else -> null
+            }
+            if (reason != null) conflict(ErrorCode.REFERENCE_IN_USE, reason, userId, "멤버에게 연결된 역할이나 담당 업무가 있습니다.")
+        }
+        val result = if (role == null) {
+            members.delete(checkNotNull(old))
+            DeletedResult(userId)
+        } else {
+            if (userId !in users.findActiveIds(listOf(userId)))
+                throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "userId", "활성 사용자가 아닙니다.")
+            val row = old ?: members.save(ProjectMember(id, userId, role))
+            row.memberRole = role
+            ProjectMemberView(userId, users.findViews(listOf(userId)).getValue(userId).displayName, role)
+        }
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.ref(PmsRefs.MEMBER, userId),
+            if (role == null) "MEMBER_REMOVED" else "MEMBER_SAVED", before?.name, role?.name)
+        return ProjectWriteResponse(id, access.finishWrite(id), result)
+    }
+
+    fun audit(id: String, actor: Actor) = ProjectItemsResponse(access.requireRead(id, actor).version, audit.list(PmsRefs.scope(id)))
+
+    fun links(id: String, actor: Actor) = ProjectItemsResponse(access.requireRead(id, actor).version,
+        links.listFrom(ModuleCodes.PMS, PmsRefs.PROJECT, listOf(id), actor) +
+            links.listFrom(ModuleCodes.PMS, PmsRefs.GATE, gates.findAllByProjectIdOrderBySeq(id).map { it.id }, actor))
+}

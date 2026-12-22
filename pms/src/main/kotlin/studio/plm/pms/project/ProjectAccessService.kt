@@ -1,0 +1,131 @@
+package studio.plm.pms.project
+
+import jakarta.persistence.*
+import org.hibernate.annotations.JdbcTypeCode
+import org.hibernate.type.SqlTypes
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
+import studio.plm.core.common.*
+import studio.plm.core.persistence.VersionedEntity
+import studio.plm.core.user.Actor
+import studio.plm.core.user.UserService
+import studio.plm.pms.api.*
+import studio.plm.pms.gate.GateRepository
+import java.time.LocalDate
+
+@Entity
+@Table(name = "pms_project")
+class Project(
+    val code: String,
+    var name: String,
+    val ownerId: String,
+    var startDate: LocalDate,
+    var endDate: LocalDate,
+) : VersionedEntity() {
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    var status = ProjectStatus.ACTIVE
+    var currentSeq = 1
+    var changeSeq = 0L
+
+    @Transient
+    var lockedVersion: Long? = null
+
+    fun scope(role: ProjectRole?) = ProjectReadScope(id, code, name, ownerId, role, status, version!!)
+}
+
+@Entity
+@Table(name = "pms_project_member")
+class ProjectMember(
+    val projectId: String,
+    val userId: String,
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    var memberRole: ProjectRole,
+) : VersionedEntity()
+
+interface ProjectRepository : JpaRepository<Project, String> {
+    fun existsByCode(code: String): Boolean
+    fun findAllByOrderByCode(): List<Project>
+}
+
+interface MemberRepository : JpaRepository<ProjectMember, String> {
+    fun findByProjectIdAndUserId(projectId: String, userId: String): ProjectMember?
+    fun findAllByProjectId(projectId: String): List<ProjectMember>
+    fun findAllByUserIdAndProjectIdIn(userId: String, projectIds: Set<String>): List<ProjectMember>
+}
+
+fun LockedProjectScope.requirePm() {
+    if (role != ProjectRole.PM) throw PlmException.forbidden()
+}
+
+fun LockedProjectScope.requireActive() {
+    if (!status.writable) throw PlmException.invalidTransition("종료된 프로젝트입니다.")
+}
+
+@Service
+@Transactional(readOnly = true)
+class ProjectAccessService(
+    private val em: EntityManager,
+    private val projects: ProjectRepository,
+    private val members: MemberRepository,
+    private val gates: GateRepository,
+    private val users: UserService,
+) : ProjectAccess {
+    fun project(id: String): Project = em.find(Project::class.java, id) ?: throw PlmException.notFound()
+
+    override fun requireRead(projectId: String, actor: Actor): ProjectReadScope {
+        val project = project(projectId)
+        val role = members.findByProjectIdAndUserId(projectId, actor.userId)?.memberRole
+        if (role == null && !actor.isAdmin) throw PlmException.forbidden()
+        return project.scope(role)
+    }
+
+    override fun findReadable(projectIds: Set<String>, actor: Actor): Map<String, ProjectReadScope> {
+        if (projectIds.isEmpty()) return emptyMap()
+        val roles = members.findAllByUserIdAndProjectIdIn(actor.userId, projectIds).associate { it.projectId to it.memberRole }
+        return projects.findAllById(if (actor.isAdmin) projectIds else roles.keys).associate { it.id to it.scope(roles[it.id]) }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun lockForWrite(projectId: String, actor: Actor, expectedVersion: Long) =
+        lockForWrite(projectId, actor, expectedVersion) {}
+
+    /** W2 HTTP paths check child ownership and action permission before disclosing a stale version. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun lockForWrite(projectId: String, actor: Actor, expectedVersion: Long, authorize: (LockedProjectScope) -> Unit): LockedProjectScope {
+        val p = em.find(Project::class.java, projectId, LockModeType.PESSIMISTIC_WRITE,
+            mapOf("jakarta.persistence.lock.timeout" to 5000)) ?: throw PlmException.notFound()
+        val role = members.findByProjectIdAndUserId(projectId, actor.userId)?.memberRole ?: throw PlmException.forbidden()
+        val gate = if (p.status.writable) gates.findByProjectIdAndSeq(p.id, p.currentSeq) else null
+        val scope = LockedProjectScope(p.id, p.ownerId, role, p.status, gate?.id, p.version!!, p.startDate, p.endDate)
+        authorize(scope)
+        if (scope.version != expectedVersion) throw PlmException.staleVersion()
+        p.lockedVersion = scope.version
+        return scope
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun finishWrite(projectId: String): Long {
+        val p = project(projectId)
+        val before = checkNotNull(p.lockedVersion)
+        // The approval engine can already have flushed a gate-induced root transition.
+        em.flush()
+        if (p.version == before) {
+            p.changeSeq++
+            em.flush()
+        }
+        p.lockedVersion = null
+        return checkNotNull(p.version).also { check(it == before + 1) }
+    }
+
+    override fun requireMember(projectId: String, userId: String): ProjectMemberView {
+        val member = members.findByProjectIdAndUserId(projectId, userId)
+        if (member == null || userId !in users.findActiveIds(listOf(userId))) {
+            throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, "userId", "활성 멤버가 아닙니다.")
+        }
+        return ProjectMemberView(userId, users.findViews(listOf(userId)).getValue(userId).displayName, member.memberRole)
+    }
+}

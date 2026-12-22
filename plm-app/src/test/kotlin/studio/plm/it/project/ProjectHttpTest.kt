@@ -1,0 +1,193 @@
+package studio.plm.it.project
+
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.test.context.ActiveProfiles
+import studio.plm.PlmStudioApplication
+import studio.plm.app.demo.DemoSeedService
+import studio.plm.core.testkit.SqlCaptureConfiguration
+import studio.plm.pms.api.fake.EnableApprovalScopeProbe
+import studio.plm.pms.api.PmsRefs
+import studio.plm.pms.api.fake.EnablePmsPortFakes
+import java.util.UUID
+
+@SpringBootTest(classes = [PlmStudioApplication::class], properties = ["plm.demo-mode.enabled=true"])
+@ActiveProfiles("test")
+@AutoConfigureMockMvc
+@EnablePmsPortFakes
+@EnableApprovalScopeProbe
+@Import(GateObserver::class, SqlCaptureConfiguration::class)
+class ProjectHttpTest : ProjectFixture() {
+    @Autowired lateinit var seed: DemoSeedService
+
+    @Test fun ineligibleApprover() {
+        prepareEvidence()
+        val staleLine = line()
+        write("$path/members/${uid(qa)}", mapOf("role" to "VIEWER"), 200, "PUT")
+        val before = get("$path/audit")
+        val err = call("POST", "$path/gates/$gate/submit", body = staleLine).expect(400)
+        assertThat(err["code"].asText()).isEqualTo("INVALID_INPUT")
+        assertThat(err["violations"][0]["code"].asText()).isEqualTo("APPROVER_NOT_ELIGIBLE")
+        assertThat(err["violations"][0]["field"].asText()).isEqualTo("approverIds")
+        assertThat(get("$path/audit")).isEqualTo(before)
+        assertThat(get("$path/gates")["items"][0]["status"].asText()).isEqualTo("OPEN")
+        assertThat(jdbc.queryForObject("select count(*) from core_approval_request where subject_id=?", Int::class.java, gate)).isZero()
+    }
+
+    @Test fun childWritesIncrementOnce() {
+        val capture = sql.capture {
+            val parent = task()
+            val child = task(parent = parent)
+            val result = write("$path/tasks/$child", mapOf("progress" to 45.67), 200, "PATCH", engineer)
+            assertThat(result["isLeaf"].asBoolean()).isTrue()
+            assertThat(get("$path/wbs")["progress"].asDouble()).isEqualTo(45.67)
+            assertThat(jdbc.queryForObject("select progress from pms_task where id=?", Int::class.java, parent)).isNull()
+            write("$path/tasks/$child", mapOf("parentId" to null), 200, "PATCH")
+            assertThat(get("$path/wbs")["progress"].asDouble()).isEqualTo(22.84)
+        }
+        val writes = capture.transactions().filter { tx -> tx.any { it.isUpdate && it.touches("pms_project") } }
+        assertThat(writes).hasSize(4)
+        writes.forEach { tx ->
+            assertThat(tx.first().isForUpdate && tx.first().touches("pms_project")).isTrue()
+            assertThat(tx.count { it.isUpdate && it.touches("pms_project") }).isEqualTo(1)
+        }
+    }
+
+    @Test fun shrinkProject() {
+        val task = task()
+        val err = call("PATCH", path, body = mapOf("startDate" to "2027-02-01", "endDate" to "2027-06-30")).expect(409)
+        assertThat(err["code"].asText()).isEqualTo("PERIOD_CONFLICT")
+        assertThat(err["violations"].map { it["code"].asText() }).contains("TASK_OUT_OF_RANGE", "GATE_DUE_OUT_OF_RANGE")
+        assertThat(err["violations"].map { it["entityId"].asText() }).contains(task)
+        assertThat(get(path)["projectVersion"].asLong()).isEqualTo(version)
+    }
+
+    @Test fun inboxRechecksLatestTicket() = inboxVsTicket()
+
+    @Test fun simultaneousApproval() = doubleApproval()
+
+    @Test fun fourGatesCompleteProject() {
+        repeat(4) { index ->
+            gate = get("$path/gates")["items"][index]["id"].asText()
+            submit()
+            val approved = approve().expect(200)
+            assertThat(approved["projectVersion"].asLong()).isEqualTo(++version)
+            assertThat(approved["result"]["projectVersion"].asLong()).isEqualTo(version)
+        }
+        val result = get(path)
+        assertThat(result["status"].asText()).isEqualTo("COMPLETED")
+        assertThat(result["currentStage"].isNull).isTrue()
+        assertThat(baselines.count(PmsRefs.scope(id))).isEqualTo(4)
+        call("PATCH", path, body = mapOf("name" to "변경")).expect(409)
+    }
+
+    @Test fun dependencyAndDeletion() {
+        val a = task("선행")
+        val b = task("후행")
+        val input = mapOf("predecessorId" to a, "successorId" to b)
+        val conflict = call("POST", "$path/dependencies", body = input).expect(409)
+        assertThat(conflict["code"].asText()).isEqualTo("FS_CONFLICT")
+        write("$path/tasks/$b", mapOf("startDate" to "2027-01-11", "endDate" to "2027-01-15"), 200, "PATCH")
+        val edge = write("$path/dependencies", input)
+        assertThat(edge["type"].asText()).isEqualTo("FS")
+        call("DELETE", "$path/tasks/$a").expect(409)
+        call("PATCH", "$path/tasks/$b", engineer, body = mapOf("progress" to 1)).expect(409)
+        val edgeId = edge["id"].asText()
+        write("$path/dependencies/$edgeId", emptyMap<String,String>(), 200, "DELETE")
+        write("$path/tasks/$a", emptyMap<String,String>(), 200, "DELETE")
+        assertThat(get("$path/wbs")["tasks"].size()).isEqualTo(1)
+    }
+
+    @Test fun siblingRace() {
+        val a = task("A")
+        val b = task("B")
+        fun move(child: String, parent: String) = call("PATCH", "$path/tasks/$child", body = mapOf("parentId" to parent))
+        val before = get("$path/audit")["items"].size()
+        assertThat(race({ move(a, b) }, { move(b, a) }).map { it.status }).containsExactlyInAnyOrder(200, 409)
+        val wbs = get("$path/wbs")
+        assertThat(wbs["tasks"].count { it["parentId"].isNull }).isEqualTo(1)
+        assertThat(wbs["projectVersion"].asLong()).isEqualTo(version + 1)
+        assertThat(get("$path/audit")["items"].size()).isEqualTo(before + 1)
+    }
+
+    @Test fun approvalVsBlocker() {
+        submit()
+        val before = get("$path/audit")["items"].size()
+        val (approval, ticket) = race({ approve() }, { block() })
+        assertThat(listOf(approval, ticket).count { it.status == 409 }).isEqualTo(1)
+        if (ticket.status == 201) {
+            assertPending()
+            val err = approve(version + 1).expect(409)
+            assertThat(err["code"].asText()).isEqualTo("GATE_BLOCKED")
+            assertThat(err["violations"][0]["entityId"]).isEqualTo(ticket.json["result"]["id"])
+        } else {
+            approval.expect(200)
+            assertThat(baselines.count(PmsRefs.scope(id))).isEqualTo(1)
+            assertThat(events.events.count { it.gateId == gate }).isEqualTo(1)
+        }
+        assertThat(get(path)["projectVersion"].asLong()).isEqualTo(version + 1)
+        assertThat(get("$path/audit")["items"].size()).isEqualTo(before + 1)
+    }
+
+    @Test fun participantFailure() {
+        submit()
+        val before = get("$path/audit")
+        events.failGate = gate
+        try {
+            approve().expect(500)
+            assertPending()
+            assertThat(get("$path/audit")).isEqualTo(before)
+        } finally {
+            events.failGate = null
+        }
+    }
+
+    @Test fun membershipReferences() {
+        task()
+        submit()
+        listOf(pm, engineer, qa).forEach {
+            val err = call("DELETE", "$path/members/${uid(it)}").expect(409)
+            assertThat(err["code"].asText()).isEqualTo("REFERENCE_IN_USE")
+        }
+        assertThat(call("DELETE", "$path/members/${uid(viewer)}").expect(200)["result"]["id"].asText()).isEqualTo(uid(viewer))
+        call("GET", path, viewer).expect(403)
+    }
+
+    @Test fun ownerOnlyCancel() {
+        write("$path/members/${uid(viewer)}", mapOf("role" to "PM"), 200, "PUT")
+        val reason = mapOf("reason" to "종료")
+        call("POST", "$path/cancel", viewer, body = reason).expect(403)
+        submit()
+        assertThat(call("POST", "$path/cancel", body = reason).expect(409)["code"].asText()).isEqualTo("APPROVAL_PENDING")
+        write("/approvals/$approval/withdraw", emptyMap<String, String>(), 200)
+        assertThat(write("$path/cancel", reason, 200)["status"].asText()).isEqualTo("CANCELLED")
+        call("PATCH", path, body = mapOf("name" to "변경")).expect(409)
+    }
+
+    @Test fun accessAndOwnership() {
+        call("GET", path, null).expect(401)
+        call("GET", path, outsider).expect(403)
+        call("PATCH", path, viewer, body = mapOf("name" to "변경")).expect(403)
+        call("GET", "/projects/${UUID.randomUUID()}").expect(404)
+        val foreign = gate
+        newProject()
+        call("GET", "$path/gates/$foreign/check").expect(404)
+        assertThat(get("/projects", outsider)["items"].size()).isZero()
+    }
+
+    @Test fun demoSeedIsIdempotent() {
+        seed.seedAll()
+        val dashboard = get("/dashboard", "pm")
+        seed.seedAll()
+        assertThat(get("/dashboard", "pm")).isEqualTo(dashboard)
+        val main = dashboard["projects"].single { it["code"].asText() == "NPD-001" }
+        assertThat(main["progress"].asDouble()).isEqualTo(25.0)
+        val url = "/projects/" + main["id"].asText()
+        assertThat(get("$url/members", "pm")["items"].size()).isEqualTo(5)
+        assertThat(get("$url/wbs", "pm")["dependencies"].size()).isEqualTo(1)
+    }
+}
