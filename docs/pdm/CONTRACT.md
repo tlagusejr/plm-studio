@@ -11,7 +11,7 @@ Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 �
 | 고정한 SQL의 기준 커밋 | [migration-baselines.json](migration-baselines.json) | `tools/gates/migration_gate.py` |
 | 결과 하한·고정 테스트·필수 사례 | [results-baseline.json](results-baseline.json), [frozen-tests.json](frozen-tests.json), [required-cases.json](required-cases.json) | `tools/gates/verify_results.py` |
 
-동결 SHA는 `migration-baselines.json`의 마지막 항목이다. 그 항목을 등록한 다음 커밋에서 A·B·C·D 워크트리를 나눈다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
+SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C·D는 Wave 1 동결(`3914186`)을 등록한 커밋에서 나눴고, 마지막 항목 `490547f`가 통합본의 SQL 16개를 고정한다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
 
 ## 1. 파일 경계
 
@@ -78,7 +78,23 @@ Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 �
 - 초안은 소유자만 고친다. MANAGER와 ADMIN도 예외가 아니다(`requireDraftOwner`). 문서 체크아웃은 편집 역할이면 누구나 할 수 있다.
 - ADMIN은 멤버가 아니어도 읽는다. 쓰기는 ADMIN도 멤버 역할을 따른다.
 - 결재는 지정된 APPROVER만, 회수는 편집 역할(MANAGER·EDITOR)을 유지한 상신자만 한다. 상신 뒤 강등된 상신자의 회수는 버전과 관계없이 403이다. 자기결재는 할 수 없다.
-- 남은 초안이나 체크아웃이 있는 멤버는 해제하거나 편집 권한 없는 역할로 바꿀 수 없다(`PdmMembershipGuard`).
+- 진행 중인 업무가 남은 멤버는 해제하거나 편집 권한 없는 역할로 바꿀 수 없다(`PdmMembershipGuard`). 409 `REFERENCE_IN_USE`이며 위반 코드는 아래와 같다. EDITOR와 MANAGER 사이의 변경은 막지 않는다.
+
+| 남은 업무 | 막는 조건 | 위반 코드 |
+|---|---|---|
+| 소유한 ECO | DRAFT 또는 IN_REVIEW | `MEMBER_HAS_DRAFTS` |
+| 소유한 문서 | 문서별 **최신** 개정이 IN_WORK 또는 IN_REVIEW | `MEMBER_HAS_DRAFTS` |
+| 소유한 품목·BOM | 객체별 **최신** 개정이 IN_WORK | `MEMBER_HAS_DRAFTS` |
+| 본인이 체크아웃한 문서 | 체크아웃이 남아 있음(문서 소유자와 무관) | `MEMBER_HAS_CHECKOUTS` |
+
+최신 개정이 발행됐으면 IN_WORK로 남은 과거 반복은 멤버 변경을 막지 않는다.
+
+**체크아웃과 발행**
+
+- 활성 체크아웃이 있는 문서는 누가 체크아웃했든 ECO로 상신하거나 최종 승인할 수 없다. 409 `RELEASE_BLOCKED`이고 위반은 `MEMBER_HAS_CHECKOUTS`, `field=items`, `entityId=문서 ID`다. ECO·결재·대상·감사·버전은 하나도 바뀌지 않는다.
+- 중간 승인, 반려, 회수는 체크아웃을 검사하지 않는다.
+- 체크아웃은 편집 역할인 본인만 취소하거나 체크인한다. MANAGER·ADMIN·문서 소유자의 강제 취소는 없다.
+- **제약:** 체크아웃한 사람이 부재하면 그 문서를 담은 ECO의 상신과 최종 발행은 본인이 체크아웃을 정리할 때까지 보류된다. 상신 전이면 그 문서를 ECO 대상에서 빼고 진행할 수 있다.
 
 **개정**
 
@@ -171,6 +187,7 @@ ECO 행은 항상 `coordinator.lock`보다 먼저 잠근다. 수정·상신·결
 - 순환은 개정이 아니라 **품목** 기준으로 막는다. 라인의 하위 트리에 루트 품목이 있거나, 루트 품목의 모든 상위 품목(역조회) 안에 자품목이 있으면 `BOM_CYCLE`이다. 공유 하위 조립품은 허용한다.
 - 다른 BOM이 하위로 고정한 개정의 루트 개정을 바꾸면 409 `REFERENCE_IN_USE`다. FK 오류가 500으로 새지 않게 먼저 검사한다.
 - 다른 범위의 자품목은 쓸 수 없다. `usage=MBOM` 요청은 400이다.
+- 전개는 요청당 5,000개까지다. 넘으면 일부만 돌려주지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`로 거절한다. 트리는 노드 수를 세고 `field=tree`다. 역조회는 전개하며 방문한 단계 수를 세고 `field=where-used`다. 여러 경로가 공유하는 하위 쪽 단계는 한 번만 세므로 응답의 경로 수나 `steps` 총합과는 다르다.
 
 **B**: `pdm_document`(범위 내 번호 유일), `pdm_document_checkout`(PK `document_id`), 파일 메타는 core의 파일 메타를 쓴다. `pdm_eco`(범위 내 번호 유일), `pdm_eco_item`(UNIQUE `eco_id, entity_type, entity_id`), `pdm_ecn`(UNIQUE `eco_id`). `pdm_eco_item`은 A의 테이블이 아니라 `core_revision`만 FK로 참조한다.
 
@@ -184,8 +201,8 @@ ECO 행은 항상 `coordinator.lock`보다 먼저 잠근다. 수정·상신·결
 
 - 위치는 `pdm/src/main/resources/db/migration/pdm`, 이름은 `V20261223HHmm__소문자_이름.sql`이다. `R__`, `U__`, 콜백, Kotlin·Java 마이그레이션은 쓰지 않는다.
 - `migration-baselines.json`의 모든 커밋에 있던 SQL은 고치거나 지우거나 옮길 수 없다. 이 목록은 뒤에 추가만 한다.
-- 통합이 끝나면 조정자가 통합 커밋을 목록에 추가해 A·B의 SQL도 고정한다. 아직 등록하지 않은 구간은 `--base <SHA>`로 검사한다.
-- 담당별 검사: A `--allow-range 202612230001-202612230009`, B `--allow-range 202612230010-202612230019`.
+- 통합본 `490547f`를 등록해 A·B의 SQL까지 16개를 모두 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 이후 추가하는 SQL은 `202612230014`보다 높은 버전이어야 하며, 아직 등록하지 않은 구간은 `--base <SHA>`로 검사한다.
+- Wave 2 구현 중의 담당별 검사: A `--allow-range 202612230001-202612230009`, B `--allow-range 202612230010-202612230019`.
 - `out-of-order=false`다. B 브랜치에서 만든 파일 H2(`.local/`)에 A의 낮은 버전을 나중에 적용할 수 없으므로, 병합 뒤에는 브랜치에서 쓰던 로컬 DB를 재사용하지 않는다.
 
 ## 8. 테스트 대역과 도구

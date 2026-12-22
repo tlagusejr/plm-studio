@@ -97,7 +97,7 @@ paths:
       tags: [scopes]
       operationId: putScopeMember
       summary: 멤버 추가·역할 변경
-      description: 'MANAGER만 가능하다. 소유자·대기 결재자·초안·체크아웃이 남으면 409 REFERENCE_IN_USE.'
+      description: 'MANAGER만 가능하다. 범위 소유자·대기 결재자는 409 REFERENCE_IN_USE. 편집 권한 없는 역할로 바꿀 때는 DRAFT·IN_REVIEW ECO, 최신 개정이 IN_WORK·IN_REVIEW인 문서, 최신 개정이 IN_WORK인 품목·BOM을 소유하면 409 REFERENCE_IN_USE + MEMBER_HAS_DRAFTS, 본인 체크아웃이 남으면 + MEMBER_HAS_CHECKOUTS. 최신이 아닌 과거 개정은 보지 않는다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -120,7 +120,7 @@ paths:
       tags: [scopes]
       operationId: deleteScopeMember
       summary: 멤버 해제
-      description: '조건은 역할 변경과 같다.'
+      description: '조건은 편집 권한 없는 역할로 바꿀 때와 같다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       responses:
@@ -287,7 +287,7 @@ paths:
       tags: [parts]
       operationId: listWhereUsed
       summary: 경로별 역조회
-      description: '직접 상위부터 최상위까지의 경로 하나가 한 항목이다. revisionId가 없으면 최신 개정 기준이다.'
+      description: '직접 상위부터 최상위까지의 경로 하나가 한 항목이다. revisionId가 없으면 최신 개정 기준이다. 전개하며 방문한 단계가 5,000개를 넘으면 일부만 돌려주지 않고 400 INVALID_INPUT + OUT_OF_RANGE(field=where-used)다.'
       parameters:
         - {name: revisionId, in: query, required: false, schema: {type: string}}
       responses:
@@ -584,7 +584,7 @@ paths:
       tags: [documents]
       operationId: cancelCheckout
       summary: 체크아웃 취소
-      description: '체크아웃 본인만. 아니면 403, 체크아웃 상태가 아니면 409 INVALID_TRANSITION.'
+      description: '편집 역할인 체크아웃 본인만. 아니면 403이며 MANAGER·ADMIN·문서 소유자의 강제 취소는 없다. 체크아웃 상태가 아니면 409 INVALID_TRANSITION.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       responses:
@@ -776,7 +776,7 @@ paths:
       tags: [changes]
       operationId: submitEco
       summary: 결재 상신
-      description: '소유자만. 대상을 동결하고 공통 결재를 만든다. 부적격 결재자는 400, 조건 미충족은 409 RELEASE_BLOCKED. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
+      description: '소유자만. 대상을 동결하고 공통 결재를 만든다. 부적격 결재자는 400, 조건 미충족은 409 RELEASE_BLOCKED. 활성 체크아웃이 있는 문서가 대상이면 409 RELEASE_BLOCKED + MEMBER_HAS_CHECKOUTS(field=items, entityId=문서 ID)이며 최종 승인 때도 같다. 체크아웃 본인이 정리할 때까지 상신과 발행이 보류된다. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
