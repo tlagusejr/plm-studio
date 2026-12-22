@@ -36,6 +36,7 @@ import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmApprovalSubject
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmReleaseTarget
+import studio.plm.pdm.api.PdmRole
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.api.ReleaseRevisionInfo
 import java.util.UUID
@@ -132,6 +133,43 @@ class PdmWriteProtocolTest(
     }
 
     @Test
+    fun `편집 권한을 잃은 상신자는 회수할 수 없고 아무것도 바뀌지 않는다`() {
+        eco.items = listOf(item(PdmRefs.PART), item(PdmRefs.BOM))
+        val id = submit()
+        scope.version = facade.decide(id, ApprovalDecision.APPROVE, null, scope.approver, scope.version).scopeVersion
+        val before = snapshot(id)
+        listOf(PdmRole.VIEWER, PdmRole.APPROVER).forEach { role ->
+            setRole(role)
+            listOf(scope.version, scope.version - 1).forEach { version ->
+                assertCode(ErrorCode.FORBIDDEN) { facade.decide(id, ApprovalDecision.WITHDRAW, null, scope.editor, version) }
+                assertThat(snapshot(id)).describedAs("$role v$version").isEqualTo(before)
+            }
+        }
+        // 상신자가 강등돼도 현재 결재자의 반려는 그대로 된다.
+        scope.version = facade.decide(id, ApprovalDecision.REJECT, "사유", scope.approver2, scope.version).scopeVersion
+        assertThat(states()).containsOnly(LifecycleState.IN_WORK)
+        assertCode(ErrorCode.FORBIDDEN) { facade.decide(id, ApprovalDecision.WITHDRAW, null, scope.editor, scope.version) }
+    }
+
+    @Test
+    fun `편집 권한이 있는 상신자는 대기 중에만 회수하고 끝난 결재는 버전과 전이로 거부된다`() {
+        eco.items = listOf(item(PdmRefs.PART))
+        listOf(PdmRole.EDITOR, PdmRole.MANAGER).forEach { role ->
+            setRole(role)
+            val id = submit()
+            assertCode(ErrorCode.STALE_VERSION) { facade.decide(id, ApprovalDecision.WITHDRAW, null, scope.editor, scope.version - 1) }
+            val done = facade.decide(id, ApprovalDecision.WITHDRAW, null, scope.editor, scope.version)
+            assertThat(done.approval.status).isEqualTo(ApprovalStatus.WITHDRAWN)
+            assertThat(states()).containsOnly(LifecycleState.IN_WORK)
+            assertCode(ErrorCode.STALE_VERSION) { facade.decide(id, ApprovalDecision.WITHDRAW, null, scope.editor, scope.version) }
+            scope.version = done.scopeVersion
+            val before = snapshot(id)
+            assertCode(ErrorCode.INVALID_TRANSITION) { facade.decide(id, ApprovalDecision.WITHDRAW, null, scope.editor, scope.version) }
+            assertThat(snapshot(id)).isEqualTo(before)
+        }
+    }
+
+    @Test
     fun `finishWrite를 빠뜨리면 커밋하지 못하고 감사와 상태, 버전이 모두 롤백된다`() {
         val owner = PdmRefs.ref(PdmRefs.PART, UUID.randomUUID().toString())
         val audits = data.inTx { audit.list(PdmRefs.scope(scope.id)).size }
@@ -198,6 +236,12 @@ class PdmWriteProtocolTest(
             audit.list(PdmRefs.scope(scope.id)).size, revisions.findAll(eco.items.map { it.toRevisionId }).mapValues { it.value.lifecycleState },
         )
     }
+
+    private fun states() = revisions.findAll(eco.items.map { it.toRevisionId }).values.map { it.lifecycleState }
+
+    /** 멤버 변경 방어와 무관하게, 이미 그 역할이 된 상태를 직접 만든다. */
+    private fun setRole(role: PdmRole) =
+        assertThat(jdbc.update("update pdm_scope_member set member_role = ? where scope_id = ? and user_id = ?", role.name, scope.id, scope.editor.userId)).isEqualTo(1)
 
     private fun write(block: () -> Unit) {
         scope.version = data.inTx {
