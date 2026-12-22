@@ -1,0 +1,340 @@
+package studio.plm.pdm.bom
+
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.annotation.Import
+import studio.plm.core.common.ErrorCode
+import studio.plm.core.common.PlmException
+import studio.plm.core.common.ViolationCode
+import studio.plm.core.revision.LifecycleState
+import studio.plm.core.revision.RevisionChange
+import studio.plm.pdm.PdmJpaTest
+import studio.plm.pdm.PdmTestData
+import studio.plm.pdm.TestScope
+import studio.plm.pdm.api.BomCreate
+import studio.plm.pdm.api.BomDetail
+import studio.plm.pdm.api.BomLineInput
+import studio.plm.pdm.api.BomPut
+import studio.plm.pdm.api.BomRevisionCreate
+import studio.plm.pdm.api.PartCreate
+import studio.plm.pdm.api.PartView
+import studio.plm.pdm.api.PdmRefs
+import studio.plm.pdm.api.PdmRevisionCreate
+import studio.plm.pdm.api.ReleaseItem
+import studio.plm.pdm.part.PartReleaseTarget
+import studio.plm.pdm.part.PartService
+import studio.plm.pdm.shared.PdmReleaseCoordinator
+import java.util.UUID
+
+/** BOM 서비스·릴리스 대상·멤버십 가드를 실제 H2에서 확인한다. 상대 도메인 없이 돈다. */
+@PdmJpaTest
+@Import(
+    PartService::class,
+    BomService::class,
+    PartReleaseTarget::class,
+    BomReleaseTarget::class,
+    BomReferenceReader::class,
+    PdmPartBomMembershipGuard::class,
+)
+class BomServiceTest(
+    @Autowired private val data: PdmTestData,
+    @Autowired private val parts: PartService,
+    @Autowired private val boms: BomService,
+    @Autowired private val partTarget: PartReleaseTarget,
+    @Autowired private val bomTarget: BomReleaseTarget,
+    @Autowired private val reader: BomReferenceReader,
+    @Autowired private val coordinator: PdmReleaseCoordinator,
+    @Autowired private val guard: PdmPartBomMembershipGuard,
+) {
+    private lateinit var scope: TestScope
+
+    @BeforeEach
+    fun setUp() {
+        scope = data.scope()
+    }
+
+    @Test
+    fun `BOM-01 직접·간접 순환을 품목 기준으로 막는다`() {
+        val a = createPart("A-100")
+        val b = createPart("A-110")
+        val c = createPart("A-120")
+        val bomA = createBom(a, listOf(line(b)))
+        val bomB = createBom(b, listOf(line(c)))
+        val bomC = createBom(c, emptyList())
+        val before = scope.version
+
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) {
+            boms.put(scope.id, bomC.id, scope.editor, before, BomPut(c.revision.revisionId, listOf(line(a))))
+        }
+        assertThat(scope.version).isEqualTo(before)
+        assertThat(boms.get(scope.id, bomC.id, null, scope.viewer).item.lines).isEmpty()
+
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) {
+            boms.put(scope.id, bomA.id, scope.editor, before, BomPut(a.revision.revisionId, listOf(line(b), line(a))))
+        }
+        assertThat(scope.version).isEqualTo(before)
+        assertThat(bomB.id).isNotEqualTo(bomA.id)
+    }
+
+    @Test
+    fun `BOM-02 공유 하위 조립품이 경로마다 따로 나오고 누계 수량이 정확하다`() {
+        val root = createPart("A-200")
+        val shared = createPart("A-210")
+        val leaf = createPart("A-220")
+        val other = createPart("A-230")
+        val bomShared = createBom(shared, listOf(line(leaf, "2")))
+        val sharedRevision = bomShared.revision.revisionId
+        val bomRoot = createBom(
+            root,
+            listOf(line(shared, "3", sharedRevision, sortNo = 1), line(shared, "5", sharedRevision, sortNo = 2)),
+        )
+        createBom(other, listOf(line(shared, "7", sharedRevision)))
+
+        val tree = boms.tree(scope.id, bomRoot.id, null, scope.editor).item
+        assertThat(tree.nodes).hasSize(4)
+        val firstRootKey = tree.nodes[0].line.lineKey
+        val secondRootKey = tree.nodes[2].line.lineKey
+        val leafKey = tree.nodes[1].line.lineKey
+        assertThat(tree.nodes.map { it.path to it.totalQuantity }).containsExactly(
+            listOf(firstRootKey) to "3",
+            listOf(firstRootKey, leafKey) to "6",
+            listOf(secondRootKey) to "5",
+            listOf(secondRootKey, leafKey) to "10",
+        )
+        assertThat(tree.nodes.map { it.depth }).containsExactly(1, 2, 1, 2)
+
+        val used = boms.whereUsed(scope.id, leaf.id, null, scope.viewer).items
+        assertThat(used).hasSize(3)
+        assertThat(used).allSatisfy { path ->
+            assertThat(path.steps).hasSize(2)
+            assertThat(path.steps[0].bomId).isEqualTo(bomShared.id)
+            assertThat(path.steps[0].quantity).isEqualTo("2")
+        }
+        assertThat(used.map { it.steps[1].quantity }).containsExactlyInAnyOrder("3", "5", "7")
+        assertThat(used.map { it.steps[1].rootPartNumber }).containsExactlyInAnyOrder("A-200", "A-200", "A-230")
+        val direct = boms.whereUsed(scope.id, shared.id, null, scope.viewer).items
+        assertThat(direct).hasSize(3)
+        assertThat(direct).allSatisfy { assertThat(it.steps).hasSize(1) }
+    }
+
+    @Test
+    fun `BOM-03 하위 BOM의 루트 개정과 자품목 개정 불일치를 거부한다`() {
+        val shared = createPart("A-300")
+        val other = createPart("A-310")
+        val bomShared = createBom(shared, emptyList())
+        val before = scope.version
+        assertViolation(ErrorCode.INVALID_INPUT, ViolationCode.COMPONENT_MISMATCH) {
+            boms.put(
+                scope.id,
+                bomShared.id,
+                scope.editor,
+                before,
+                BomPut(shared.revision.revisionId, listOf(line(other, childBomRevisionId = bomShared.revision.revisionId))),
+            )
+        }
+        assertViolation(ErrorCode.INVALID_INPUT, ViolationCode.COMPONENT_MISMATCH) {
+            boms.put(
+                scope.id,
+                bomShared.id,
+                scope.editor,
+                before,
+                BomPut(shared.revision.revisionId, listOf(line(other).copy(childPartRevisionId = shared.revision.revisionId))),
+            )
+        }
+        assertThat(scope.version).isEqualTo(before)
+        assertThat(boms.get(scope.id, bomShared.id, null, scope.viewer).item.lines).isEmpty()
+    }
+
+    @Test
+    fun `BOM-06 발행 BOM은 하위 품목이 새로 개정돼도 불변이다`() {
+        val root = createPart("A-400")
+        val child = createPart("A-410")
+        val bom = createBom(root, listOf(line(child, "2")))
+        val childRevision = child.revision.revisionId
+        data.release(scope, root.revision.revisionId)
+        data.release(scope, childRevision)
+        data.release(scope, bom.revision.revisionId)
+
+        val newer = parts.createRevision(
+            scope.id,
+            child.id,
+            scope.editor,
+            scope.version,
+            PdmRevisionCreate(RevisionChange.NEW_REVISION, "새 하위 개정"),
+        )
+        scope.version = newer.scopeVersion
+        val detail = boms.get(scope.id, bom.id, null, scope.editor).item
+        assertThat(detail.revision.state).isEqualTo(LifecycleState.RELEASED)
+        assertThat(detail.lines.single().childPartRevisionId).isEqualTo(childRevision)
+        assertThat(detail.lines.single().childPartRevisionLabel).isEqualTo("A")
+        assertThat(detail.lines.single().childPartIteration).isEqualTo(1)
+        assertThat(boms.tree(scope.id, bom.id, null, scope.editor).item.nodes.single().line.childPartRevisionId)
+            .isEqualTo(childRevision)
+        assertCode(ErrorCode.INVALID_TRANSITION) {
+            boms.put(scope.id, bom.id, scope.editor, scope.version, BomPut(root.revision.revisionId, emptyList()))
+        }
+    }
+
+    @Test
+    fun `BOM-07 릴리스 검증이 미발행 하위 참조를 막고 같은 ECO의 하위는 허용한다`() {
+        val root = createPart("A-500")
+        val child = createPart("A-510")
+        val bom = createBom(root, listOf(line(child)))
+        val bomItem = ReleaseItem(PdmRefs.BOM, bom.id, null, bom.revision.revisionId)
+        val rootItem = ReleaseItem(PdmRefs.PART, root.id, null, root.revision.revisionId)
+        val childItem = ReleaseItem(PdmRefs.PART, child.id, null, child.revision.revisionId)
+        val planned = setOf(bom.revision.revisionId, root.revision.revisionId, child.revision.revisionId)
+
+        assertThat(bomTarget.validate(scope.id, listOf(bomItem), emptySet()).map { it.code })
+            .contains(ViolationCode.COMPONENT_NOT_RELEASED)
+        assertThat(bomTarget.validate(scope.id, listOf(bomItem), planned)).isEmpty()
+        assertViolation(ErrorCode.RELEASE_BLOCKED, ViolationCode.COMPONENT_NOT_RELEASED) {
+            data.inTx { coordinator.requireValid(scope.id, listOf(bomItem), LifecycleState.IN_WORK) }
+        }
+        data.inTx { coordinator.requireValid(scope.id, listOf(bomItem, rootItem, childItem), LifecycleState.IN_WORK) }
+    }
+
+    @Test
+    fun `BOM-09 사용 중인 BOM의 루트 개정 변경을 거부한다`() {
+        val shared = createPart("A-600")
+        val parent = createPart("A-610")
+        val bomShared = createBom(shared, emptyList())
+        createBom(parent, listOf(line(shared, childBomRevisionId = bomShared.revision.revisionId)))
+        val next = parts.createRevision(
+            scope.id,
+            shared.id,
+            scope.editor,
+            scope.version,
+            PdmRevisionCreate(RevisionChange.NEW_ITERATION),
+        )
+        scope.version = next.scopeVersion
+        val before = scope.version
+        assertCode(ErrorCode.REFERENCE_IN_USE) {
+            boms.put(scope.id, bomShared.id, scope.editor, before, BomPut(next.result.revision.revisionId, emptyList()))
+        }
+        assertThat(scope.version).isEqualTo(before)
+        assertThat(boms.get(scope.id, bomShared.id, null, scope.viewer).item.rootPartRevisionId)
+            .isEqualTo(shared.revision.revisionId)
+    }
+
+    @Test
+    fun `BOM 개정은 상태 조건을 지키고 라인 계보 키를 복사한다`() {
+        val root = createPart("A-700")
+        val child = createPart("A-710")
+        val bom = createBom(root, listOf(line(child, "3")))
+        val lineKey = bom.lines.single().lineKey
+        assertCode(ErrorCode.INVALID_TRANSITION) {
+            boms.createRevision(
+                scope.id,
+                bom.id,
+                scope.editor,
+                scope.version,
+                BomRevisionCreate(RevisionChange.NEW_REVISION, root.revision.revisionId),
+            )
+        }
+        val iteration = boms.createRevision(
+            scope.id,
+            bom.id,
+            scope.editor,
+            scope.version,
+            BomRevisionCreate(RevisionChange.NEW_ITERATION, root.revision.revisionId, "반복"),
+        )
+        scope.version = iteration.scopeVersion
+        assertThat(iteration.result.revision.revisionLabel).isEqualTo("A")
+        assertThat(iteration.result.revision.iteration).isEqualTo(2)
+        assertThat(iteration.result.lines.single().lineKey).isEqualTo(lineKey)
+        assertThat(iteration.result.lines.single().quantity).isEqualTo("3")
+
+        data.release(scope, iteration.result.revision.revisionId)
+        assertCode(ErrorCode.INVALID_TRANSITION) {
+            boms.createRevision(
+                scope.id,
+                bom.id,
+                scope.editor,
+                scope.version,
+                BomRevisionCreate(RevisionChange.NEW_ITERATION, root.revision.revisionId),
+            )
+        }
+        val revision = boms.createRevision(
+            scope.id,
+            bom.id,
+            scope.editor,
+            scope.version,
+            BomRevisionCreate(RevisionChange.NEW_REVISION, root.revision.revisionId, "정식 개정"),
+        )
+        scope.version = revision.scopeVersion
+        assertThat(revision.result.revision.revisionLabel).isEqualTo("B")
+        assertThat(revision.result.revision.iteration).isEqualTo(1)
+        assertThat(revision.result.lines.single().lineKey).isEqualTo(lineKey)
+    }
+
+    @Test
+    fun `참조 해석은 고정 BOM 개정만 따르고 다른 BOM 개정은 거부한다`() {
+        val root = createPart("A-800")
+        val bom = createBom(root, emptyList())
+        assertThat(reader.find(bom.id, null)?.revisionId).isEqualTo(bom.revision.revisionId)
+        assertThat(reader.find(bom.id, bom.revision.revisionId)?.scopeId).isEqualTo(scope.id)
+        assertThat(reader.find(bom.id, UUID.randomUUID().toString())).isNull()
+        val other = createPart("A-810")
+        val otherBom = createBom(other, emptyList())
+        assertThat(reader.find(bom.id, otherBom.revision.revisionId)).isNull()
+        assertThat(bomTarget.describe(scope.id, setOf(bom.revision.revisionId)).getValue(bom.revision.revisionId).number).isEqualTo("A-800")
+        data.inTx { bomTarget.lockAll(scope.id, listOf(bom.id)) }
+    }
+
+    @Test
+    fun `남은 품목·BOM 초안이 있는 소유자는 멤버 해제를 막는다`() {
+        val part = createPart("A-900")
+        assertThat(guard.blockers(scope.id, scope.editor.userId).map { it.code }).contains(ViolationCode.MEMBER_HAS_DRAFTS)
+        data.release(scope, part.revision.revisionId)
+        assertThat(guard.blockers(scope.id, scope.editor.userId)).isEmpty()
+        createBom(part, emptyList())
+        assertThat(guard.blockers(scope.id, scope.editor.userId).map { it.code }).contains(ViolationCode.MEMBER_HAS_DRAFTS)
+        assertThat(partTarget.describe(scope.id, setOf(part.revision.revisionId))).hasSize(1)
+    }
+
+    private fun line(
+        part: PartView,
+        quantity: String = "1",
+        childBomRevisionId: String? = null,
+        lineKey: String? = null,
+        sortNo: Int = 1,
+    ) = BomLineInput(
+        lineKey = lineKey,
+        sortNo = sortNo,
+        childPartId = part.id,
+        childPartRevisionId = part.revision.revisionId,
+        childBomRevisionId = childBomRevisionId,
+        quantity = quantity,
+        unit = part.unit,
+    )
+
+    private fun createPart(number: String): PartView {
+        val response = parts.create(scope.id, scope.editor, scope.version, PartCreate(number, "품목 $number", null, "EA"))
+        scope.version = response.scopeVersion
+        return response.result
+    }
+
+    private fun createBom(root: PartView, lines: List<BomLineInput>): BomDetail {
+        val created = boms.create(scope.id, scope.editor, scope.version, BomCreate(root.id, root.revision.revisionId))
+        scope.version = created.scopeVersion
+        if (lines.isEmpty()) return created.result
+        val saved = boms.put(scope.id, created.result.id, scope.editor, scope.version, BomPut(root.revision.revisionId, lines))
+        scope.version = saved.scopeVersion
+        return saved.result
+    }
+
+    private fun assertCode(code: ErrorCode, block: () -> Unit) {
+        assertThatThrownBy { block() }.isInstanceOfSatisfying(PlmException::class.java) { assertThat(it.code).isEqualTo(code) }
+    }
+
+    private fun assertViolation(error: ErrorCode, violation: ViolationCode, block: () -> Unit) {
+        assertThatThrownBy { block() }.isInstanceOfSatisfying(PlmException::class.java) {
+            assertThat(it.code).isEqualTo(error)
+            assertThat(it.violations.map { v -> v.code }).contains(violation)
+        }
+    }
+}
