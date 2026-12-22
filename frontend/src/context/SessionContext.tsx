@@ -17,8 +17,6 @@ export interface SessionContextValue {
   refreshProjects: () => Promise<Project[]>;
   switchUser: (login: string) => void;
   getRequestContext: () => RequestContext;
-  getProjectVersion: (projectId: string) => number | undefined;
-  setProjectVersion: (projectId: string, version: number) => void;
   userDisplayName: (userId: string | null | undefined) => string;
 }
 
@@ -50,7 +48,6 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
 
   const abortControllerRef = useRef<AbortController>(new AbortController());
   const epochRef = useRef<number>(0);
-  const versionsRef = useRef<Record<string, number>>({});
   const loginRef = useRef<string>(currentLogin);
 
   loginRef.current = currentLogin;
@@ -60,14 +57,6 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       demoUser: loginRef.current,
       signal: abortControllerRef.current.signal,
     };
-  }, []);
-
-  const setProjectVersion = useCallback((projectId: string, version: number) => {
-    versionsRef.current[projectId] = version;
-  }, []);
-
-  const getProjectVersion = useCallback((projectId: string): number | undefined => {
-    return versionsRef.current[projectId];
   }, []);
 
   // Load demo users once on mount
@@ -112,9 +101,6 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       const res = await plmApi.listProjects(ctx);
       if (epochRef.current !== epoch) return [];
       setProjects(res.items);
-      for (const p of res.items) {
-        versionsRef.current[p.id] = p.projectVersion;
-      }
       return res.items;
     } catch (err) {
       if (isAbortError(err) || epochRef.current !== epoch) return [];
@@ -139,7 +125,11 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       .catch((err) => {
         if (isAbortError(err) || epochRef.current !== epoch) return;
         setCurrentUser(null);
-        setMeError(err instanceof ApiError ? err : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }));
+        setMeError(
+          err instanceof ApiError
+            ? err
+            : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
+        );
       })
       .finally(() => {
         if (epochRef.current === epoch) {
@@ -159,8 +149,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     // 2. Advance epoch so any late-resolving promises are discarded and modals/editors unmount
     epochRef.current += 1;
 
-    // 3. Clear cached versions and project list immediately
-    versionsRef.current = {};
+    // 3. Clear cached project list & user immediately
     setProjects([]);
     setCurrentUser(null);
     setMeError(null);
@@ -202,8 +191,6 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       refreshProjects,
       switchUser,
       getRequestContext,
-      getProjectVersion,
-      setProjectVersion,
       userDisplayName,
     }),
     [
@@ -219,8 +206,6 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       refreshProjects,
       switchUser,
       getRequestContext,
-      getProjectVersion,
-      setProjectVersion,
       userDisplayName,
     ],
   );

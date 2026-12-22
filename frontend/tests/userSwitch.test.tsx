@@ -18,8 +18,8 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('Demo user switch & AbortController stale response discard', () => {
-  it('aborts in-flight requests, discards late response from previous user, closes modals, and reloads', async () => {
+describe('Demo user switch & AbortController + epoch stale response discard', () => {
+  it('signals abort AND genuinely discards a late-resolved previous-user response via sessionEpoch', async () => {
     const user = userEvent.setup();
     let resolveSlowPmDashboard!: (res: Response) => void;
     let pmSignalAborted = false;
@@ -28,7 +28,7 @@ describe('Demo user switch & AbortController stale response discard', () => {
       activeCount: 99,
       overdueTaskCount: 5,
       blockingCount: 4,
-      pendingMyCount: 0,
+      pendingMyCount: 55,
       projects: [],
     };
     const qaDashboard: Dashboard = {
@@ -39,7 +39,7 @@ describe('Demo user switch & AbortController stale response discard', () => {
       projects: [],
     };
 
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       const headers = new Headers(init?.headers);
       const demoUser = headers.get('X-Demo-User');
@@ -56,11 +56,12 @@ describe('Demo user switch & AbortController stale response discard', () => {
       }
       if (url.endsWith('/api/v1/dashboard')) {
         if (demoUser === 'pm') {
-          return new Promise<Response>((resolve, reject) => {
+          // Intentionally keep the Promise unsettled on abort (only record pmSignalAborted)
+          // so we can resolve it AFTER QA renders and truly exercise the sessionEpoch discard path!
+          return new Promise<Response>((resolve) => {
             resolveSlowPmDashboard = resolve;
             init?.signal?.addEventListener('abort', () => {
               pmSignalAborted = true;
-              reject(new DOMException('Aborted', 'AbortError'));
             });
           });
         }
@@ -77,28 +78,30 @@ describe('Demo user switch & AbortController stale response discard', () => {
       </MemoryRouter>,
     );
 
-    // Wait for demo user dropdown to be populated
     const selector = await screen.findByTestId('demo-user-select');
     await waitFor(() => {
       expect(screen.getByRole('option', { name: /이품질 QA/ })).toBeInTheDocument();
     });
 
-    // Switch user from pm -> qa while pm's dashboard request is still pending
+    // Switch user pm -> qa while PM's dashboard promise is still pending
     await user.selectOptions(selector, 'qa');
-
     expect(pmSignalAborted).toBe(true);
 
-    // Even if the old pm promise somehow tried to resolve late, QA's dashboard must stay rendered
-    resolveSlowPmDashboard?.(jsonResponse(pmDashboard));
-
+    // Wait for QA's dashboard to completely finish rendering first
     await waitFor(() => {
       expect(screen.getByText(/내 대시보드 — 이품질 QA/)).toBeInTheDocument();
       expect(screen.getByTestId('kpi-pending-approvals')).toHaveTextContent('7');
+      expect(screen.getByTestId('kpi-active-projects')).toHaveTextContent('2');
     });
 
-    // Verify stale PM data (99) did NOT overwrite QA data (2)
+    // NOW resolve the still-unsettled old PM response late!
+    resolveSlowPmDashboard(jsonResponse(pmDashboard));
+
+    // Flush microtasks/renders and confirm stale PM data (99 / 55) was discarded by sessionEpoch guard
+    await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByTestId('kpi-active-projects')).toHaveTextContent('2');
-    expect(fetchMock).toHaveBeenCalled();
+    expect(screen.getByTestId('kpi-pending-approvals')).toHaveTextContent('7');
+    expect(screen.queryByText('99')).not.toBeInTheDocument();
   });
 
   it('closes an open modal immediately when switching demo user', async () => {

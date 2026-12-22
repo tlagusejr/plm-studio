@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
-import type { Project, User } from '../src/api/types';
+import type { Deliverable, Gate, Project, User } from '../src/api/types';
 
 const PM_USER: User = { id: 'u-pm', login: 'pm', displayName: '박프로 PM', systemRole: 'USER' };
 
@@ -15,7 +15,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('409 STALE_VERSION conflict banner & manual reload recovery', () => {
+describe('409 STALE_VERSION conflict banner, snapshot If-Match integrity & manual reload recovery', () => {
   it('does NOT auto-retry on 409 STALE_VERSION and updates If-Match after user clicks reload', async () => {
     const user = userEvent.setup();
     let serverVersion = 10;
@@ -90,8 +90,6 @@ describe('409 STALE_VERSION conflict banner & manual reload recovery', () => {
     const nameInput = await screen.findByTestId('overview-project-name');
     expect(screen.getByTestId('project-header-version')).toHaveTextContent('v10');
 
-    // Wait for all initial background fetches (/projects, /members, /audit, /links) to settle
-    // before bumping serverVersion, preventing a late initial GET from overwriting v10 with v11.
     await waitFor(() => {
       expect(screen.getByTestId('member-row-u-pm')).toHaveTextContent('박프로 PM');
       expect(screen.getByText('감사 기록이 없습니다.')).toBeInTheDocument();
@@ -129,5 +127,214 @@ describe('409 STALE_VERSION conflict banner & manual reload recovery', () => {
       expect(screen.getByTestId('project-header-version')).toHaveTextContent('v12');
     });
     expect(patchHeaders).toEqual(['"10"', '"11"']);
+  });
+
+  it('Counter-example 1: auxiliary GET /audit returning v11 does NOT bump OverviewTab If-Match ("10") or erase user input', async () => {
+    const user = userEvent.setup();
+    let serverName = '전동 구동 모듈 (B가 수정함)';
+    let serverVersion = 11;
+    const patchHeaders: string[] = [];
+
+    const initialProjectV10: Project = {
+      id: 'p-1',
+      code: 'NPD-001',
+      name: '전동 구동 모듈',
+      ownerId: 'u-pm',
+      status: 'ACTIVE',
+      currentStage: 'PLAN',
+      progress: 25,
+      startDate: '2027-01-01',
+      endDate: '2027-06-30',
+      myRole: 'PM',
+      projectVersion: 10,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: [PM_USER] }));
+      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(PM_USER));
+      if (url.endsWith('/api/v1/projects')) {
+        // Even if listProjects returns v11, it must NOT overwrite OverviewTab's v10 snapshot
+        return Promise.resolve(jsonResponse({ items: [{ ...initialProjectV10, name: serverName, projectVersion: 11 }] }));
+      }
+      if (url.endsWith('/api/v1/projects/p-1') && method === 'GET') {
+        return Promise.resolve(jsonResponse(initialProjectV10));
+      }
+      if (url.endsWith('/api/v1/projects/p-1/members')) {
+        return Promise.resolve(
+          jsonResponse({ projectVersion: 10, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }),
+        );
+      }
+      if (url.endsWith('/api/v1/projects/p-1/gates')) {
+        return Promise.resolve(jsonResponse({ projectVersion: 10, items: [] }));
+      }
+      if (url.endsWith('/api/v1/projects/p-1/audit')) {
+        // Auxiliary GET /audit observes v11 after user B renamed the project!
+        return Promise.resolve(jsonResponse({ projectVersion: 11, items: [] }));
+      }
+      if (url.endsWith('/api/v1/projects/p-1/links')) {
+        return Promise.resolve(jsonResponse({ projectVersion: 11, items: [] }));
+      }
+      if (url.endsWith('/api/v1/projects/p-1') && method === 'PATCH') {
+        const ifMatch = new Headers(init?.headers).get('If-Match') ?? '';
+        patchHeaders.push(ifMatch);
+        if (ifMatch !== `"${serverVersion}"`) {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                code: 'STALE_VERSION',
+                message: '다른 사용자가 먼저 변경했습니다.',
+                traceId: 'trace-ce1',
+                violations: [],
+              },
+              409,
+            ),
+          );
+        }
+        serverName = JSON.parse(String(init?.body)).name;
+        serverVersion += 1;
+        return Promise.resolve(
+          jsonResponse({
+            projectId: 'p-1',
+            projectVersion: serverVersion,
+            result: { ...initialProjectV10, name: serverName, projectVersion: serverVersion },
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ items: [] }));
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/p-1?tab=overview']}>
+        <SessionProvider initialLogin="pm">
+          <AppRoutes />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    const endDateInput = await screen.findByTestId('overview-end-date');
+
+    // Non-destructive remote update banner appears because /audit saw v11 while page holds v10
+    await screen.findByTestId('remote-update-banner');
+    expect(screen.getByTestId('project-header-version')).toHaveTextContent('v10');
+
+    // User A modifies endDate and saves -> MUST send If-Match: "10" and get 409, preserving B's rename
+    await user.clear(endDateInput);
+    await user.type(endDateInput, '2027-07-31');
+    await user.click(screen.getByTestId('save-project-meta-btn'));
+
+    const conflictBanner = await screen.findByTestId('stale-version-banner');
+    expect(conflictBanner).toHaveTextContent('409 STALE_VERSION');
+    expect(patchHeaders).toEqual(['"10"']);
+    expect(serverName).toBe('전동 구동 모듈 (B가 수정함)');
+  });
+
+  it('Counter-example 2: GET /revisions returning v11 does NOT bump DeliverablesTab slot PATCH If-Match ("10")', async () => {
+    const user = userEvent.setup();
+    const patchHeaders: string[] = [];
+
+    const projectV10: Project = {
+      id: 'p-1',
+      code: 'NPD-001',
+      name: '전동 구동 모듈',
+      ownerId: 'u-pm',
+      status: 'ACTIVE',
+      currentStage: 'PLAN',
+      progress: 25,
+      startDate: '2027-01-01',
+      endDate: '2027-06-30',
+      myRole: 'PM',
+      projectVersion: 10,
+    };
+
+    const gates: Gate[] = [
+      {
+        id: 'g-plan',
+        seq: 1,
+        stage: 'PLAN',
+        status: 'OPEN',
+        dueDate: '2027-02-01',
+        activeRequestId: null,
+        passedAt: null,
+        baselineId: null,
+        violations: [],
+      },
+    ];
+
+    const deliverablesV10: Deliverable[] = [
+      { id: 'd-1', gateId: 'g-plan', title: '요구사항서', ownerId: 'u-pm', required: true, currentRevision: null, activeRequestId: null },
+      { id: 'd-2', gateId: 'g-plan', title: '시험계획서', ownerId: 'u-pm', required: false, currentRevision: null, activeRequestId: null },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: [PM_USER] }));
+      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(PM_USER));
+      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [projectV10] }));
+      if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(projectV10));
+      if (url.endsWith('/api/v1/projects/p-1/members')) {
+        return Promise.resolve(
+          jsonResponse({ projectVersion: 10, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }),
+        );
+      }
+      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 10, items: gates }));
+      if (url.endsWith('/api/v1/projects/p-1/deliverables') && method === 'GET') {
+        return Promise.resolve(jsonResponse({ projectVersion: 10, items: deliverablesV10 }));
+      }
+      if (url.endsWith('/api/v1/projects/p-1/deliverables/d-1/revisions')) {
+        return Promise.resolve(jsonResponse({ projectVersion: 10, items: [] }));
+      }
+      if (url.endsWith('/api/v1/projects/p-1/deliverables/d-2/revisions')) {
+        // Clicking row d-2 observes server v11 from an auxiliary GET /revisions!
+        return Promise.resolve(jsonResponse({ projectVersion: 11, items: [] }));
+      }
+      if (url.endsWith('/api/v1/projects/p-1/deliverables/d-1') && method === 'PATCH') {
+        const ifMatch = new Headers(init?.headers).get('If-Match') ?? '';
+        patchHeaders.push(ifMatch);
+        return Promise.resolve(
+          jsonResponse(
+            {
+              code: 'STALE_VERSION',
+              message: '다른 사용자가 먼저 변경했습니다.',
+              traceId: 'trace-ce2',
+              violations: [],
+            },
+            409,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({ items: [] }));
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/p-1?tab=deliverables']}>
+        <SessionProvider initialLogin="pm">
+          <AppRoutes />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByTestId('deliverable-row-d-1');
+
+    // Click row d-2 -> triggers GET /deliverables/d-2/revisions returning v11
+    await user.click(screen.getByTestId('deliverable-row-d-2'));
+    await screen.findByTestId('remote-update-banner');
+
+    // Open edit modal on stale v10 slot d-1 and save -> MUST send If-Match: "10" (NOT "11"!)
+    await user.click(screen.getByTestId('edit-deliverable-btn-d-1'));
+    const titleInput = await screen.findByTestId('slot-title-input');
+    await user.clear(titleInput);
+    await user.type(titleInput, '요구사항서 수정');
+    await user.click(screen.getByTestId('save-slot-btn'));
+
+    await waitFor(() => {
+      expect(patchHeaders).toEqual(['"10"']);
+    });
+    const modal = screen.getByTestId('deliverable-slot-modal');
+    expect(await within(modal).findByTestId('stale-version-banner')).toBeInTheDocument();
   });
 });

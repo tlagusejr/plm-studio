@@ -9,6 +9,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { createLinkedAbortController, getBusinessTodayIso } from '../../../api/dateUtils';
 import { formatPercent } from '../../../api/labels';
 import type { Dependency, Member, Project, Task, Wbs } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
@@ -30,7 +31,7 @@ interface WbsTabProps {
   isReadOnly: boolean;
   highlightTaskId?: string | null;
   overdueOnly?: boolean;
-  onVersionUpdated: (version: number) => void;
+  onRemoteVersionDetected: (version: number) => void;
   onReloadProject: () => Promise<void>;
 }
 
@@ -88,10 +89,10 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   isReadOnly,
   highlightTaskId,
   overdueOnly = false,
-  onVersionUpdated,
+  onRemoteVersionDetected,
   onReloadProject,
 }) => {
-  const { currentUser, sessionEpoch, getRequestContext, getProjectVersion } = useSession();
+  const { currentUser, sessionEpoch, getRequestContext } = useSession();
 
   const [wbs, setWbs] = useState<Wbs | null>(null);
   const [loading, setLoading] = useState(true);
@@ -101,6 +102,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   // Task Modal (create / edit)
   const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [taskBaseVersion, setTaskBaseVersion] = useState<number>(project.projectVersion);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [title, setTitle] = useState('');
   const [parentId, setParentId] = useState<string>('');
@@ -114,12 +116,16 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   // Dependency Modal
   const [depModalOpen, setDepModalOpen] = useState(false);
+  const [depBaseVersion, setDepBaseVersion] = useState<number>(project.projectVersion);
   const [predId, setPredId] = useState('');
   const [succId, setSuccId] = useState('');
   const [savingDep, setSavingDep] = useState(false);
 
   const epochRef = useRef(sessionEpoch);
+  const projectIdRef = useRef(project.id);
+  const wbsSeqRef = useRef(0);
   epochRef.current = sessionEpoch;
+  projectIdRef.current = project.id;
 
   useEffect(() => {
     setShowOverdueOnly(overdueOnly);
@@ -135,26 +141,54 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const loadWbs = useCallback(async () => {
     const reqEpoch = epochRef.current;
+    const reqProjectId = project.id;
+    const seq = ++wbsSeqRef.current;
+    const baseCtx = getRequestContext();
+    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
     setLoading(true);
     setError(null);
     try {
-      const res = await plmApi.getWbs(project.id, getRequestContext());
-      if (epochRef.current !== reqEpoch) return;
+      const res = await plmApi.getWbs(reqProjectId, ctx);
+      if (
+        wbsSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setWbs(res);
-      onVersionUpdated(res.projectVersion);
+      if (res.projectVersion > project.projectVersion) {
+        onRemoteVersionDetected(res.projectVersion);
+      }
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+      if (
+        isAbortError(err) ||
+        wbsSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      if (epochRef.current === reqEpoch) setLoading(false);
+      cleanup();
+      if (
+        wbsSeqRef.current === seq &&
+        epochRef.current === reqEpoch &&
+        projectIdRef.current === reqProjectId
+      ) {
+        setLoading(false);
+      }
     }
-  }, [project.id, getRequestContext, onVersionUpdated]);
+  }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
 
   useEffect(() => {
     void loadWbs();
   }, [loadWbs, sessionEpoch]);
 
-  const currentVersion = () => getProjectVersion(project.id) ?? wbs?.projectVersion ?? project.projectVersion;
+  const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;
 
   const memberName = useCallback(
     (uid: string | null) => {
@@ -164,13 +198,31 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     [members],
   );
 
-  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  // Recompute business-timezone (Asia/Seoul) today on each render/filter/reload — never freeze UTC at mount
+  const todayIso = getBusinessTodayIso();
 
   const visibleRows = useMemo(() => {
     if (!wbs) return [];
-    const allRows = buildTreeRows(wbs.tasks, collapsedIds);
-    if (!showOverdueOnly) return allRows;
-    return allRows.filter((r) => r.task.isLeaf && r.task.progress < 100 && r.task.endDate < todayIso);
+    if (!showOverdueOnly) {
+      return buildTreeRows(wbs.tasks, collapsedIds);
+    }
+    // When overdue filter is active, search across the ENTIRE tree ignoring collapse state,
+    // and include matching overdue leaves along with their ancestor path.
+    const fullRows = buildTreeRows(wbs.tasks, new Set());
+    const byId = new Map<string, Task>();
+    for (const t of wbs.tasks) byId.set(t.id, t);
+
+    const includedIds = new Set<string>();
+    for (const r of fullRows) {
+      if (r.task.isLeaf && r.task.progress < 100 && r.task.endDate < todayIso) {
+        let cur: Task | undefined = r.task;
+        while (cur) {
+          includedIds.add(cur.id);
+          cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+        }
+      }
+    }
+    return fullRows.filter((r) => includedIds.has(r.task.id));
   }, [wbs, collapsedIds, showOverdueOnly, todayIso]);
 
   const taskById = useMemo(() => {
@@ -234,6 +286,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const openCreateTask = (defaultParentId: string | null = null) => {
     setError(null);
     setEditingTask(null);
+    setTaskBaseVersion(snapshotVersion());
     setTitle('');
     setParentId(defaultParentId ?? '');
     setSortNo(String(((wbs?.tasks.length ?? 0) + 1) * 10));
@@ -248,6 +301,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const openEditTask = (task: Task) => {
     setError(null);
     setEditingTask(task);
+    setTaskBaseVersion(snapshotVersion());
     setTitle(task.title);
     setParentId(task.parentId ?? '');
     setSortNo(String(task.sortNo));
@@ -267,9 +321,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setError(null);
     setSavingTask(true);
     try {
-      const ver = currentVersion();
+      const ver = taskBaseVersion;
       if (!editingTask) {
-        const res = await plmApi.createTask(
+        await plmApi.createTask(
           project.id,
           {
             title: title.trim(),
@@ -284,17 +338,14 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           ver,
           getRequestContext(),
         );
-        onVersionUpdated(res.projectVersion);
       } else if (!isPm && isMember) {
-        // MEMBER can only patch progress on assigned leaf task
-        const res = await plmApi.updateTask(
+        await plmApi.updateTask(
           project.id,
           editingTask.id,
           { progress: Number(progress) },
           ver,
           getRequestContext(),
         );
-        onVersionUpdated(res.projectVersion);
       } else {
         const patch: Record<string, unknown> = {
           title: title.trim(),
@@ -303,14 +354,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           assigneeId: assigneeId || null,
           weight: Number(weight) || 1,
         };
-        // Only send dates & progress for leaf tasks (derived fields are read-only on parent rows)
         if (editingTask.isLeaf) {
           patch.startDate = startDate;
           patch.endDate = endDate;
           patch.progress = Number(progress);
         }
-        const res = await plmApi.updateTask(project.id, editingTask.id, patch, ver, getRequestContext());
-        onVersionUpdated(res.projectVersion);
+        await plmApi.updateTask(project.id, editingTask.id, patch, ver, getRequestContext());
       }
       setTaskModalOpen(false);
       await loadWbs();
@@ -326,8 +375,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const handleDeleteTask = async (task: Task) => {
     setError(null);
     try {
-      const res = await plmApi.deleteTask(project.id, task.id, currentVersion(), getRequestContext());
-      onVersionUpdated(res.projectVersion);
+      await plmApi.deleteTask(project.id, task.id, snapshotVersion(), getRequestContext());
       await loadWbs();
       await onReloadProject();
     } catch (err) {
@@ -345,17 +393,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setError(null);
     setSavingDep(true);
     try {
-      const res = await plmApi.createDependency(
+      await plmApi.createDependency(
         project.id,
         { predecessorId: predId, successorId: succId },
-        currentVersion(),
+        depBaseVersion,
         getRequestContext(),
       );
-      onVersionUpdated(res.projectVersion);
       setDepModalOpen(false);
       setPredId('');
       setSuccId('');
       await loadWbs();
+      await onReloadProject();
     } catch (err) {
       if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err : String(err));
@@ -367,9 +415,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const handleDeleteDependency = async (dep: Dependency) => {
     setError(null);
     try {
-      const res = await plmApi.deleteDependency(project.id, dep.id, currentVersion(), getRequestContext());
-      onVersionUpdated(res.projectVersion);
+      await plmApi.deleteDependency(project.id, dep.id, snapshotVersion(), getRequestContext());
       await loadWbs();
+      await onReloadProject();
     } catch (err) {
       if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err : String(err));
@@ -412,6 +460,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 data-testid="open-add-dependency-btn"
                 onClick={() => {
                   setError(null);
+                  setDepBaseVersion(snapshotVersion());
                   setDepModalOpen(true);
                 }}
               >

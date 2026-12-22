@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Edit2, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
   ALLOWED_TICKET_TRANSITIONS,
   SEVERITY_LABELS,
@@ -30,7 +31,7 @@ interface TicketsPanelProps {
   isReadOnly: boolean;
   initialFilter?: TicketFilter;
   highlightTicketId?: string | null;
-  onVersionUpdated: (version: number) => void;
+  onRemoteVersionDetected?: (version: number) => void;
   onReloadProject?: () => Promise<void>;
 }
 
@@ -67,12 +68,13 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   isReadOnly,
   initialFilter,
   highlightTicketId,
-  onVersionUpdated,
+  onRemoteVersionDetected,
   onReloadProject,
 }) => {
-  const { currentUser, sessionEpoch, getRequestContext, getProjectVersion, userDisplayName } = useSession();
+  const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
 
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | string | null>(null);
 
@@ -85,6 +87,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   // Create / Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalBaseVersion, setModalBaseVersion] = useState<number>(project.projectVersion);
   const [editing, setEditing] = useState<Ticket | null>(null);
   const [kind, setKind] = useState<TicketKind>('ISSUE');
   const [title, setTitle] = useState('');
@@ -100,7 +103,10 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const [saving, setSaving] = useState(false);
 
   const epochRef = useRef(sessionEpoch);
+  const projectIdRef = useRef(project.id);
+  const loadSeqRef = useRef(0);
   epochRef.current = sessionEpoch;
+  projectIdRef.current = project.id;
 
   useEffect(() => {
     setModalOpen(false);
@@ -128,20 +134,49 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const loadTickets = useCallback(async () => {
     const reqEpoch = epochRef.current;
+    const reqProjectId = project.id;
+    const seq = ++loadSeqRef.current;
+    const baseCtx = getRequestContext();
+    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
     setLoading(true);
     setError(null);
     try {
-      const res = await plmApi.listTickets(project.id, activeFilter, getRequestContext());
-      if (epochRef.current !== reqEpoch) return;
+      const res = await plmApi.listTickets(reqProjectId, activeFilter, ctx);
+      if (
+        loadSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setTickets(res.items);
-      onVersionUpdated(res.projectVersion);
+      setTicketsVersion(res.projectVersion);
+      if (res.projectVersion > project.projectVersion && onRemoteVersionDetected) {
+        onRemoteVersionDetected(res.projectVersion);
+      }
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+      if (
+        isAbortError(err) ||
+        loadSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      if (epochRef.current === reqEpoch) setLoading(false);
+      cleanup();
+      if (
+        loadSeqRef.current === seq &&
+        epochRef.current === reqEpoch &&
+        projectIdRef.current === reqProjectId
+      ) {
+        setLoading(false);
+      }
     }
-  }, [project.id, activeFilter, getRequestContext, onVersionUpdated]);
+  }, [project.id, project.projectVersion, activeFilter, getRequestContext, onRemoteVersionDetected]);
 
   useEffect(() => {
     void loadTickets();
@@ -158,11 +193,11 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const canCreate = !isReadOnly && (isPm || isMember);
   const canEditTicket = (t: Ticket) => !isReadOnly && (isPm || (isMember && t.ownerId === currentUser?.id));
-  const currentVersion = () => getProjectVersion(project.id) ?? project.projectVersion;
 
   const openCreateModal = () => {
     setError(null);
     setEditing(null);
+    setModalBaseVersion(ticketsVersion);
     setKind('ISSUE');
     setTitle('');
     setDescription('');
@@ -180,6 +215,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const openEditModal = (t: Ticket) => {
     setError(null);
     setEditing(t);
+    setModalBaseVersion(ticketsVersion);
     setKind(t.kind);
     setTitle(t.title);
     setDescription(t.description ?? '');
@@ -199,7 +235,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setError(null);
     setSaving(true);
     try {
-      const ver = currentVersion();
+      const ver = modalBaseVersion;
       if (!editing) {
         const res = await plmApi.createTicket(
           project.id,
@@ -218,7 +254,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           ver,
           getRequestContext(),
         );
-        onVersionUpdated(res.projectVersion);
+        setTicketsVersion(res.projectVersion);
       } else {
         const patch: Record<string, unknown> = {
           title: title.trim(),
@@ -239,7 +275,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           patch.blocking = blocking;
         }
         const res = await plmApi.updateTicket(project.id, editing.id, patch, ver, getRequestContext());
-        onVersionUpdated(res.projectVersion);
+        setTicketsVersion(res.projectVersion);
       }
       setModalOpen(false);
       await loadTickets();
@@ -255,8 +291,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const handleQuickPatch = async (t: Ticket, patch: { status?: TicketStatus; blocking?: boolean }) => {
     setError(null);
     try {
-      const res = await plmApi.updateTicket(project.id, t.id, patch, currentVersion(), getRequestContext());
-      onVersionUpdated(res.projectVersion);
+      const res = await plmApi.updateTicket(project.id, t.id, patch, ticketsVersion, getRequestContext());
+      setTicketsVersion(res.projectVersion);
       await loadTickets();
       if (onReloadProject) await onReloadProject();
     } catch (err) {

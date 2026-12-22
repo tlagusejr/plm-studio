@@ -8,7 +8,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } fro
 import { useSession } from '../../../context/SessionContext';
 
 export const ProjectsPage: React.FC = () => {
-  const { currentUser, demoUsers, sessionEpoch, getRequestContext, setProjectVersion, refreshProjects } = useSession();
+  const { currentUser, demoUsers, sessionEpoch, getRequestContext, refreshProjects } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -48,9 +48,6 @@ export const ProjectsPage: React.FC = () => {
       const res = await plmApi.listProjects(getRequestContext());
       if (epochRef.current !== requestEpoch) return;
       setProjects(res.items);
-      for (const p of res.items) {
-        setProjectVersion(p.id, p.projectVersion);
-      }
     } catch (err) {
       if (isAbortError(err) || epochRef.current !== requestEpoch) return;
       setError(
@@ -63,7 +60,7 @@ export const ProjectsPage: React.FC = () => {
         setLoading(false);
       }
     }
-  }, [getRequestContext, setProjectVersion]);
+  }, [getRequestContext]);
 
   useEffect(() => {
     void loadProjects();
@@ -108,7 +105,6 @@ export const ProjectsPage: React.FC = () => {
         },
         getRequestContext(),
       );
-      setProjectVersion(created.id, created.projectVersion);
       await refreshProjects();
       setCreateOpen(false);
       setCode('');

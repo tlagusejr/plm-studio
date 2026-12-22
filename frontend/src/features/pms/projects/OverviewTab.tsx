@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2, UserPlus, Ban, Save } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { createLinkedAbortController } from '../../../api/dateUtils';
 import { formatUtcDateTime, ROLE_LABELS } from '../../../api/labels';
-import type { Audit, Member, ModuleLink, Project, ProjectRole } from '../../../api/types';
+import type { Audit, Member, ModuleLink, Project, ProjectRole, Violation } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
@@ -10,29 +11,37 @@ import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
 interface OverviewTabProps {
   project: Project;
   members: Member[];
+  membersVersion: number;
+  reloadToken: number;
   isPm: boolean;
   isOwnerPm: boolean;
   isReadOnly: boolean;
   onProjectUpdated: (updated: Project) => void;
-  onVersionUpdated: (version: number) => void;
+  onRemoteVersionDetected: (version: number) => void;
   onReloadAll: () => Promise<void>;
+  onNavigateViolation: (v: Violation) => void;
 }
 
 export const OverviewTab: React.FC<OverviewTabProps> = ({
   project,
   members,
+  membersVersion,
+  reloadToken,
   isPm,
   isOwnerPm,
   isReadOnly,
   onProjectUpdated,
-  onVersionUpdated,
+  onRemoteVersionDetected,
   onReloadAll,
+  onNavigateViolation,
 }) => {
-  const { demoUsers, sessionEpoch, getRequestContext, getProjectVersion, userDisplayName } = useSession();
+  const { demoUsers, sessionEpoch, getRequestContext, userDisplayName } = useSession();
 
+  // Form fields bound strictly to the rendered snapshot's version (formBaseVersion)
   const [name, setName] = useState(project.name);
   const [startDate, setStartDate] = useState(project.startDate);
   const [endDate, setEndDate] = useState(project.endDate);
+  const [formBaseVersion, setFormBaseVersion] = useState<number>(project.projectVersion);
   const [savingMeta, setSavingMeta] = useState(false);
 
   const [addUserId, setAddUserId] = useState('');
@@ -40,6 +49,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const [memberBusy, setMemberBusy] = useState(false);
 
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelBaseVersion, setCancelBaseVersion] = useState<number>(project.projectVersion);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
 
@@ -49,13 +59,19 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const [actionError, setActionError] = useState<ApiError | string | null>(null);
 
   const epochRef = useRef(sessionEpoch);
+  const projectIdRef = useRef(project.id);
+  const traceSeqRef = useRef(0);
   epochRef.current = sessionEpoch;
+  projectIdRef.current = project.id;
 
+  // Sync form inputs ONLY on explicit project reload / save response (reloadToken) or project change —
+  // NEVER on auxiliary GET /audit or /links responses!
   useEffect(() => {
     setName(project.name);
     setStartDate(project.startDate);
     setEndDate(project.endDate);
-  }, [project.name, project.startDate, project.endDate, project.projectVersion]);
+    setFormBaseVersion(project.projectVersion);
+  }, [project.id, reloadToken]);
 
   useEffect(() => {
     setCancelOpen(false);
@@ -64,28 +80,57 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
   const loadTrace = useCallback(async () => {
     const reqEpoch = epochRef.current;
+    const reqProjectId = project.id;
+    const seq = ++traceSeqRef.current;
+    const baseCtx = getRequestContext();
+    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
     setLoadingTrace(true);
     try {
       const [auditRes, linkRes] = await Promise.all([
-        plmApi.listAudit(project.id, getRequestContext()),
-        plmApi.listLinks(project.id, getRequestContext()),
+        plmApi.listAudit(reqProjectId, ctx),
+        plmApi.listLinks(reqProjectId, ctx),
       ]);
-      if (epochRef.current !== reqEpoch) return;
+      if (
+        traceSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setAudits(auditRes.items);
       setLinks(linkRes.items);
-      onVersionUpdated(auditRes.projectVersion);
+
+      // Never silently overwrite editable snapshot projectVersion from auxiliary GETs!
+      const observedVersion = Math.max(auditRes.projectVersion, linkRes.projectVersion);
+      if (observedVersion > project.projectVersion) {
+        onRemoteVersionDetected(observedVersion);
+      }
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+      if (
+        isAbortError(err) ||
+        traceSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
     } finally {
-      if (epochRef.current === reqEpoch) setLoadingTrace(false);
+      cleanup();
+      if (
+        traceSeqRef.current === seq &&
+        epochRef.current === reqEpoch &&
+        projectIdRef.current === reqProjectId
+      ) {
+        setLoadingTrace(false);
+      }
     }
-  }, [project.id, getRequestContext, onVersionUpdated]);
+  }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
 
   useEffect(() => {
     void loadTrace();
-  }, [loadTrace, project.projectVersion]);
-
-  const currentVersion = () => getProjectVersion(project.id) ?? project.projectVersion;
+  }, [loadTrace, reloadToken]);
 
   const handleSaveMeta = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,12 +140,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       const res = await plmApi.updateProject(
         project.id,
         { name: name.trim(), startDate, endDate },
-        currentVersion(),
+        formBaseVersion,
         getRequestContext(),
       );
-      onVersionUpdated(res.projectVersion);
+      setFormBaseVersion(res.projectVersion);
       onProjectUpdated(res.result);
-      void loadTrace();
     } catch (err) {
       if (isAbortError(err)) return;
       setActionError(err instanceof ApiError ? err : String(err));
@@ -121,10 +165,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       const res = await plmApi.cancelProject(
         project.id,
         { reason: cancelReason.trim() },
-        currentVersion(),
+        cancelBaseVersion,
         getRequestContext(),
       );
-      onVersionUpdated(res.projectVersion);
       onProjectUpdated(res.result);
       setCancelOpen(false);
       setCancelReason('');
@@ -141,8 +184,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     setActionError(null);
     setMemberBusy(true);
     try {
-      const res = await plmApi.putMember(project.id, userId, { role }, currentVersion(), getRequestContext());
-      onVersionUpdated(res.projectVersion);
+      await plmApi.putMember(project.id, userId, { role }, membersVersion, getRequestContext());
       setAddUserId('');
       await onReloadAll();
     } catch (err) {
@@ -157,8 +199,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     setActionError(null);
     setMemberBusy(true);
     try {
-      const res = await plmApi.deleteMember(project.id, userId, currentVersion(), getRequestContext());
-      onVersionUpdated(res.projectVersion);
+      await plmApi.deleteMember(project.id, userId, membersVersion, getRequestContext());
       await onReloadAll();
     } catch (err) {
       if (isAbortError(err)) return;
@@ -182,6 +223,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           setActionError(null);
           void onReloadAll();
         }}
+        onViolationClick={onNavigateViolation}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -194,7 +236,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 variant="danger"
                 size="sm"
                 data-testid="open-cancel-project-btn"
-                onClick={() => setCancelOpen(true)}
+                onClick={() => {
+                  setActionError(null);
+                  setCancelBaseVersion(project.projectVersion);
+                  setCancelOpen(true);
+                }}
               >
                 <Ban className="w-3.5 h-3.5" aria-hidden="true" />
                 프로젝트 취소
@@ -462,7 +508,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         testId="cancel-project-modal"
       >
         <form onSubmit={handleCancelProject} className="space-y-4">
-          <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
+          <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} onViolationClick={onNavigateViolation} />
           <div>
             <label htmlFor="cancel-reason-input" className="block text-xs font-semibold text-[#161616] mb-1">
               취소 사유 *

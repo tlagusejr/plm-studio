@@ -13,7 +13,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../.
 import { useSession } from '../../../context/SessionContext';
 
 export const DashboardPage: React.FC = () => {
-  const { currentUser, sessionEpoch, getRequestContext, setProjectVersion } = useSession();
+  const { currentUser, sessionEpoch, getRequestContext } = useSession();
   const navigate = useNavigate();
 
   const [data, setData] = useState<Dashboard | null>(null);
@@ -30,9 +30,6 @@ export const DashboardPage: React.FC = () => {
       const res = await plmApi.getDashboard(getRequestContext());
       if (epochRef.current !== requestEpoch) return;
       setData(res);
-      for (const p of res.projects) {
-        setProjectVersion(p.id, p.projectVersion);
-      }
     } catch (err) {
       if (isAbortError(err) || epochRef.current !== requestEpoch) return;
       setError(
@@ -46,7 +43,7 @@ export const DashboardPage: React.FC = () => {
         setLoading(false);
       }
     }
-  }, [getRequestContext, setProjectVersion]);
+  }, [getRequestContext]);
 
   useEffect(() => {
     void loadDashboard();
