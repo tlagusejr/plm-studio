@@ -137,10 +137,12 @@ async function createBomViaUi(page: Page, partId: string): Promise<string> {
 
 async function openBomAddLine(page: Page): Promise<void> {
   const container = page.getByTestId('pdm-bom-container');
-  const addButton = container
-    .getByRole('button', { name: /라인 추가|하위 품목 추가|품목 추가|추가/ })
-    .first();
-  await addButton.click();
+  const emptyAdd = container.getByTestId('bom-empty-add-line');
+  if (await emptyAdd.isVisible().catch(() => false)) {
+    await emptyAdd.click();
+  } else {
+    await container.getByTestId('bom-add-line-btn').click();
+  }
   await expect(page.getByTestId('pdm-bom-picker-modal')).toBeVisible();
 }
 
@@ -164,10 +166,7 @@ async function pickBomPart(
 
 async function saveBomAndWait(page: Page) {
   const container = page.getByTestId('pdm-bom-container');
-  const saveButton = container
-    .getByRole('button', { name: /저장/ })
-    .filter({ hasNotText: /저장 중/ })
-    .first();
+  const saveButton = container.getByTestId('bom-save-btn');
   const [response] = await Promise.all([
     page.waitForResponse(
       (res) =>
@@ -256,7 +255,8 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
     expect(cycleResponse.status()).toBe(409);
     const cycleBody = (await cycleResponse.json()) as { code: string };
     expect(cycleBody.code).toBe('BOM_CYCLE');
-    await expect(page.getByTestId('pdm-bom-container')).toContainText(/순환|BOM_CYCLE|COMPONENT_CYCLE/);
+    await expect(page.getByTestId('bom-save-error-banner')).toBeVisible();
+    await expect(page.getByTestId('bom-save-error-banner')).toContainText(/순환|BOM_CYCLE|COMPONENT_CYCLE/);
     await page.reload();
     await waitForFontsAndIdle(page);
     await expect(page.getByTestId('pdm-bom-container')).not.toContainText('P-ROOT');
