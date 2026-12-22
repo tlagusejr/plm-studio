@@ -10,3 +10,8 @@ plm:
   demo-mode:
     enabled: ${PLM_DEMO:false}
     seed: ${PLM_SEED:false}
+  pdm:
+    vault:
+      enabled: true
+      # 컨텍스트마다 격리한다. 테스트는 저장소 밖 임시 디렉터리만 쓴다.
+      root: ${PLM_VAULT_ROOT:${java.io.tmpdir}/plm-vault-${random.uuid}}

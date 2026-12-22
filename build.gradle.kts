@@ -178,6 +178,7 @@ fun verifyJUnitXml(baselineFile: File, stage: String, key: String, xmlDir: File,
 
 val gateCore = registerXmlGate("verifyCoreTestXml", ":plm-core:test", ":plm-core:test")
 val gatePms = registerXmlGate("verifyPmsTestXml", ":pms:test", ":pms:test")
+val gatePdm = registerXmlGate("verifyPdmTestXml", ":pdm:test", ":pdm:test")
 val gateApp = registerXmlGate("verifyAppTestXml", ":plm-app:test", ":plm-app:test")
 
 registerXmlGate("verifyMysqlTestXml", ":plm-app:testMysql", ":plm-app:testMysql")
@@ -185,7 +186,7 @@ registerXmlGate("verifyMysqlTestXml", ":plm-app:testMysql", ":plm-app:testMysql"
 val verifyTestBaseline = tasks.register("verifyTestBaseline") {
     group = "verification"
     description = "기본(H2) 테스트 전체의 JUnit XML 게이트. MySQL은 verifyMysqlTestXml로 별도 실행한다."
-    dependsOn(gateCore, gatePms, gateApp)
+    dependsOn(gateCore, gatePms, gatePdm, gateApp)
 }
 
 // `gradlew check`가 전체 기준선까지 강제한다. H2 테스트의 `--tests` 필터 실행은 이 게이트를 거치지 않는다.

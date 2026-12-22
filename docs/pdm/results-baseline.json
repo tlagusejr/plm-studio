@@ -1,0 +1,29 @@
+{
+  "description": "단계별 성공 건수 하한(tools/gates/verify_results.py). 낮추지 않는다. 실패·오류·스킵·재시도 성공은 항상 0이어야 한다.",
+  "stages": {
+    "wave1": {
+      "junit": {
+        "plm-core": 52,
+        "pms": 36,
+        "pdm": 19,
+        "plm-app": 95
+      },
+      "vitest": 75,
+      "e2e": 7,
+      "e2eRequired": false,
+      "requiredCases": false
+    },
+    "integration": {
+      "junit": {
+        "plm-core": 52,
+        "pms": 36,
+        "pdm": 19,
+        "plm-app": 95
+      },
+      "vitest": 75,
+      "e2e": 7,
+      "e2eRequired": true,
+      "requiredCases": true
+    }
+  }
+}

@@ -8,3 +8,8 @@ spring:
     hikari:
       # 새 물리 커넥션마다 InnoDB 락 대기 한도를 5초로 맞춘다.
       connection-init-sql: SET SESSION innodb_lock_wait_timeout=5
+plm:
+  pdm:
+    vault:
+      # 로컬 파일 저장소는 H2 local/test에서만 쓴다.
+      enabled: false

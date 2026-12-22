@@ -1,6 +1,6 @@
 package studio.plm.core.common
 
-/** 응답 `code`. docs/openapi.yaml의 ErrorCode enum과 같아야 한다(OpenApiContractTest가 대조). */
+/** 응답 `code`. docs/openapi.yaml과 docs/pdm/openapi.yaml의 ErrorCode enum과 같아야 한다(OpenApiContractTest가 대조). */
 enum class ErrorCode(val httpStatus: Int) {
     INVALID_INPUT(400),
     UNAUTHENTICATED(401),
@@ -17,6 +17,9 @@ enum class ErrorCode(val httpStatus: Int) {
     WBS_CYCLE(409),
     FS_CONFLICT(409),
     GATE_BLOCKED(409),
+    BOM_CYCLE(409),
+    CHECKOUT_CONFLICT(409),
+    RELEASE_BLOCKED(409),
     INTERNAL_ERROR(500),
 }
 
@@ -73,6 +76,16 @@ enum class ViolationCode {
     MEMBER_HAS_TASKS,
     MEMBER_HAS_DELIVERABLES,
     MEMBER_HAS_TICKETS,
+    MEMBER_HAS_DRAFTS,
+    MEMBER_HAS_CHECKOUTS,
+
+    // 개정·구성·릴리스
+    COMPONENT_CYCLE,
+    COMPONENT_MISMATCH,
+    COMPONENT_NOT_RELEASED,
+    REVISION_NOT_LATEST,
+    REVISION_NOT_EDITABLE,
+    FILE_TOO_LARGE,
 }
 
 data class Violation(

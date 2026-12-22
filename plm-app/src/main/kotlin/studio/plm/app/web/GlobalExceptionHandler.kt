@@ -20,6 +20,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.HandlerMethodValidationException
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.MultipartException
+import org.springframework.web.multipart.support.MissingServletRequestPartException
 import org.springframework.web.servlet.NoHandlerFoundException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 import studio.plm.core.common.ErrorCode
@@ -87,7 +90,15 @@ class GlobalExceptionHandler {
     fun missingParameter(e: MissingServletRequestParameterException, request: HttpServletRequest) =
         invalid(request, listOf(Violation(ViolationCode.REQUIRED, "필수 값입니다.", e.parameterName)))
 
-    @ExceptionHandler(ServletRequestBindingException::class, HttpMediaTypeException::class)
+    @ExceptionHandler(MaxUploadSizeExceededException::class)
+    fun uploadTooLarge(e: MaxUploadSizeExceededException, request: HttpServletRequest) =
+        invalid(request, listOf(Violation(ViolationCode.FILE_TOO_LARGE, "파일이 허용 크기를 넘습니다.", "file")))
+
+    @ExceptionHandler(MissingServletRequestPartException::class)
+    fun missingPart(e: MissingServletRequestPartException, request: HttpServletRequest) =
+        invalid(request, listOf(Violation(ViolationCode.REQUIRED, "필수 값입니다.", e.requestPartName)))
+
+    @ExceptionHandler(ServletRequestBindingException::class, HttpMediaTypeException::class, MultipartException::class)
     fun badRequest(e: Exception, request: HttpServletRequest) = invalid(request, emptyList())
 
     @ExceptionHandler(NoResourceFoundException::class, NoHandlerFoundException::class)

@@ -36,6 +36,7 @@ info:
     | WBS_CYCLE | 409 | 부모 순환 |
     | FS_CONFLICT | 409 | 의존선 순환·날짜·리프·선행 진척 위반 |
     | GATE_BLOCKED | 409 | 게이트 상신·최종 승인 조건 미충족 |
+    | BOM_CYCLE, CHECKOUT_CONFLICT, RELEASE_BLOCKED | 409 | 2차 PDM 전용. docs/pdm/openapi.yaml 참고. 1차 PMS API는 돌려주지 않는다 |
     | INTERNAL_ERROR | 500 | 그 밖의 서버 오류. traceId로 로그를 찾는다 |
 servers:
   - url: /api/v1
@@ -965,6 +966,9 @@ components:
         - WBS_CYCLE
         - FS_CONFLICT
         - GATE_BLOCKED
+        - BOM_CYCLE
+        - CHECKOUT_CONFLICT
+        - RELEASE_BLOCKED
         - INTERNAL_ERROR
     ViolationCode:
       type: string
@@ -1011,6 +1015,14 @@ components:
         - MEMBER_HAS_TASKS
         - MEMBER_HAS_DELIVERABLES
         - MEMBER_HAS_TICKETS
+        - MEMBER_HAS_DRAFTS
+        - MEMBER_HAS_CHECKOUTS
+        - COMPONENT_CYCLE
+        - COMPONENT_MISMATCH
+        - COMPONENT_NOT_RELEASED
+        - REVISION_NOT_LATEST
+        - REVISION_NOT_EDITABLE
+        - FILE_TOO_LARGE
     Violation:
       type: object
       description: field와 entityId는 해당할 때만 나타난다.

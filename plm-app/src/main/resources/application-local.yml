@@ -10,3 +10,7 @@ plm:
   demo-mode:
     enabled: ${PLM_DEMO:false}
     seed: ${PLM_SEED:false}
+  pdm:
+    vault:
+      enabled: true
+      root: ${PLM_VAULT_ROOT:./.local/vault}

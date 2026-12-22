@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "plm-studio"
 
-include(":plm-core", ":pms", ":plm-app")
+include(":plm-core", ":pms", ":pdm", ":plm-app")

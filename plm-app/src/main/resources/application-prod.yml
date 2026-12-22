@@ -8,3 +8,6 @@ plm:
   demo-mode:
     enabled: false
     seed: false
+  pdm:
+    vault:
+      enabled: false

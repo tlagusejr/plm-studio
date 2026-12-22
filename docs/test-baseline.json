@@ -19,6 +19,7 @@
           ]
         },
         ":pms:test": { "minExecuted": 3, "allowedSkips": [], "requiredTests": [] },
+        ":pdm:test": { "minExecuted": 19, "allowedSkips": [], "requiredTests": [] },
         ":plm-app:test": {
           "minExecuted": 45,
           "allowedSkips": [],
@@ -40,7 +41,7 @@
           ]
         },
         ":pms:test": {
-          "minExecuted": 20,
+          "minExecuted": 36,
           "allowedSkips": [],
           "requiredTests": [],
           "minExecutedByPrefix": {
@@ -59,15 +60,23 @@
             "tracker": ["티켓 상태 전이", "RISK 점수와 ISSUE null 규칙"]
           }
         },
+        ":pdm:test": {
+          "minExecuted": 19,
+          "allowedSkips": [],
+          "requiredTests": [],
+          "minExecutedByPrefix": { "studio.plm.pdm.api.": 9, "studio.plm.pdm.shared.": 10 }
+        },
         ":plm-app:test": {
-          "minExecuted": 61,
+          "minExecuted": 95,
           "allowedSkips": [],
           "requiredTests": [],
           "minExecutedByPrefix": {
             "studio.plm.ArchitectureRulesTest.": 6,
             "studio.plm.it.core.": 39,
             "studio.plm.it.project.": 10,
-            "studio.plm.it.quality.": 6
+            "studio.plm.it.quality.": 6,
+            "studio.plm.PdmArchitectureRulesTest.": 5,
+            "studio.plm.it.pdm.": 12
           },
           "plannedCases": {
             "it.project": ["게이트 submit 부적격 결재자 400·무변경", "자식 쓰기당 projectVersion 1 증가", "기간 축소 409", "이중 최종 승인 1건 성공", "형제 상호 이동 1건 성공", "최종 승인 대 차단 티켓", "참여자 실패 시 스냅샷·알림 부재", "멤버 해제", "취소 권한", "역할별 401·403·404"],

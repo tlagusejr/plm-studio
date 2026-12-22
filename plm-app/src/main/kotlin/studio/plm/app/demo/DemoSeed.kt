@@ -11,14 +11,22 @@ import org.springframework.transaction.annotation.Transactional
 import studio.plm.app.config.DemoModeProperties
 import studio.plm.core.user.SystemRole
 import studio.plm.core.user.UserService
+import studio.plm.pdm.api.PdmDemoContributor
 import studio.plm.pms.api.DemoContributor
 import studio.plm.pms.api.DemoFixtures
 
 /** 모든 기여자를 한 트랜잭션에서 순서대로 실행한다. 하나라도 실패하면 앞선 기여자까지 롤백된다. */
 @Service
-class DemoSeedService(private val contributors: ObjectProvider<DemoContributor>) {
+class DemoSeedService(
+    private val contributors: ObjectProvider<DemoContributor>,
+    private val pdmContributors: ObjectProvider<PdmDemoContributor>,
+) {
+    /** 사용자·PMS 시드 뒤에 PDM 시드를 실행한다. PDM 모듈이 없는 구성에서는 앞부분만 실행된다. */
     @Transactional
-    fun seedAll() = contributors.orderedStream().forEach { it.seed() }
+    fun seedAll() {
+        contributors.orderedStream().forEach { it.seed() }
+        pdmContributors.orderedStream().forEach { it.seed() }
+    }
 }
 
 /** PLM_DEMO와 PLM_SEED가 모두 켜졌을 때만 기동 직후 한 번 실행한다. */

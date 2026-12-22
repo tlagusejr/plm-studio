@@ -1,0 +1,241 @@
+# PDM 2차 공통 계약
+
+Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 문서와 아래 파일이 어긋나면 파일이 우선한다. **MySQL 8.0 실런타임 미검증**이며 모든 자동 검증은 H2로 한다.
+
+| 계약 | 기준 파일 | 자동 확인 |
+|---|---|---|
+| HTTP 경로·DTO·오류 | [openapi.yaml](openapi.yaml) | `PdmOpenApiContractTest` |
+| 포트와 DTO | `pdm/src/main/kotlin/studio/plm/pdm/api/` | `PdmContractTest`, `PdmArchitectureRulesTest` |
+| EBOM 테이블과 MBOM 확장 | [bom-schema-contract.sql](bom-schema-contract.sql), [bom-mbom-extension.sql](bom-mbom-extension.sql) | `PdmBomSchemaContractTest` |
+| 화면 훅과 BOM 컴포넌트 | [ui-contract.md](ui-contract.md) | `frontend/tests/hooks/` |
+| 고정한 SQL의 기준 커밋 | [migration-baselines.json](migration-baselines.json) | `tools/gates/migration_gate.py` |
+| 결과 하한·고정 테스트·필수 사례 | [results-baseline.json](results-baseline.json), [frozen-tests.json](frozen-tests.json), [required-cases.json](required-cases.json) | `tools/gates/verify_results.py` |
+
+동결 SHA는 `migration-baselines.json`의 마지막 항목이다. 그 항목을 등록한 다음 커밋에서 A·B·C·D 워크트리를 나눈다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
+
+## 1. 파일 경계
+
+| 담당 | 고칠 수 있는 곳 |
+|---|---|
+| Wave 1 | 루트 Gradle, `plm-core`, `plm-app` 조립·설정, `pdm`의 빌드 파일·`api`·`shared`·`testFixtures`·`PdmTestConfiguration`, `it/pdm`의 공통 파일, `docs/pdm`, `tools/gates`, `frontend/src/hooks`, `frontend/tests/hooks`, `frontend/src/features/pdm/contract`, `frontend/vite.config.ts` |
+| A | `studio.plm.pdm.part`, `studio.plm.pdm.bom`의 main·test, `plm-app` 테스트 `it/pdm/part`, `it/pdm/bom`, SQL `V202612230001`~`0009` |
+| B | `studio.plm.pdm.vault`, `studio.plm.pdm.change`의 main·test, `plm-app` 테스트 `it/pdm/vault`, `it/pdm/change`, SQL `V202612230010`~`0019` |
+| C | `frontend`의 내비게이션, `src/api`, 나머지 PDM 화면과 BOM 컨테이너, `tests/pdm`, `e2e` |
+| D | `frontend/src/features/pdm/bom-view/` 전부(컴포넌트·스타일·테스트) |
+
+- 의존 방향은 `plm-app → pdm → plm-core`다. PMS와 PDM은 서로 import·조인·FK를 하지 않는다.
+- 기능 패키지끼리는 직접 import하지 않고 `api` 포트로만 부른다. `part`와 `bom`은 같은 담당이라도 서로 순환하지 않는다.
+- 운영 코드에 대역(fake)을 두지 않는다. 대역은 `pdm/src/testFixtures`에만 있다.
+- 기존 테스트를 지우거나 완화하거나 건너뛰지 않는다.
+
+## 2. HTTP 규칙
+
+경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 39개 작업은 openapi.yaml에 있다.
+
+| 종류 | 응답 |
+|---|---|
+| 범위 안의 목록 | `{scopeVersion, items}` |
+| 범위 안의 단건 | `{scopeVersion, item}` |
+| 쓰기 | `{scopeId, scopeVersion, result}` |
+
+- 기존 범위의 모든 쓰기는 `If-Match: "<scopeVersion>"`이 필수이고 성공할 때마다 정확히 1 오른다. `POST /pdm/scopes`만 예외다.
+- PUT은 편집 필드 전체를 교체한다. 소유자·상태·버전은 요청으로 받지 않는다.
+- 수량은 10진 문자열이다. 변환은 `PdmQuantity`, 번호 정규화는 `PdmNumbers`만 쓴다.
+- 고정 개정이 없으면 404다. 최신본으로 대체하지 않는다.
+
+**확인 순서**
+
+1. 401 인증
+2. 400 입력 형식과 If-Match
+3. 404 범위 없음
+4. 403 활성 멤버 아님
+5. 404 하위 객체 없음, 다른 범위·다른 부모 소속
+6. 403 행위 권한 없음
+7. 409 `STALE_VERSION`
+8. 400·409 전이와 불변식
+
+**2차에 추가한 오류 코드**
+
+| 코드 | 상태 | 쓰임 |
+|---|---|---|
+| `BOM_CYCLE` | 409 | 직접·간접 순환. 위반 코드 `COMPONENT_CYCLE` |
+| `CHECKOUT_CONFLICT` | 409 | 다른 사람이 체크아웃한 문서 |
+| `RELEASE_BLOCKED` | 409 | 상신·최종 승인 때 릴리스 조건 위반 |
+
+위반 코드: `MEMBER_HAS_DRAFTS`, `MEMBER_HAS_CHECKOUTS`, `COMPONENT_CYCLE`, `COMPONENT_MISMATCH`, `COMPONENT_NOT_RELEASED`, `REVISION_NOT_LATEST`, `REVISION_NOT_EDITABLE`, `FILE_TOO_LARGE`. 나머지는 1차 코드를 그대로 쓴다.
+
+**공통 결재함**: PDM 결재도 `/approvals`를 쓴다. 1차 호환을 위해 응답 필드 이름은 `projectId`, `projectVersion` 그대로이고 PDM에서는 scopeId, scopeVersion을 뜻한다. 화면은 `subjectRef.module`로 구분한다.
+
+## 3. 권한과 상태
+
+| 역할 | 읽기 | 생성·자기 초안 편집·체크아웃 | 결재자 지정 | 멤버 관리 |
+|---|---|---|---|---|
+| MANAGER | O | O | X | O |
+| EDITOR | O | O | X | X |
+| APPROVER | O | X | O | X |
+| VIEWER | O | X | X | X |
+
+- 초안은 소유자만 고친다. MANAGER와 ADMIN도 예외가 아니다(`requireDraftOwner`). 문서 체크아웃은 편집 역할이면 누구나 할 수 있다.
+- ADMIN은 멤버가 아니어도 읽는다. 쓰기는 ADMIN도 멤버 역할을 따른다.
+- 결재는 지정된 APPROVER만, 회수는 상신자만 한다. 자기결재는 할 수 없다.
+- 남은 초안이나 체크아웃이 있는 멤버는 해제하거나 편집 권한 없는 역할로 바꿀 수 없다(`PdmMembershipGuard`).
+
+**개정**
+
+- 개정 ID는 모두 `core_revision.id`다. 번호·상태·작성자는 `core_revision`에만 두고 `RevisionService`로만 바꾼다.
+- 번호는 A.1에서 시작한다. `NEW_ITERATION`(A.2)은 최신이 IN_WORK일 때, `NEW_REVISION`(B.1)은 최신이 RELEASED일 때만 만든다.
+- 최신 개정만 편집하고 릴리스한다. 지나간 미발행 반복은 IN_WORK로 남지만 고칠 수 없다.
+- 릴리스는 ECO로만 한다. PDM은 REJECTED를 쓰지 않는다. 반려·회수되면 대상은 IN_WORK, ECO는 DRAFT로 돌아간다.
+
+## 4. 쓰기 트랜잭션과 잠금 순서
+
+모든 쓰기와 결재 결정이 같은 순서로 잠근다.
+
+1. `pdm_scope` 한 행 FOR UPDATE. 트랜잭션의 첫 업무 SQL이다.
+2. 대상 마스터. ECO 쓰기와 결재는 `pdm_eco` 행을 먼저, 이어서 릴리스 대상을 `(유형, ID)` 오름차순(BOM → DOCUMENT → PART)으로 잠근다.
+3. `core_approval_request`
+4. `core_approval_step`
+5. 종속 행(라인, 체크아웃, ECO 대상, ECN)
+
+`core_revision` 행은 따로 잠그지 않는다. 범위 루트 잠금과 `@Version`이 보호한다.
+
+```kotlin
+@Service
+class PartService(private val access: PdmAccess, private val parts: PartRepository, private val audit: AuditLogService) {
+    @Transactional
+    fun put(scopeId: String, partId: String, body: PartPut, actor: Actor, expected: Long): PdmWriteResponse<PartView> {
+        lateinit var part: Part
+        access.lockForWrite(scopeId, actor, expected) { scope ->
+            part = parts.findByIdAndScopeId(partId, scopeId) ?: throw PlmException.notFound("품목을 찾을 수 없습니다.") // 404
+            scope.requireDraftOwner(part.ownerId, actor)                                                              // 403
+        }
+        // 여기부터 버전이 확인된 상태다. 전이·불변식 검사 → 변경 → 감사 기록.
+        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), view(part))
+    }
+}
+```
+
+- `lockForWrite`보다 먼저 같은 트랜잭션에서 SELECT하지 않는다. 범위를 추론하려고 미리 읽었다면 잠근 뒤 다시 확인한다.
+- `authorize` 안에서는 404와 403만 던진다. 400·409 업무 검사는 그 뒤에 한다.
+- `finishWrite`는 마지막에 정확히 한 번 부른다. 실패하면 상태·감사·통지·버전이 모두 롤백된다.
+- 컨트롤러는 `actor: Actor`, `expected: ExpectedVersion` 파라미터를 받는다. 오류는 `PlmException`으로 던진다.
+- 읽기는 항상 `requireRead`를 먼저 부른다. 역조회·diff·감사·다운로드도 같다.
+
+## 5. 포트(SPI)
+
+| 포트 | 구현 | 소비 |
+|---|---|---|
+| `PdmAccess` | Wave 1 `PdmAccessService` | A, B |
+| `PdmReleaseTarget` | A: PART, BOM · B: DOCUMENT | `PdmReleaseCoordinator` |
+| `PdmApprovalSubject` | B: ECO | `PdmApprovalDecisionHandler` |
+| `PdmReferenceReader` | A: PART, BOM · B: DOCUMENT, ECO, ECN | `PdmObjectRefResolver` |
+| `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃 | `PdmScopeService` |
+| `PdmDemoContributor` | Wave 1 `@Order(10)`, A `@Order(20)`, B `@Order(30)` | `DemoSeed` |
+
+- 유형별 포트는 `entityType` 하나에 빈 하나다. 중복 등록은 오류다. 미등록이면 릴리스 대상은 404, 참조는 없음으로 처리하고 결재 대상은 조립 오류다. 기능이 하나도 없어도 앱은 기동한다.
+- core의 `ApprovalDecisionHandler`, `ApprovalTargetHandler`(PDM), `RevisionScheme`(PDM), `ObjectRefResolver`(PDM)를 따로 등록하지 않는다. 이미 공통 구현이 있거나 `PdmApprovalSubject`가 겸한다.
+
+**ECO 흐름(B)**: B는 A의 서비스를 부르지 않고 코디네이터만 쓴다.
+
+```kotlin
+// 상신: ECO 행을 잠근 뒤
+coordinator.lock(scopeId, items)
+coordinator.requireValid(scopeId, items, LifecycleState.IN_WORK)
+coordinator.freeze(scopeId, items, actor)                    // 전체 IN_WORK → IN_REVIEW
+// lockForDecision: ECO 마스터와 릴리스 대상을 2절의 순서로 잠그고 활성 결재인지 확인한다
+// onRejected · onWithdrawn: reopen + ECO DRAFT
+// onApproved: 최종 승인 때만 불린다
+coordinator.requireValid(scopeId, items, LifecycleState.IN_REVIEW)
+coordinator.release(scopeId, items, actor)                   // 전체 RELEASED, ECN 1건 INSERT
+```
+
+ECO 행은 항상 `coordinator.lock`보다 먼저 잠근다. 수정·상신·결재 모두 `pdm_scope → pdm_eco → coordinator.lock` 순서다.
+
+**릴리스 대상(A)**: `lockAll`은 받은 ID 순서대로 잠그고 다른 범위면 404다. `validate`는 데이터를 바꾸지 않고 유형 고유 위반만 돌려준다. BOM은 루트 개정·자품목 개정·하위 BOM 개정이 각각 RELEASED이거나 `plannedRevisionIds`에 있어야 하며 아니면 `COMPONENT_NOT_RELEASED`다. 최신 여부와 상태는 코디네이터가 검사한다.
+
+## 6. 데이터 계약
+
+**공통**: `pdm_scope`, `pdm_scope_member`는 `V202612230000__pdm_scope.sql`에 있다. ID는 `VARCHAR(36)`, 시각은 `DATETIME(6)`, enum 열은 `@Enumerated(STRING)`과 `@JdbcTypeCode(SqlTypes.VARCHAR)`를 함께 쓴다. 가변 엔티티는 `VersionedEntity`를 상속한다.
+
+**A**: `bom-schema-contract.sql`의 테이블·열·제약·인덱스를 같은 이름으로 만든다. 열은 더할 수 있고 빼거나 완화할 수 없다. 필수 사례 BOM-12가 실제 마이그레이션 결과를 이 파일과 대조한다.
+
+- 라인의 `line_key`는 개정을 넘어 유지되는 계보 키다. 새 개정은 라인을 복사하며 키를 유지한다. PUT은 `line_key`로 대조해 UPDATE하고, 없는 키는 INSERT, 빠진 키는 DELETE한다. 요청에 없던 키가 오면 400이다.
+- 하위 BOM의 루트 개정과 자품목 개정이 다르면 `COMPONENT_MISMATCH`다. DB의 복합 FK도 막는다.
+- 순환은 개정이 아니라 **품목** 기준으로 막는다. 라인의 하위 트리에 루트 품목이 있거나, 루트 품목의 모든 상위 품목(역조회) 안에 자품목이 있으면 `BOM_CYCLE`이다. 공유 하위 조립품은 허용한다.
+- 다른 BOM이 하위로 고정한 개정의 루트 개정을 바꾸면 409 `REFERENCE_IN_USE`다. FK 오류가 500으로 새지 않게 먼저 검사한다.
+- 다른 범위의 자품목은 쓸 수 없다. `usage=MBOM` 요청은 400이다.
+
+**B**: `pdm_document`(범위 내 번호 유일), `pdm_document_checkout`(PK `document_id`), 파일 메타는 core의 파일 메타를 쓴다. `pdm_eco`(범위 내 번호 유일), `pdm_eco_item`(UNIQUE `eco_id, entity_type, entity_id`), `pdm_ecn`(UNIQUE `eco_id`). `pdm_eco_item`은 A의 테이블이 아니라 `core_revision`만 FK로 참조한다.
+
+- 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
+- 저장소는 `PdmVaultProperties`만 쓴다. local·test에서만 켤 수 있다. 꺼져 있으면 문서 쓰기와 다운로드는 404다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다.
+- ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
+
+**MBOM 확장**: 이번에 구현하지 않는다. `usage_code`가 MBOM을 이미 허용하고 `(bom_revision_id, line_key)`가 유일하므로, 기존 테이블과 발행본을 바꾸지 않고 원본 EBOM 개정·행 대응 테이블만 더하면 된다. `bom-mbom-extension.sql`이 그 예시이며 계약 테스트가 H2에서 실행한다.
+
+## 7. SQL 불변 규칙
+
+- 위치는 `pdm/src/main/resources/db/migration/pdm`, 이름은 `V20261223HHmm__소문자_이름.sql`이다. `R__`, `U__`, 콜백, Kotlin·Java 마이그레이션은 쓰지 않는다.
+- `migration-baselines.json`의 모든 커밋에 있던 SQL은 고치거나 지우거나 옮길 수 없다. 이 목록은 뒤에 추가만 한다.
+- 통합이 끝나면 조정자가 통합 커밋을 목록에 추가해 A·B의 SQL도 고정한다. 아직 등록하지 않은 구간은 `--base <SHA>`로 검사한다.
+- 담당별 검사: A `--allow-range 202612230001-202612230009`, B `--allow-range 202612230010-202612230019`.
+- `out-of-order=false`다. B 브랜치에서 만든 파일 H2(`.local/`)에 A의 낮은 버전을 나중에 적용할 수 없으므로, 병합 뒤에는 브랜치에서 쓰던 로컬 DB를 재사용하지 않는다.
+
+## 8. 테스트 대역과 도구
+
+`:pdm` 테스트는 상대 기능 없이 돌아간다. 실제 `PdmAccess`와 core를 쓰는 `@PdmJpaTest`가 기본이다.
+
+```kotlin
+@PdmJpaTest
+@Import(EcoService::class, EcoApprovalSubject::class, EcoServiceTest.Fakes::class)
+class EcoServiceTest(@Autowired val data: PdmTestData, @Autowired val eco: EcoService, @Autowired val parts: FakeReleaseTarget) {
+    @TestConfiguration
+    class Fakes { @Bean fun partTarget() = FakeReleaseTarget(PdmRefs.PART) }
+
+    @Test
+    fun `ECO-03 중간 승인은 릴리스하지 않는다`() {
+        val scope = data.scope()
+        val revision = data.revision(scope, PdmRefs.ref(PdmRefs.PART, "p1"))   // core 개정은 실제로 만든다
+        parts.put(scope.id, ReleaseRevisionInfo(PdmRefs.PART, "p1", "P-1", "부품", revision.id, "A", 1, LifecycleState.IN_WORK))
+        // …
+    }
+}
+```
+
+| 대역 | 용도 |
+|---|---|
+| `FakePdmAccess` + `@EnablePdmPortFakes` | DB 없이 권한·버전·호출 순서 확인. 경합 검증에는 쓰지 않는다 |
+| `FakeReleaseTarget(type)` | B가 PART·BOM을, A가 DOCUMENT를 대신할 때. `violations`로 최종 승인 실패를 만든다 |
+| `RecordingPdmApprovalSubject(type)` | 결재 콜백과 잠금 호출 순서 기록 |
+| `FakeReferenceReader(type)` | 참조 해석. 고정 개정이 없으면 null |
+
+앱 통합 테스트(`it/pdm/**`)는 `@PdmIntegrationTest`와 `PdmFixture`를 상속하고 대역을 쓰지 않는다. `sql`(SqlCountCapture)로 첫 SQL과 순서를, `race`로 경합을 확인한다.
+
+**필수 사례**: `required-cases.json`의 `id`를 테스트 이름에 그대로 넣는다. 예: `` `BOM-01 간접 순환을 막는다` ``. 한 사례를 여러 테스트로 나눠도 되지만 하나 이상 성공해야 하고, 실패·스킵은 0이어야 한다.
+
+## 9. 검증 명령
+
+Windows PowerShell, 저장소 루트 기준. Java 21, Node 24, Python 3.12 이상이 필요하다.
+
+```powershell
+# 담당별 작업 중
+.\gradlew.bat :pdm:test --tests "studio.plm.pdm.bom.*"
+python tools/gates/migration_gate.py --allow-range 202612230001-202612230009
+
+# 게이트 자체의 정상·위반 fixture
+python tools/gates/tests/test_migration_gate.py
+python tools/gates/tests/test_verify_results.py
+
+# 담당별 완료 확인. 기존 하한과 고정 테스트를 검사하고 상대 담당의 필수 사례는 요구하지 않는다
+python tools/gates/integration.py --stage wave1
+
+# 통합 커밋. E2E와 모든 필수 사례까지 요구한다
+python tools/gates/integration.py --stage integration --base <동결 SHA>
+```
+
+실행기는 SQL 게이트, 게이트 fixture, `gradlew clean check :plm-app:bootJar`, `npm ci`, Vitest, 프런트 빌드를 실행하고 종료 코드를 모두 확인한다. 통합 단계는 이어서 bootJar와 `dist`를 메모리 H2로 띄워 Playwright를 실행한다. 마지막에 이번 실행의 XML·JSON만 읽어 건수를 판정한다. 로그와 `summary.json`은 `.local/gates/<실행 ID>/`에 남는다.
+
+- 8080이나 5173을 다른 프로세스가 쓰면 실패한다. 그 프로세스는 건드리지 않는다.
+- Playwright 브라우저가 없으면 `npx.cmd playwright install chromium`을 먼저 실행하거나 `PLAYWRIGHT_CHANNEL`을 지정한다.
+- `summary.json`의 `dirty`가 비어 있을 때만 그 SHA의 결과로 인정한다.
+- `testMysql`, `verifyMysqlTestXml`은 실행하지 않는다. **MySQL 8.0 실런타임 미검증.**

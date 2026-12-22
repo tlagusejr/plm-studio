@@ -17,3 +17,5 @@ frontend/playwright-report/
 frontend/test-results/
 !frontend/test-results/visual/
 *.log
+.local/
+__pycache__/

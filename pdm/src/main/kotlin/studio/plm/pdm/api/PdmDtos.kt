@@ -1,0 +1,264 @@
+package studio.plm.pdm.api
+
+import studio.plm.core.revision.LifecycleState
+import studio.plm.core.revision.RevisionChange
+import studio.plm.core.revision.RevisionView
+import java.time.Instant
+
+// docs/pdm/openapi.yaml과 1:1로 대응한다(PdmOpenApiContractTest가 필드와 필수 여부를 대조). Wave 1만 바꾼다.
+
+/** 범위 내부 목록. */
+data class PdmItemsResponse<T>(val scopeVersion: Long, val items: List<T>)
+
+/** 범위 내부 단건. scopeVersion이 다음 쓰기의 If-Match 값이다. */
+data class PdmItemResponse<T>(val scopeVersion: Long, val item: T)
+
+/** 기존 범위에 대한 모든 쓰기의 성공 응답. */
+data class PdmWriteResponse<T>(val scopeId: String, val scopeVersion: Long, val result: T)
+
+/** 범위에 속하지 않는 목록(범위 목록). */
+data class PdmScopeList(val items: List<PdmScopeView>)
+
+data class PdmScopeView(
+    val id: String,
+    val code: String,
+    val name: String,
+    val ownerId: String,
+    val myRole: PdmRole?,
+    val scopeVersion: Long,
+)
+
+data class PdmScopeCreate(val code: String, val name: String)
+
+data class PdmMemberView(val userId: String, val displayName: String, val role: PdmRole)
+
+data class PdmMemberPut(val role: PdmRole)
+
+data class PdmDeletedResult(val id: String)
+
+/** 모든 PDM 개정의 공통 표현. */
+data class PdmRevisionView(
+    val revisionId: String,
+    val revisionLabel: String,
+    val iteration: Int,
+    val sequenceNo: Int,
+    val state: LifecycleState,
+    val createdBy: String,
+    val createdAt: Instant,
+    val note: String?,
+) {
+    companion object {
+        fun of(revision: RevisionView) = PdmRevisionView(
+            revisionId = revision.id,
+            revisionLabel = revision.revisionLabel,
+            iteration = revision.iteration,
+            sequenceNo = revision.sequenceNo,
+            state = revision.lifecycleState,
+            createdBy = revision.createdBy,
+            createdAt = revision.createdAt,
+            note = revision.note,
+        )
+    }
+}
+
+data class PdmRevisionCreate(val change: RevisionChange, val note: String? = null)
+
+// ---- 품목 (A) ----
+
+data class PartView(
+    val id: String,
+    val number: String,
+    val ownerId: String,
+    val name: String,
+    val description: String?,
+    val unit: String,
+    val revision: PdmRevisionView,
+    val latestRevisionId: String,
+)
+
+data class PartCreate(val number: String, val name: String, val description: String? = null, val unit: String)
+
+/** 최신 IN_WORK 개정의 편집 필드 전체를 교체한다. */
+data class PartPut(val name: String, val description: String? = null, val unit: String)
+
+// ---- BOM (A) ----
+
+data class BomSummary(
+    val id: String,
+    val usage: BomUsage,
+    val ownerId: String,
+    val rootPartId: String,
+    val rootPartNumber: String,
+    val rootPartName: String,
+    val rootPartRevisionId: String,
+    val revision: PdmRevisionView,
+)
+
+data class BomLineView(
+    /** 개정을 넘어 유지되는 불변 계보 키. */
+    val lineKey: String,
+    val sortNo: Int,
+    val childPartId: String,
+    val childPartNumber: String,
+    val childPartName: String,
+    val childPartRevisionId: String,
+    val childPartRevisionLabel: String,
+    val childPartIteration: Int,
+    val childBomId: String?,
+    val childBomRevisionId: String?,
+    /** [PdmQuantity]의 10진 문자열. */
+    val quantity: String,
+    val unit: String,
+    val note: String?,
+)
+
+data class BomDetail(
+    val id: String,
+    val usage: BomUsage,
+    val ownerId: String,
+    val rootPartId: String,
+    val rootPartNumber: String,
+    val rootPartName: String,
+    val rootPartRevisionId: String,
+    val revision: PdmRevisionView,
+    val latestRevisionId: String,
+    val lines: List<BomLineView>,
+)
+
+data class BomCreate(val rootPartId: String, val rootPartRevisionId: String, val usage: BomUsage = BomUsage.EBOM)
+
+data class BomLineInput(
+    /** 기존 라인은 받은 값을 그대로 보낸다. null이면 서버가 새 키를 발급한다. */
+    val lineKey: String? = null,
+    val sortNo: Int,
+    val childPartId: String,
+    val childPartRevisionId: String,
+    val childBomRevisionId: String? = null,
+    val quantity: String,
+    val unit: String,
+    val note: String? = null,
+)
+
+/** 최신 IN_WORK 개정의 루트 개정과 라인 전체를 한 번에 교체한다. */
+data class BomPut(val rootPartRevisionId: String, val lines: List<BomLineInput>)
+
+data class BomRevisionCreate(val change: RevisionChange, val rootPartRevisionId: String, val note: String? = null)
+
+data class BomTreeNode(
+    /** 루트에서 이 노드까지의 lineKey. 공유 하위 조립품이 여러 번 나와도 경로는 유일하다. */
+    val path: List<String>,
+    val depth: Int,
+    val line: BomLineView,
+    /** 경로상 수량의 곱. */
+    val totalQuantity: String,
+)
+
+/** 깊이 우선 전위 순서의 평탄한 목록. */
+data class BomTree(
+    val bomId: String,
+    val bomRevisionId: String,
+    val rootPartId: String,
+    val rootPartRevisionId: String,
+    val nodes: List<BomTreeNode>,
+)
+
+data class WhereUsedStep(
+    val bomId: String,
+    val bomRevisionId: String,
+    val usage: BomUsage,
+    val revisionLabel: String,
+    val iteration: Int,
+    val state: LifecycleState,
+    val rootPartId: String,
+    val rootPartNumber: String,
+    val rootPartRevisionId: String,
+    val lineKey: String,
+    val quantity: String,
+)
+
+/** 직접 상위에서 최상위까지의 경로 하나. */
+data class WhereUsedPath(val steps: List<WhereUsedStep>)
+
+data class BomDiffEntry(
+    val lineKey: String,
+    val kinds: List<BomDiffKind>,
+    val before: BomLineView?,
+    val after: BomLineView?,
+)
+
+data class BomDiff(val bomId: String, val fromRevisionId: String, val toRevisionId: String, val entries: List<BomDiffEntry>)
+
+// ---- 문서 (B) ----
+
+/** 저장 경로(storageKey)는 노출하지 않는다. */
+data class DocumentFileView(val fileName: String, val sizeBytes: Long, val sha256: String, val mimeType: String?)
+
+data class DocumentCheckoutView(val userId: String, val checkedOutAt: Instant, val baseRevisionId: String)
+
+data class DocumentView(
+    val id: String,
+    val number: String,
+    val title: String,
+    val ownerId: String,
+    val revision: PdmRevisionView,
+    val latestRevisionId: String,
+    val file: DocumentFileView?,
+    val checkout: DocumentCheckoutView?,
+)
+
+data class DocumentCreate(val number: String, val title: String)
+
+data class DocumentPut(val title: String)
+
+data class DocumentVersionView(val revision: PdmRevisionView, val file: DocumentFileView?)
+
+// ---- 설계 변경 (B) ----
+
+data class EcoItemInput(
+    val entityType: String,
+    val entityId: String,
+    val fromRevisionId: String? = null,
+    val toRevisionId: String,
+)
+
+data class EcoRevisionRef(val revisionId: String, val revisionLabel: String, val iteration: Int, val state: LifecycleState)
+
+data class EcoItemView(
+    val entityType: String,
+    val entityId: String,
+    val number: String,
+    val name: String,
+    val from: EcoRevisionRef?,
+    val to: EcoRevisionRef,
+)
+
+data class EcoView(
+    val id: String,
+    val number: String,
+    val title: String,
+    val reason: String?,
+    val ownerId: String,
+    val status: EcoStatus,
+    val items: List<EcoItemView>,
+    /** 진행 중이거나 마지막이었던 결재. /approvals/{id}로 조회한다. */
+    val lastApprovalId: String?,
+    val ecnId: String?,
+)
+
+data class EcoCreate(val number: String, val title: String, val reason: String? = null)
+
+/** DRAFT의 편집 필드와 대상 전체를 교체한다. */
+data class EcoPut(val title: String, val reason: String? = null, val items: List<EcoItemInput>)
+
+data class EcoSubmit(val approverIds: List<String>)
+
+data class EcnView(
+    val id: String,
+    val number: String,
+    val ecoId: String,
+    val ecoNumber: String,
+    val title: String,
+    val issuedBy: String,
+    val issuedAt: Instant,
+    val items: List<EcoItemView>,
+)

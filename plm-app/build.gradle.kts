@@ -7,6 +7,7 @@ plugins {
 dependencies {
     implementation(project(":plm-core"))
     implementation(project(":pms"))
+    implementation(project(":pdm"))
     implementation(libs.spring.boot.starter.web)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.reflect)
@@ -16,6 +17,7 @@ dependencies {
     runtimeOnly(libs.mysql.connector.j)
 
     testImplementation(testFixtures(project(":pms")))
+    testImplementation(testFixtures(project(":pdm")))
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.archunit.junit5)

@@ -1,0 +1,1319 @@
+openapi: 3.0.3
+info:
+  title: plm-studio PDM API
+  version: 2.0.0
+  description: |
+    2차 PDM HTTP 계약이다. Wave 1만 바꾸며 A·B·C는 같은 커밋을 기준으로 구현한다. 1차 PMS 계약은 docs/openapi.yaml 그대로다.
+
+    ## 공통 규칙
+    - JSON camelCase, ID는 UUID 문자열, 시각은 UTC ISO-8601이다. 값이 없는 필드는 null로 내려간다. 모르는 필드는 무시한다.
+    - 범위 내부 목록은 {scopeVersion, items}, 단건은 {scopeVersion, item}, 쓰기는 {scopeId, scopeVersion, result}다.
+    - 기존 범위의 모든 쓰기는 If-Match: "scopeVersion"이 필수이고 성공당 정확히 1 오른다. POST /pdm/scopes만 예외다.
+    - PUT은 편집 필드 전체를 교체한다. 요청의 소유자·상태·버전 값은 계약에 없으며 보내도 무시한다.
+    - 수량은 정밀도를 지키는 10진 문자열이다(정수부 12자리, 소수부 6자리, 0 초과).
+    - 고정 개정(revisionId)이 없으면 404다. 최신본으로 대체하지 않는다.
+
+    ## 확인 순서
+    인증(401) → 입력 형식·If-Match(400) → 범위 존재(404)·활성 멤버(403) → 하위 소속(404) → 행위 권한(403) → 버전(409 STALE_VERSION) → 전이·불변식(400/409).
+
+    ## 공통 결재함
+    PDM 결재도 /approvals를 쓴다. 1차 호환을 위해 응답 필드 이름은 projectId, projectVersion 그대로이며 PDM에서는 각각 scopeId, scopeVersion이다.
+    화면은 subjectRef.module로 PMS와 PDM을 구분한다.
+servers:
+  - url: /api/v1
+security:
+  - demoUser: []
+
+paths:
+  /pdm/scopes:
+    get:
+      tags: [scopes]
+      operationId: listScopes
+      summary: 접근 가능한 범위 목록
+      description: 'ADMIN은 전체, 그 밖은 자신이 멤버인 범위다. code 순.'
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PdmScopeList'}
+        '401': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [scopes]
+      operationId: createScope
+      summary: 범위 생성
+      description: '활성 사용자 누구나 만들고 소유 MANAGER가 된다. If-Match가 없다. code 중복은 409 DUPLICATE.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PdmScopeCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PdmScopeView'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [scopes]
+      operationId: getScope
+      summary: 범위 상세
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PdmScopeView'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/members:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [scopes]
+      operationId: listScopeMembers
+      summary: 멤버
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/PdmMemberView'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/members/{userId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: userId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [scopes]
+      operationId: putScopeMember
+      summary: 멤버 추가·역할 변경
+      description: 'MANAGER만 가능하다. 소유자·대기 결재자·초안·체크아웃이 남으면 409 REFERENCE_IN_USE.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PdmMemberPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/PdmMemberView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+    delete:
+      tags: [scopes]
+      operationId: deleteScopeMember
+      summary: 멤버 해제
+      description: '조건은 역할 변경과 같다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/PdmDeletedResult'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/audit:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [scopes]
+      operationId: listScopeAudit
+      summary: 감사 기록
+      description: '최신순 최대 200건.'
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/Audit'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/parts:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [parts]
+      operationId: listParts
+      summary: 품목 목록
+      description: 'q는 품번·이름 부분 일치(대소문자 무시). number 순. 각 항목은 최신 개정이다.'
+      parameters:
+        - {name: q, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/PartView'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [parts]
+      operationId: createPart
+      summary: 품목 생성
+      description: '편집 역할만. 생성자가 소유자이고 A.1 IN_WORK가 함께 생긴다. 품번은 범위 내 유일하며 중복은 409 DUPLICATE.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PartCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/PartView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/parts/{partId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: partId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [parts]
+      operationId: getPart
+      summary: 품목 상세
+      description: 'revisionId가 없으면 최신, 있으면 그 개정만 본다. 없는 개정은 404이며 최신본으로 대체하지 않는다.'
+      parameters:
+        - {name: revisionId, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/PartView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    put:
+      tags: [parts]
+      operationId: putPart
+      summary: 초안 편집
+      description: '소유자만 최신 IN_WORK 개정을 제자리에서 바꾼다. 그 밖의 상태는 409 INVALID_TRANSITION.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PartPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/PartView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/parts/{partId}/revisions:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: partId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [parts]
+      operationId: listPartRevisions
+      summary: 개정 이력
+      description: '생성 순번 내림차순.'
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/PdmRevisionView'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [parts]
+      operationId: createPartRevision
+      summary: 새 반복·개정
+      description: 'NEW_ITERATION은 최신이 IN_WORK일 때, NEW_REVISION은 최신이 RELEASED일 때만. 속성을 복사한다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PdmRevisionCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/PartView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/parts/{partId}/where-used:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: partId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [parts]
+      operationId: listWhereUsed
+      summary: 경로별 역조회
+      description: '직접 상위부터 최상위까지의 경로 하나가 한 항목이다. revisionId가 없으면 최신 개정 기준이다.'
+      parameters:
+        - {name: revisionId, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/WhereUsedPath'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: listBoms
+      summary: BOM 목록
+      parameters:
+        - {name: partId, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/BomSummary'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [boms]
+      operationId: createBom
+      summary: BOM 생성
+      description: '편집 역할만. usage=MBOM은 400 INVALID_INPUT. 같은 루트·용도는 409 DUPLICATE.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BomCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: getBom
+      summary: BOM 상세와 직접 라인
+      description: '라인은 sortNo, lineKey 순.'
+      parameters:
+        - {name: revisionId, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    put:
+      tags: [boms]
+      operationId: putBom
+      summary: 초안 라인 전체 저장
+      description: '소유자만 최신 IN_WORK 개정을 바꾼다. 순환은 409 BOM_CYCLE + COMPONENT_CYCLE, 하위 참조와 품목 불일치는 400 + COMPONENT_MISMATCH. 실패하면 아무 라인도 바뀌지 않는다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BomPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/revisions:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: listBomRevisions
+      summary: BOM 개정 이력
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/PdmRevisionView'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [boms]
+      operationId: createBomRevision
+      summary: 새 반복·개정
+      description: '조건은 품목과 같다. 라인을 lineKey까지 복사하고 루트 개정은 본문 값으로 고정한다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BomRevisionCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/tree:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: getBomTree
+      summary: 다단계 전개
+      description: '전위 순서. 5,000 노드를 넘으면 400 OUT_OF_RANGE.'
+      parameters:
+        - {name: revisionId, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/BomTree'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/diff:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: getBomDiff
+      summary: 개정 비교
+      description: 'lineKey로 대응시킨다. 바뀌지 않은 라인은 제외한다.'
+      parameters:
+        - {name: fromRevisionId, in: query, required: true, schema: {type: string}}
+        - {name: toRevisionId, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/BomDiff'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/documents:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      summary: 문서 목록
+      parameters:
+        - {name: q, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/DocumentView'}}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [documents]
+      operationId: createDocument
+      summary: 문서 생성
+      description: '파일 없는 A.1 IN_WORK로 시작한다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocumentCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/DocumentView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/documents/{documentId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: documentId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [documents]
+      operationId: getDocument
+      summary: 문서 상세
+      parameters:
+        - {name: revisionId, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/DocumentView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    put:
+      tags: [documents]
+      operationId: putDocument
+      summary: 문서 정보 편집
+      description: '소유자만.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocumentPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/DocumentView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/documents/{documentId}/checkout:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: documentId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [documents]
+      operationId: checkoutDocument
+      summary: 체크아웃
+      description: '편집 역할만. 이미 누군가 체크아웃했으면 409 CHECKOUT_CONFLICT. 최신이 IN_WORK가 아니면 409 INVALID_TRANSITION.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/DocumentView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/documents/{documentId}/cancel-checkout:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: documentId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [documents]
+      operationId: cancelCheckout
+      summary: 체크아웃 취소
+      description: '체크아웃 본인만. 아니면 403, 체크아웃 상태가 아니면 409 INVALID_TRANSITION.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/DocumentView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/documents/{documentId}/checkin:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: documentId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [documents]
+      operationId: checkinDocument
+      summary: 체크인
+      description: '체크아웃 본인만. 파일 없는 개정이면 그 개정에 붙이고, 있으면 새 반복을 만든 뒤 체크아웃을 푼다. 크기 초과는 400 FILE_TOO_LARGE. 실패하면 저장한 파일을 지운다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                note: {type: string, maxLength: 1000}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/DocumentView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/documents/{documentId}/revisions:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: documentId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [documents]
+      operationId: listDocumentVersions
+      summary: 체크인 이력
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/DocumentVersionView'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [documents]
+      operationId: createDocumentRevision
+      summary: 새 개정
+      description: 'NEW_REVISION만 허용하고 최신이 RELEASED여야 한다. 반복은 체크인으로만 만든다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PdmRevisionCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/DocumentView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/documents/{documentId}/revisions/{revisionId}/content:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: documentId, in: path, required: true, schema: {type: string}}
+      - {name: revisionId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [documents]
+      operationId: downloadDocument
+      summary: 버전별 다운로드
+      description: 'Content-Disposition: attachment. 파일이 없거나 다른 문서의 개정이면 404.'
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecos:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: listEcos
+      summary: ECO 목록
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/EcoView'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [changes]
+      operationId: createEco
+      summary: ECO 생성
+      description: '편집 역할만. DRAFT로 시작한다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EcoCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/EcoView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecos/{ecoId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecoId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: getEco
+      summary: ECO 상세
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/EcoView'}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    put:
+      tags: [changes]
+      operationId: putEco
+      summary: ECO 초안과 대상 전체 저장
+      description: '소유자만, DRAFT에서만.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EcoPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/EcoView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecos/{ecoId}/submit:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecoId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [changes]
+      operationId: submitEco
+      summary: 결재 상신
+      description: '소유자만. 대상을 동결하고 공통 결재를 만든다. 부적격 결재자는 400, 조건 미충족은 409 RELEASE_BLOCKED. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EcoSubmit'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/EcoView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecns:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: listEcns
+      summary: ECN 목록
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/EcnView'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecns/{ecnId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecnId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: getEcn
+      summary: ECN 상세
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/EcnView'}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+
+components:
+  securitySchemes:
+    demoUser: {type: apiKey, in: header, name: X-Demo-User}
+  parameters:
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: 큰따옴표로 감싼 마지막 scopeVersion
+      schema: {type: string, pattern: '^"(0|[1-9][0-9]{0,18})"$'}
+  responses:
+    Error:
+      description: 공통 오류. 내부 정보는 담지 않고 traceId로 로그를 찾는다.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Error:
+      type: object
+      required: [code, message, traceId, violations]
+      properties:
+        code: {$ref: '#/components/schemas/ErrorCode'}
+        message: {type: string}
+        traceId: {type: string}
+        violations: {type: array, items: {$ref: '#/components/schemas/Violation'}}
+    Violation:
+      type: object
+      required: [code, message]
+      properties:
+        code: {$ref: '#/components/schemas/ViolationCode'}
+        message: {type: string}
+        field: {type: string}
+        entityId: {type: string}
+    ArtifactRef:
+      type: object
+      required: [module, entityType, entityId, revisionId]
+      properties:
+        module: {type: string}
+        entityType: {type: string}
+        entityId: {type: string}
+        revisionId: {type: string, nullable: true}
+    Audit:
+      type: object
+      required: [id, actorId, action, subjectRef, beforeState, afterState, occurredAt, traceId]
+      properties:
+        id: {type: string}
+        actorId: {type: string}
+        action: {type: string}
+        subjectRef: {$ref: '#/components/schemas/ArtifactRef'}
+        beforeState: {type: string, nullable: true}
+        afterState: {type: string, nullable: true}
+        occurredAt: {type: string, format: date-time}
+        traceId: {type: string, nullable: true}
+    PdmRole:
+      type: string
+      enum:
+        - MANAGER
+        - EDITOR
+        - APPROVER
+        - VIEWER
+    BomUsage:
+      type: string
+      enum:
+        - EBOM
+        - MBOM
+    EcoStatus:
+      type: string
+      enum:
+        - DRAFT
+        - IN_REVIEW
+        - RELEASED
+    BomDiffKind:
+      type: string
+      enum:
+        - ADDED
+        - REMOVED
+        - QUANTITY_CHANGED
+        - REVISION_CHANGED
+        - ATTRIBUTE_CHANGED
+    LifecycleState:
+      type: string
+      enum:
+        - IN_WORK
+        - IN_REVIEW
+        - RELEASED
+        - REJECTED
+        - OBSOLETE
+    RevisionChange:
+      type: string
+      enum:
+        - NEW_REVISION
+        - NEW_ITERATION
+    ErrorCode:
+      type: string
+      enum:
+        - INVALID_INPUT
+        - UNAUTHENTICATED
+        - FORBIDDEN
+        - NOT_FOUND
+        - METHOD_NOT_ALLOWED
+        - STALE_VERSION
+        - LOCK_CONFLICT
+        - DUPLICATE
+        - INVALID_TRANSITION
+        - APPROVAL_PENDING
+        - REFERENCE_IN_USE
+        - PERIOD_CONFLICT
+        - WBS_CYCLE
+        - FS_CONFLICT
+        - GATE_BLOCKED
+        - BOM_CYCLE
+        - CHECKOUT_CONFLICT
+        - RELEASE_BLOCKED
+        - INTERNAL_ERROR
+    ViolationCode:
+      type: string
+      enum:
+        - REQUIRED
+        - INVALID_FORMAT
+        - OUT_OF_RANGE
+        - INVALID_DATE_RANGE
+        - DUPLICATE_VALUE
+        - IF_MATCH_REQUIRED
+        - IF_MATCH_INVALID
+        - APPROVER_NOT_ELIGIBLE
+        - SELF_APPROVAL
+        - DUPLICATE_APPROVER
+        - COMMENT_REQUIRED
+        - MODULE_UNAVAILABLE
+        - REFERENCE_NOT_FOUND
+        - PIN_REVISION_REQUIRED
+        - PIN_REVISION_NOT_ALLOWED
+        - PIN_REVISION_MISMATCH
+        - REQUIRED_DELIVERABLE_MISSING
+        - DELIVERABLE_NOT_APPROVED
+        - DELIVERABLE_APPROVAL_PENDING
+        - BLOCKING_TICKET_OPEN
+        - EVIDENCE_CHANGED
+        - HOOK_VIOLATION
+        - GATE_NOT_CURRENT
+        - TASK_OUT_OF_RANGE
+        - GATE_DUE_OUT_OF_RANGE
+        - PARENT_CYCLE
+        - DEPENDENCY_CYCLE
+        - DEPENDENCY_DATE_CONFLICT
+        - PREDECESSOR_INCOMPLETE
+        - NOT_A_LEAF
+        - DERIVED_FIELD_READ_ONLY
+        - TASK_HAS_CHILDREN
+        - TASK_HAS_DEPENDENCIES
+        - OWNER_ROLE_FIXED
+        - MEMBER_PENDING_APPROVER
+        - MEMBER_HAS_TASKS
+        - MEMBER_HAS_DELIVERABLES
+        - MEMBER_HAS_TICKETS
+        - MEMBER_HAS_DRAFTS
+        - MEMBER_HAS_CHECKOUTS
+        - COMPONENT_CYCLE
+        - COMPONENT_MISMATCH
+        - COMPONENT_NOT_RELEASED
+        - REVISION_NOT_LATEST
+        - REVISION_NOT_EDITABLE
+        - FILE_TOO_LARGE
+    PdmScopeList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/PdmScopeView'}}
+    PdmScopeView:
+      type: object
+      required: [id, code, name, ownerId, myRole, scopeVersion]
+      properties:
+        id: {type: string}
+        code: {type: string}
+        name: {type: string}
+        ownerId: {type: string}
+        myRole: {nullable: true, allOf: [{$ref: '#/components/schemas/PdmRole'}]}
+        scopeVersion: {type: integer, format: int64}
+    PdmScopeCreate:
+      type: object
+      required: [code, name]
+      properties:
+        code: {type: string}
+        name: {type: string}
+    PdmMemberView:
+      type: object
+      required: [userId, displayName, role]
+      properties:
+        userId: {type: string}
+        displayName: {type: string}
+        role: {$ref: '#/components/schemas/PdmRole'}
+    PdmMemberPut:
+      type: object
+      required: [role]
+      properties:
+        role: {$ref: '#/components/schemas/PdmRole'}
+    PdmDeletedResult:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+    PdmRevisionView:
+      type: object
+      required: [revisionId, revisionLabel, iteration, sequenceNo, state, createdBy, createdAt, note]
+      properties:
+        revisionId: {type: string}
+        revisionLabel: {type: string}
+        iteration: {type: integer}
+        sequenceNo: {type: integer}
+        state: {$ref: '#/components/schemas/LifecycleState'}
+        createdBy: {type: string}
+        createdAt: {type: string, format: date-time}
+        note: {nullable: true, type: string}
+    PdmRevisionCreate:
+      type: object
+      required: [change]
+      properties:
+        change: {$ref: '#/components/schemas/RevisionChange'}
+        note: {nullable: true, type: string}
+    PartView:
+      type: object
+      required: [id, number, ownerId, name, description, unit, revision, latestRevisionId]
+      properties:
+        id: {type: string}
+        number: {type: string}
+        ownerId: {type: string}
+        name: {type: string}
+        description: {nullable: true, type: string}
+        unit: {type: string}
+        revision: {$ref: '#/components/schemas/PdmRevisionView'}
+        latestRevisionId: {type: string}
+    PartCreate:
+      type: object
+      required: [number, name, unit]
+      properties:
+        number: {type: string}
+        name: {type: string}
+        description: {nullable: true, type: string}
+        unit: {type: string}
+    PartPut:
+      type: object
+      required: [name, unit]
+      properties:
+        name: {type: string}
+        description: {nullable: true, type: string}
+        unit: {type: string}
+    BomSummary:
+      type: object
+      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision]
+      properties:
+        id: {type: string}
+        usage: {$ref: '#/components/schemas/BomUsage'}
+        ownerId: {type: string}
+        rootPartId: {type: string}
+        rootPartNumber: {type: string}
+        rootPartName: {type: string}
+        rootPartRevisionId: {type: string}
+        revision: {$ref: '#/components/schemas/PdmRevisionView'}
+    BomLineView:
+      type: object
+      required: [lineKey, sortNo, childPartId, childPartNumber, childPartName, childPartRevisionId, childPartRevisionLabel, childPartIteration, childBomId, childBomRevisionId, quantity, unit, note]
+      properties:
+        lineKey: {type: string}
+        sortNo: {type: integer}
+        childPartId: {type: string}
+        childPartNumber: {type: string}
+        childPartName: {type: string}
+        childPartRevisionId: {type: string}
+        childPartRevisionLabel: {type: string}
+        childPartIteration: {type: integer}
+        childBomId: {nullable: true, type: string}
+        childBomRevisionId: {nullable: true, type: string}
+        quantity: {type: string}
+        unit: {type: string}
+        note: {nullable: true, type: string}
+    BomDetail:
+      type: object
+      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision, latestRevisionId, lines]
+      properties:
+        id: {type: string}
+        usage: {$ref: '#/components/schemas/BomUsage'}
+        ownerId: {type: string}
+        rootPartId: {type: string}
+        rootPartNumber: {type: string}
+        rootPartName: {type: string}
+        rootPartRevisionId: {type: string}
+        revision: {$ref: '#/components/schemas/PdmRevisionView'}
+        latestRevisionId: {type: string}
+        lines: {type: array, items: {$ref: '#/components/schemas/BomLineView'}}
+    BomCreate:
+      type: object
+      required: [rootPartId, rootPartRevisionId]
+      properties:
+        rootPartId: {type: string}
+        rootPartRevisionId: {type: string}
+        usage: {$ref: '#/components/schemas/BomUsage'}
+    BomLineInput:
+      type: object
+      required: [sortNo, childPartId, childPartRevisionId, quantity, unit]
+      properties:
+        lineKey: {nullable: true, type: string}
+        sortNo: {type: integer}
+        childPartId: {type: string}
+        childPartRevisionId: {type: string}
+        childBomRevisionId: {nullable: true, type: string}
+        quantity: {type: string}
+        unit: {type: string}
+        note: {nullable: true, type: string}
+    BomPut:
+      type: object
+      required: [rootPartRevisionId, lines]
+      properties:
+        rootPartRevisionId: {type: string}
+        lines: {type: array, items: {$ref: '#/components/schemas/BomLineInput'}}
+    BomRevisionCreate:
+      type: object
+      required: [change, rootPartRevisionId]
+      properties:
+        change: {$ref: '#/components/schemas/RevisionChange'}
+        rootPartRevisionId: {type: string}
+        note: {nullable: true, type: string}
+    BomTreeNode:
+      type: object
+      required: [path, depth, line, totalQuantity]
+      properties:
+        path: {type: array, items: {type: string}}
+        depth: {type: integer}
+        line: {$ref: '#/components/schemas/BomLineView'}
+        totalQuantity: {type: string}
+    BomTree:
+      type: object
+      required: [bomId, bomRevisionId, rootPartId, rootPartRevisionId, nodes]
+      properties:
+        bomId: {type: string}
+        bomRevisionId: {type: string}
+        rootPartId: {type: string}
+        rootPartRevisionId: {type: string}
+        nodes: {type: array, items: {$ref: '#/components/schemas/BomTreeNode'}}
+    WhereUsedStep:
+      type: object
+      required: [bomId, bomRevisionId, usage, revisionLabel, iteration, state, rootPartId, rootPartNumber, rootPartRevisionId, lineKey, quantity]
+      properties:
+        bomId: {type: string}
+        bomRevisionId: {type: string}
+        usage: {$ref: '#/components/schemas/BomUsage'}
+        revisionLabel: {type: string}
+        iteration: {type: integer}
+        state: {$ref: '#/components/schemas/LifecycleState'}
+        rootPartId: {type: string}
+        rootPartNumber: {type: string}
+        rootPartRevisionId: {type: string}
+        lineKey: {type: string}
+        quantity: {type: string}
+    WhereUsedPath:
+      type: object
+      required: [steps]
+      properties:
+        steps: {type: array, items: {$ref: '#/components/schemas/WhereUsedStep'}}
+    BomDiffEntry:
+      type: object
+      required: [lineKey, kinds, before, after]
+      properties:
+        lineKey: {type: string}
+        kinds: {type: array, items: {$ref: '#/components/schemas/BomDiffKind'}}
+        before: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
+        after: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
+    BomDiff:
+      type: object
+      required: [bomId, fromRevisionId, toRevisionId, entries]
+      properties:
+        bomId: {type: string}
+        fromRevisionId: {type: string}
+        toRevisionId: {type: string}
+        entries: {type: array, items: {$ref: '#/components/schemas/BomDiffEntry'}}
+    DocumentFileView:
+      type: object
+      required: [fileName, sizeBytes, sha256, mimeType]
+      properties:
+        fileName: {type: string}
+        sizeBytes: {type: integer, format: int64}
+        sha256: {type: string}
+        mimeType: {nullable: true, type: string}
+    DocumentCheckoutView:
+      type: object
+      required: [userId, checkedOutAt, baseRevisionId]
+      properties:
+        userId: {type: string}
+        checkedOutAt: {type: string, format: date-time}
+        baseRevisionId: {type: string}
+    DocumentView:
+      type: object
+      required: [id, number, title, ownerId, revision, latestRevisionId, file, checkout]
+      properties:
+        id: {type: string}
+        number: {type: string}
+        title: {type: string}
+        ownerId: {type: string}
+        revision: {$ref: '#/components/schemas/PdmRevisionView'}
+        latestRevisionId: {type: string}
+        file: {nullable: true, allOf: [{$ref: '#/components/schemas/DocumentFileView'}]}
+        checkout: {nullable: true, allOf: [{$ref: '#/components/schemas/DocumentCheckoutView'}]}
+    DocumentCreate:
+      type: object
+      required: [number, title]
+      properties:
+        number: {type: string}
+        title: {type: string}
+    DocumentPut:
+      type: object
+      required: [title]
+      properties:
+        title: {type: string}
+    DocumentVersionView:
+      type: object
+      required: [revision, file]
+      properties:
+        revision: {$ref: '#/components/schemas/PdmRevisionView'}
+        file: {nullable: true, allOf: [{$ref: '#/components/schemas/DocumentFileView'}]}
+    EcoItemInput:
+      type: object
+      required: [entityType, entityId, toRevisionId]
+      properties:
+        entityType: {type: string}
+        entityId: {type: string}
+        fromRevisionId: {nullable: true, type: string}
+        toRevisionId: {type: string}
+    EcoRevisionRef:
+      type: object
+      required: [revisionId, revisionLabel, iteration, state]
+      properties:
+        revisionId: {type: string}
+        revisionLabel: {type: string}
+        iteration: {type: integer}
+        state: {$ref: '#/components/schemas/LifecycleState'}
+    EcoItemView:
+      type: object
+      required: [entityType, entityId, number, name, from, to]
+      properties:
+        entityType: {type: string}
+        entityId: {type: string}
+        number: {type: string}
+        name: {type: string}
+        from: {nullable: true, allOf: [{$ref: '#/components/schemas/EcoRevisionRef'}]}
+        to: {$ref: '#/components/schemas/EcoRevisionRef'}
+    EcoView:
+      type: object
+      required: [id, number, title, reason, ownerId, status, items, lastApprovalId, ecnId]
+      properties:
+        id: {type: string}
+        number: {type: string}
+        title: {type: string}
+        reason: {nullable: true, type: string}
+        ownerId: {type: string}
+        status: {$ref: '#/components/schemas/EcoStatus'}
+        items: {type: array, items: {$ref: '#/components/schemas/EcoItemView'}}
+        lastApprovalId: {nullable: true, type: string}
+        ecnId: {nullable: true, type: string}
+    EcoCreate:
+      type: object
+      required: [number, title]
+      properties:
+        number: {type: string}
+        title: {type: string}
+        reason: {nullable: true, type: string}
+    EcoPut:
+      type: object
+      required: [title, items]
+      properties:
+        title: {type: string}
+        reason: {nullable: true, type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/EcoItemInput'}}
+    EcoSubmit:
+      type: object
+      required: [approverIds]
+      properties:
+        approverIds: {type: array, items: {type: string}}
+    EcnView:
+      type: object
+      required: [id, number, ecoId, ecoNumber, title, issuedBy, issuedAt, items]
+      properties:
+        id: {type: string}
+        number: {type: string}
+        ecoId: {type: string}
+        ecoNumber: {type: string}
+        title: {type: string}
+        issuedBy: {type: string}
+        issuedAt: {type: string, format: date-time}
+        items: {type: array, items: {$ref: '#/components/schemas/EcoItemView'}}

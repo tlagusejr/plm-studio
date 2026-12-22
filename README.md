@@ -1,11 +1,12 @@
 # plm-studio
 
-NPD 프로젝트의 WBS·게이트·산출물·결재·이슈를 다루는 PLM 1차 백엔드와 화면이다. 설계는 [docs/DESIGN-v1.2.md](docs/DESIGN-v1.2.md), HTTP 계약은 [docs/openapi.yaml](docs/openapi.yaml)이 기준이다.
+NPD 프로젝트의 WBS·게이트·산출물·결재·이슈를 다루는 PLM이다. 1차는 PMS이고 2차로 PDM(품목·BOM·문서·설계 변경)을 더하고 있다. 설계는 [docs/DESIGN-v1.2.md](docs/DESIGN-v1.2.md), HTTP 계약은 [docs/openapi.yaml](docs/openapi.yaml)이 기준이다. PDM은 [docs/pdm/CONTRACT.md](docs/pdm/CONTRACT.md)와 [docs/pdm/openapi.yaml](docs/pdm/openapi.yaml)을 따른다.
 
 | 모듈 | 책임 |
 |---|---|
 | `plm-core` | 사용자, 순차 결재 엔진, 리비전·파일 메타, Baseline, 모듈 링크, 감사, SPI |
 | `pms` | 공용 포트(`studio.plm.pms.api`)와 프로젝트·게이트·WBS·산출물·티켓 |
+| `pdm` | 공용 포트(`studio.plm.pdm.api`)와 PDM 접근 범위. 품목·BOM·문서·ECO는 Wave 2에서 추가한다 |
 | `plm-app` | 실행 진입점, 공통 결재함·오류·인증, 프로파일, 통합 테스트. `bootJar`는 여기만 만든다 |
 | `frontend` | React 화면 |
 
@@ -38,6 +39,9 @@ $env:PLM_DEMO='true'; $env:PLM_SEED='true'
 
 # 통합 커밋: 전체 테스트와 docs/test-baseline.json 기준선
 .\gradlew.bat clean check :plm-app:bootJar --warning-mode all
+
+# 2차 게이트 전체: SQL 불변, 결과 건수, 프런트 테스트·빌드 (통합 단계는 E2E 포함)
+python tools/gates/integration.py --stage wave1
 
 # 실제 MySQL 8.0의 전용 스키마 plm_test (첫 테스트가 이 스키마를 비운다)
 .\gradlew.bat verifyMysqlTestXml

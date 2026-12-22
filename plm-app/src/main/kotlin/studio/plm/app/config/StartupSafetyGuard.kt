@@ -11,6 +11,7 @@ import org.springframework.core.env.Profiles
  * 위험한 조합의 기동을 빈 생성·DB 접속 전에 거부한다.
  *
  * - prod: H2(또는 MySQL이 아닌 DB), 데모 모드, 시드, H2 콘솔을 허용하지 않는다.
+ * - 로컬 문서 저장소(plm.pdm.vault): local 또는 test 프로파일에서만 켤 수 있고 저장 루트가 필요하다.
  * - 그 밖: 데모 모드는 local 또는 test 프로파일에서만 켤 수 있다.
  */
 class StartupSafetyGuard : EnvironmentPostProcessor, Ordered {
@@ -30,6 +31,12 @@ class StartupSafetyGuard : EnvironmentPostProcessor, Ordered {
             }
             check(!demo || environment.acceptsProfiles(Profiles.of("local | test"))) {
                 "데모 모드와 시드는 local 또는 test 프로파일에서만 켤 수 있습니다."
+            }
+            if (environment.flag("plm.pdm.vault.enabled")) {
+                check(environment.acceptsProfiles(Profiles.of("(local | test) & !prod"))) {
+                    "로컬 문서 저장소는 local 또는 test 프로파일에서만 켤 수 있습니다."
+                }
+                check(!environment.getProperty("plm.pdm.vault.root").isNullOrBlank()) { "로컬 문서 저장소에는 plm.pdm.vault.root가 필요합니다." }
             }
         }
 
