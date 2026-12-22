@@ -15,10 +15,11 @@ import studio.plm.pdm.api.PdmReleaseTarget
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.api.ReleaseRevisionInfo
 
-/** 문서 릴리스 대상. 마스터는 ID 오름차순으로 잠그고 유형 고유 조건은 없다(최신·상태는 코디네이터가 검사). */
+/** 문서 릴리스 대상. 마스터는 ID 오름차순으로 잠그고 활성 체크아웃 중인 문서의 릴리스는 거절한다(최신·상태는 코디네이터가 검사). */
 @Component
 class DocumentReleaseTarget(
     private val documents: PdmDocumentRepository,
+    private val checkouts: PdmDocumentCheckoutRepository,
     private val revisions: RevisionService,
 ) : PdmReleaseTarget {
     override val entityType: String = PdmRefs.DOCUMENT
@@ -43,7 +44,18 @@ class DocumentReleaseTarget(
         }.toMap()
     }
 
-    override fun validate(scopeId: String, items: List<ReleaseItem>, plannedRevisionIds: Set<String>): List<Violation> = emptyList()
+    override fun validate(scopeId: String, items: List<ReleaseItem>, plannedRevisionIds: Set<String>): List<Violation> {
+        if (items.isEmpty()) return emptyList()
+        val open = checkouts.findAllByDocumentIdIn(items.map { it.entityId }.distinct()).mapTo(mutableSetOf()) { it.documentId }
+        return items.filter { it.entityId in open }.map { item ->
+            Violation(
+                ViolationCode.MEMBER_HAS_CHECKOUTS,
+                "체크아웃 중인 문서는 릴리스할 수 없습니다.",
+                "items",
+                item.entityId,
+            )
+        }
+    }
 }
 
 /** 고정 개정이 없거나 다른 문서의 개정이면 null이다. 최신본으로 대체하지 않는다. */
@@ -66,7 +78,7 @@ class DocumentReferenceReader(
     }
 }
 
-/** 작성 중인 문서 초안과 체크아웃이 남은 멤버의 해제·권한 축소를 막는다. */
+/** 문서별 최신 개정이 작성 중이거나 결재 중인 초안과 체크아웃이 남은 멤버의 해제·권한 축소를 막는다. */
 @Component
 class DocumentMembershipGuard(
     private val documents: PdmDocumentRepository,
@@ -77,11 +89,14 @@ class DocumentMembershipGuard(
         if (checkouts.countByScopeIdAndUserId(scopeId, userId) > 0) {
             add(Violation(ViolationCode.MEMBER_HAS_CHECKOUTS, "체크아웃한 문서가 남아 있습니다.", "userId", userId))
         }
-        val drafts = documents.findAllByScopeIdAndOwnerId(scopeId, userId).filter { doc ->
-            revisions.history(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id)).any { it.lifecycleState == LifecycleState.IN_WORK }
-        }
-        if (drafts.isNotEmpty()) {
+        val owned = documents.findAllByScopeIdAndOwnerId(scopeId, userId)
+        val latest = if (owned.isEmpty()) emptyMap() else revisions.findLatest(ModuleCodes.PDM, PdmRefs.DOCUMENT, owned.map { it.id })
+        if (latest.values.any { it.lifecycleState in ACTIVE_STATES }) {
             add(Violation(ViolationCode.MEMBER_HAS_DRAFTS, "작성 중인 문서가 남아 있습니다.", "userId", userId))
         }
+    }
+
+    private companion object {
+        val ACTIVE_STATES = setOf(LifecycleState.IN_WORK, LifecycleState.IN_REVIEW)
     }
 }
