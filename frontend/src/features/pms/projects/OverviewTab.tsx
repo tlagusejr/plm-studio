@@ -1,0 +1,493 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Trash2, UserPlus, Ban, Save } from 'lucide-react';
+import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { formatUtcDateTime, ROLE_LABELS } from '../../../api/labels';
+import type { Audit, Member, ModuleLink, Project, ProjectRole } from '../../../api/types';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
+import { useSession } from '../../../context/SessionContext';
+import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
+
+interface OverviewTabProps {
+  project: Project;
+  members: Member[];
+  isPm: boolean;
+  isOwnerPm: boolean;
+  isReadOnly: boolean;
+  onProjectUpdated: (updated: Project) => void;
+  onVersionUpdated: (version: number) => void;
+  onReloadAll: () => Promise<void>;
+}
+
+export const OverviewTab: React.FC<OverviewTabProps> = ({
+  project,
+  members,
+  isPm,
+  isOwnerPm,
+  isReadOnly,
+  onProjectUpdated,
+  onVersionUpdated,
+  onReloadAll,
+}) => {
+  const { demoUsers, sessionEpoch, getRequestContext, getProjectVersion, userDisplayName } = useSession();
+
+  const [name, setName] = useState(project.name);
+  const [startDate, setStartDate] = useState(project.startDate);
+  const [endDate, setEndDate] = useState(project.endDate);
+  const [savingMeta, setSavingMeta] = useState(false);
+
+  const [addUserId, setAddUserId] = useState('');
+  const [addRole, setAddRole] = useState<ProjectRole>('MEMBER');
+  const [memberBusy, setMemberBusy] = useState(false);
+
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+
+  const [audits, setAudits] = useState<Audit[]>([]);
+  const [links, setLinks] = useState<ModuleLink[]>([]);
+  const [loadingTrace, setLoadingTrace] = useState(true);
+  const [actionError, setActionError] = useState<ApiError | string | null>(null);
+
+  const epochRef = useRef(sessionEpoch);
+  epochRef.current = sessionEpoch;
+
+  useEffect(() => {
+    setName(project.name);
+    setStartDate(project.startDate);
+    setEndDate(project.endDate);
+  }, [project.name, project.startDate, project.endDate, project.projectVersion]);
+
+  useEffect(() => {
+    setCancelOpen(false);
+    setActionError(null);
+  }, [sessionEpoch]);
+
+  const loadTrace = useCallback(async () => {
+    const reqEpoch = epochRef.current;
+    setLoadingTrace(true);
+    try {
+      const [auditRes, linkRes] = await Promise.all([
+        plmApi.listAudit(project.id, getRequestContext()),
+        plmApi.listLinks(project.id, getRequestContext()),
+      ]);
+      if (epochRef.current !== reqEpoch) return;
+      setAudits(auditRes.items);
+      setLinks(linkRes.items);
+      onVersionUpdated(auditRes.projectVersion);
+    } catch (err) {
+      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+    } finally {
+      if (epochRef.current === reqEpoch) setLoadingTrace(false);
+    }
+  }, [project.id, getRequestContext, onVersionUpdated]);
+
+  useEffect(() => {
+    void loadTrace();
+  }, [loadTrace, project.projectVersion]);
+
+  const currentVersion = () => getProjectVersion(project.id) ?? project.projectVersion;
+
+  const handleSaveMeta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionError(null);
+    setSavingMeta(true);
+    try {
+      const res = await plmApi.updateProject(
+        project.id,
+        { name: name.trim(), startDate, endDate },
+        currentVersion(),
+        getRequestContext(),
+      );
+      onVersionUpdated(res.projectVersion);
+      onProjectUpdated(res.result);
+      void loadTrace();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setActionError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setSavingMeta(false);
+    }
+  };
+
+  const handleCancelProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelReason.trim()) {
+      setActionError('프로젝트 취소 사유를 입력하세요.');
+      return;
+    }
+    setActionError(null);
+    setCancelling(true);
+    try {
+      const res = await plmApi.cancelProject(
+        project.id,
+        { reason: cancelReason.trim() },
+        currentVersion(),
+        getRequestContext(),
+      );
+      onVersionUpdated(res.projectVersion);
+      onProjectUpdated(res.result);
+      setCancelOpen(false);
+      setCancelReason('');
+      await onReloadAll();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setActionError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handlePutMember = async (userId: string, role: ProjectRole) => {
+    setActionError(null);
+    setMemberBusy(true);
+    try {
+      const res = await plmApi.putMember(project.id, userId, { role }, currentVersion(), getRequestContext());
+      onVersionUpdated(res.projectVersion);
+      setAddUserId('');
+      await onReloadAll();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setActionError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setMemberBusy(false);
+    }
+  };
+
+  const handleDeleteMember = async (userId: string) => {
+    setActionError(null);
+    setMemberBusy(true);
+    try {
+      const res = await plmApi.deleteMember(project.id, userId, currentVersion(), getRequestContext());
+      onVersionUpdated(res.projectVersion);
+      await onReloadAll();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setActionError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setMemberBusy(false);
+    }
+  };
+
+  const nonMemberUsers = useMemo(() => {
+    const existing = new Set(members.map((m) => m.userId));
+    return demoUsers.filter((u) => !existing.has(u.id));
+  }, [demoUsers, members]);
+
+  return (
+    <div className="space-y-6" data-testid="overview-tab">
+      <ErrorBanner
+        error={actionError}
+        onDismiss={() => setActionError(null)}
+        onReload={() => {
+          setActionError(null);
+          void onReloadAll();
+        }}
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Project Meta & Period */}
+        <section className="border border-[#e0e0e0] bg-white p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-[#e0e0e0] pb-3">
+            <h2 className="text-sm font-semibold text-[#161616]">프로젝트 기본 정보 및 기간</h2>
+            {isOwnerPm && !isReadOnly && (
+              <Button
+                variant="danger"
+                size="sm"
+                data-testid="open-cancel-project-btn"
+                onClick={() => setCancelOpen(true)}
+              >
+                <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                프로젝트 취소
+              </Button>
+            )}
+          </div>
+
+          <form onSubmit={handleSaveMeta} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 text-xs bg-[#f4f4f4] border border-[#e0e0e0] p-3">
+              <div>
+                <span className="text-[#525252] block">프로젝트 코드</span>
+                <span className="font-mono-num font-semibold text-[#161616]">{project.code}</span>
+              </div>
+              <div>
+                <span className="text-[#525252] block">소유 PM</span>
+                <span className="font-medium text-[#161616]">{userDisplayName(project.ownerId)}</span>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="overview-project-name" className="block text-xs font-semibold text-[#161616] mb-1">
+                프로젝트명
+              </label>
+              <input
+                id="overview-project-name"
+                data-testid="overview-project-name"
+                type="text"
+                value={name}
+                disabled={!isPm || isReadOnly}
+                onChange={(e) => setName(e.target.value)}
+                className="carbon-input"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="overview-start-date" className="block text-xs font-semibold text-[#161616] mb-1">
+                  시작일
+                </label>
+                <input
+                  id="overview-start-date"
+                  data-testid="overview-start-date"
+                  type="date"
+                  value={startDate}
+                  disabled={!isPm || isReadOnly}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="carbon-input font-mono-num"
+                />
+              </div>
+              <div>
+                <label htmlFor="overview-end-date" className="block text-xs font-semibold text-[#161616] mb-1">
+                  종료일
+                </label>
+                <input
+                  id="overview-end-date"
+                  data-testid="overview-end-date"
+                  type="date"
+                  value={endDate}
+                  disabled={!isPm || isReadOnly}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="carbon-input font-mono-num"
+                />
+              </div>
+            </div>
+
+            {isPm && !isReadOnly ? (
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" size="sm" disabled={savingMeta} data-testid="save-project-meta-btn">
+                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                  {savingMeta ? '저장 중...' : '변경 저장'}
+                </Button>
+              </div>
+            ) : (
+              <p className="text-xs text-[#525252]">
+                {isReadOnly
+                  ? '완료 또는 취소된 프로젝트는 읽기 전용입니다.'
+                  : 'PM 권한이 있는 멤버만 프로젝트 정보와 기간을 수정할 수 있습니다.'}
+              </p>
+            )}
+          </form>
+        </section>
+
+        {/* Member Management */}
+        <section className="border border-[#e0e0e0] bg-white p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-[#e0e0e0] pb-3">
+            <h2 className="text-sm font-semibold text-[#161616]">프로젝트 멤버 ({members.length})</h2>
+            <span className="text-xs text-[#525252]">역할별 접근·쓰기 제어</span>
+          </div>
+
+          {isPm && !isReadOnly && (
+            <div className="flex flex-wrap gap-2 bg-[#f4f4f4] border border-[#e0e0e0] p-3">
+              <select
+                aria-label="멤버로 추가할 사용자"
+                data-testid="member-add-user-select"
+                value={addUserId}
+                onChange={(e) => setAddUserId(e.target.value)}
+                className="carbon-input flex-1 min-w-[150px] bg-white"
+              >
+                <option value="">사용자 선택...</option>
+                {nonMemberUsers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.displayName} ({u.login})
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="멤버 역할"
+                data-testid="member-add-role-select"
+                value={addRole}
+                onChange={(e) => setAddRole(e.target.value as ProjectRole)}
+                className="carbon-input w-32 bg-white"
+              >
+                <option value="MEMBER">담당자</option>
+                <option value="APPROVER">결재자</option>
+                <option value="VIEWER">조회자</option>
+                <option value="PM">PM</option>
+              </select>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="member-add-btn"
+                disabled={!addUserId || memberBusy}
+                onClick={() => void handlePutMember(addUserId, addRole)}
+              >
+                <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                추가
+              </Button>
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+                  <th className="py-2 px-3 font-semibold">이름</th>
+                  <th className="py-2 px-3 font-semibold">역할</th>
+                  {isPm && !isReadOnly && <th className="py-2 px-3 font-semibold text-right">관리</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {members.map((m) => {
+                  const isOwner = m.userId === project.ownerId;
+                  return (
+                    <tr key={m.userId} className="border-b border-[#e0e0e0]" data-testid={`member-row-${m.userId}`}>
+                      <td className="py-2.5 px-3 font-medium text-[#161616]">
+                        {m.displayName}
+                        {isOwner && (
+                          <span className="ml-2 text-[11px] text-[#0f62fe] border border-[#0f62fe] px-1">소유자</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {isPm && !isReadOnly && !isOwner ? (
+                          <select
+                            aria-label={`${m.displayName} 역할 변경`}
+                            data-testid={`member-role-select-${m.userId}`}
+                            value={m.role}
+                            disabled={memberBusy}
+                            onChange={(e) => void handlePutMember(m.userId, e.target.value as ProjectRole)}
+                            className="bg-[#f4f4f4] border border-[#c6c6c6] px-2 py-1 text-xs"
+                          >
+                            <option value="PM">PM</option>
+                            <option value="MEMBER">담당자 (MEMBER)</option>
+                            <option value="APPROVER">결재자 (APPROVER)</option>
+                            <option value="VIEWER">조회자 (VIEWER)</option>
+                          </select>
+                        ) : (
+                          <StatusBadge
+                            tone={m.role === 'PM' ? 'info' : 'neutral'}
+                            label={ROLE_LABELS[m.role]}
+                          />
+                        )}
+                      </td>
+                      {isPm && !isReadOnly && (
+                        <td className="py-2.5 px-3 text-right">
+                          {isOwner ? (
+                            <span className="text-[#525252]">고정</span>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={memberBusy}
+                              onClick={() => void handleDeleteMember(m.userId)}
+                              aria-label={`${m.displayName} 해제`}
+                              className="text-[#da1e28]"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              해제
+                            </Button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      {/* PDM Link Card */}
+      <PdmLinkCard links={links} loading={loadingTrace} />
+
+      {/* Audit Log */}
+      <section className="border border-[#e0e0e0] bg-white" aria-label="최근 감사 로그">
+        <div className="px-5 py-3.5 bg-[#f4f4f4] border-b border-[#e0e0e0] flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[#161616]">최근 감사 기록 ({audits.length})</h2>
+          <span className="text-xs text-[#525252]">최신순 최대 200건</span>
+        </div>
+
+        {loadingTrace ? (
+          <div className="p-4">
+            <LoadingState label="감사 기록을 불러오는 중입니다..." />
+          </div>
+        ) : audits.length === 0 ? (
+          <div className="p-4">
+            <EmptyState title="감사 기록이 없습니다." />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+                  <th className="py-2 px-3 font-semibold">시각 (UTC)</th>
+                  <th className="py-2 px-3 font-semibold">행위자</th>
+                  <th className="py-2 px-3 font-semibold">액션</th>
+                  <th className="py-2 px-3 font-semibold">대상</th>
+                  <th className="py-2 px-3 font-semibold">상태 전이</th>
+                  <th className="py-2 px-3 font-semibold">Trace ID</th>
+                </tr>
+              </thead>
+              <tbody>
+                {audits.slice(0, 50).map((a) => (
+                  <tr key={a.id} className="border-b border-[#e0e0e0] hover:bg-[#f4f4f4]">
+                    <td className="py-2 px-3 font-mono-num whitespace-nowrap text-[#525252]">
+                      {formatUtcDateTime(a.occurredAt)}
+                    </td>
+                    <td className="py-2 px-3 whitespace-nowrap">{userDisplayName(a.actorId)}</td>
+                    <td className="py-2 px-3 font-mono-num font-semibold text-[#161616] whitespace-nowrap">
+                      {a.action}
+                    </td>
+                    <td className="py-2 px-3 font-mono-num text-[#525252] whitespace-nowrap">
+                      {a.subjectRef.entityType}:{a.subjectRef.entityId.slice(0, 8)}
+                    </td>
+                    <td className="py-2 px-3 font-mono-num text-[#525252]">
+                      {a.beforeState || a.afterState ? `${a.beforeState ?? '—'} → ${a.afterState ?? '—'}` : '—'}
+                    </td>
+                    <td className="py-2 px-3 font-mono-num text-[#525252] whitespace-nowrap">
+                      {a.traceId ? a.traceId.slice(0, 8) : 'seed'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Cancel Project Modal */}
+      <Modal
+        open={cancelOpen}
+        title="프로젝트 취소"
+        subtitle="취소된 프로젝트는 즉시 읽기 전용으로 전환되며 되돌릴 수 없습니다. 대기 결재가 있으면 취소할 수 없습니다."
+        onClose={() => setCancelOpen(false)}
+        testId="cancel-project-modal"
+      >
+        <form onSubmit={handleCancelProject} className="space-y-4">
+          <ErrorBanner error={actionError} onDismiss={() => setActionError(null)} />
+          <div>
+            <label htmlFor="cancel-reason-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              취소 사유 *
+            </label>
+            <textarea
+              id="cancel-reason-input"
+              data-testid="cancel-reason-input"
+              required
+              rows={3}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="프로젝트 취소 사유를 입력하세요..."
+              className="carbon-input"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="tertiary" onClick={() => setCancelOpen(false)}>
+              닫기
+            </Button>
+            <Button type="submit" variant="danger" disabled={cancelling} data-testid="confirm-cancel-project-btn">
+              {cancelling ? '취소 처리 중...' : '프로젝트 취소 확정'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

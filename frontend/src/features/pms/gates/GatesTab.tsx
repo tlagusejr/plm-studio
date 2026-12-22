@@ -1,0 +1,367 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, CheckCircle, ShieldAlert, Send, RefreshCw, BookmarkCheck } from 'lucide-react';
+import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import {
+  formatUtcDateTime,
+  GATE_STATUS_LABELS,
+  STAGE_LABELS,
+  VIOLATION_LABELS,
+} from '../../../api/labels';
+import type { Gate, GateCheck, Member, Project, Violation } from '../../../api/types';
+import { Button, ErrorBanner, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { useSession } from '../../../context/SessionContext';
+
+interface GatesTabProps {
+  project: Project;
+  gates: Gate[];
+  members: Member[];
+  isPm: boolean;
+  isReadOnly: boolean;
+  onVersionUpdated: (version: number) => void;
+  onReloadAll: () => Promise<void>;
+  onNavigateViolation: (v: Violation) => void;
+}
+
+function gateTone(status: Gate['status']): BadgeTone {
+  switch (status) {
+    case 'PASSED':
+      return 'success';
+    case 'IN_REVIEW':
+      return 'warning';
+    case 'OPEN':
+      return 'info';
+    case 'LOCKED':
+      return 'neutral';
+  }
+}
+
+export const GatesTab: React.FC<GatesTabProps> = ({
+  project,
+  gates,
+  members,
+  isPm,
+  isReadOnly,
+  onVersionUpdated,
+  onReloadAll,
+  onNavigateViolation,
+}) => {
+  const { currentUser, sessionEpoch, getRequestContext, getProjectVersion } = useSession();
+
+  const [checkResults, setCheckResults] = useState<Record<string, GateCheck>>({});
+  const [checkingGateId, setCheckingGateId] = useState<string | null>(null);
+  const [submitGate, setSubmitGate] = useState<Gate | null>(null);
+  const [selectedApprovers, setSelectedApprovers] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<ApiError | string | null>(null);
+
+  useEffect(() => {
+    setSubmitGate(null);
+    setSelectedApprovers([]);
+    setCheckResults({});
+    setError(null);
+  }, [sessionEpoch]);
+
+  const eligibleApprovers = useMemo(
+    () => members.filter((m) => m.role === 'APPROVER' && m.userId !== currentUser?.id),
+    [members, currentUser],
+  );
+
+  const handleCheckGate = async (gate: Gate) => {
+    setError(null);
+    setCheckingGateId(gate.id);
+    try {
+      const res = await plmApi.checkGate(project.id, gate.id, getRequestContext());
+      onVersionUpdated(res.projectVersion);
+      setCheckResults((prev) => ({ ...prev, [gate.id]: res }));
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setCheckingGateId(null);
+    }
+  };
+
+  const toggleApprover = (userId: string) => {
+    setSelectedApprovers((prev) => {
+      if (prev.includes(userId)) {
+        return prev.filter((id) => id !== userId);
+      }
+      if (prev.length >= 3) return prev;
+      return [...prev, userId];
+    });
+  };
+
+  const handleSubmitGate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!submitGate) return;
+    if (selectedApprovers.length === 0) {
+      setError('최소 1명의 결재자를 선택하세요.');
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      const version = getProjectVersion(project.id) ?? project.projectVersion;
+      const res = await plmApi.submitGate(
+        project.id,
+        submitGate.id,
+        { approverIds: selectedApprovers },
+        version,
+        getRequestContext(),
+      );
+      onVersionUpdated(res.projectVersion);
+      setSubmitGate(null);
+      setSelectedApprovers([]);
+      await onReloadAll();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const sortedGates = useMemo(() => [...gates].sort((a, b) => a.seq - b.seq), [gates]);
+
+  return (
+    <div className="space-y-5" data-testid="gates-tab">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-semibold text-[#161616]">단계별 게이트 보드 (PLAN → DESIGN → VERIFY → LAUNCH)</h2>
+          <p className="text-xs text-[#525252] mt-0.5">
+            필수 산출물 승인 및 차단 티켓 해소가 완료되어야 게이트 상신 및 통과가 가능합니다. 위반 항목을 클릭하면 해당 화면으로 이동합니다.
+          </p>
+        </div>
+      </div>
+
+      <ErrorBanner
+        error={error}
+        onDismiss={() => setError(null)}
+        onReload={() => {
+          setError(null);
+          void onReloadAll();
+        }}
+        onViolationClick={onNavigateViolation}
+      />
+
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        {sortedGates.map((gate) => {
+          const check = checkResults[gate.id];
+          const violations = check ? check.violations : gate.violations;
+          const isCurrent = gate.status === 'OPEN' || gate.status === 'IN_REVIEW';
+
+          return (
+            <article
+              key={gate.id}
+              data-testid={`gate-card-${gate.stage}`}
+              className={`border flex flex-col justify-between bg-white ${
+                gate.status === 'OPEN'
+                  ? 'border-[#0f62fe] border-t-4'
+                  : gate.status === 'PASSED'
+                    ? 'border-[#198038] border-t-4'
+                    : gate.status === 'IN_REVIEW'
+                      ? 'border-[#161616] border-t-4 border-t-[#f1c21b]'
+                      : 'border-[#e0e0e0] bg-[#f4f4f4]'
+              }`}
+            >
+              <div className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-mono-num text-[#525252]">GATE {gate.seq}</p>
+                    <h3 className="text-base font-semibold text-[#161616]">{STAGE_LABELS[gate.stage]}</h3>
+                  </div>
+                  <StatusBadge
+                    tone={gateTone(gate.status)}
+                    iconType={gate.status === 'LOCKED' ? 'lock' : gate.status === 'IN_REVIEW' ? 'clock' : undefined}
+                    label={GATE_STATUS_LABELS[gate.status]}
+                  />
+                </div>
+
+                <div className="text-xs space-y-1 border-t border-[#e0e0e0] pt-2.5 text-[#525252]">
+                  <div className="flex justify-between">
+                    <span>예정일</span>
+                    <span className="font-mono-num text-[#161616]">{gate.dueDate}</span>
+                  </div>
+                  {gate.passedAt && (
+                    <div className="flex justify-between">
+                      <span>통과 시각</span>
+                      <span className="font-mono-num text-[#198038]">{formatUtcDateTime(gate.passedAt)}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Passed Baseline Badge */}
+                {gate.status === 'PASSED' && gate.baselineId && (
+                  <div
+                    data-testid={`gate-baseline-${gate.stage}`}
+                    className="border border-[#198038] bg-[#f4f4f4] p-2.5 text-xs space-y-1"
+                  >
+                    <div className="flex items-center gap-1.5 text-[#198038] font-semibold">
+                      <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      불변 베이스라인 스냅샷 확정
+                    </div>
+                    <p className="font-mono-num text-[#161616] break-all">
+                      baselineId: {gate.baselineId}
+                    </p>
+                  </div>
+                )}
+
+                {/* Active Approval Request */}
+                {gate.activeRequestId && (
+                  <div className="bg-[#f4f4f4] border border-[#e0e0e0] p-2.5 text-xs flex items-center justify-between gap-2">
+                    <span className="text-[#161616] font-medium">결재 진행 중</span>
+                    <Link
+                      to={`/approvals?box=sent&id=${encodeURIComponent(gate.activeRequestId)}`}
+                      className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                    >
+                      결재 보기 <ArrowRight className="w-3 h-3" />
+                    </Link>
+                  </div>
+                )}
+
+                {/* Violations / Readiness */}
+                {isCurrent && (
+                  <div className="border-t border-[#e0e0e0] pt-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#161616]">통과 조건 점검</span>
+                      {violations.length === 0 ? (
+                        <span className="text-xs text-[#198038] font-semibold inline-flex items-center gap-1">
+                          <CheckCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                          통과 가능
+                        </span>
+                      ) : (
+                        <span className="text-xs text-[#da1e28] font-semibold inline-flex items-center gap-1">
+                          <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                          미충족 {violations.length}건
+                        </span>
+                      )}
+                    </div>
+
+                    {violations.length > 0 && (
+                      <ul className="space-y-1.5" data-testid={`gate-violations-${gate.stage}`}>
+                        {violations.map((v, idx) => (
+                          <li key={`${v.code}-${v.entityId ?? idx}`} className="border border-[#da1e28] bg-white p-2 text-xs">
+                            <p className="font-mono-num text-[11px] font-semibold text-[#da1e28]">
+                              {VIOLATION_LABELS[v.code] ?? v.code}
+                            </p>
+                            <p className="text-[#161616] mt-0.5">{v.message}</p>
+                            <button
+                              type="button"
+                              data-testid={`violation-deeplink-${v.code}${v.entityId ? `-${v.entityId}` : ''}`}
+                              onClick={() => onNavigateViolation(v)}
+                              className="mt-1.5 text-[#0f62fe] hover:underline inline-flex items-center gap-1 font-medium"
+                            >
+                              해당 항목으로 이동 <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Card Actions */}
+              {isCurrent && (
+                <div className="border-t border-[#e0e0e0] p-3 bg-[#f4f4f4] flex flex-wrap gap-2">
+                  <Button
+                    variant="tertiary"
+                    size="sm"
+                    data-testid={`check-gate-btn-${gate.stage}`}
+                    disabled={checkingGateId === gate.id}
+                    onClick={() => void handleCheckGate(gate)}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    조건 재확인
+                  </Button>
+                  {gate.status === 'OPEN' && isPm && !isReadOnly && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      data-testid={`open-submit-gate-btn-${gate.stage}`}
+                      onClick={() => {
+                        setError(null);
+                        setSelectedApprovers([]);
+                        setSubmitGate(gate);
+                      }}
+                    >
+                      <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                      게이트 상신
+                    </Button>
+                  )}
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
+
+      {/* Submit Gate Modal */}
+      <Modal
+        open={Boolean(submitGate)}
+        title={submitGate ? `${STAGE_LABELS[submitGate.stage]} 게이트 상신` : '게이트 상신'}
+        subtitle="활성 APPROVER 멤버 중 1~3명의 결재 순서를 지정하세요. 자기결재와 중복 선택은 금지됩니다."
+        onClose={() => setSubmitGate(null)}
+        testId="submit-gate-modal"
+      >
+        <form onSubmit={handleSubmitGate} className="space-y-4">
+          <ErrorBanner error={error} onDismiss={() => setError(null)} onViolationClick={onNavigateViolation} />
+
+          {eligibleApprovers.length === 0 ? (
+            <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 text-xs text-[#525252]">
+              선택 가능한 활성 APPROVER 멤버가 없습니다. 프로젝트 개요 탭에서 결재자(APPROVER)를 먼저 추가하세요.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-[#161616]">결재자 선택 (클릭 순서가 결재 순번입니다 · 최대 3명)</p>
+              <div className="border border-[#e0e0e0] divide-y divide-[#e0e0e0]">
+                {eligibleApprovers.map((m) => {
+                  const idx = selectedApprovers.indexOf(m.userId);
+                  const checked = idx >= 0;
+                  return (
+                    <label
+                      key={m.userId}
+                      className={`flex items-center justify-between px-3 py-2.5 cursor-pointer text-sm ${
+                        checked ? 'bg-[#edf5ff]' : 'bg-white hover:bg-[#f4f4f4]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleApprover(m.userId)}
+                          data-testid={`gate-approver-checkbox-${m.userId}`}
+                        />
+                        <span className="font-medium text-[#161616]">{m.displayName}</span>
+                      </span>
+                      {checked ? (
+                        <StatusBadge tone="info" label={`${idx + 1}차 결재`} />
+                      ) : (
+                        <span className="text-xs text-[#525252]">APPROVER</span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+            <Button variant="tertiary" onClick={() => setSubmitGate(null)}>
+              취소
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={submitting || selectedApprovers.length === 0}
+              data-testid="confirm-submit-gate-btn"
+            >
+              {submitting ? '상신 중...' : '결재 상신'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

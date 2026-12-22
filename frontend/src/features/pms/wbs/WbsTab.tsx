@@ -1,0 +1,980 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Edit2,
+  Link2,
+  Plus,
+  Trash2,
+  RefreshCw,
+} from 'lucide-react';
+import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { formatPercent } from '../../../api/labels';
+import type { Dependency, Member, Project, Task, Wbs } from '../../../api/types';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
+import { useSession } from '../../../context/SessionContext';
+
+const ROW_HEIGHT = 44;
+
+interface VisibleWbsRow {
+  task: Task;
+  depth: number;
+  hasChildren: boolean;
+}
+
+interface WbsTabProps {
+  project: Project;
+  members: Member[];
+  isPm: boolean;
+  isMember: boolean;
+  isReadOnly: boolean;
+  highlightTaskId?: string | null;
+  overdueOnly?: boolean;
+  onVersionUpdated: (version: number) => void;
+  onReloadProject: () => Promise<void>;
+}
+
+function parseIsoDay(iso: string): number {
+  const [y, m, d] = iso.split('-').map(Number);
+  return Math.floor(Date.UTC(y, (m || 1) - 1, d || 1) / 86_400_000);
+}
+
+function formatDayToMonthLabel(dayNum: number): string {
+  const dt = new Date(dayNum * 86_400_000);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function buildTreeRows(tasks: Task[], collapsedIds: Set<string>): VisibleWbsRow[] {
+  const taskIdSet = new Set(tasks.map((t) => t.id));
+  const childrenMap = new Map<string | null, Task[]>();
+  for (const t of tasks) {
+    const key = t.parentId && taskIdSet.has(t.parentId) ? t.parentId : null;
+    const list = childrenMap.get(key) ?? [];
+    list.push(t);
+    childrenMap.set(key, list);
+  }
+  for (const list of childrenMap.values()) {
+    list.sort((a, b) => a.sortNo - b.sortNo || a.id.localeCompare(b.id));
+  }
+
+  const rows: VisibleWbsRow[] = [];
+  const visited = new Set<string>();
+
+  const walk = (parentId: string | null, depth: number) => {
+    const list = childrenMap.get(parentId) ?? [];
+    for (const t of list) {
+      if (visited.has(t.id)) continue;
+      visited.add(t.id);
+      const kids = childrenMap.get(t.id) ?? [];
+      const hasChildren = kids.length > 0;
+      rows.push({ task: t, depth, hasChildren });
+      if (hasChildren && !collapsedIds.has(t.id)) {
+        walk(t.id, depth + 1);
+      }
+    }
+  };
+
+  walk(null, 0);
+  return rows;
+}
+
+export const WbsTab: React.FC<WbsTabProps> = ({
+  project,
+  members,
+  isPm,
+  isMember,
+  isReadOnly,
+  highlightTaskId,
+  overdueOnly = false,
+  onVersionUpdated,
+  onReloadProject,
+}) => {
+  const { currentUser, sessionEpoch, getRequestContext, getProjectVersion } = useSession();
+
+  const [wbs, setWbs] = useState<Wbs | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<ApiError | string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [showOverdueOnly, setShowOverdueOnly] = useState<boolean>(overdueOnly);
+
+  // Task Modal (create / edit)
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [title, setTitle] = useState('');
+  const [parentId, setParentId] = useState<string>('');
+  const [sortNo, setSortNo] = useState<string>('10');
+  const [assigneeId, setAssigneeId] = useState<string>('');
+  const [startDate, setStartDate] = useState(project.startDate);
+  const [endDate, setEndDate] = useState(project.endDate);
+  const [weight, setWeight] = useState<string>('1');
+  const [progress, setProgress] = useState<string>('0');
+  const [savingTask, setSavingTask] = useState(false);
+
+  // Dependency Modal
+  const [depModalOpen, setDepModalOpen] = useState(false);
+  const [predId, setPredId] = useState('');
+  const [succId, setSuccId] = useState('');
+  const [savingDep, setSavingDep] = useState(false);
+
+  const epochRef = useRef(sessionEpoch);
+  epochRef.current = sessionEpoch;
+
+  useEffect(() => {
+    setShowOverdueOnly(overdueOnly);
+  }, [overdueOnly]);
+
+  // Close all open modals immediately on user switch
+  useEffect(() => {
+    setTaskModalOpen(false);
+    setDepModalOpen(false);
+    setEditingTask(null);
+    setError(null);
+  }, [sessionEpoch]);
+
+  const loadWbs = useCallback(async () => {
+    const reqEpoch = epochRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await plmApi.getWbs(project.id, getRequestContext());
+      if (epochRef.current !== reqEpoch) return;
+      setWbs(res);
+      onVersionUpdated(res.projectVersion);
+    } catch (err) {
+      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+      setError(err instanceof ApiError ? err : String(err));
+    } finally {
+      if (epochRef.current === reqEpoch) setLoading(false);
+    }
+  }, [project.id, getRequestContext, onVersionUpdated]);
+
+  useEffect(() => {
+    void loadWbs();
+  }, [loadWbs, sessionEpoch]);
+
+  const currentVersion = () => getProjectVersion(project.id) ?? wbs?.projectVersion ?? project.projectVersion;
+
+  const memberName = useCallback(
+    (uid: string | null) => {
+      if (!uid) return '미배정';
+      return members.find((m) => m.userId === uid)?.displayName ?? uid.slice(0, 8);
+    },
+    [members],
+  );
+
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
+  const visibleRows = useMemo(() => {
+    if (!wbs) return [];
+    const allRows = buildTreeRows(wbs.tasks, collapsedIds);
+    if (!showOverdueOnly) return allRows;
+    return allRows.filter((r) => r.task.isLeaf && r.task.progress < 100 && r.task.endDate < todayIso);
+  }, [wbs, collapsedIds, showOverdueOnly, todayIso]);
+
+  const taskById = useMemo(() => {
+    const map = new Map<string, Task>();
+    for (const t of wbs?.tasks ?? []) map.set(t.id, t);
+    return map;
+  }, [wbs]);
+
+  const leafTasks = useMemo(() => (wbs?.tasks ?? []).filter((t) => t.isLeaf), [wbs]);
+
+  // Gantt geometry calculation
+  const gantt = useMemo(() => {
+    const dates = [project.startDate, project.endDate];
+    for (const t of wbs?.tasks ?? []) {
+      dates.push(t.startDate, t.endDate);
+    }
+    const dayNums = dates.map(parseIsoDay);
+    const minDay = Math.min(...dayNums);
+    const maxDay = Math.max(...dayNums, minDay + 14);
+    const totalDays = Math.max(14, maxDay - minDay + 1);
+    const pxPerDay = Math.max(4, Math.min(12, Math.ceil(900 / totalDays)));
+    const totalWidth = Math.max(680, totalDays * pxPerDay);
+
+    // Build month ticks
+    const ticks: Array<{ label: string; leftPx: number }> = [];
+    let cursor = minDay;
+    let lastLabel = '';
+    while (cursor <= maxDay) {
+      const lbl = formatDayToMonthLabel(cursor);
+      if (lbl !== lastLabel) {
+        ticks.push({ label: lbl, leftPx: (cursor - minDay) * pxPerDay });
+        lastLabel = lbl;
+      }
+      cursor += 1;
+    }
+
+    const rowIndexMap = new Map<string, number>();
+    visibleRows.forEach((r, idx) => rowIndexMap.set(r.task.id, idx));
+
+    const barRect = (t: Task) => {
+      const startOffset = parseIsoDay(t.startDate) - minDay;
+      const spanDays = Math.max(1, parseIsoDay(t.endDate) - parseIsoDay(t.startDate) + 1);
+      return {
+        left: startOffset * pxPerDay,
+        width: Math.max(8, spanDays * pxPerDay),
+      };
+    };
+
+    return { minDay, maxDay, totalDays, pxPerDay, totalWidth, ticks, rowIndexMap, barRect };
+  }, [project.startDate, project.endDate, wbs, visibleRows]);
+
+  const toggleCollapse = (taskId: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  };
+
+  const openCreateTask = (defaultParentId: string | null = null) => {
+    setError(null);
+    setEditingTask(null);
+    setTitle('');
+    setParentId(defaultParentId ?? '');
+    setSortNo(String(((wbs?.tasks.length ?? 0) + 1) * 10));
+    setAssigneeId('');
+    setStartDate(project.startDate);
+    setEndDate(project.endDate);
+    setWeight('1');
+    setProgress('0');
+    setTaskModalOpen(true);
+  };
+
+  const openEditTask = (task: Task) => {
+    setError(null);
+    setEditingTask(task);
+    setTitle(task.title);
+    setParentId(task.parentId ?? '');
+    setSortNo(String(task.sortNo));
+    setAssigneeId(task.assigneeId ?? '');
+    setStartDate(task.startDate);
+    setEndDate(task.endDate);
+    setWeight(String(task.weight));
+    setProgress(String(task.progress));
+    setTaskModalOpen(true);
+  };
+
+  const canMemberEditProgress = (task: Task): boolean =>
+    !isReadOnly && isMember && !isPm && task.isLeaf && task.assigneeId === currentUser?.id;
+
+  const handleSaveTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSavingTask(true);
+    try {
+      const ver = currentVersion();
+      if (!editingTask) {
+        const res = await plmApi.createTask(
+          project.id,
+          {
+            title: title.trim(),
+            parentId: parentId || null,
+            sortNo: Number(sortNo) || 0,
+            assigneeId: assigneeId || null,
+            startDate,
+            endDate,
+            weight: Number(weight) || 1,
+            progress: Number(progress) || 0,
+          },
+          ver,
+          getRequestContext(),
+        );
+        onVersionUpdated(res.projectVersion);
+      } else if (!isPm && isMember) {
+        // MEMBER can only patch progress on assigned leaf task
+        const res = await plmApi.updateTask(
+          project.id,
+          editingTask.id,
+          { progress: Number(progress) },
+          ver,
+          getRequestContext(),
+        );
+        onVersionUpdated(res.projectVersion);
+      } else {
+        const patch: Record<string, unknown> = {
+          title: title.trim(),
+          parentId: parentId || null,
+          sortNo: Number(sortNo) || 0,
+          assigneeId: assigneeId || null,
+          weight: Number(weight) || 1,
+        };
+        // Only send dates & progress for leaf tasks (derived fields are read-only on parent rows)
+        if (editingTask.isLeaf) {
+          patch.startDate = startDate;
+          patch.endDate = endDate;
+          patch.progress = Number(progress);
+        }
+        const res = await plmApi.updateTask(project.id, editingTask.id, patch, ver, getRequestContext());
+        onVersionUpdated(res.projectVersion);
+      }
+      setTaskModalOpen(false);
+      await loadWbs();
+      await onReloadProject();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setSavingTask(false);
+    }
+  };
+
+  const handleDeleteTask = async (task: Task) => {
+    setError(null);
+    try {
+      const res = await plmApi.deleteTask(project.id, task.id, currentVersion(), getRequestContext());
+      onVersionUpdated(res.projectVersion);
+      await loadWbs();
+      await onReloadProject();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err : String(err));
+    }
+  };
+
+  const handleCreateDependency = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!predId || !succId) {
+      setError('선행 작업과 후행 작업을 모두 선택하세요.');
+      return;
+    }
+    setError(null);
+    setSavingDep(true);
+    try {
+      const res = await plmApi.createDependency(
+        project.id,
+        { predecessorId: predId, successorId: succId },
+        currentVersion(),
+        getRequestContext(),
+      );
+      onVersionUpdated(res.projectVersion);
+      setDepModalOpen(false);
+      setPredId('');
+      setSuccId('');
+      await loadWbs();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setSavingDep(false);
+    }
+  };
+
+  const handleDeleteDependency = async (dep: Dependency) => {
+    setError(null);
+    try {
+      const res = await plmApi.deleteDependency(project.id, dep.id, currentVersion(), getRequestContext());
+      onVersionUpdated(res.projectVersion);
+      await loadWbs();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setError(err instanceof ApiError ? err : String(err));
+    }
+  };
+
+  const isMemberOnlyEdit = Boolean(editingTask && !isPm && isMember);
+
+  return (
+    <div className="space-y-4" data-testid="wbs-tab">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#f4f4f4] border border-[#e0e0e0] px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <span className="text-xs text-[#525252] block">프로젝트 가중 진척률</span>
+            <span className="text-lg font-semibold font-mono-num text-[#161616]" data-testid="wbs-project-progress">
+              {formatPercent(wbs?.progress ?? project.progress)}
+            </span>
+          </div>
+          <label className="inline-flex items-center gap-1.5 text-xs text-[#161616] bg-white border border-[#e0e0e0] px-2.5 py-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showOverdueOnly}
+              onChange={(e) => setShowOverdueOnly(e.target.checked)}
+            />
+            지연 작업만 보기
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="tertiary" size="sm" onClick={() => void loadWbs()}>
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            새로고침
+          </Button>
+          {isPm && !isReadOnly && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="open-add-dependency-btn"
+                onClick={() => {
+                  setError(null);
+                  setDepModalOpen(true);
+                }}
+              >
+                <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                FS 의존선 추가
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                data-testid="open-add-task-btn"
+                onClick={() => openCreateTask(null)}
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                작업 추가
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <ErrorBanner
+        error={error}
+        onDismiss={() => setError(null)}
+        onReload={() => {
+          setError(null);
+          void loadWbs();
+          void onReloadProject();
+        }}
+      />
+
+      {loading ? (
+        <LoadingState label="WBS 트리 및 간트 타임라인을 불러오는 중입니다..." />
+      ) : !wbs || visibleRows.length === 0 ? (
+        <EmptyState
+          title="등록된 WBS 작업이 없습니다."
+          description={isPm && !isReadOnly ? '상단의 작업 추가 버튼으로 WBS를 편성하세요.' : '표시할 작업이 없습니다.'}
+        />
+      ) : (
+        <>
+          {/* Synchronized Split WBS Tree + Read-Only Gantt Timeline */}
+          <div className="border border-[#e0e0e0] bg-white flex w-full overflow-hidden" data-testid="wbs-gantt-split">
+            {/* Left WBS Tree Pane */}
+            <div
+              className="w-[180px] sm:w-[320px] lg:w-[490px] xl:w-[540px] shrink-0 border-r border-[#161616] bg-white overflow-hidden"
+              data-testid="wbs-tree-pane"
+            >
+              {/* Fixed 44px Header */}
+              <div
+                className="flex items-center bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs font-semibold text-[#525252] px-2"
+                style={{ height: `${ROW_HEIGHT}px` }}
+              >
+                <div className="flex-1 min-w-0 truncate">작업명</div>
+                <div className="hidden lg:block w-20 text-center shrink-0">담당자</div>
+                <div className="hidden xl:block w-14 text-right shrink-0">가중치</div>
+                <div className="w-16 text-right shrink-0 pr-1">진척률</div>
+                <div className="hidden sm:block w-20 text-right shrink-0">작업</div>
+              </div>
+
+              {/* Tree Rows (Strictly 44px each) */}
+              <div>
+                {visibleRows.map(({ task, depth, hasChildren }) => {
+                  const isCollapsed = collapsedIds.has(task.id);
+                  const isHighlighted = highlightTaskId === task.id;
+                  const canEdit = (!isReadOnly && isPm) || canMemberEditProgress(task);
+                  return (
+                    <div
+                      key={task.id}
+                      data-testid={`wbs-tree-row-${task.id}`}
+                      data-row-task-id={task.id}
+                      style={{ height: `${ROW_HEIGHT}px` }}
+                      className={`flex items-center border-b border-[#e0e0e0] px-2 text-xs ${
+                        isHighlighted
+                          ? 'bg-[#edf5ff]'
+                          : !task.isLeaf
+                            ? 'bg-[#f4f4f4] font-semibold'
+                            : 'bg-white hover:bg-[#f4f4f4]'
+                      }`}
+                    >
+                      <div
+                        className="flex-1 min-w-0 flex items-center gap-1 overflow-hidden"
+                        style={{ paddingLeft: `${depth * 14}px` }}
+                      >
+                        {hasChildren ? (
+                          <button
+                            type="button"
+                            aria-label={isCollapsed ? `${task.title} 펼치기` : `${task.title} 접기`}
+                            data-testid={`wbs-toggle-${task.id}`}
+                            onClick={() => toggleCollapse(task.id)}
+                            className="p-0.5 text-[#161616] hover:bg-[#e0e0e0] shrink-0"
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="w-4 shrink-0 inline-block" aria-hidden="true" />
+                        )}
+                        <span className="truncate text-[#161616]" title={task.title}>
+                          {task.title}
+                        </span>
+                      </div>
+
+                      <div className="hidden lg:block w-20 text-center truncate text-[#525252] px-1 shrink-0">
+                        {memberName(task.assigneeId)}
+                      </div>
+
+                      <div className="hidden xl:block w-14 text-right font-mono-num text-[#525252] shrink-0">
+                        {Number(task.weight).toFixed(2)}
+                      </div>
+
+                      <div
+                        className="w-16 text-right font-mono-num text-[#161616] pr-1 shrink-0"
+                        data-testid={`wbs-progress-${task.id}`}
+                      >
+                        {formatPercent(task.progress)}
+                      </div>
+
+                      <div className="hidden sm:flex w-20 items-center justify-end gap-0.5 shrink-0">
+                        {canEdit && (
+                          <button
+                            type="button"
+                            aria-label={`${task.title} 수정`}
+                            data-testid={`wbs-edit-${task.id}`}
+                            onClick={() => openEditTask(task)}
+                            className="p-1 text-[#0f62fe] hover:bg-[#e0e0e0]"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {isPm && !isReadOnly && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label={`${task.title} 하위 작업 추가`}
+                              data-testid={`wbs-add-child-${task.id}`}
+                              onClick={() => openCreateTask(task.id)}
+                              className="p-1 text-[#161616] hover:bg-[#e0e0e0]"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`${task.title} 삭제`}
+                              data-testid={`wbs-delete-${task.id}`}
+                              onClick={() => void handleDeleteTask(task)}
+                              className="p-1 text-[#da1e28] hover:bg-[#e0e0e0]"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right Read-Only Gantt Timeline (Horizontal Scroll ONLY here!) */}
+            <div
+              className="flex-1 min-w-0 overflow-x-auto bg-white"
+              data-testid="gantt-scroll-container"
+              aria-label="읽기 전용 간트 타임라인"
+            >
+              <div style={{ width: `${gantt.totalWidth}px` }} className="relative">
+                {/* Fixed 44px Timeline Header */}
+                <div
+                  className="relative bg-[#f4f4f4] border-b border-[#e0e0e0]"
+                  style={{ height: `${ROW_HEIGHT}px` }}
+                >
+                  {gantt.ticks.map((tick) => (
+                    <div
+                      key={`${tick.label}-${tick.leftPx}`}
+                      style={{ left: `${tick.leftPx}px` }}
+                      className="absolute top-0 bottom-0 border-l border-[#e0e0e0] px-1.5 flex items-center text-[11px] font-mono-num text-[#525252] whitespace-nowrap"
+                    >
+                      {tick.label}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Gantt Rows (Strictly 44px each, 1:1 with visibleRows) */}
+                <div className="relative">
+                  {/* Vertical month gridlines */}
+                  {gantt.ticks.map((tick) => (
+                    <div
+                      key={`grid-${tick.label}-${tick.leftPx}`}
+                      style={{ left: `${tick.leftPx}px`, height: `${visibleRows.length * ROW_HEIGHT}px` }}
+                      className="absolute top-0 border-l border-[#f4f4f4] pointer-events-none"
+                    />
+                  ))}
+
+                  {visibleRows.map(({ task }) => {
+                    const rect = gantt.barRect(task);
+                    const pct = Math.min(100, Math.max(0, task.progress));
+                    return (
+                      <div
+                        key={task.id}
+                        data-testid={`gantt-row-${task.id}`}
+                        data-row-task-id={task.id}
+                        style={{ height: `${ROW_HEIGHT}px` }}
+                        className="relative border-b border-[#e0e0e0] flex items-center"
+                      >
+                        <div
+                          data-testid={`gantt-bar-${task.id}`}
+                          title={`${task.title}: ${task.startDate} ~ ${task.endDate} (${formatPercent(task.progress)})`}
+                          style={{ left: `${rect.left}px`, width: `${rect.width}px` }}
+                          className={`absolute h-5 overflow-hidden ${
+                            task.isLeaf
+                              ? 'bg-[#e0e0e0] border border-[#0f62fe]'
+                              : 'bg-[#d0e2ff] border border-[#161616]'
+                          }`}
+                        >
+                          <div
+                            style={{ width: `${pct}%` }}
+                            className={`h-full ${task.isLeaf ? 'bg-[#0f62fe]' : 'bg-[#161616]'}`}
+                          />
+                        </div>
+                        <span
+                          style={{ left: `${rect.left + rect.width + 6}px` }}
+                          className="absolute text-[11px] font-mono-num text-[#525252] whitespace-nowrap pointer-events-none"
+                        >
+                          {formatPercent(task.progress)}
+                        </span>
+                      </div>
+                    );
+                  })}
+
+                  {/* FS Dependency Connectors SVG Overlay */}
+                  {wbs.dependencies.length > 0 && (
+                    <svg
+                      width={gantt.totalWidth}
+                      height={visibleRows.length * ROW_HEIGHT}
+                      className="absolute inset-0 pointer-events-none"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <marker
+                          id="fs-arrow"
+                          markerWidth="6"
+                          markerHeight="6"
+                          refX="5"
+                          refY="3"
+                          orient="auto"
+                        >
+                          <path d="M0,0 L6,3 L0,6 Z" fill="#161616" />
+                        </marker>
+                      </defs>
+                      {wbs.dependencies.map((dep) => {
+                        const predIdx = gantt.rowIndexMap.get(dep.predecessorId);
+                        const succIdx = gantt.rowIndexMap.get(dep.successorId);
+                        const predTask = taskById.get(dep.predecessorId);
+                        const succTask = taskById.get(dep.successorId);
+                        if (predIdx === undefined || succIdx === undefined || !predTask || !succTask) return null;
+                        const pRect = gantt.barRect(predTask);
+                        const sRect = gantt.barRect(succTask);
+                        const x1 = pRect.left + pRect.width;
+                        const y1 = predIdx * ROW_HEIGHT + ROW_HEIGHT / 2;
+                        const x2 = sRect.left;
+                        const y2 = succIdx * ROW_HEIGHT + ROW_HEIGHT / 2;
+                        const midX = x1 + 10;
+                        const path = `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
+                        return (
+                          <path
+                            key={dep.id}
+                            d={path}
+                            fill="none"
+                            stroke="#161616"
+                            strokeWidth="1.25"
+                            markerEnd="url(#fs-arrow)"
+                          />
+                        );
+                      })}
+                    </svg>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* FS Dependencies Summary Table */}
+          <section className="border border-[#e0e0e0] bg-white" aria-label="FS 선후행 의존선">
+            <div className="px-4 py-2.5 bg-[#f4f4f4] border-b border-[#e0e0e0] flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-[#161616]">FS 선후행 의존선 ({wbs.dependencies.length})</h3>
+              <span className="text-xs text-[#525252]">선행 종료일 &lt; 후행 시작일 · 선행 100% 완료 후 후행 진척 입력</span>
+            </div>
+            {wbs.dependencies.length === 0 ? (
+              <p className="p-4 text-xs text-[#525252]">등록된 FS 의존선이 없습니다.</p>
+            ) : (
+              <ul className="divide-y divide-[#e0e0e0] text-xs">
+                {wbs.dependencies.map((dep) => {
+                  const pred = taskById.get(dep.predecessorId);
+                  const succ = taskById.get(dep.successorId);
+                  return (
+                    <li
+                      key={dep.id}
+                      data-testid={`dep-row-${dep.id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <StatusBadge tone="neutral" label="FS" />
+                        <span className="font-medium text-[#161616]">{pred?.title ?? dep.predecessorId}</span>
+                        <span className="text-[#525252]">→</span>
+                        <span className="font-medium text-[#161616]">{succ?.title ?? dep.successorId}</span>
+                      </div>
+                      {isPm && !isReadOnly && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void handleDeleteDependency(dep)}
+                          className="text-[#da1e28]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          연결 삭제
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
+
+      {/* Create / Edit Task Modal */}
+      <Modal
+        open={taskModalOpen}
+        title={editingTask ? `작업 수정 — ${editingTask.title}` : '새 WBS 작업 추가'}
+        subtitle={
+          isMemberOnlyEdit
+            ? '담당자(MEMBER)는 본인이 담당한 리프 작업의 진척률만 수정할 수 있습니다.'
+            : editingTask && !editingTask.isLeaf
+              ? '상위 그룹 작업의 일정과 진척률은 하위 작업에서 자동 계산되며 직접 수정할 수 없습니다.'
+              : '작업 기간은 프로젝트 기간 안에 있어야 하며 가중치는 양수(0.01 이상)입니다.'
+        }
+        onClose={() => setTaskModalOpen(false)}
+        testId="task-modal"
+      >
+        <form onSubmit={handleSaveTask} className="space-y-4">
+          <ErrorBanner error={error} onDismiss={() => setError(null)} />
+
+          <div>
+            <label htmlFor="task-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              작업명 *
+            </label>
+            <input
+              id="task-title-input"
+              data-testid="task-title-input"
+              type="text"
+              required
+              disabled={isMemberOnlyEdit}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="carbon-input"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="task-parent-select" className="block text-xs font-semibold text-[#161616] mb-1">
+                상위 작업 (이동)
+              </label>
+              <select
+                id="task-parent-select"
+                data-testid="task-parent-select"
+                disabled={isMemberOnlyEdit}
+                value={parentId}
+                onChange={(e) => setParentId(e.target.value)}
+                className="carbon-input"
+              >
+                <option value="">루트 (최상위)</option>
+                {(wbs?.tasks ?? [])
+                  .filter((t) => t.id !== editingTask?.id)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.title}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="task-assignee-select" className="block text-xs font-semibold text-[#161616] mb-1">
+                담당자
+              </label>
+              <select
+                id="task-assignee-select"
+                data-testid="task-assignee-select"
+                disabled={isMemberOnlyEdit}
+                value={assigneeId}
+                onChange={(e) => setAssigneeId(e.target.value)}
+                className="carbon-input"
+              >
+                <option value="">미배정</option>
+                {members.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.displayName} ({m.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="task-start-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                시작일 *
+              </label>
+              <input
+                id="task-start-input"
+                data-testid="task-start-input"
+                type="date"
+                required
+                disabled={isMemberOnlyEdit || Boolean(editingTask && !editingTask.isLeaf)}
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="carbon-input font-mono-num"
+              />
+            </div>
+            <div>
+              <label htmlFor="task-end-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                종료일 *
+              </label>
+              <input
+                id="task-end-input"
+                data-testid="task-end-input"
+                type="date"
+                required
+                disabled={isMemberOnlyEdit || Boolean(editingTask && !editingTask.isLeaf)}
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="carbon-input font-mono-num"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="task-sortno-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                정렬 순서
+              </label>
+              <input
+                id="task-sortno-input"
+                data-testid="task-sortno-input"
+                type="number"
+                min={0}
+                disabled={isMemberOnlyEdit}
+                value={sortNo}
+                onChange={(e) => setSortNo(e.target.value)}
+                className="carbon-input font-mono-num"
+              />
+            </div>
+            <div>
+              <label htmlFor="task-weight-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                가중치
+              </label>
+              <input
+                id="task-weight-input"
+                data-testid="task-weight-input"
+                type="number"
+                step="0.01"
+                min="0.01"
+                disabled={isMemberOnlyEdit}
+                value={weight}
+                onChange={(e) => setWeight(e.target.value)}
+                className="carbon-input font-mono-num"
+              />
+            </div>
+            <div>
+              <label htmlFor="task-progress-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                진척률 (%)
+              </label>
+              <input
+                id="task-progress-input"
+                data-testid="task-progress-input"
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                disabled={Boolean(editingTask && !editingTask.isLeaf)}
+                value={progress}
+                onChange={(e) => setProgress(e.target.value)}
+                className="carbon-input font-mono-num"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+            <Button variant="tertiary" onClick={() => setTaskModalOpen(false)}>
+              취소
+            </Button>
+            <Button type="submit" variant="primary" disabled={savingTask} data-testid="save-task-btn">
+              {savingTask ? '저장 중...' : editingTask ? '작업 저장' : '작업 생성'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Add FS Dependency Modal */}
+      <Modal
+        open={depModalOpen}
+        title="FS 선후행 의존선 추가"
+        subtitle="서로 다른 리프 작업 간에만 연결할 수 있으며 선행 종료일 < 후행 시작일이어야 합니다."
+        onClose={() => setDepModalOpen(false)}
+        testId="dependency-modal"
+      >
+        <form onSubmit={handleCreateDependency} className="space-y-4">
+          <ErrorBanner error={error} onDismiss={() => setError(null)} />
+
+          <div>
+            <label htmlFor="dep-pred-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              선행 작업 (Predecessor) *
+            </label>
+            <select
+              id="dep-pred-select"
+              data-testid="dep-pred-select"
+              required
+              value={predId}
+              onChange={(e) => setPredId(e.target.value)}
+              className="carbon-input"
+            >
+              <option value="">리프 작업 선택...</option>
+              {leafTasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title} ({t.startDate} ~ {t.endDate})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="dep-succ-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              후행 작업 (Successor) *
+            </label>
+            <select
+              id="dep-succ-select"
+              data-testid="dep-succ-select"
+              required
+              value={succId}
+              onChange={(e) => setSuccId(e.target.value)}
+              className="carbon-input"
+            >
+              <option value="">리프 작업 선택...</option>
+              {leafTasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title} ({t.startDate} ~ {t.endDate})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+            <Button variant="tertiary" onClick={() => setDepModalOpen(false)}>
+              취소
+            </Button>
+            <Button type="submit" variant="primary" disabled={savingDep} data-testid="save-dep-btn">
+              {savingDep ? '추가 중...' : 'FS 연결 추가'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};
