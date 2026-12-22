@@ -8,9 +8,9 @@ import type {
   BomSummary,
   Eco,
   EcoCreate,
-  EcoItem,
   EcoItemInput,
   EcoPut,
+  EcoRevisionRef,
   EcoSubmit,
   Part,
   PdmDocument,
@@ -26,7 +26,7 @@ import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../h
 import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
-import { isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
+import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 
@@ -297,10 +297,20 @@ const CreateEcoModal: React.FC<{
   );
 };
 
+interface EcoDraftItem extends EcoItemInput {
+  /** 화면 표시용 식별 정보. 서버에 보낼 때는 toEcoItemInputs로 계약 필드만 추린다. */
+  meta: {
+    number: string;
+    name: string;
+    from: EcoRevisionRef | null;
+    to: EcoRevisionRef | null;
+  };
+}
+
 interface EcoDraftValue {
   title: string;
   reason: string;
-  items: EcoItemInput[];
+  items: EcoDraftItem[];
 }
 
 function toDraftValue(eco: Eco): EcoDraftValue {
@@ -312,8 +322,27 @@ function toDraftValue(eco: Eco): EcoDraftValue {
       entityId: item.entityId,
       fromRevisionId: item.from?.revisionId ?? null,
       toRevisionId: item.to.revisionId,
+      meta: {
+        number: item.number,
+        name: item.name,
+        from: item.from,
+        to: item.to,
+      },
     })),
   };
+}
+
+function toEcoItemInputs(items: EcoDraftItem[]): EcoItemInput[] {
+  return items.map((item) => ({
+    entityType: item.entityType,
+    entityId: item.entityId,
+    fromRevisionId: item.fromRevisionId ?? null,
+    toRevisionId: item.toRevisionId,
+  }));
+}
+
+function formatEcoRevisionRef(ref: EcoRevisionRef): string {
+  return `${formatPdmRevisionLabel(ref.revisionLabel, ref.iteration)} · ${LIFECYCLE_LABELS[ref.state]}`;
 }
 
 const EcoDetailPanel: React.FC<{
@@ -390,7 +419,7 @@ const EcoDetailPanel: React.FC<{
       {
         title: submitted.value.title.trim(),
         reason: submitted.value.reason.trim() || null,
-        items: submitted.value.items.map((it) => ({ ...it })),
+        items: toEcoItemInputs(submitted.value.items),
       },
       submitted.baseVersion,
     );
@@ -406,7 +435,7 @@ const EcoDetailPanel: React.FC<{
     }
   };
 
-  const addItem = (input: EcoItemInput): string | null => {
+  const addItem = (input: EcoDraftItem): string | null => {
     if (!draft.value) return '초안을 불러오는 중입니다.';
     if (draft.value.items.some((it) => it.entityType === input.entityType && it.entityId === input.entityId)) {
       return '같은 유형·대상은 한 ECO에 한 번만 담을 수 있습니다.';
@@ -595,20 +624,19 @@ const EcoDetailPanel: React.FC<{
                   </p>
                 ) : (
                   <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-eco-item-list">
-                    {draft.value.items.map((entry, index) => {
-                      const serverItem: EcoItem | undefined = item.items.find(
-                        (si) => si.entityType === entry.entityType && si.entityId === entry.entityId,
-                      );
-                      return (
+                    {draft.value.items.map((entry, index) => (
                         <li key={`${entry.entityType}:${entry.entityId}`} className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="space-y-0.5 min-w-0">
                             <p className="font-medium text-[#161616]">
                               <span className="font-mono-num mr-1.5">{entry.entityType}</span>
-                              {serverItem ? `${serverItem.number} ${serverItem.name}` : entry.entityId}
+                              <span className="font-mono-num">{entry.meta.number}</span>{' '}
+                              <span>{entry.meta.name}</span>
                             </p>
-                            <p className="text-[#525252] font-mono-num break-all">
-                              {entry.fromRevisionId ? `from ${entry.fromRevisionId}` : 'from —'} → to {entry.toRevisionId}
-                              {serverItem ? ` (${serverItem.to.revisionLabel} ${LIFECYCLE_LABELS[serverItem.to.state]})` : ''}
+                            <p className="text-[#525252] text-[11px] break-all">
+                              {entry.meta.from ? `이전 ${formatEcoRevisionRef(entry.meta.from)}` : '신규 대상'} →{' '}
+                              {entry.meta.to
+                                ? `고정 ${formatEcoRevisionRef(entry.meta.to)} · ${entry.toRevisionId}`
+                                : `고정 개정 ${entry.toRevisionId}`}
                             </p>
                           </div>
                           <Button
@@ -621,8 +649,7 @@ const EcoDetailPanel: React.FC<{
                             제거
                           </Button>
                         </li>
-                      );
-                    })}
+                    ))}
                   </ul>
                 )}
                 <EcoItemPicker scoped={scoped} onAdd={addItem} />
@@ -678,11 +705,11 @@ const EcoDetailPanel: React.FC<{
                           <td className="py-2 px-3">{entry.name}</td>
                           <td className="py-2 px-3">
                             {entry.from
-                              ? `${entry.from.revisionLabel} · ${LIFECYCLE_LABELS[entry.from.state]}`
+                              ? formatEcoRevisionRef(entry.from)
                               : '—'}
                           </td>
                           <td className="py-2 px-3">
-                            {entry.to.revisionLabel} · {LIFECYCLE_LABELS[entry.to.state]}
+                            {formatEcoRevisionRef(entry.to)}
                           </td>
                         </tr>
                       ))}
@@ -739,7 +766,7 @@ const EcoDetailPanel: React.FC<{
 
 const EcoItemPicker: React.FC<{
   scoped: PdmScope;
-  onAdd: (input: EcoItemInput) => string | null;
+  onAdd: (input: EcoDraftItem) => string | null;
 }> = ({ scoped, onAdd }) => {
   const [entityType, setEntityType] = useState<'PART' | 'BOM' | 'DOCUMENT'>('PART');
   const [entityId, setEntityId] = useState('');
@@ -798,13 +825,19 @@ const EcoItemPicker: React.FC<{
 
   const options: Array<{ id: string; label: string }> =
     entityType === 'PART'
-      ? (partsQuery.data?.items ?? []).map((p) => ({ id: p.id, label: `${p.number} — ${p.name} (${p.revision.revisionLabel})` }))
+      ? (partsQuery.data?.items ?? []).map((p) => ({
+          id: p.id,
+          label: `${p.number} — ${p.name} (${formatPdmRevisionLabel(p.revision.revisionLabel, p.revision.iteration)})`,
+        }))
       : entityType === 'BOM'
         ? (bomsQuery.data?.items ?? []).map((b) => ({
             id: b.id,
-            label: `${b.rootPartNumber} ${b.rootPartName} · ${b.revision.revisionLabel}`,
+            label: `${b.rootPartNumber} ${b.rootPartName} · ${formatPdmRevisionLabel(b.revision.revisionLabel, b.revision.iteration)}`,
           }))
-        : (docsQuery.data?.items ?? []).map((d) => ({ id: d.id, label: `${d.number} — ${d.title} (${d.revision.revisionLabel})` }));
+        : (docsQuery.data?.items ?? []).map((d) => ({
+            id: d.id,
+            label: `${d.number} — ${d.title} (${formatPdmRevisionLabel(d.revision.revisionLabel, d.revision.iteration)})`,
+          }));
 
   const listLoading =
     (entityType === 'PART' && partsQuery.status === 'loading') ||
@@ -823,11 +856,41 @@ const EcoItemPicker: React.FC<{
       setPickerError('대상과 변경 후 개정을 선택하세요.');
       return;
     }
+    const revisions = revisionsQuery.data ?? [];
+    const toRev = revisions.find((rev) => rev.revisionId === toRevisionId);
+    const fromRev = fromRevisionId ? revisions.find((rev) => rev.revisionId === fromRevisionId) : undefined;
+    const selectedPart = entityType === 'PART' ? partsQuery.data?.items.find((p) => p.id === entityId) : undefined;
+    const selectedBom = entityType === 'BOM' ? bomsQuery.data?.items.find((b) => b.id === entityId) : undefined;
+    const selectedDoc = entityType === 'DOCUMENT' ? docsQuery.data?.items.find((d) => d.id === entityId) : undefined;
+    const number = selectedPart?.number ?? selectedBom?.rootPartNumber ?? selectedDoc?.number ?? entityId;
+    const name = selectedPart?.name ?? selectedBom?.rootPartName ?? selectedDoc?.title ?? entityType;
+    if (!toRev) {
+      setPickerError('고정할 개정 정보를 불러온 뒤 다시 선택하세요.');
+      return;
+    }
     const error = onAdd({
       entityType,
       entityId,
-      fromRevisionId: fromRevisionId || null,
-      toRevisionId,
+      fromRevisionId: fromRev?.revisionId ?? (fromRevisionId || null),
+      toRevisionId: toRev.revisionId,
+      meta: {
+        number,
+        name,
+        from: fromRev
+          ? {
+              revisionId: fromRev.revisionId,
+              revisionLabel: fromRev.revisionLabel,
+              iteration: fromRev.iteration,
+              state: fromRev.state,
+            }
+          : null,
+        to: {
+          revisionId: toRev.revisionId,
+          revisionLabel: toRev.revisionLabel,
+          iteration: toRev.iteration,
+          state: toRev.state,
+        },
+      },
     });
     if (error) setPickerError(error);
   };
@@ -897,7 +960,7 @@ const EcoItemPicker: React.FC<{
             <option value="">없음 (신규)</option>
             {(revisionsQuery.data ?? []).map((rev) => (
               <option key={rev.revisionId} value={rev.revisionId}>
-                {rev.revisionLabel} · {LIFECYCLE_LABELS[rev.state]}
+                {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
               </option>
             ))}
           </select>
@@ -917,7 +980,7 @@ const EcoItemPicker: React.FC<{
             <option value="">{revisionsQuery.status === 'loading' ? '불러오는 중...' : '개정 선택'}</option>
             {(revisionsQuery.data ?? []).map((rev) => (
               <option key={rev.revisionId} value={rev.revisionId}>
-                {rev.revisionLabel} · {LIFECYCLE_LABELS[rev.state]}
+                {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
               </option>
             ))}
           </select>

@@ -100,6 +100,18 @@ async function loginAt(page: Page, login: string, url: string): Promise<void> {
   await waitForFontsAndIdle(page);
 }
 
+async function captureScreen(page: Page, fileName: string, fullPage = true): Promise<void> {
+  fs.mkdirSync(PDM_VISUAL_DIR, { recursive: true });
+  await waitForFontsAndIdle(page);
+  await assertNoPageHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(PDM_VISUAL_DIR, fileName), fullPage });
+}
+
+function revisionDisplay(label: string, iteration: number): string {
+  const suffix = `.${iteration}`;
+  return label.endsWith(suffix) ? label : `${label}${suffix}`;
+}
+
 async function createPartViaUi(page: Page, number: string, name: string): Promise<string> {
   await expect(page.getByTestId('pdm-open-create-part-btn')).toBeEnabled();
   await page.getByTestId('pdm-open-create-part-btn').click();
@@ -235,6 +247,12 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
     const rootSave = await saveBomAndWait(page);
     expect(rootSave.status()).toBe(200);
     await waitForFontsAndIdle(page);
+    const rootBomContainer = page.getByTestId('pdm-bom-container');
+    await expect(rootBomContainer).toContainText('P-SUB');
+    await expect(rootBomContainer).toContainText('P-LEAF');
+    await rootBomContainer.locator('[data-testid^="bom-row-"]').first().click();
+    await expect(page.getByTestId('bom-detail-pane')).toContainText('P-SUB');
+    await captureScreen(page, 'pdm-bom-tree-detail.png');
 
     // 역조회: LEAF → SUB BOM → ROOT BOM 경로
     await page.goto(`/pdm/parts?scope=${scope.id}&part=${leafPartId}`);
@@ -284,21 +302,72 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
     });
     expect(revListRes.ok()).toBeTruthy();
     const revisions = ((await revListRes.json()) as { items: PdmRevisionView[] }).items;
-    const revA1 = revisions.find((rev) => rev.revisionLabel === 'A.1')?.revisionId;
-    const revA2 = revisions.find((rev) => rev.revisionLabel === 'A.2')?.revisionId;
+    // API는 revisionLabel 'A'와 iteration 1,2를 분리한다. 두 개정의 소속·라벨·반복 번호·고정 ID를 모두 검증한다.
+    expect(revisions).toHaveLength(2);
+    const revA1 = revisions.find((rev) => rev.revisionLabel === 'A' && rev.iteration === 1);
+    const revA2 = revisions.find((rev) => rev.revisionLabel === 'A' && rev.iteration === 2);
     expect(revA1).toBeTruthy();
     expect(revA2).toBeTruthy();
+    expect(revA1!.revisionId).not.toBe(revA2!.revisionId);
+    expect(revA1!.sequenceNo).toBe(1);
+    expect(revA2!.sequenceNo).toBe(2);
+    expect(revisionDisplay(revA1!.revisionLabel, revA1!.iteration)).toBe('A.1');
+    expect(revisionDisplay(revA2!.revisionLabel, revA2!.iteration)).toBe('A.2');
+    const fixedLines: Record<string, string[]> = {};
+    for (const rev of [revA1!, revA2!]) {
+      const fixedRes = await request.get(
+        `/api/v1/pdm/scopes/${scope.id}/boms/${rootBomId}?revisionId=${rev.revisionId}`,
+        { headers: { 'X-Demo-User': 'pm' } },
+      );
+      expect(fixedRes.ok()).toBeTruthy();
+      const fixedBody = (await fixedRes.json()) as { item: BomDetail };
+      expect(fixedBody.item.id).toBe(rootBomId);
+      expect(fixedBody.item.revision.revisionId).toBe(rev.revisionId);
+      expect(fixedBody.item.revision.revisionLabel).toBe('A');
+      expect(fixedBody.item.revision.iteration).toBe(rev.iteration);
+      fixedLines[String(rev.iteration)] = fixedBody.item.lines.map((line) => line.childPartNumber);
+    }
+    expect(fixedLines['1']).not.toContain('P-LEAF');
+    expect(fixedLines['2']).toContain('P-LEAF');
 
-    await page.getByTestId('pdm-bom-diff-from').selectOption(revA1!);
-    await page.getByTestId('pdm-bom-diff-to').selectOption(revA2!);
+    const fromSelect = page.getByTestId('pdm-bom-diff-from');
+    const toSelect = page.getByTestId('pdm-bom-diff-to');
+    await expect(fromSelect.locator(`option[value="${revA1!.revisionId}"]`)).toContainText('A.1');
+    await expect(fromSelect.locator(`option[value="${revA2!.revisionId}"]`)).toContainText('A.2');
+    await expect(toSelect.locator(`option[value="${revA1!.revisionId}"]`)).toContainText('A.1');
+    await expect(toSelect.locator(`option[value="${revA2!.revisionId}"]`)).toContainText('A.2');
+    await fromSelect.selectOption(revA1!.revisionId);
+    await toSelect.selectOption(revA2!.revisionId);
     const diffPromise = page.waitForResponse(
       (res) => res.request().method() === 'GET' && /\/boms\/[^/]+\/diff/.test(new URL(res.url()).pathname),
     );
     await page.getByTestId('pdm-bom-diff-btn').click();
-    expect((await diffPromise).status()).toBe(200);
+    const diffResponse = await diffPromise;
+    expect(diffResponse.status()).toBe(200);
+    const diffBody = (await diffResponse.json()) as {
+      item: {
+        bomId: string;
+        fromRevisionId: string;
+        toRevisionId: string;
+        entries: Array<{
+          lineKey: string;
+          kinds: string[];
+          before: { childPartNumber: string } | null;
+          after: { childPartNumber: string } | null;
+        }>;
+      };
+    };
+    expect(diffBody.item.fromRevisionId).toBe(revA1!.revisionId);
+    expect(diffBody.item.toRevisionId).toBe(revA2!.revisionId);
+    const addedLeaf = diffBody.item.entries.find(
+      (entry) => entry.kinds.includes('ADDED') && entry.after?.childPartNumber === 'P-LEAF',
+    );
+    expect(addedLeaf, 'A.2에서 추가된 P-LEAF diff 항목').toBeTruthy();
+    expect(addedLeaf!.before).toBeNull();
     const diffResult = page.getByTestId('pdm-bom-diff-result');
     await expect(diffResult).toContainText('추가');
     await expect(diffResult).toContainText('P-LEAF');
+    await captureScreen(page, 'pdm-bom-diff.png');
     tracker.assertClean();
   });
 
@@ -328,9 +397,11 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
 
       // A가 먼저 체크아웃
       await pageA.getByTestId('pdm-doc-checkout-btn').click();
-      await expect(pageA.getByTestId('pdm-doc-checkout-info')).toContainText('김설계');
+      await expect(pageA.getByTestId('pdm-doc-checkout-info')).toContainText(
+        users.engineer.displayName,
+      );
 
-      // B의 오래된 화면에서 체크아웃 시도 → 409 CHECKOUT_CONFLICT
+      // B의 오래된 화면에서 체크아웃 시도 → 최신 범위 버전이 아니므로 409 STALE_VERSION
       const [conflictResponse] = await Promise.all([
         pageB.waitForResponse(
           (res) => res.request().method() === 'POST' && /\/documents\/[^/]+\/checkout$/.test(new URL(res.url()).pathname),
@@ -338,19 +409,59 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
         pageB.getByTestId('pdm-doc-checkout-btn').click(),
       ]);
       expect(conflictResponse.status()).toBe(409);
-      const conflictBody = (await conflictResponse.json()) as { code: string };
-      expect(['CHECKOUT_CONFLICT', 'STALE_VERSION']).toContain(conflictBody.code);
-      await expect(pageB.getByTestId('api-error-banner')).toContainText(conflictBody.code);
+      const conflictBody = (await conflictResponse.json()) as {
+        code: string;
+        message: string;
+        traceId: string;
+      };
+      expect(conflictBody.code).toBe('STALE_VERSION');
+      expect(conflictBody.message).toBeTruthy();
+      expect(conflictBody.traceId).toBeTruthy();
+      const staleBanner = pageB.getByTestId('stale-version-banner');
+      await expect(staleBanner).toBeVisible();
+      await expect(staleBanner).toContainText('409 STALE_VERSION');
+      await expect(staleBanner).toContainText(conflictBody.message);
+      await expect(staleBanner).toContainText(conflictBody.traceId);
+      await expect(staleBanner).toContainText('최신 데이터를 다시 불러온 뒤');
+      await expect(pageB.getByTestId('stale-reload-btn')).toBeVisible();
+      // 다른 사용자의 체크아웃 잠금이 화면에 보이고, B에게는 취소·체크인·재체크아웃 권한이 없다.
+      await expect(pageB.getByTestId('pdm-doc-checkout-info')).toContainText(users.engineer.displayName);
+      await expect(pageB.getByTestId('pdm-doc-other-checkout')).toContainText(users.engineer.displayName);
+      await expect(pageB.getByTestId('pdm-doc-other-checkout')).toContainText('체크아웃했습니다');
+      await expect(pageB.getByTestId(`pdm-doc-row-${document.id}`)).toContainText(users.engineer.displayName);
+      await expect(pageB.getByTestId('pdm-doc-checkout-btn')).toHaveCount(0);
+      await expect(pageB.getByTestId('pdm-doc-cancel-checkout-btn')).toHaveCount(0);
+      await expect(pageB.getByTestId('pdm-doc-checkin-form')).toHaveCount(0);
+      await captureScreen(pageB, 'pdm-document-conflict.png');
 
       // A가 체크아웃 취소
       await pageA.getByTestId('pdm-doc-cancel-checkout-btn').click();
       await expect(pageA.getByTestId('pdm-doc-checkout-info')).toHaveCount(0);
+      await expect(pageA.getByTestId('pdm-doc-checkout-btn')).toBeVisible();
 
-      // B가 최신 상태를 다시 조회한 뒤 체크아웃 + 첫 체크인
+      // B가 최신 상태를 다시 조회한 뒤 최신 버전에서 배타 체크아웃
       await pageB.getByTestId('pdm-doc-refresh-btn').click();
       await expect(pageB.getByTestId('pdm-doc-checkout-btn')).toBeVisible();
-      await pageB.getByTestId('pdm-doc-checkout-btn').click();
-      await expect(pageB.getByTestId('pdm-doc-checkout-info')).toContainText('박피엠');
+      const [checkoutBResponse] = await Promise.all([
+        pageB.waitForResponse(
+          (res) => res.request().method() === 'POST' && /\/documents\/[^/]+\/checkout$/.test(new URL(res.url()).pathname),
+        ),
+        pageB.getByTestId('pdm-doc-checkout-btn').click(),
+      ]);
+      expect(checkoutBResponse.status()).toBe(200);
+      const checkoutBBody = (await checkoutBResponse.json()) as {
+        result: { checkout: { userId: string } | null };
+      };
+      expect(checkoutBBody.result.checkout?.userId).toBe(users.pm.id);
+      await expect(pageB.getByTestId('pdm-doc-checkout-info')).toContainText(users.pm.displayName);
+      // 최신 버전에서도 B가 보유한 동안 A는 배타적으로 막힌다.
+      await pageA.getByTestId('pdm-doc-refresh-btn').click();
+      await expect(pageA.getByTestId('pdm-doc-checkout-info')).toContainText(users.pm.displayName);
+      await expect(pageA.getByTestId('pdm-doc-other-checkout')).toContainText(users.pm.displayName);
+      await expect(pageA.getByTestId('pdm-doc-checkout-btn')).toHaveCount(0);
+      await expect(pageA.getByTestId('pdm-doc-cancel-checkout-btn')).toHaveCount(0);
+      await expect(pageA.getByTestId('pdm-doc-checkin-form')).toHaveCount(0);
+
       await pageB.getByTestId('pdm-doc-checkin-file').setInputFiles({
         name: 'spec_v1.txt',
         mimeType: 'text/plain',
@@ -391,11 +502,20 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
       });
       expect(versionsRes.ok()).toBeTruthy();
       const versions = ((await versionsRes.json()) as { items: DocumentVersion[] }).items;
-      const v1 = versions.find((v) => v.revision.revisionLabel === 'A.1');
-      const v2 = versions.find((v) => v.revision.revisionLabel === 'A.2');
+      expect(versions).toHaveLength(2);
+      const v1 = versions.find((v) => v.revision.revisionLabel === 'A' && v.revision.iteration === 1);
+      const v2 = versions.find((v) => v.revision.revisionLabel === 'A' && v.revision.iteration === 2);
+      expect(v1).toBeTruthy();
+      expect(v2).toBeTruthy();
+      expect(v1!.revision.revisionId).not.toBe(v2!.revision.revisionId);
       expect(v1?.file?.fileName).toBe('spec_v1.txt');
       expect(v2?.file?.fileName).toBe('spec_v2.txt');
       expect(v1?.file?.sha256).not.toBe(v2?.file?.sha256);
+      await expect(pageB.getByTestId('pdm-doc-versions-list')).toContainText('A.1');
+      await expect(pageB.getByTestId('pdm-doc-versions-list')).toContainText('A.2');
+      await expect(pageB.getByTestId('pdm-doc-versions-list')).toContainText('spec_v1.txt');
+      await expect(pageB.getByTestId('pdm-doc-versions-list')).toContainText('spec_v2.txt');
+      await captureScreen(pageB, 'pdm-document-history.png');
 
       // 과거 버전 A.1 보기 + 다운로드
       await pageB.getByTestId(`pdm-doc-version-view-${v1!.revision.revisionId}`).click();
@@ -436,20 +556,35 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
     const ecoId = new URL(page.url()).searchParams.get('eco')!;
     await expect(page.getByTestId('pdm-eco-edit-form')).toBeVisible();
 
-    // 품목 개정 A.1을 고정 대상으로 추가하고 저장
+    // 품목 최신 개정(A.1)을 고정 대상으로 추가하고 저장
+    const partRevisionLabel = revisionDisplay(part.revision.revisionLabel, part.revision.iteration);
     const picker = page.getByTestId('pdm-eco-item-picker');
     const entitySelect = picker.getByTestId('pdm-eco-item-entity');
     await expect(entitySelect.locator(`option[value="${part.id}"]`)).toHaveCount(1);
     await entitySelect.selectOption(part.id);
-    await expect(picker.getByTestId('pdm-eco-item-to')).not.toHaveValue('');
+    const toRevisionSelect = picker.getByTestId('pdm-eco-item-to');
+    await expect(toRevisionSelect).not.toHaveValue('');
+    const selectedToRevisionId = await toRevisionSelect.inputValue();
+    expect(selectedToRevisionId).toBe(part.revision.revisionId);
+    await expect(toRevisionSelect.locator(`option[value="${selectedToRevisionId}"]`)).toContainText(
+      partRevisionLabel,
+    );
     await picker.getByTestId('pdm-eco-item-add-btn').click();
-    await expect(page.getByTestId('pdm-eco-item-list')).toContainText(part.number);
+    const expectDraftItem = async () => {
+      const list = page.getByTestId('pdm-eco-item-list');
+      await expect(list).toContainText(part.number);
+      await expect(list).toContainText(part.name);
+      await expect(list).toContainText(partRevisionLabel);
+      await expect(list).toContainText(part.revision.revisionId);
+    };
+    await expectDraftItem();
     const savePromise = page.waitForResponse(
       (res) => res.request().method() === 'PUT' && /\/ecos\/[^/]+$/.test(new URL(res.url()).pathname),
     );
     await page.getByTestId('pdm-eco-save-btn').click();
     expect((await savePromise).status()).toBe(200);
     await expect(page.getByTestId('pdm-eco-submit-btn')).toBeEnabled();
+    await expectDraftItem();
 
     const submitEcoToApprovers = async () => {
       await page.getByTestId('pdm-eco-submit-btn').click();
@@ -466,6 +601,10 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
       expect(res.status()).toBe(200);
       await expect(modal).toHaveCount(0);
       await expect(page.getByTestId('pdm-eco-readonly-reason')).toContainText('결재 중인 ECO는 편집할 수 없습니다');
+      const table = page.getByTestId('pdm-eco-items-table');
+      await expect(table).toContainText(part.number);
+      await expect(table).toContainText(part.name);
+      await expect(table).toContainText(partRevisionLabel);
     };
     await submitEcoToApprovers();
 
@@ -483,6 +622,7 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
     // ECO DRAFT 복귀 후 재상신
     await loginAt(page, 'engineer', `/pdm/eco?scope=${scope.id}&eco=${ecoId}`);
     await expect(page.getByTestId('pdm-eco-edit-form')).toBeVisible();
+    await expectDraftItem();
     await expect(page.getByTestId('pdm-eco-submit-btn')).toBeEnabled();
     await submitEcoToApprovers();
 
@@ -499,6 +639,7 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
     // 회수 후 다시 상신 → QA 중간 승인 → Director 최종 승인
     await loginAt(page, 'engineer', `/pdm/eco?scope=${scope.id}&eco=${ecoId}`);
     await expect(page.getByTestId('pdm-eco-edit-form')).toBeVisible();
+    await expectDraftItem();
     await expect(page.getByTestId('pdm-eco-submit-btn')).toBeEnabled();
     await submitEcoToApprovers();
     const thirdApproval = await findPendingEcoApproval(request, 'mine', 'qa', scope.id, ecoId);
@@ -536,7 +677,26 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
     expect(ecnsRes.ok()).toBeTruthy();
     const ecns = ((await ecnsRes.json()) as { items: Ecn[] }).items.filter((ecn) => ecn.ecoId === ecoId);
     expect(ecns).toHaveLength(1);
+    expect(ecns[0].id).toBe(ecoAfterFinal.item.ecnId);
     expect(ecns[0].number).toBe(`ECN-${ecoNumber}`);
+    expect(ecns[0].items).toHaveLength(1);
+    expect(ecns[0].items[0].number).toBe(part.number);
+    expect(ecoAfterFinal.item.items).toHaveLength(1);
+    expect(ecoAfterFinal.item.items[0].number).toBe(part.number);
+    expect(ecoAfterFinal.item.items[0].name).toBe(part.name);
+
+    // 발행 ECO와 ECN을 실제 화면에서 확인하고 캡처한다.
+    await loginAt(page, 'pm', `/pdm/eco?scope=${scope.id}&eco=${ecoId}`);
+    await expect(page.getByTestId('pdm-eco-detail')).toContainText('발행 완료');
+    await expect(page.getByTestId('pdm-eco-ecn-link')).toBeVisible();
+    await captureScreen(page, 'pdm-eco-released.png');
+    await page.getByTestId('pdm-eco-ecn-link').click();
+    await expect(page).toHaveURL(new RegExp(`ecn=${ecns[0].id}`));
+    await expect(page.getByTestId('pdm-ecn-detail')).toContainText(ecns[0].number);
+    await expect(page.getByTestId('pdm-ecn-items')).toContainText(part.number);
+    await expect(page.getByTestId('pdm-ecn-items')).toContainText(partRevisionLabel);
+    await expect(page.getByTestId('pdm-ecn-items')).toContainText('발행됨');
+    await captureScreen(page, 'pdm-ecn.png');
 
     const partDetailRes = await request.get(`/api/v1/pdm/scopes/${scope.id}/parts/${part.id}`, {
       headers: { 'X-Demo-User': 'pm' },
@@ -597,6 +757,7 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
       await expect(pageB.getByTestId('pdm-conflict-notice')).toContainText('409 STALE_VERSION');
       await expect(pageB.getByTestId('pdm-part-edit-name')).toHaveValue('B가 충돌 후 유지할 이름');
       await expect(pageB.getByTestId('pdm-part-dirty-indicator')).toBeVisible();
+      await captureScreen(pageB, 'pdm-part-conflict.png');
 
       // 최신본 재조회 후 사용자가 rebase를 골라야만 다시 저장된다.
       await pageB.getByTestId('pdm-conflict-reload-btn').click();

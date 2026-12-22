@@ -6,7 +6,13 @@ import {
   type BomPermission,
   type BomViewRow,
 } from '../contract/bomView';
-import { validateNote, validateQuantity, validateSortNo, validateUnit } from '../common/pdmHelpers';
+import {
+  formatPdmRevisionLabel,
+  validateNote,
+  validateQuantity,
+  validateSortNo,
+  validateUnit,
+} from '../common/pdmHelpers';
 
 export type BomEditableFieldKey = 'quantity' | 'unit' | 'note' | 'sortNo' | 'row';
 export type BomFieldErrors = Partial<Record<BomEditableFieldKey, string>>;
@@ -191,7 +197,7 @@ export function buildBomRows(
       partRevisionId: line.childPartRevisionId,
       number: line.childPartNumber,
       name: line.childPartName,
-      partRevision: line.childPartRevisionLabel,
+      partRevision: formatPdmRevisionLabel(line.childPartRevisionLabel, line.childPartIteration),
       hasChildren: children.length > 0 || !!line.childBomRevisionId,
       quantity: line.quantity,
       totalQuantity: line.quantity,
@@ -233,7 +239,7 @@ export function buildBomRows(
         partRevisionId: node.line.childPartRevisionId,
         number: node.line.childPartNumber,
         name: node.line.childPartName,
-        partRevision: node.line.childPartRevisionLabel,
+        partRevision: formatPdmRevisionLabel(node.line.childPartRevisionLabel, node.line.childPartIteration),
         hasChildren,
         quantity: node.line.quantity,
         totalQuantity: total,

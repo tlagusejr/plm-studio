@@ -38,7 +38,7 @@ describe('Parts screen flows', () => {
             bomId: 'bom-1',
             bomRevisionId: 'brev-1',
             usage: 'EBOM',
-            revisionLabel: 'A.1',
+            revisionLabel: 'A',
             iteration: 1,
             state: 'IN_WORK',
             rootPartId: 'part-root',
@@ -137,7 +137,7 @@ describe('Parts screen flows', () => {
     await user.click(screen.getByTestId('pdm-part-where-used-btn'));
     const path = await screen.findByTestId('pdm-where-used-path-0');
     expect(path).toHaveTextContent('P-ROOT');
-    expect(path).toHaveTextContent('A.1.1');
+    expect(path).toHaveTextContent('A.1');
     expect(within(path).getByTestId('pdm-where-used-link-0-0')).toHaveAttribute(
       'href',
       '/pdm/bom?scope=scope-1&bom=bom-1&bomRev=brev-1',

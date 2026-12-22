@@ -18,7 +18,7 @@ import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import type { BomViewProps } from '../contract/bomView';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
-import { toDisplayError, validateRequiredText } from '../common/pdmHelpers';
+import { formatPdmRevisionLabel, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { BomContainer } from './BomContainer';
@@ -202,7 +202,7 @@ const BomWorkspace: React.FC<{
                       </span>
                       <StatusBadge
                         tone={lifecycleTone(bom.revision.state)}
-                        label={`${bom.revision.revisionLabel} · ${LIFECYCLE_LABELS[bom.revision.state]}`}
+                        label={`${formatPdmRevisionLabel(bom.revision.revisionLabel, bom.revision.iteration)} · ${LIFECYCLE_LABELS[bom.revision.state]}`}
                       />
                     </div>
                     <p className="text-xs text-[#161616]">
@@ -349,13 +349,18 @@ const CreateBomModal: React.FC<{
             </option>
             {parts.map((part) => (
               <option key={part.id} value={part.id}>
-                {part.number} — {part.name} ({part.revision.revisionLabel} {LIFECYCLE_LABELS[part.revision.state]})
+                {part.number} — {part.name} ({formatPdmRevisionLabel(part.revision.revisionLabel, part.revision.iteration)}{' '}
+                {LIFECYCLE_LABELS[part.revision.state]})
               </option>
             ))}
           </select>
           {selectedPart && (
             <p className="text-[11px] text-[#525252] mt-1">
-              루트 개정 <span className="font-mono-num">{selectedPart.revision.revisionLabel}</span>으로 고정합니다. 같은 루트·용도의 BOM은 중복 생성할 수 없습니다.
+              루트 개정{' '}
+              <span className="font-mono-num">
+                {formatPdmRevisionLabel(selectedPart.revision.revisionLabel, selectedPart.revision.iteration)}
+              </span>
+              으로 고정합니다. 같은 루트·용도의 BOM은 중복 생성할 수 없습니다.
             </p>
           )}
         </div>

@@ -13,6 +13,12 @@ export function toDisplayError(err: unknown): ApiError | string | null {
   return '요청 처리 중 오류가 발생했습니다.';
 }
 
+/** API는 revisionLabel(예: A)과 iteration(1,2)을 분리해 내려준다. 화면 표시용 A.1, A.2를 만든다. */
+export function formatPdmRevisionLabel(revisionLabel: string, iteration: number): string {
+  const suffix = `.${iteration}`;
+  return revisionLabel.endsWith(suffix) ? revisionLabel : `${revisionLabel}${suffix}`;
+}
+
 export function toViewError(err: unknown): BomViewError {
   if (err instanceof ApiError) {
     return { message: err.message, traceId: err.traceId || null };

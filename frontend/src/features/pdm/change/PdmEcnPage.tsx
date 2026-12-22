@@ -9,7 +9,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useScopedQuery } from '../../../hooks';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
-import { toDisplayError } from '../common/pdmHelpers';
+import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
 import { usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 
@@ -183,10 +183,12 @@ const EcnDetail: React.FC<{
                     <td className="py-2 px-3 font-mono-num">{entry.number}</td>
                     <td className="py-2 px-3">{entry.name}</td>
                     <td className="py-2 px-3">
-                      {entry.from ? `${entry.from.revisionLabel} · ${LIFECYCLE_LABELS[entry.from.state]}` : '—'}
+                      {entry.from
+                        ? `${formatPdmRevisionLabel(entry.from.revisionLabel, entry.from.iteration)} · ${LIFECYCLE_LABELS[entry.from.state]}`
+                        : '—'}
                     </td>
                     <td className="py-2 px-3">
-                      {entry.to.revisionLabel} · {LIFECYCLE_LABELS[entry.to.state]}
+                      {formatPdmRevisionLabel(entry.to.revisionLabel, entry.to.iteration)} · {LIFECYCLE_LABELS[entry.to.state]}
                     </td>
                   </tr>
                 ))}

@@ -28,6 +28,7 @@ import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import {
   formatFileSize,
+  formatPdmRevisionLabel,
   isStaleVersion,
   toDisplayError,
   triggerBrowserDownload,
@@ -199,7 +200,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                       <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{doc.number}</span>
                       <StatusBadge
                         tone={lifecycleTone(doc.revision.state)}
-                        label={`${doc.revision.revisionLabel} · ${LIFECYCLE_LABELS[doc.revision.state]}`}
+                        label={`${formatPdmRevisionLabel(doc.revision.revisionLabel, doc.revision.iteration)} · ${LIFECYCLE_LABELS[doc.revision.state]}`}
                       />
                     </div>
                     <p className="text-xs text-[#161616]">{doc.title}</p>
@@ -555,7 +556,7 @@ const DocumentDetailPanel: React.FC<{
                 <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{item.number}</span>
                 <StatusBadge
                   tone={lifecycleTone(item.revision.state)}
-                  label={`${item.revision.revisionLabel} · ${LIFECYCLE_LABELS[item.revision.state]}`}
+                  label={`${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)} · ${LIFECYCLE_LABELS[item.revision.state]}`}
                 />
                 {!isLatest && <StatusBadge tone="neutral" label="과거 개정" />}
                 {item.checkout && <StatusBadge tone="warning" label="체크아웃됨" />}
@@ -605,6 +606,16 @@ const DocumentDetailPanel: React.FC<{
           {actionError && (
             <ErrorBanner
               error={toDisplayError(actionError)}
+              onReload={() => {
+                checkoutMutation.clearError();
+                cancelMutation.clearError();
+                checkinMutation.clearError();
+                revisionMutation.clearError();
+                downloadMutation.clearError();
+                void detailQuery.reload();
+                void versionsQuery.reload();
+                void listQuery.reload();
+              }}
               onDismiss={() => {
                 checkoutMutation.clearError();
                 cancelMutation.clearError();
@@ -894,7 +905,9 @@ const DocumentDetailPanel: React.FC<{
                     <li key={rev.revisionId} className={`p-2.5 space-y-1.5 ${isCurrent ? 'bg-[#edf5ff]' : ''}`}>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-num text-xs font-semibold">{rev.revisionLabel}</span>
+                          <span className="font-mono-num text-xs font-semibold">
+                            {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)}
+                          </span>
                           <StatusBadge tone={lifecycleTone(rev.state)} label={LIFECYCLE_LABELS[rev.state]} />
                           {isLatestRev && <span className="text-[11px] text-[#525252]">최신</span>}
                           {isCurrent && <span className="text-[11px] text-[#525252]">현재 보는 개정</span>}
@@ -923,7 +936,9 @@ const DocumentDetailPanel: React.FC<{
                                 if (outcome.kind === 'applied') {
                                   const name = outcome.result.fileName ?? version.file?.fileName ?? 'document.bin';
                                   triggerBrowserDownload(outcome.result.blob, name);
-                                  setDownloadMessage(`${rev.revisionLabel} 이전 버전 다운로드를 시작했습니다: ${name}`);
+                                  setDownloadMessage(
+                                    `${formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} 이전 버전 다운로드를 시작했습니다: ${name}`,
+                                  );
                                 }
                               }}
                             >
@@ -1001,7 +1016,11 @@ const DocumentDetailPanel: React.FC<{
       <Modal
         open={revisionOpen}
         title="새 개정 만들기"
-        subtitle={item ? `${item.number} ${item.revision.revisionLabel}` : undefined}
+        subtitle={
+          item
+            ? `${item.number} ${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}`
+            : undefined
+        }
         onClose={() => setRevisionOpen(false)}
         testId="pdm-doc-revision-modal"
       >

@@ -28,6 +28,7 @@ import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import {
+  formatPdmRevisionLabel,
   isStaleVersion,
   toDisplayError,
   validateRequiredText,
@@ -205,7 +206,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                       <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{part.number}</span>
                       <StatusBadge
                         tone={lifecycleTone(part.revision.state)}
-                        label={`${part.revision.revisionLabel} · ${LIFECYCLE_LABELS[part.revision.state]}`}
+                        label={`${formatPdmRevisionLabel(part.revision.revisionLabel, part.revision.iteration)} · ${LIFECYCLE_LABELS[part.revision.state]}`}
                       />
                     </div>
                     <p className="text-xs text-[#161616]">{part.name}</p>
@@ -555,7 +556,7 @@ const PartDetailPanel: React.FC<{
                 <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{item.number}</span>
                 <StatusBadge
                   tone={lifecycleTone(item.revision.state)}
-                  label={`${item.revision.revisionLabel} · ${LIFECYCLE_LABELS[item.revision.state]}`}
+                  label={`${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)} · ${LIFECYCLE_LABELS[item.revision.state]}`}
                 />
                 {!isLatest && <StatusBadge tone="neutral" label="과거 개정" />}
               </div>
@@ -763,7 +764,9 @@ const PartDetailPanel: React.FC<{
                     <li key={rev.revisionId} className={`p-2.5 flex flex-wrap items-center justify-between gap-2 ${isCurrent ? 'bg-[#edf5ff]' : ''}`}>
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono-num text-xs font-semibold">{rev.revisionLabel}</span>
+                          <span className="font-mono-num text-xs font-semibold">
+                            {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)}
+                          </span>
                           <StatusBadge tone={lifecycleTone(rev.state)} label={LIFECYCLE_LABELS[rev.state]} />
                           {isLatestRev && <span className="text-[11px] text-[#525252]">최신</span>}
                         </div>
@@ -832,7 +835,7 @@ const PartDetailPanel: React.FC<{
                                 className="text-[#0f62fe] hover:underline font-mono-num"
                                 data-testid={`pdm-where-used-link-${index}-${stepIndex}`}
                               >
-                                {step.rootPartNumber} {step.revisionLabel}.{step.iteration}
+                                {step.rootPartNumber} {formatPdmRevisionLabel(step.revisionLabel, step.iteration)}
                               </Link>
                               <StatusBadge tone={lifecycleTone(step.state)} label={LIFECYCLE_LABELS[step.state]} />
                               <span className="text-[#525252]">
@@ -899,7 +902,11 @@ const PartDetailPanel: React.FC<{
       <Modal
         open={revisionModal !== null}
         title={revisionModal === 'NEW_REVISION' ? '새 개정 만들기' : '새 반복 만들기'}
-        subtitle={item ? `${item.number} ${item.revision.revisionLabel}` : undefined}
+        subtitle={
+          item
+            ? `${item.number} ${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}`
+            : undefined
+        }
         onClose={() => setRevisionModal(null)}
         testId="pdm-part-revision-modal"
       >
@@ -962,7 +969,9 @@ const PartDetailPanel: React.FC<{
 
       {revisionsQuery.data && (
         <span className="sr-only" data-testid="pdm-part-revision-options">
-          {revisionsQuery.data.items.map((r) => r.revisionLabel).join(',')}
+          {revisionsQuery.data.items
+            .map((r) => formatPdmRevisionLabel(r.revisionLabel, r.iteration))
+            .join(',')}
         </span>
       )}
     </div>

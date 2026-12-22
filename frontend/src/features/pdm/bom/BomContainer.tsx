@@ -34,6 +34,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import {
   asApiError,
+  formatPdmRevisionLabel,
   isStaleVersion,
   toDisplayError,
   toViewError,
@@ -217,8 +218,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           partRevisionId: detail.rootPartRevisionId,
           number: detail.rootPartNumber,
           name: detail.rootPartName,
-          partRevision: rootPart.revision.revisionLabel,
-          bomRevision: detail.revision.revisionLabel,
+          partRevision: formatPdmRevisionLabel(rootPart.revision.revisionLabel, rootPart.revision.iteration),
+          bomRevision: formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration),
           state: detail.revision.state,
         }
       : null;
@@ -436,16 +437,18 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 onChange={(e) => onSelectRevision(e.target.value === 'latest' ? null : e.target.value)}
                 className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs text-[#161616]"
               >
-                <option value="latest">최신 ({detail.revision.revisionLabel})</option>
+                <option value="latest">
+                  최신 ({formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)})
+                </option>
                 {revisions.map((rev) => (
                   <option key={rev.revisionId} value={rev.revisionId}>
-                    {rev.revisionLabel} · {LIFECYCLE_LABELS[rev.state]}
+                    {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
                   </option>
                 ))}
               </select>
               <StatusBadge
                 tone={revisionTone(detail.revision.state)}
-                label={`${detail.revision.revisionLabel} · ${LIFECYCLE_LABELS[detail.revision.state]}`}
+                label={`${formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)} · ${LIFECYCLE_LABELS[detail.revision.state]}`}
               />
               {revisionId && <StatusBadge tone="neutral" label="고정 개정" />}
               <span className="text-[11px] text-[#525252] font-mono-num">
@@ -564,7 +567,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 >
                   {revisions.map((rev) => (
                     <option key={rev.revisionId} value={rev.revisionId}>
-                      {rev.revisionLabel} · {LIFECYCLE_LABELS[rev.state]}
+                      {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
                     </option>
                   ))}
                 </select>
@@ -585,7 +588,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 >
                   {revisions.map((rev) => (
                     <option key={rev.revisionId} value={rev.revisionId}>
-                      {rev.revisionLabel} · {LIFECYCLE_LABELS[rev.state]}
+                      {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
                     </option>
                   ))}
                 </select>
@@ -711,7 +714,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       <Modal
         open={revisionModal !== null}
         title={revisionModal === 'NEW_REVISION' ? 'BOM 새 개정 만들기' : 'BOM 새 반복 만들기'}
-        subtitle={detail ? `${detail.rootPartNumber} · ${detail.revision.revisionLabel}` : undefined}
+        subtitle={
+          detail
+            ? `${detail.rootPartNumber} · ${formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)}`
+            : undefined
+        }
         onClose={() => setRevisionModal(null)}
         testId="pdm-bom-revision-modal"
       >
@@ -940,7 +947,8 @@ const BomPartPickerModal: React.FC<{
             <option value="">{partsQuery.status === 'loading' ? '품목 불러오는 중...' : parts.length === 0 ? '등록된 품목 없음' : '품목 선택'}</option>
             {parts.map((part) => (
               <option key={part.id} value={part.id}>
-                {part.number} — {part.name} ({part.revision.revisionLabel} {LIFECYCLE_LABELS[part.revision.state]})
+                {part.number} — {part.name} ({formatPdmRevisionLabel(part.revision.revisionLabel, part.revision.iteration)}{' '}
+                {LIFECYCLE_LABELS[part.revision.state]})
               </option>
             ))}
           </select>
@@ -967,7 +975,7 @@ const BomPartPickerModal: React.FC<{
               <option value="">{revisionsQuery.status === 'loading' ? '개정 불러오는 중...' : '개정 선택'}</option>
               {revisions.map((rev) => (
                 <option key={rev.revisionId} value={rev.revisionId}>
-                  {rev.revisionLabel} · {LIFECYCLE_LABELS[rev.state]}
+                  {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
                 </option>
               ))}
             </select>
@@ -987,13 +995,14 @@ const BomPartPickerModal: React.FC<{
               <option value="">하위 BOM 없음</option>
               {childBoms.map((bom) => (
                 <option key={bom.id} value={bom.id}>
-                  {bom.rootPartNumber} · {bom.revision.revisionLabel} ({LIFECYCLE_LABELS[bom.revision.state]})
+                  {bom.rootPartNumber} · {formatPdmRevisionLabel(bom.revision.revisionLabel, bom.revision.iteration)} ({LIFECYCLE_LABELS[bom.revision.state]})
                 </option>
               ))}
             </select>
             {selectedChildBom && (
               <p className="text-[11px] text-[#525252] mt-1">
-                하위 BOM 개정 {selectedChildBom.revision.revisionLabel}을 고정합니다. 루트 개정이 선택한 자품목 개정과 같아야 합니다.
+                하위 BOM 개정{' '}
+                {formatPdmRevisionLabel(selectedChildBom.revision.revisionLabel, selectedChildBom.revision.iteration)}을 고정합니다. 루트 개정이 선택한 자품목 개정과 같아야 합니다.
               </p>
             )}
           </div>
