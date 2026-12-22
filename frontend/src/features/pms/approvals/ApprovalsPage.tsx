@@ -78,46 +78,57 @@ export const ApprovalsPage: React.FC = () => {
     setItems([]);
   }, [sessionEpoch, box]);
 
-  const loadList = useCallback(async () => {
-    const reqEpoch = epochRef.current;
-    const seq = ++listSeqRef.current;
-    const baseCtx = getRequestContext();
-    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
-    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+  const loadList = useCallback(
+    async (options?: { preserveSelection?: boolean }) => {
+      const preserveSelection = options?.preserveSelection ?? false;
+      const reqEpoch = epochRef.current;
+      const seq = ++listSeqRef.current;
+      const baseCtx = getRequestContext();
+      const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+      const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
 
-    setLoadingList(true);
-    setError(null);
-    try {
-      const res = await plmApi.listApprovals(box, ctx);
-      if (listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
-      setItems(res.items);
-      if (res.items.length > 0) {
-        setSelectedId((prev) => {
-          const nextId =
-            paramId && res.items.some((i) => i.id === paramId)
-              ? paramId
-              : prev && res.items.some((i) => i.id === prev)
-                ? prev
-                : res.items[0].id;
-          if (nextId !== prev) {
-            setDetail(null);
-            setComment('');
-            setValidationMsg(null);
-          }
-          return nextId;
-        });
-      } else {
-        setSelectedId(null);
-        setDetail(null);
+      if (!preserveSelection) {
+        setLoadingList(true);
       }
-    } catch (err) {
-      if (isAbortError(err) || listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      cleanup();
-      if (listSeqRef.current === seq && epochRef.current === reqEpoch) setLoadingList(false);
-    }
-  }, [box, getRequestContext, paramId]);
+      setError(null);
+      try {
+        const res = await plmApi.listApprovals(box, ctx);
+        if (listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
+        setItems(res.items);
+        if (preserveSelection) {
+          // Keep the just-decided approval selected & displayed in detail panel;
+          // do NOT auto-jump to another pending item when the decided item leaves the box.
+          return;
+        }
+        if (res.items.length > 0) {
+          setSelectedId((prev) => {
+            const nextId =
+              paramId && res.items.some((i) => i.id === paramId)
+                ? paramId
+                : prev && res.items.some((i) => i.id === prev)
+                  ? prev
+                  : res.items[0].id;
+            if (nextId !== prev) {
+              setDetail(null);
+              setComment('');
+              setValidationMsg(null);
+            }
+            return nextId;
+          });
+        } else {
+          setSelectedId(null);
+          setDetail(null);
+        }
+      } catch (err) {
+        if (isAbortError(err) || listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
+        setError(err instanceof ApiError ? err : String(err));
+      } finally {
+        cleanup();
+        if (listSeqRef.current === seq && epochRef.current === reqEpoch) setLoadingList(false);
+      }
+    },
+    [box, getRequestContext, paramId],
+  );
 
   const loadDetail = useCallback(
     async (id: string) => {
@@ -241,7 +252,7 @@ export const ApprovalsPage: React.FC = () => {
         setDetail(res.result);
       }
       setComment('');
-      await loadList();
+      await loadList({ preserveSelection: true });
     } catch (err) {
       if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err : String(err));
@@ -323,7 +334,7 @@ export const ApprovalsPage: React.FC = () => {
 
       {loadingList ? (
         <LoadingState label="결재 목록을 불러오는 중입니다..." />
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && !matchedDetail ? (
         <EmptyState
           title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
           description="게이트 또는 산출물 개정을 상신하면 순차 결재가 여기에 표시됩니다."
@@ -332,32 +343,41 @@ export const ApprovalsPage: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Approval List */}
           <div className="lg:col-span-5 border border-[#e0e0e0] bg-white divide-y divide-[#e0e0e0]">
-            {items.map((a) => {
-              const selected = a.id === selectedId;
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  data-testid={`approval-item-${a.id}`}
-                  onClick={() => handleSelectApproval(a.id)}
-                  className={`w-full text-left p-4 transition-colors space-y-1.5 ${
-                    selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold text-sm text-[#161616]">{a.subjectTitle}</span>
-                    <StatusBadge tone={approvalTone(a.status)} label={APPROVAL_STATUS_LABELS[a.status]} />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525252]">
-                    <span className="font-mono-num">
-                      {a.subjectRef.entityType} · {a.currentSeq}/{a.steps.length}단계
-                    </span>
-                    <span className="font-mono-num">{formatUtcDateTime(a.submittedAt)}</span>
-                  </div>
-                  <p className="text-xs text-[#525252]">상신자: {userDisplayName(a.requesterId)}</p>
-                </button>
-              );
-            })}
+            {items.length === 0 ? (
+              <div className="p-4">
+                <EmptyState
+                  title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
+                  description="방금 처리한 결재 결과가 오른쪽에 유지됩니다."
+                />
+              </div>
+            ) : (
+              items.map((a) => {
+                const selected = a.id === selectedId;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    data-testid={`approval-item-${a.id}`}
+                    onClick={() => handleSelectApproval(a.id)}
+                    className={`w-full text-left p-4 transition-colors space-y-1.5 ${
+                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-sm text-[#161616]">{a.subjectTitle}</span>
+                      <StatusBadge tone={approvalTone(a.status)} label={APPROVAL_STATUS_LABELS[a.status]} />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525252]">
+                      <span className="font-mono-num">
+                        {a.subjectRef.entityType} · {a.currentSeq}/{a.steps.length}단계
+                      </span>
+                      <span className="font-mono-num">{formatUtcDateTime(a.submittedAt)}</span>
+                    </div>
+                    <p className="text-xs text-[#525252]">상신자: {userDisplayName(a.requesterId)}</p>
+                  </button>
+                );
+              })
+            )}
           </div>
 
           {/* Approval Detail & Decision */}

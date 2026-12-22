@@ -521,9 +521,14 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
     await expect(page.getByTestId('gate-card-DESIGN')).toContainText('진행 중');
 
     await page.getByTestId('project-tab-overview').click();
-    await expect(
-      page.getByTestId('overview-tab').getByRole('cell', { name: 'GATE_PASSED', exact: true }).first(),
-    ).toBeVisible();
+    const gateAuditRow = page
+      .getByTestId('overview-tab')
+      .locator('tbody tr')
+      .filter({ hasText: `GATE:${planGate.id.slice(0, 8)}` })
+      .filter({ hasText: 'APPROVAL_APPROVED' })
+      .filter({ hasText: 'PENDING → APPROVED' })
+      .first();
+    await expect(gateAuditRow).toBeVisible();
 
     tracker.assertClean();
   });
