@@ -13,11 +13,12 @@ interface OverviewTabProps {
   members: Member[];
   membersVersion: number;
   reloadToken: number;
+  explicitReloadToken: number;
   isPm: boolean;
   isOwnerPm: boolean;
   isReadOnly: boolean;
   onRemoteVersionDetected: (version: number) => void;
-  onReloadAll: () => Promise<void>;
+  onReloadAll: (options?: { explicit?: boolean }) => Promise<void>;
   onNavigateViolation: (v: Violation) => void;
 }
 
@@ -26,6 +27,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   members,
   membersVersion,
   reloadToken,
+  explicitReloadToken,
   isPm,
   isOwnerPm,
   isReadOnly,
@@ -59,17 +61,56 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const epochRef = useRef(sessionEpoch);
   const projectIdRef = useRef(project.id);
   const traceSeqRef = useRef(0);
+  // Snapshot that the current draft started from; dirty drafts keep both input values and formBaseVersion
+  const baseSnapshotRef = useRef({
+    name: project.name,
+    startDate: project.startDate,
+    endDate: project.endDate,
+  });
+  const formValuesRef = useRef({ name, startDate, endDate });
+  const draftSeqRef = useRef(0);
+  const lastProjectIdRef = useRef(project.id);
+  const lastExplicitReloadRef = useRef(explicitReloadToken);
   epochRef.current = sessionEpoch;
   projectIdRef.current = project.id;
+  formValuesRef.current = { name, startDate, endDate };
 
-  // Sync form inputs ONLY on explicit project reload, including the one after a save (reloadToken) or project change —
-  // NEVER on auxiliary GET /audit or /links responses!
+  const syncFormToProject = useCallback((p: Project) => {
+    setName(p.name);
+    setStartDate(p.startDate);
+    setEndDate(p.endDate);
+    setFormBaseVersion(p.projectVersion);
+    baseSnapshotRef.current = {
+      name: p.name,
+      startDate: p.startDate,
+      endDate: p.endDate,
+    };
+    formValuesRef.current = {
+      name: p.name,
+      startDate: p.startDate,
+      endDate: p.endDate,
+    };
+  }, []);
+
+  // Sync form inputs only on project switch, explicit user reload, or when the draft has no unsaved edits —
+  // never wipe dirty inputs or silently bump If-Match formBaseVersion on background/member reloads.
   useEffect(() => {
-    setName(project.name);
-    setStartDate(project.startDate);
-    setEndDate(project.endDate);
-    setFormBaseVersion(project.projectVersion);
-  }, [project.id, reloadToken]);
+    const isProjectChanged = project.id !== lastProjectIdRef.current;
+    const isExplicitReload = explicitReloadToken !== lastExplicitReloadRef.current;
+    lastProjectIdRef.current = project.id;
+    lastExplicitReloadRef.current = explicitReloadToken;
+
+    const cur = formValuesRef.current;
+    const base = baseSnapshotRef.current;
+    const isDirty =
+      cur.name !== base.name ||
+      cur.startDate !== base.startDate ||
+      cur.endDate !== base.endDate;
+
+    if (isProjectChanged || isExplicitReload || !isDirty) {
+      syncFormToProject(project);
+    }
+  }, [project, reloadToken, explicitReloadToken, syncFormToProject]);
 
   useEffect(() => {
     setCancelOpen(false);
@@ -134,6 +175,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     e.preventDefault();
     setActionError(null);
     setSavingMeta(true);
+    const reqEpoch = epochRef.current;
+    const reqProjectId = project.id;
+    const saveDraftSeq = draftSeqRef.current;
     try {
       const res = await plmApi.updateProject(
         project.id,
@@ -141,13 +185,18 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         formBaseVersion,
         getRequestContext(),
       );
-      setFormBaseVersion(res.projectVersion);
+      if (epochRef.current !== reqEpoch || projectIdRef.current !== reqProjectId) return;
+      if (draftSeqRef.current === saveDraftSeq) {
+        syncFormToProject({ ...res.result, projectVersion: res.projectVersion });
+      }
       await onReloadAll();
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || epochRef.current !== reqEpoch || projectIdRef.current !== reqProjectId) return;
       setActionError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSavingMeta(false);
+      if (epochRef.current === reqEpoch && projectIdRef.current === reqProjectId) {
+        setSavingMeta(false);
+      }
     }
   };
 
@@ -218,7 +267,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         onDismiss={() => setActionError(null)}
         onReload={() => {
           setActionError(null);
-          void onReloadAll();
+          void onReloadAll({ explicit: true });
         }}
         onViolationClick={onNavigateViolation}
       />
@@ -267,7 +316,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 type="text"
                 value={name}
                 disabled={!isPm || isReadOnly}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  draftSeqRef.current += 1;
+                  setName(e.target.value);
+                }}
                 className="carbon-input"
               />
             </div>
@@ -283,7 +335,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   type="date"
                   value={startDate}
                   disabled={!isPm || isReadOnly}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => {
+                    draftSeqRef.current += 1;
+                    setStartDate(e.target.value);
+                  }}
                   className="carbon-input font-mono-num"
                 />
               </div>
@@ -297,7 +352,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   type="date"
                   value={endDate}
                   disabled={!isPm || isReadOnly}
-                  onChange={(e) => setEndDate(e.target.value)}
+                  onChange={(e) => {
+                    draftSeqRef.current += 1;
+                    setEndDate(e.target.value);
+                  }}
                   className="carbon-input font-mono-num"
                 />
               </div>

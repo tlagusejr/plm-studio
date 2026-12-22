@@ -53,6 +53,7 @@ export const ProjectDetailPage: React.FC = () => {
   const [gatesVersion, setGatesVersion] = useState<number | null>(null);
   const [remoteDetectedVersion, setRemoteDetectedVersion] = useState<number | null>(null);
   const [reloadToken, setReloadToken] = useState<number>(0);
+  const [explicitReloadToken, setExplicitReloadToken] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
 
@@ -60,14 +61,19 @@ export const ProjectDetailPage: React.FC = () => {
   const projectIdRef = useRef(projectId);
   const loadSeqRef = useRef(0);
   const activeAbortRef = useRef<(() => void) | null>(null);
+  const pendingExplicitReloadRef = useRef(false);
 
   epochRef.current = sessionEpoch;
   projectIdRef.current = projectId;
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (options?: { explicit?: boolean }) => {
     if (!projectId) return;
     // Tabs also call this when a write completes; by then the user may be on another project or session
     if (epochRef.current !== sessionEpoch || projectIdRef.current !== projectId) return;
+
+    if (options?.explicit) {
+      pendingExplicitReloadRef.current = true;
+    }
 
     // Cancel any previous in-flight project detail load
     activeAbortRef.current?.();
@@ -105,6 +111,10 @@ export const ProjectDetailPage: React.FC = () => {
       setGates(gateRes.items);
       setGatesVersion(gateRes.projectVersion);
       setReloadToken((t) => t + 1);
+      if (pendingExplicitReloadRef.current) {
+        pendingExplicitReloadRef.current = false;
+        setExplicitReloadToken((t) => t + 1);
+      }
 
       const maxOther = Math.max(memRes.projectVersion, gateRes.projectVersion);
       setRemoteDetectedVersion(maxOther > proj.projectVersion ? maxOther : null);
@@ -117,6 +127,7 @@ export const ProjectDetailPage: React.FC = () => {
       ) {
         return;
       }
+      pendingExplicitReloadRef.current = false;
       setProject(null);
       setMembers([]);
       setMembersVersion(null);
@@ -140,13 +151,17 @@ export const ProjectDetailPage: React.FC = () => {
   }, [projectId, sessionEpoch, getRequestContext]);
 
   // Every tab reports a completed write here so all snapshots move to the new version together
-  const reloadAll = useCallback(async () => {
-    await loadAll();
-    await refreshProjects();
-  }, [loadAll, refreshProjects]);
+  const reloadAll = useCallback(
+    async (options?: { explicit?: boolean }) => {
+      await loadAll(options);
+      await refreshProjects();
+    },
+    [loadAll, refreshProjects],
+  );
 
   // Immediately clear stale project data and permissions whenever user or projectId changes
   useEffect(() => {
+    pendingExplicitReloadRef.current = false;
     setProject(null);
     setMembers([]);
     setMembersVersion(null);
@@ -204,7 +219,7 @@ export const ProjectDetailPage: React.FC = () => {
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           프로젝트 목록으로 돌아가기
         </Link>
-        <ErrorBanner error={error} onReload={() => void loadAll()} />
+        <ErrorBanner error={error} onReload={() => void loadAll({ explicit: true })} />
       </div>
     );
   }
@@ -274,7 +289,7 @@ export const ProjectDetailPage: React.FC = () => {
           detectedVersion={remoteDetectedVersion}
           onReload={() => {
             setRemoteDetectedVersion(null);
-            void loadAll();
+            void loadAll({ explicit: true });
           }}
           onDismiss={() => setRemoteDetectedVersion(null)}
         />
@@ -326,6 +341,7 @@ export const ProjectDetailPage: React.FC = () => {
             members={members}
             membersVersion={membersVersion ?? project.projectVersion}
             reloadToken={reloadToken}
+            explicitReloadToken={explicitReloadToken}
             isPm={isPm}
             isOwnerPm={isOwnerPm}
             isReadOnly={isReadOnly}
