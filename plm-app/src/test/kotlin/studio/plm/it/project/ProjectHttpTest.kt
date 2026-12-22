@@ -2,6 +2,7 @@ package studio.plm.it.project
 
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
@@ -9,6 +10,8 @@ import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
 import studio.plm.PlmStudioApplication
 import studio.plm.app.demo.DemoSeedService
+import studio.plm.core.common.ErrorCode
+import studio.plm.core.common.PlmException
 import studio.plm.core.testkit.SqlCaptureConfiguration
 import studio.plm.pms.api.fake.EnableApprovalScopeProbe
 import studio.plm.pms.api.PmsRefs
@@ -23,6 +26,52 @@ import java.util.UUID
 @Import(GateObserver::class, SqlCaptureConfiguration::class)
 class ProjectHttpTest : ProjectFixture() {
     @Autowired lateinit var seed: DemoSeedService
+
+    @Test fun authorizationPrecedesStaleVersionThroughPort() {
+        val actor = users.findActiveActor(viewer)!!
+        val stale = version
+        task()
+        fun failure(authorize: () -> Unit) = assertThrows<PlmException> {
+            tx.executeWithoutResult { access.lockForWriteAuthorized(id, actor, stale) { authorize() } }
+        }.code
+        assertThat(failure { throw PlmException.notFound() }).isEqualTo(ErrorCode.NOT_FOUND)
+        assertThat(failure { throw PlmException.forbidden() }).isEqualTo(ErrorCode.FORBIDDEN)
+        assertThat(failure {}).isEqualTo(ErrorCode.STALE_VERSION)
+    }
+
+    @Test fun twoStepApprovalRetriesRespectVersionAndTerminalState() {
+        prepareEvidence()
+        val director = viewer
+        for (login in listOf(director, outsider)) {
+            write("$path/members/${uid(login)}", mapOf("role" to "APPROVER"), 200, "PUT")
+        }
+        val approvers = mapOf("approverIds" to listOf(uid(qa), uid(director)))
+        approval = write("$path/gates/$gate/submit", approvers, 200)["id"].asText()
+        val url = "/approvals/$approval/approve"
+        val initial = version
+        call("POST", url, outsider).expect(403)
+        call("POST", url, director).expect(403)
+        val first = write(url, emptyMap<String, String>(), 200, login = qa)
+        assertThat(first["currentSeq"].asInt()).isEqualTo(2)
+        assertThat(first["status"].asText()).isEqualTo("PENDING")
+        assertThat(approve(initial).expect(409)["code"].asText()).isEqualTo("STALE_VERSION")
+        approve().expect(403)
+        val last = write(url, emptyMap<String, String>(), 200, login = director)
+        assertThat(last["status"].asText()).isEqualTo("APPROVED")
+        assertThat(approve().expect(409)["code"].asText()).isEqualTo("INVALID_TRANSITION")
+        assertThat(get(path)["projectVersion"].asLong()).isEqualTo(version)
+    }
+
+    @Test fun pendingRequesterCanWithdrawBeforeRemoval() {
+        prepareEvidence()
+        val member = "$path/members/${uid(viewer)}"
+        write(member, mapOf("role" to "PM"), 200, "PUT")
+        approval = write("$path/gates/$gate/submit", line(), 200, login = viewer)["id"].asText()
+        assertThat(call("DELETE", member).expect(409)["code"].asText()).isEqualTo("REFERENCE_IN_USE")
+        val withdrawn = write("/approvals/$approval/withdraw", emptyMap<String, String>(), 200, login = viewer)
+        assertThat(withdrawn["status"].asText()).isEqualTo("WITHDRAWN")
+        assertThat(call("DELETE", member).expect(200)["result"]["id"].asText()).isEqualTo(uid(viewer))
+    }
 
     @Test fun ineligibleApprover() {
         prepareEvidence()

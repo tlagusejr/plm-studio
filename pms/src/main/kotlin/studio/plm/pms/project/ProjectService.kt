@@ -6,6 +6,8 @@ import com.fasterxml.jackson.annotation.Nulls
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.approval.ApprovalQueryService
+import studio.plm.core.approval.ApprovalRequestRepository
+import studio.plm.core.approval.ApprovalStatus
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
@@ -68,6 +70,7 @@ class ProjectService(
     private val tasks: TaskRepository,
     private val quality: QualityRead,
     private val approvals: ApprovalQueryService,
+    private val requests: ApprovalRequestRepository,
     private val audit: AuditLogService,
     private val links: ModuleLinkService,
     private val calendar: BusinessCalendar,
@@ -190,6 +193,10 @@ class ProjectService(
             val reason = when {
                 userId == scope.ownerId -> OWNER_ROLE_FIXED
                 approvals.hasUndecidedStep(PmsRefs.scope(id), userId) -> MEMBER_PENDING_APPROVER
+                // Withdrawal requires membership, regardless of the requester's current role.
+                role == null && requests.findAllByRequesterIdOrderBySubmittedAtDescIdDesc(userId).any {
+                    it.scopeRef == PmsRefs.scope(id) && it.status == ApprovalStatus.PENDING
+                } -> throw PlmException(ErrorCode.REFERENCE_IN_USE, "진행 중인 결재의 상신자는 해제할 수 없습니다.")
                 tasks.existsByProjectIdAndAssigneeId(id, userId) -> MEMBER_HAS_TASKS
                 // The quality port only exposes a combined assignment flag.
                 quality.hasAssignments(id, userId) -> throw PlmException(ErrorCode.REFERENCE_IN_USE, "담당 산출물 또는 미해결 티켓이 있습니다.")

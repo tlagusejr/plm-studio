@@ -93,7 +93,14 @@ class ProjectAccessService(
     override fun lockForWrite(projectId: String, actor: Actor, expectedVersion: Long) =
         lockForWrite(projectId, actor, expectedVersion) {}
 
-    /** W2 HTTP paths check child ownership and action permission before disclosing a stale version. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun lockForWriteAuthorized(
+        projectId: String,
+        actor: Actor,
+        expectedVersion: Long,
+        authorize: (LockedProjectScope) -> Unit,
+    ): LockedProjectScope = lockForWrite(projectId, actor, expectedVersion, authorize)
+
     @Transactional(propagation = Propagation.MANDATORY)
     fun lockForWrite(projectId: String, actor: Actor, expectedVersion: Long, authorize: (LockedProjectScope) -> Unit): LockedProjectScope {
         val p = em.find(Project::class.java, projectId, LockModeType.PESSIMISTIC_WRITE,
