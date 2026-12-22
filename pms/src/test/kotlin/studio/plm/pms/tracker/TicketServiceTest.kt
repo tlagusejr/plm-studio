@@ -223,13 +223,19 @@ class TicketServiceTest(
         assertThat(blocked.result.status).isEqualTo(TicketStatus.OPEN)
         assertThat(blocked.result.dueDate).isEqualTo(LocalDate.of(2027, 1, 5))
 
-        // MEMBER는 본인 담당 티켓의 내용·상태만 바꾸고 담당자·blocking은 PM만 바꾼다.
+        // MEMBER는 본인 담당 티켓의 내용·상태만 바꾸고 담당자·blocking·연결 게이트는 PM만 바꾼다.
         version = patch(blocked.result.id, version, actor = "engineer", body = mapOf("title" to "모터 발열 상세")).projectVersion
         assertThat(row(blocked.result.id).title).isEqualTo("모터 발열 상세")
-        listOf(mapOf("blocking" to false), mapOf("ownerId" to qa.userId)).forEach { body ->
+        listOf(
+            mapOf("blocking" to false),
+            mapOf("ownerId" to qa.userId),
+            mapOf("gateId" to passedGateId),
+            mapOf<String, Any?>("gateId" to null),
+        ).forEach { body ->
             assertThatThrownBy { patch(blocked.result.id, version, actor = "engineer", body = body) }
                 .isInstanceOfSatisfying(PlmException::class.java) { assertThat(it.code).isEqualTo(ErrorCode.FORBIDDEN) }
         }
+        assertThat(row(blocked.result.id).gateId).isEqualTo(gateId)
         // PM은 담당자·blocking을 바꿀 수 있다.
         version = patch(blocked.result.id, version, actor = "pm", body = mapOf("ownerId" to qa.userId, "blocking" to false)).projectVersion
         assertThat(row(blocked.result.id).ownerId).isEqualTo(qa.userId)
@@ -291,6 +297,185 @@ class TicketServiceTest(
         assertThat(queries.list(projectId, null, null, gateId, null, viewerActor).items.map { it.id }).containsExactly(issue.result.id)
         assertThat(queries.list(projectId, null, null, null, true, viewerActor).items.map { it.id }).containsExactly(issue.result.id)
         assertThat(queries.list(projectId, null, null, null, false, viewerActor).items.map { it.id }).containsExactly(risk.result.id)
+    }
+
+    @Test
+    fun `티켓 dueDate는 생략하면 null이고 PATCH null은 비우며 생략은 유지한다`() {
+        val created = write {
+            writes.create(
+                projectId,
+                1L,
+                TicketCreateRequest(
+                    kind = TicketKind.ISSUE,
+                    title = "기한 없음",
+                    description = null,
+                    ownerId = engineer.userId,
+                    gateId = gateId,
+                    severity = TicketSeverity.LOW,
+                    blocking = false,
+                    dueDate = null,
+                ),
+                pm,
+            )
+        }
+        assertThat(created.result.dueDate).isNull()
+        assertThat(row(created.result.id).dueDate).isNull()
+        var version = created.projectVersion
+
+        val setDue = patch(created.result.id, version, actor = "pm", body = mapOf("dueDate" to "2027-02-01"))
+        version = setDue.projectVersion
+        assertThat(setDue.result.dueDate).isEqualTo(LocalDate.of(2027, 2, 1))
+        assertThat(row(created.result.id).dueDate).isEqualTo(LocalDate.of(2027, 2, 1))
+
+        // dueDate를 생략한 PATCH는 기존 기한을 유지한다.
+        val kept = patch(created.result.id, version, actor = "pm", body = mapOf("title" to "기한 유지"))
+        version = kept.projectVersion
+        assertThat(kept.result.dueDate).isEqualTo(LocalDate.of(2027, 2, 1))
+
+        // null은 기한을 비운다.
+        val cleared = patch(created.result.id, version, actor = "pm", body = mapOf<String, Any?>("dueDate" to null))
+        assertThat(cleared.result.dueDate).isNull()
+        assertThat(row(created.result.id).dueDate).isNull()
+    }
+
+    @Test
+    fun `쓰기 확인 순서는 하위 소속 404 권한 403 버전 409다`() {
+        val ticket = createIssue(1L, actor = "engineer", owner = engineer.userId)
+        val current = ticket.projectVersion
+
+        // VIEWER + stale If-Match → 403 (FakeProjectAccess는 authorize를 버전 비교 전에 실행한다)
+        assertThatThrownBy { patch(ticket.result.id, current + 10, actor = "viewer", body = mapOf("title" to "x")) }
+            .hasCode(ErrorCode.FORBIDDEN)
+        assertThatThrownBy { createIssue(current + 10, actor = "viewer", owner = viewer.userId) }
+            .hasCode(ErrorCode.FORBIDDEN)
+
+        // 권한 있는 PM이라도 버전이 다르면 409 STALE_VERSION
+        assertThatThrownBy { patch(ticket.result.id, current + 10, actor = "pm", body = mapOf("title" to "x")) }
+            .hasCode(ErrorCode.STALE_VERSION)
+
+        // 타 프로젝트 ticketId + stale If-Match → 404
+        val otherProjectId = UUID.randomUUID().toString()
+        val otherGateId = UUID.randomUUID().toString()
+        (projects as FakeProjectAccess).put(
+            FakeProject(
+                id = otherProjectId,
+                ownerId = pm.userId,
+                members = mapOf(pm.userId to ProjectRole.PM),
+                version = 1L,
+            ),
+        )
+        (gates as FakeGateAccess).put(GateView(otherGateId, otherProjectId, 1, GateStage.PLAN, GateStatus.OPEN, LocalDate.of(2027, 1, 22), null))
+        val otherTicket = write {
+            writes.create(
+                otherProjectId,
+                1L,
+                TicketCreateRequest(TicketKind.ISSUE, "타 프로젝트 티켓", null, pm.userId, otherGateId, TicketSeverity.LOW, false, LocalDate.of(2027, 1, 5)),
+                pm,
+            )
+        }
+        assertThatThrownBy { patch(otherTicket.result.id, current + 10, actor = "pm", body = mapOf("title" to "x")) }
+            .hasCode(ErrorCode.NOT_FOUND)
+
+        // CANCELLED 프로젝트에서 VIEWER + 최신 If-Match → 403 (409 INVALID_TRANSITION 아님)
+        val cancelledId = UUID.randomUUID().toString()
+        (projects as FakeProjectAccess).put(
+            FakeProject(
+                id = cancelledId,
+                ownerId = pm.userId,
+                members = mapOf(
+                    pm.userId to ProjectRole.PM,
+                    viewer.userId to ProjectRole.VIEWER,
+                    engineer.userId to ProjectRole.MEMBER,
+                ),
+                status = studio.plm.pms.api.ProjectStatus.CANCELLED,
+                version = 1L,
+            ),
+        )
+        val cancelledTicket = tickets.saveAndFlush(
+            Ticket(
+                projectId = cancelledId,
+                gateId = null,
+                kind = TicketKind.ISSUE,
+                title = "취소 프로젝트 티켓",
+                description = null,
+                ownerId = engineer.userId,
+                severity = TicketSeverity.LOW,
+                probability = null,
+                impact = null,
+                dueDate = null,
+                blocking = false,
+                status = TicketStatus.OPEN,
+            ),
+        )
+        assertThatThrownBy {
+            writes.create(
+                cancelledId,
+                1L,
+                TicketCreateRequest(TicketKind.ISSUE, "새 티켓", null, viewer.userId, null, TicketSeverity.LOW, false, null),
+                viewer,
+            )
+        }.hasCode(ErrorCode.FORBIDDEN)
+        assertThatThrownBy {
+            writes.update(
+                cancelledId,
+                cancelledTicket.id,
+                1L,
+                TicketPatch.parse(mapper.valueToTree(mapOf("title" to "x"))),
+                viewer,
+            )
+        }.hasCode(ErrorCode.FORBIDDEN)
+    }
+
+    @Test
+    fun `RESOLVED 티켓 재오픈은 최종 담당자 멤버십과 통과 게이트를 다시 검증한다`() {
+        // 담당자 탈퇴 후 상태만 재오픈하면 400, 같은 PATCH에서 활성 멤버로 재배정하면 성공한다.
+        val ticket = createIssue(1L, actor = "engineer", owner = engineer.userId)
+        var version = patch(ticket.result.id, ticket.projectVersion, actor = "engineer", body = mapOf("status" to "RESOLVED")).projectVersion
+        val fake = projects as FakeProjectAccess
+        val project = fake.get(projectId)
+        fake.put(project.copy(members = project.members - engineer.userId))
+
+        val denied = runCatching { patch(ticket.result.id, version, actor = "pm", body = mapOf("status" to "OPEN")) }.exceptionOrNull()
+        assertThat(denied).isInstanceOfSatisfying(PlmException::class.java) { e ->
+            assertThat(e.code).isEqualTo(ErrorCode.INVALID_INPUT)
+            assertThat(e.violations.single().field).isEqualTo("ownerId")
+        }
+        assertThat(row(ticket.result.id).status).isEqualTo(TicketStatus.RESOLVED)
+        assertThat(fake.get(projectId).version).isEqualTo(version)
+
+        val reassigned = patch(ticket.result.id, version, actor = "pm", body = mapOf("status" to "OPEN", "ownerId" to qa.userId))
+        version = reassigned.projectVersion
+        assertThat(reassigned.result.status).isEqualTo(TicketStatus.OPEN)
+        assertThat(reassigned.result.ownerId).isEqualTo(qa.userId)
+
+        // 이미 PASSED인 게이트에 연결된 RESOLVED 티켓은 재오픈할 수 없다.
+        val second = createIssue(version, actor = "pm", owner = qa.userId)
+        version = second.projectVersion
+        version = patch(second.result.id, version, actor = "pm", body = mapOf("status" to "RESOLVED")).projectVersion
+        (gates as FakeGateAccess).put(GateView(gateId, projectId, 1, GateStage.PLAN, GateStatus.PASSED, LocalDate.of(2027, 1, 22), null))
+        assertThatThrownBy { patch(second.result.id, version, actor = "pm", body = mapOf("status" to "OPEN")) }
+            .hasCode(ErrorCode.INVALID_TRANSITION)
+        assertThat(row(second.result.id).status).isEqualTo(TicketStatus.RESOLVED)
+
+        // 같은 PATCH에서 gateId를 null로 비우면 재오픈할 수 있다.
+        val cleared = patch(second.result.id, version, actor = "pm", body = mapOf("status" to "OPEN", "gateId" to null))
+        version = cleared.projectVersion
+        assertThat(cleared.result.status).isEqualTo(TicketStatus.OPEN)
+        assertThat(cleared.result.gateId).isNull()
+
+        // 같은 PATCH에서 미통과 게이트로 옮기면 재오픈할 수 있다.
+        (gates as FakeGateAccess).put(GateView(gateId, projectId, 1, GateStage.PLAN, GateStatus.OPEN, LocalDate.of(2027, 1, 22), null))
+        val openGateId = UUID.randomUUID().toString()
+        (gates as FakeGateAccess).put(GateView(openGateId, projectId, 2, GateStage.DESIGN, GateStatus.OPEN, LocalDate.of(2027, 3, 1), null))
+        val third = createIssue(version, actor = "pm", owner = qa.userId)
+        version = third.projectVersion
+        version = patch(third.result.id, version, actor = "pm", body = mapOf("status" to "RESOLVED")).projectVersion
+        (gates as FakeGateAccess).put(GateView(gateId, projectId, 1, GateStage.PLAN, GateStatus.PASSED, LocalDate.of(2027, 1, 22), null))
+        assertThatThrownBy { patch(third.result.id, version, actor = "pm", body = mapOf("status" to "OPEN")) }
+            .hasCode(ErrorCode.INVALID_TRANSITION)
+        val moved = patch(third.result.id, version, actor = "pm", body = mapOf("status" to "OPEN", "gateId" to openGateId))
+        assertThat(moved.result.status).isEqualTo(TicketStatus.OPEN)
+        assertThat(moved.result.gateId).isEqualTo(openGateId)
     }
 
     private fun createIssue(
@@ -367,6 +552,9 @@ class TicketServiceTest(
     }
 
     private fun <T> write(block: () -> T): T = requireNotNull(block())
+
+    private fun org.assertj.core.api.AbstractThrowableAssert<*, *>.hasCode(code: ErrorCode) =
+        isInstanceOfSatisfying(PlmException::class.java) { assertThat(it.code).isEqualTo(code) }
 
     private companion object {
         val mapper = com.fasterxml.jackson.module.kotlin.jacksonObjectMapper()

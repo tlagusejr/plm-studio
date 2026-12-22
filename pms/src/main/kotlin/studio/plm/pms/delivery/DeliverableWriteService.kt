@@ -28,8 +28,10 @@ import studio.plm.pms.api.ProjectRole
 import studio.plm.pms.api.ProjectWriteResponse
 
 /**
- * 산출물 슬롯·개정·상신 쓰기. 각 메서드는 별도 프록시의 @Transactional 경계이며 첫 업무 호출은 항상
- * [ProjectAccess.lockForWrite]다. 리비전과 파일 메타는 [RevisionService]로만 만들고 전이한다.
+ * 산출물 슬롯·개정·상신 쓰기. 각 메서드는 별도 프록시의 @Transactional 경계이며, 첫 업무 호출은
+ * [ProjectAccess.lockForWriteAuthorized]다. 확인 순서는 프로젝트 존재(404) → 멤버(403) →
+ * authorize의 하위 소속(404)·행위 권한(403) → 버전(409 STALE_VERSION) → 종료 상태·전이(409)다.
+ * 리비전과 파일 메타는 [RevisionService]로만 만들고 전이한다.
  */
 @Service
 class DeliverableWriteService(
@@ -48,10 +50,15 @@ class DeliverableWriteService(
         request: DeliverableCreateRequest,
         actor: Actor,
     ): ProjectWriteResponse<DeliverableResponse> {
-        val scope = projects.lockForWrite(projectId, actor, expectedVersion)
+        var checkedGate: GateView? = null
+        val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
+            // ① 하위 소속 (404)
+            checkedGate = locklessGate(projectId, request.gateId)
+            // ② 행위 권한 (403)
+            requirePm(locked)
+        }
         requireWritable(scope)
-        val gate = locklessGate(projectId, request.gateId)
-        requirePm(scope)
+        val gate = checkNotNull(checkedGate)
         requireOpenGate(gate, "OPEN 상태의 게이트에만 산출물을 등록할 수 있습니다.")
         val title = requireTitle(request.title)
         requireEligibleOwner(projectId, request.ownerId)
@@ -85,10 +92,16 @@ class DeliverableWriteService(
         patch: DeliverablePatch,
         actor: Actor,
     ): ProjectWriteResponse<DeliverableResponse> {
-        val scope = projects.lockForWrite(projectId, actor, expectedVersion)
+        var found: Deliverable? = null
+        val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
+            // ① 하위 소속 (404)
+            val deliverable = findDeliverable(projectId, deliverableId)
+            found = deliverable
+            // ② 행위 권한 (403)
+            requirePm(locked)
+        }
         requireWritable(scope)
-        val deliverable = findDeliverable(projectId, deliverableId)
-        requirePm(scope)
+        val deliverable = checkNotNull(found)
         if (!patch.hasAny) {
             throw PlmException.invalidInput(ViolationCode.REQUIRED, "body", "변경할 필드를 하나 이상 보내야 합니다.")
         }
@@ -131,10 +144,16 @@ class DeliverableWriteService(
         request: RevisionCreateRequest,
         actor: Actor,
     ): ProjectWriteResponse<RevisionResponse> {
-        val scope = projects.lockForWrite(projectId, actor, expectedVersion)
+        var found: Deliverable? = null
+        val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
+            // ① 하위 소속 (404)
+            val deliverable = findDeliverable(projectId, deliverableId)
+            found = deliverable
+            // ② 행위 권한 (403)
+            requireRevisionAuthor(locked, deliverable, actor)
+        }
         requireWritable(scope)
-        val deliverable = findDeliverable(projectId, deliverableId)
-        requireRevisionAuthor(scope, deliverable, actor)
+        val deliverable = checkNotNull(found)
         val gate = locklessGate(projectId, deliverable.gateId)
         requireOpenGate(gate, "OPEN 상태의 게이트에서만 새 개정을 만들 수 있습니다.")
         requireNotPending(deliverable)
@@ -183,11 +202,20 @@ class DeliverableWriteService(
         request: SubmitRequest,
         actor: Actor,
     ): ProjectWriteResponse<ApprovalResponse> {
-        val scope = projects.lockForWrite(projectId, actor, expectedVersion)
+        var foundDeliverable: Deliverable? = null
+        var foundRevision: RevisionView? = null
+        val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
+            // ① 하위 소속 (404): 산출물과 그 소속 리비전
+            val deliverable = findDeliverable(projectId, deliverableId)
+            foundDeliverable = deliverable
+            val revision = findRevisionOf(projectId, deliverable, revisionId)
+            foundRevision = revision
+            // ② 행위 권한 (403)
+            requireRevisionAuthor(locked, deliverable, actor)
+        }
         requireWritable(scope)
-        val deliverable = findDeliverable(projectId, deliverableId)
-        val revision = findRevisionOf(projectId, deliverable, revisionId)
-        requireRevisionAuthor(scope, deliverable, actor)
+        val deliverable = checkNotNull(foundDeliverable)
+        val revision = checkNotNull(foundRevision)
 
         val gate = locklessGate(projectId, deliverable.gateId)
         requireOpenGate(gate, "OPEN 상태의 게이트에서만 산출물을 상신할 수 있습니다.")
@@ -195,11 +223,12 @@ class DeliverableWriteService(
         if (latest?.id != revision.id || deliverable.currentRevisionId != revision.id) {
             throw PlmException.invalidTransition("최신 개정만 상신할 수 있습니다.")
         }
-        if (revision.lifecycleState != LifecycleState.IN_WORK) {
-            throw PlmException.invalidTransition("DRAFT 상태의 최신 개정만 상신할 수 있습니다.")
-        }
+        // 이미 결재가 진행 중이면 상태 전이 오류보다 먼저 APPROVAL_PENDING으로 거부한다.
         if (deliverable.activeRequestId != null) {
             throw PlmException(ErrorCode.APPROVAL_PENDING, "이미 진행 중인 결재가 있습니다.")
+        }
+        if (revision.lifecycleState != LifecycleState.IN_WORK) {
+            throw PlmException.invalidTransition("DRAFT 상태의 최신 개정만 상신할 수 있습니다.")
         }
         validateApprovers(projectId, request.approverIds, actor)
 

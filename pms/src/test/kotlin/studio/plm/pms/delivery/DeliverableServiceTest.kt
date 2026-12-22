@@ -328,6 +328,124 @@ class DeliverableServiceTest(
             .hasCode(ErrorCode.FORBIDDEN)
     }
 
+    /** 결재가 이미 진행 중인 리비전을 다시 상신하면 상태 전이 오류보다 APPROVAL_PENDING이 우선한다. */
+    @Test
+    fun `결재 중인 최신 리비전을 다시 상신하면 APPROVAL_PENDING이다`() {
+        val deliverable = createDeliverable(1L)
+        val revision = createRevision(deliverable.projectVersion, deliverable.result.id)
+        val submitted = write { submit(revision.projectVersion, deliverable.result.id, revision.result.id, listOf(qa.userId)) }
+
+        assertThatThrownBy {
+            writes.submitRevision(
+                projectId,
+                deliverable.result.id,
+                revision.result.id,
+                submitted.projectVersion,
+                SubmitRequest(listOf(qa.userId)),
+                engineer,
+            )
+        }.isInstanceOfSatisfying(PlmException::class.java) {
+            assertThat(it.code).isEqualTo(ErrorCode.APPROVAL_PENDING)
+        }
+        assertThat((projects as FakeProjectAccess).get(projectId).version).isEqualTo(submitted.projectVersion)
+        assertThat(revisions.find(revision.result.id)!!.lifecycleState).isEqualTo(LifecycleState.IN_REVIEW)
+        assertThat(deliverableRow(deliverable.result.id).activeRequestId).isEqualTo(submitted.result.id)
+    }
+
+    /** 확인 순서: 하위 소속(404) → 행위 권한(403) → 버전(409 STALE_VERSION) → 상태(409 INVALID_TRANSITION). */
+    @Test
+    fun `쓰기 확인 순서는 하위 소속 404 권한 403 버전 409다`() {
+        val deliverable = createDeliverable(1L)
+        val currentVersion = deliverable.projectVersion
+        val revision = createRevision(currentVersion, deliverable.result.id)
+        val version = revision.projectVersion
+
+        // VIEWER + stale If-Match → 403 (FakeProjectAccess는 authorize를 버전 비교 전에 실행한다)
+        assertThatThrownBy {
+            writes.update(projectId, deliverable.result.id, version + 10, DeliverablePatch(title = "x", titleSet = true), viewer)
+        }.hasCode(ErrorCode.FORBIDDEN)
+        assertThatThrownBy {
+            writes.create(projectId, version + 10, DeliverableCreateRequest(gateId, "새 산출물", engineer.userId, true), viewer)
+        }.hasCode(ErrorCode.FORBIDDEN)
+        assertThatThrownBy {
+            writes.createRevision(projectId, deliverable.result.id, version + 10, revisionRequest(), viewer)
+        }.hasCode(ErrorCode.FORBIDDEN)
+        assertThatThrownBy {
+            writes.submitRevision(projectId, deliverable.result.id, revision.result.id, version + 10, SubmitRequest(listOf(qa.userId)), viewer)
+        }.hasCode(ErrorCode.FORBIDDEN)
+
+        // 타 프로젝트 deliverableId + stale If-Match → 404
+        val otherProjectId = UUID.randomUUID().toString()
+        (projects as FakeProjectAccess).put(
+            FakeProject(
+                id = otherProjectId,
+                ownerId = pm.userId,
+                members = mapOf(pm.userId to ProjectRole.PM),
+                version = 1L,
+            ),
+        )
+        val otherDeliverable = deliverables.saveAndFlush(
+            Deliverable(
+                projectId = otherProjectId,
+                gateId = UUID.randomUUID().toString(),
+                title = "타 프로젝트 산출물",
+                ownerId = pm.userId,
+                required = true,
+            ),
+        )
+        assertThatThrownBy {
+            writes.update(projectId, otherDeliverable.id, version + 10, DeliverablePatch(title = "x", titleSet = true), pm)
+        }.hasCode(ErrorCode.NOT_FOUND)
+        assertThatThrownBy {
+            writes.createRevision(projectId, otherDeliverable.id, version + 10, revisionRequest(), engineer)
+        }.hasCode(ErrorCode.NOT_FOUND)
+        assertThatThrownBy {
+            writes.submitRevision(projectId, otherDeliverable.id, revision.result.id, version + 10, SubmitRequest(listOf(qa.userId)), engineer)
+        }.hasCode(ErrorCode.NOT_FOUND)
+
+        // 권한 있는 PM이라도 버전이 다르면 409 STALE_VERSION
+        assertThatThrownBy {
+            writes.update(projectId, deliverable.result.id, version + 10, DeliverablePatch(title = "x", titleSet = true), pm)
+        }.hasCode(ErrorCode.STALE_VERSION)
+
+        // CANCELLED 프로젝트에서 VIEWER + 최신 If-Match → 403 (409 INVALID_TRANSITION 아님)
+        val cancelledId = UUID.randomUUID().toString()
+        val cancelledGateId = UUID.randomUUID().toString()
+        (projects as FakeProjectAccess).put(
+            FakeProject(
+                id = cancelledId,
+                ownerId = pm.userId,
+                members = mapOf(
+                    pm.userId to ProjectRole.PM,
+                    viewer.userId to ProjectRole.VIEWER,
+                    engineer.userId to ProjectRole.MEMBER,
+                    qa.userId to ProjectRole.APPROVER,
+                ),
+                status = studio.plm.pms.api.ProjectStatus.CANCELLED,
+                version = 1L,
+            ),
+        )
+        (gates as FakeGateAccess).put(GateView(cancelledGateId, cancelledId, 1, GateStage.PLAN, GateStatus.OPEN, LocalDate.of(2027, 1, 22), null))
+        val cancelledDeliverable = deliverables.saveAndFlush(
+            Deliverable(
+                projectId = cancelledId,
+                gateId = cancelledGateId,
+                title = "취소 프로젝트 산출물",
+                ownerId = engineer.userId,
+                required = true,
+            ),
+        )
+        assertThatThrownBy {
+            writes.create(cancelledId, 1L, DeliverableCreateRequest(cancelledGateId, "새 산출물", engineer.userId, true), viewer)
+        }.hasCode(ErrorCode.FORBIDDEN)
+        assertThatThrownBy {
+            writes.update(cancelledId, cancelledDeliverable.id, 1L, DeliverablePatch(title = "x", titleSet = true), viewer)
+        }.hasCode(ErrorCode.FORBIDDEN)
+        assertThatThrownBy {
+            writes.createRevision(cancelledId, cancelledDeliverable.id, 1L, revisionRequest(), viewer)
+        }.hasCode(ErrorCode.FORBIDDEN)
+    }
+
     /** QualityRead 구현이 W3 저장소와 core 리비전 읽기만으로 게이트 근거·차단·담당 참조를 제공한다. */
     @Test
     fun `QualityRead는 근거 대기 산출물과 차단 티켓을 읽는다`() {

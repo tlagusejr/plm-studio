@@ -71,8 +71,8 @@ class Ticket(
     var probability: Int?,
     @Column(name = "impact")
     var impact: Int?,
-    @Column(name = "due_date", nullable = false)
-    var dueDate: LocalDate,
+    @Column(name = "due_date")
+    var dueDate: LocalDate?,
     @Column(name = "blocking", nullable = false)
     var blocking: Boolean,
     @Enumerated(EnumType.STRING)

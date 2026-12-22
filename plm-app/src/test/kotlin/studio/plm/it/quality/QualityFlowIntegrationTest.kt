@@ -588,4 +588,266 @@ class QualityFlowIntegrationTest(@Autowired mvc: MockMvc) {
         badFilter.expect(400)
         assertThat(badFilter.json["code"].asText()).isEqualTo("INVALID_INPUT")
     }
+
+    /** F-W3-1: MEMBER는 담당 티켓의 연결 게이트를 바꿀 수 없다. */
+    @Test
+    fun `MEMBER는 담당 티켓의 연결 게이트를 바꿀 수 없다`() {
+        val users = api.demoUsers()
+        val project = api.createProject(users)
+        val planGate = project.gates.getValue("PLAN")
+        val designGate = project.gates.getValue("DESIGN")
+        val engineerId = users.getValue("engineer")
+        val ticket = api.createTicket(
+            project.id,
+            project.version,
+            mapOf(
+                "kind" to "ISSUE", "title" to "모터 발열", "ownerId" to engineerId, "gateId" to planGate,
+                "severity" to "HIGH", "blocking" to false, "dueDate" to "2027-01-05",
+            ),
+            "engineer",
+        ).write(201)
+
+        val moved = api.updateTicket(project.id, ticket.id, ticket.version, mapOf("gateId" to designGate), "engineer")
+        moved.expect(403)
+        assertThat(moved.json["code"].asText()).isEqualTo("FORBIDDEN")
+        val unlinked = api.updateTicket(project.id, ticket.id, ticket.version, mapOf<String, Any?>("gateId" to null), "engineer")
+        unlinked.expect(403)
+
+        val stored = api.tickets(project.id, login = "pm").json
+        assertThat(stored["projectVersion"].asLong()).isEqualTo(ticket.version)
+        assertThat(stored["items"].single()["gateId"].asText()).isEqualTo(planGate)
+    }
+
+    /** F-W3-2: nullable dueDate는 생략/null 생성과 null 비우기·생략 유지를 구분한다. */
+    @Test
+    fun `티켓 dueDate는 생략 시 null이고 PATCH null은 비우며 생략은 유지한다`() {
+        val users = api.demoUsers()
+        val project = api.createProject(users)
+        val planGate = project.gates.getValue("PLAN")
+        val engineerId = users.getValue("engineer")
+        val first = api.createTicket(
+            project.id,
+            project.version,
+            mapOf(
+                "kind" to "ISSUE", "title" to "기한 없음", "ownerId" to engineerId, "gateId" to planGate,
+                "severity" to "LOW", "blocking" to false,
+            ),
+            "pm",
+        ).write(201)
+        assertThat(first.result.isNullField("dueDate")).isTrue()
+        val listed = api.tickets(project.id, login = "pm").json
+        assertThat(listed["projectVersion"].asLong()).isEqualTo(first.version)
+        assertThat(listed["items"].single()["dueDate"].isNull).isTrue()
+
+        val second = api.createTicket(
+            project.id,
+            first.version,
+            mapOf(
+                "kind" to "ISSUE", "title" to "명시적 null", "ownerId" to engineerId, "gateId" to planGate,
+                "severity" to "LOW", "blocking" to false, "dueDate" to null,
+            ),
+            "pm",
+        ).write(201)
+        assertThat(second.result.isNullField("dueDate")).isTrue()
+
+        val setDue = api.updateTicket(project.id, first.id, second.version, mapOf("dueDate" to "2027-02-01"), "pm").write(200)
+        assertThat(setDue.result["dueDate"].asText()).isEqualTo("2027-02-01")
+        val kept = api.updateTicket(project.id, first.id, setDue.version, mapOf("title" to "기한 유지"), "pm").write(200)
+        assertThat(kept.result["dueDate"].asText()).isEqualTo("2027-02-01")
+        val cleared = api.updateTicket(project.id, first.id, kept.version, mapOf<String, Any?>("dueDate" to null), "pm").write(200)
+        assertThat(cleared.result.isNullField("dueDate")).isTrue()
+        val afterClear = api.tickets(project.id, login = "pm").json["items"].toList().first { it["id"].asText() == first.id }
+        assertThat(afterClear["dueDate"].isNull).isTrue()
+    }
+
+    /** F-W3-3: 최신 If-Match에서 404/403이 상태 전이(409)보다 먼저다. stale 버전 순서는 :pms:test Fake로 검증한다. */
+    @Test
+    fun `쓰기 권한과 하위 소속 확인이 상태 전이보다 먼저다`() {
+        val users = api.demoUsers()
+        val engineerId = users.getValue("engineer")
+        val projectA = api.createProject(users)
+        val planA = projectA.gates.getValue("PLAN")
+        val deliverableA = api.createDeliverable(projectA.id, projectA.version, planA, "요구사항서", engineerId)
+        val versionA = deliverableA.version
+
+        val viewerPatch = api.patch(
+            "/api/v1/projects/${projectA.id}/deliverables/${deliverableA.id}",
+            "viewer",
+            mapOf("title" to "권한 없음"),
+            versionA,
+        )
+        viewerPatch.expect(403)
+        assertThat(viewerPatch.json["code"].asText()).isEqualTo("FORBIDDEN")
+
+        val projectB = api.createProject(users)
+        val planB = projectB.gates.getValue("PLAN")
+        val deliverableB = api.createDeliverable(projectB.id, projectB.version, planB, "타 프로젝트 산출물", engineerId)
+        val ticketB = api.createTicket(
+            projectB.id,
+            deliverableB.version,
+            mapOf(
+                "kind" to "ISSUE", "title" to "타 프로젝트 티켓", "ownerId" to engineerId, "gateId" to planB,
+                "severity" to "LOW", "blocking" to false, "dueDate" to "2027-01-05",
+            ),
+            "pm",
+        ).write(201)
+
+        val foreignDeliverable = api.patch(
+            "/api/v1/projects/${projectA.id}/deliverables/${deliverableB.id}",
+            "pm",
+            mapOf("title" to "x"),
+            versionA,
+        )
+        foreignDeliverable.expect(404)
+        assertThat(foreignDeliverable.json["code"].asText()).isEqualTo("NOT_FOUND")
+        val foreignTicket = api.updateTicket(projectA.id, ticketB.id, versionA, mapOf("title" to "x"), "pm")
+        foreignTicket.expect(404)
+        assertThat(foreignTicket.json["code"].asText()).isEqualTo("NOT_FOUND")
+
+        // CANCELLED 프로젝트에서 VIEWER 쓰기는 409 INVALID_TRANSITION이 아니라 403 FORBIDDEN이다.
+        val projectC = api.createProject(users)
+        val planC = projectC.gates.getValue("PLAN")
+        val deliverableC = api.createDeliverable(projectC.id, projectC.version, planC, "취소 대상", engineerId)
+        val cancelled = api.post(
+            "/api/v1/projects/${projectC.id}/cancel",
+            "pm",
+            mapOf("reason" to "검증 취소"),
+            deliverableC.version,
+        ).expect(200).json
+        val cancelledVersion = cancelled["projectVersion"].asLong()
+        assertThat(cancelled["result"]["status"].asText()).isEqualTo("CANCELLED")
+
+        val viewerOnCancelled = api.patch(
+            "/api/v1/projects/${projectC.id}/deliverables/${deliverableC.id}",
+            "viewer",
+            mapOf("title" to "권한 없음"),
+            cancelledVersion,
+        )
+        viewerOnCancelled.expect(403)
+        assertThat(viewerOnCancelled.json["code"].asText()).isEqualTo("FORBIDDEN")
+        val viewerTicketOnCancelled = api.createTicket(
+            projectC.id,
+            cancelledVersion,
+            mapOf(
+                "kind" to "ISSUE", "title" to "권한 없음", "ownerId" to users.getValue("viewer"), "gateId" to planC,
+                "severity" to "LOW", "blocking" to false, "dueDate" to "2027-01-05",
+            ),
+            "viewer",
+        )
+        viewerTicketOnCancelled.expect(403)
+        assertThat(viewerTicketOnCancelled.json["code"].asText()).isEqualTo("FORBIDDEN")
+        val pmOnCancelled = api.patch(
+            "/api/v1/projects/${projectC.id}/deliverables/${deliverableC.id}",
+            "pm",
+            mapOf("title" to "종료 프로젝트"),
+            cancelledVersion,
+        )
+        pmOnCancelled.expect(409)
+        assertThat(pmOnCancelled.json["code"].asText()).isEqualTo("INVALID_TRANSITION")
+    }
+
+    /** F-W3-4: RESOLVED 재오픈 시 최종 담당자 멤버십과 통과 게이트를 다시 검증한다. */
+    @Test
+    fun `RESOLVED 티켓 재오픈은 탈퇴 담당자와 통과 게이트에서 차단된다`() {
+        val users = api.demoUsers()
+        val project = api.createProject(users)
+        val planGate = project.gates.getValue("PLAN")
+        val pmId = users.getValue("pm")
+        val engineerId = users.getValue("engineer")
+        val qaId = users.getValue("qa")
+
+        val ticket = api.createTicket(
+            project.id,
+            project.version,
+            mapOf(
+                "kind" to "ISSUE", "title" to "모터 발열", "description" to "차단 이슈",
+                "ownerId" to engineerId, "gateId" to planGate, "severity" to "HIGH", "blocking" to true, "dueDate" to "2027-01-05",
+            ),
+            "pm",
+        ).write(201)
+        var version = ticket.version
+        version = api.updateTicket(project.id, ticket.id, version, mapOf("status" to "RESOLVED"), "engineer").write(200).version
+
+        // RESOLVED라 미해결 담당 참조가 없으므로 담당자를 멤버에서 해제할 수 있다.
+        val removed = api.delete("/api/v1/projects/${project.id}/members/$engineerId", "pm", version)
+        removed.expect(200)
+        version = removed.json["projectVersion"].asLong()
+
+        val denied = api.updateTicket(project.id, ticket.id, version, mapOf("status" to "OPEN"), "pm")
+        denied.expect(400)
+        assertThat(denied.json["code"].asText()).isEqualTo("INVALID_INPUT")
+        assertThat(api.tickets(project.id, login = "pm").json["projectVersion"].asLong()).isEqualTo(version)
+        val stillResolved = api.tickets(project.id, login = "pm").items.single { it["id"].asText() == ticket.id }
+        assertThat(stillResolved["status"].asText()).isEqualTo("RESOLVED")
+
+        // 같은 PATCH에서 활성 멤버로 재배정하면 재오픈할 수 있다.
+        val reassigned = api.updateTicket(project.id, ticket.id, version, mapOf("status" to "OPEN", "ownerId" to qaId), "pm").write(200)
+        version = reassigned.version
+        assertThat(reassigned.result["status"].asText()).isEqualTo("OPEN")
+        assertThat(reassigned.result["ownerId"].asText()).isEqualTo(qaId)
+
+        // 게이트 통과를 위해 차단 이슈를 해결하고 필수 산출물을 승인한다.
+        version = api.updateTicket(project.id, ticket.id, version, mapOf("status" to "RESOLVED"), "pm").write(200).version
+        val deliverable = api.createDeliverable(project.id, version, planGate, "요구사항서", pmId)
+        version = deliverable.version
+        val revision = api.createRevision(project.id, deliverable.id, version, "요구사항서_v1.pdf", SHA_A, login = "pm")
+        version = revision.version
+        val submitted = api.submitRevision(project.id, deliverable.id, revision.id, version, listOf(qaId), "pm").write(200)
+        version = submitted.version
+        version = api.approve(submitted.id, version, "qa").write(200).version
+        val gateSubmitted = api.submitGate(project.id, planGate, version, listOf(qaId)).write(200)
+        version = gateSubmitted.version
+        version = api.approve(gateSubmitted.id, version, "qa").write(200).version
+        val plan = api.get("/api/v1/projects/${project.id}/gates", "pm").expect(200).items
+            .first { it["stage"].asText() == "PLAN" }
+        assertThat(plan["status"].asText()).isEqualTo("PASSED")
+
+        // PASSED 게이트에 연결된 RESOLVED 티켓은 상태만 재오픈할 수 없다.
+        val reopenBlocked = api.updateTicket(project.id, ticket.id, version, mapOf("status" to "OPEN"), "pm")
+        reopenBlocked.expect(409)
+        assertThat(reopenBlocked.json["code"].asText()).isEqualTo("INVALID_TRANSITION")
+        val stillBlocked = api.tickets(project.id, login = "pm").items.single { it["id"].asText() == ticket.id }
+        assertThat(stillBlocked["status"].asText()).isEqualTo("RESOLVED")
+
+        // 같은 PATCH에서 gateId를 비우면 PM 권한으로 재오픈할 수 있다.
+        val reopened = api.updateTicket(project.id, ticket.id, version, mapOf("status" to "OPEN", "gateId" to null), "pm").write(200)
+        assertThat(reopened.result["status"].asText()).isEqualTo("OPEN")
+        assertThat(reopened.result["gateId"].isNull).isTrue()
+    }
+
+    /** F-W3-5: 결재 중인 리비전 재상신은 INVALID_TRANSITION이 아니라 APPROVAL_PENDING이다. */
+    @Test
+    fun `결재 중인 리비전을 다시 상신하면 APPROVAL_PENDING이다`() {
+        val users = api.demoUsers()
+        val project = api.createProject(users)
+        val planGate = project.gates.getValue("PLAN")
+        val engineerId = users.getValue("engineer")
+        val qaId = users.getValue("qa")
+
+        val deliverable = api.createDeliverable(project.id, project.version, planGate, "요구사항서", engineerId)
+        val revision = api.createRevision(project.id, deliverable.id, deliverable.version, "요구사항서_v1.pdf", SHA_A)
+        val submitted = api.submitRevision(
+            project.id,
+            deliverable.id,
+            revision.id,
+            revision.version,
+            listOf(qaId),
+            "engineer",
+        ).write(200)
+
+        val resubmit = api.submitRevision(project.id, deliverable.id, revision.id, submitted.version, listOf(qaId), "engineer")
+        resubmit.expect(409)
+        assertThat(resubmit.json["code"].asText()).isEqualTo("APPROVAL_PENDING")
+
+        val list = api.deliverables(project.id, "pm").json
+        assertThat(list["projectVersion"].asLong()).isEqualTo(submitted.version)
+        val item = list["items"].single()
+        assertThat(item["activeRequestId"].asText()).isEqualTo(submitted.id)
+        assertThat(item["currentRevision"]["status"].asText()).isEqualTo("IN_REVIEW")
+        val history = api.revisions(project.id, deliverable.id, "pm").items
+        assertThat(history).hasSize(1)
+        assertThat(history.single()["status"].asText()).isEqualTo("IN_REVIEW")
+        val sent = api.get("/api/v1/approvals?box=sent", "engineer").expect(200).items
+        assertThat(sent.count { it["subjectRef"]["entityId"].asText() == deliverable.id }).isEqualTo(1)
+    }
 }
