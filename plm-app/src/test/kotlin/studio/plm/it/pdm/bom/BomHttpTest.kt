@@ -541,6 +541,172 @@ class BomHttpTest(
         assertThat(call("GET", "/pdm/scopes/$scopeId", "engineer").expect(200)["scopeVersion"].asLong()).isEqualTo(beforeVersion)
     }
 
+    @Test
+    fun `A-1 다른 범위 루트는 오래된 If-Match에도 404이고 상태가 불변이다`() {
+        val other = newScope()
+        val foreign = createPart("A1-ROOT", sc = other, login = other.editor)
+        val valid = createPart("A1-001")
+        val version = scope.version
+        val stale = version - 1
+        val auditBefore = get(scope, "/audit")["items"].size()
+        call(
+            "POST",
+            scope.path + "/boms",
+            scope.editor,
+            stale,
+            mapOf(
+                "rootPartId" to foreign["id"].asText(),
+                "rootPartRevisionId" to foreign["revision"]["revisionId"].asText(),
+            ),
+        ).expect(404, "NOT_FOUND")
+        call(
+            "POST",
+            scope.path + "/boms",
+            scope.editor,
+            stale,
+            mapOf(
+                "rootPartId" to valid["id"].asText(),
+                "rootPartRevisionId" to foreign["revision"]["revisionId"].asText(),
+            ),
+        ).expect(404, "NOT_FOUND")
+        call(
+            "POST",
+            scope.path + "/boms",
+            scope.editor,
+            stale,
+            mapOf(
+                "rootPartId" to valid["id"].asText(),
+                "rootPartRevisionId" to valid["revision"]["revisionId"].asText(),
+            ),
+        ).expect(409, "STALE_VERSION")
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(version)
+        assertThat(get(scope, "/audit")["items"].size()).isEqualTo(auditBefore)
+        assertThat(get(scope, "/boms")["items"]).isEmpty()
+    }
+
+    @Test
+    fun `A-1 BOM 생성은 소속 404, 권한 403, 버전 409, 업무 400 순서로 거절한다`() {
+        val other = newScope()
+        val foreign = createPart("A1-ORDER-0", sc = other, login = other.editor)
+        val root = createPart("A1-ORDER-1")
+        val sibling = createPart("A1-ORDER-2")
+        val version = scope.version
+        val auditBefore = get(scope, "/audit")["items"].size()
+        fun create(login: String, ifMatch: Long, part: JsonNode, revisionOf: JsonNode = part) = call(
+            "POST",
+            scope.path + "/boms",
+            login,
+            ifMatch,
+            mapOf("rootPartId" to part["id"].asText(), "rootPartRevisionId" to revisionOf["revision"]["revisionId"].asText()),
+        )
+
+        create(scope.viewer, version - 1, foreign).expect(404, "NOT_FOUND")
+        create(scope.viewer, version - 1, root).expect(403, "FORBIDDEN")
+        create(scope.editor, version, foreign).expect(404, "NOT_FOUND")
+        create(scope.editor, version - 1, root, revisionOf = sibling).expect(409, "STALE_VERSION")
+        val mismatch = create(scope.editor, version, root, revisionOf = sibling).expect(400, "INVALID_INPUT")
+        assertThat(mismatch["violations"].map { it["code"].asText() }).containsExactly("COMPONENT_MISMATCH")
+
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(version)
+        assertThat(get(scope, "/audit")["items"].size()).isEqualTo(auditBefore)
+        assertThat(get(scope, "/boms")["items"]).isEmpty()
+    }
+
+    @Test
+    fun `A-1 BOM 저장은 루트·자품목·하위 BOM의 소속 404를 권한과 버전보다 먼저 판정한다`() {
+        val foreign = foreignAssembly("A1-PUT-F")
+        val root = createPart("A1-PUT-0")
+        val child = createPart("A1-PUT-1")
+        val sibling = createPart("A1-PUT-2")
+        val childBom = createBom(child)
+        val bom = putBom(createBom(root), root, listOf(line(child, childBomRevisionId = childBom["revision"]["revisionId"].asText())))
+        val path = "/boms/${bom["id"].asText()}"
+        val version = scope.version
+        val before = snapshot(path)
+        val rootRevision = root["revision"]["revisionId"].asText()
+        val foreignRevision = foreign.part["revision"]["revisionId"].asText()
+        val missing = UUID.randomUUID().toString()
+        fun put(login: String, ifMatch: Long, lines: List<Map<String, Any?>>, revision: String = rootRevision) =
+            call("PUT", scope.path + path, login, ifMatch, mapOf("rootPartRevisionId" to revision, "lines" to lines))
+
+        val outOfScope = mapOf(
+            "다른 범위 루트 개정" to (foreignRevision to listOf(line(child))),
+            "없는 루트 개정" to (missing to listOf(line(child))),
+            "다른 범위 자품목" to (rootRevision to listOf(line(child), line(foreign.part, sortNo = 2))),
+            "다른 범위 자품목 개정" to (rootRevision to listOf(line(child, childPartRevisionId = foreignRevision))),
+            "없는 자품목 개정" to (rootRevision to listOf(line(child, childPartRevisionId = missing))),
+            "다른 범위 하위 BOM 개정" to (rootRevision to listOf(line(child, childBomRevisionId = foreign.bomRevisionId))),
+            "없는 하위 BOM 개정" to (rootRevision to listOf(line(child, childBomRevisionId = missing))),
+        )
+        val replies = outOfScope.flatMap { (name, body) ->
+            listOf(
+                "$name, 낡은 버전" to put(scope.editor, version - 1, body.second, body.first),
+                "$name, 소유자 아님" to put(scope.editor2, version - 1, body.second, body.first),
+                "$name, 현재 버전" to put(scope.editor, version, body.second, body.first),
+            )
+        }
+        assertThat(replies.map { (name, reply) -> "$name: ${reply.status}" }).isEqualTo(replies.map { (name, _) -> "$name: 404" })
+
+        // 소속이 맞으면 403 → 409 → 400 순서를 유지한다. 형식·업무 오류는 버전보다 앞서지 않는다.
+        val mismatch = listOf(line(child, childPartRevisionId = sibling["revision"]["revisionId"].asText()))
+        put(scope.editor2, version - 1, listOf(line(child))).expect(403, "FORBIDDEN")
+        put(scope.editor, version - 1, listOf(line(child))).expect(409, "STALE_VERSION")
+        put(scope.editor, version - 1, mismatch).expect(409, "STALE_VERSION")
+        put(scope.editor, version - 1, listOf(line(child, sortNo = -1))).expect(409, "STALE_VERSION")
+        put(scope.editor, version - 1, listOf(line(root))).expect(409, "STALE_VERSION")
+        put(scope.editor, version, mismatch).expect(400, "INVALID_INPUT")
+        put(scope.editor, version, listOf(line(child, sortNo = -1))).expect(400, "INVALID_INPUT")
+        put(scope.editor, version, listOf(line(root))).expect(409, "BOM_CYCLE")
+        assertThat(snapshot(path)).isEqualTo(before)
+
+        write(scope, "PUT", path, mapOf("rootPartRevisionId" to rootRevision, "lines" to listOf(line(child, "2"))))
+    }
+
+    @Test
+    fun `A-1 BOM 새 개정은 루트 개정의 소속 404를 권한과 버전보다 먼저 판정한다`() {
+        val foreignRevision = foreignAssembly("A1-REV-F").part["revision"]["revisionId"].asText()
+        val root = createPart("A1-REV-0")
+        val rootRevision = root["revision"]["revisionId"].asText()
+        val siblingRevision = createPart("A1-REV-1")["revision"]["revisionId"].asText()
+        val path = "/boms/${createBom(root)["id"].asText()}"
+        val version = scope.version
+        val before = snapshot(path)
+        fun revise(login: String, ifMatch: Long, revision: String, change: String = "NEW_ITERATION") =
+            call("POST", "${scope.path}$path/revisions", login, ifMatch, mapOf("change" to change, "rootPartRevisionId" to revision))
+
+        val replies = listOf(foreignRevision, UUID.randomUUID().toString()).flatMap { revision ->
+            listOf(
+                revise(scope.editor, version - 1, revision),
+                revise(scope.editor2, version - 1, revision),
+                revise(scope.editor, version, revision),
+            )
+        }
+        assertThat(replies.map { it.status }).containsOnly(404)
+
+        revise(scope.editor2, version - 1, rootRevision).expect(403, "FORBIDDEN")
+        revise(scope.editor, version - 1, rootRevision).expect(409, "STALE_VERSION")
+        revise(scope.editor, version - 1, siblingRevision).expect(409, "STALE_VERSION")
+        revise(scope.editor, version, siblingRevision).expect(400, "INVALID_INPUT")
+        revise(scope.editor, version, rootRevision, "NEW_REVISION").expect(409, "INVALID_TRANSITION")
+        assertThat(snapshot(path)).isEqualTo(before)
+
+        write(scope, "POST", "$path/revisions", mapOf("change" to "NEW_ITERATION", "rootPartRevisionId" to rootRevision), status = 201)
+    }
+
+    private class ForeignAssembly(val part: JsonNode, val bomRevisionId: String)
+
+    /** 다른 범위에 품목과 그 품목이 루트인 BOM을 만든다. */
+    private fun foreignAssembly(number: String): ForeignAssembly {
+        val other = newScope()
+        val part = createPart(number, sc = other)
+        val body = mapOf("rootPartId" to part["id"].asText(), "rootPartRevisionId" to part["revision"]["revisionId"].asText())
+        return ForeignAssembly(part, write(other, "POST", "/boms", body, status = 201)["revision"]["revisionId"].asText())
+    }
+
+    /** 거절된 쓰기가 바꾸면 안 되는 것: 버전, 감사, BOM 상세·라인, 개정 이력. */
+    private fun snapshot(path: String): List<JsonNode> =
+        listOf(get(scope)["scopeVersion"], get(scope, "/audit")["items"], get(scope, path)["item"], get(scope, "$path/revisions")["items"])
+
     private fun createPart(number: String, sc: Scope = scope, login: String = sc.editor): JsonNode =
         write(
             sc,
