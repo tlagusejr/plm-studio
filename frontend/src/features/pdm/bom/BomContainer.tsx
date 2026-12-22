@@ -49,6 +49,7 @@ import {
   hasFieldErrors,
   mapTempLineKeys,
   mapViolationsToFieldErrors,
+  remapDraftLineKeys,
   remapSelectedKey,
   toBomPut,
   toDraftValue,
@@ -274,10 +275,24 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         const nextKey = remapSelectedKey(prev.key, map);
         return nextKey ? { contextKey: prev.contextKey, key: nextKey } : prev;
       });
+      // 저장 중 열어 둔 교체 창도 같은 행을 계속 가리키게 한다.
+      setPicker((prev) => {
+        const nextKey = prev?.lineKey ? map.get(prev.lineKey) : undefined;
+        return prev && nextKey ? { ...prev, lineKey: nextKey } : prev;
+      });
       draft.markSaved(submitted, {
         value: toDraftValue(resultDetail),
         version: outcome.result.scopeVersion,
       });
+      const currentAfterSave = draft.submission();
+      if (
+        currentAfterSave &&
+        currentAfterSave.key === submitted.key &&
+        currentAfterSave.value.lines.some((line) => line.temp && map.has(line.lineKey))
+      ) {
+        // 저장 중 편집된 새 행은 현재 초안에 서버 키와 temp=false를 반영해 다음 저장이 같은 영속 행을 갱신하게 한다.
+        draft.edit((current) => ({ ...current, lines: remapDraftLineKeys(current.lines, map) }));
+      }
       setServerFieldErrors({});
       await dataQuery.reload();
       await revisionsQuery.reload();
@@ -823,15 +838,39 @@ const BomPartPickerModal: React.FC<{
     enabled: !!partId,
     load: (ctx) => pdmApi.listBoms(scoped.id, partId, ctx),
   });
+  const childBomRevisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
+    scopeId: scoped.id,
+    targetId: `bom-picker-child-bom-revs:${childBomId || 'none'}`,
+    enabled: !!childBomId,
+    load: (ctx) => pdmApi.listBomRevisions(scoped.id, childBomId, ctx),
+  });
+  const childBomDetailQuery = useScopedQuery<PdmItemResponse<BomDetail>>({
+    scopeId: scoped.id,
+    targetId: `bom-picker-child-bom-detail:${childBomId || 'none'}:${childBomRevisionId || 'none'}`,
+    enabled: !!childBomId && !!childBomRevisionId,
+    load: (ctx) => pdmApi.getBom(scoped.id, childBomId, childBomRevisionId || null, ctx),
+  });
 
   const parts = partsQuery.data?.items ?? [];
   const selectedPart = parts.find((part) => part.id === partId) ?? null;
   const revisions = revisionsQuery.data?.items ?? [];
   const childBoms = bomsQuery.data?.items ?? [];
+  const childBomRevisions = childBomRevisionsQuery.data?.items ?? [];
   const selectedRevision =
     revisions.find((rev) => rev.revisionId === revisionId) ??
     (selectedPart && selectedPart.revision.revisionId === revisionId ? selectedPart.revision : null);
-  const selectedChildBom = childBoms.find((bom) => bom.id === childBomId) ?? null;
+  const selectedChildBomRevision =
+    childBomRevisions.find((rev) => rev.revisionId === childBomRevisionId) ?? null;
+  const selectedChildBomDetail = childBomDetailQuery.data?.item ?? null;
+  const childBomPending =
+    !!childBomId &&
+    (childBomRevisionsQuery.status === 'loading' ||
+      !selectedChildBomRevision ||
+      childBomDetailQuery.status === 'loading' ||
+      !selectedChildBomDetail ||
+      selectedChildBomDetail.id !== childBomId ||
+      selectedChildBomDetail.revision.revisionId !== childBomRevisionId ||
+      selectedChildBomDetail.rootPartRevisionId !== revisionId);
 
   useEffect(() => {
     if (!partId) return;
@@ -845,6 +884,14 @@ const BomPartPickerModal: React.FC<{
     }
   }, [partId, revisionId, partsQuery.data, initialLine]);
 
+  useEffect(() => {
+    if (!childBomId || !childBomRevisionId) return;
+    const detail = childBomDetailQuery.data?.item;
+    if (!detail) return;
+    if (detail.id !== childBomId || detail.revision.revisionId !== childBomRevisionId) return;
+    if (revisionId !== detail.rootPartRevisionId) setRevisionId(detail.rootPartRevisionId);
+  }, [childBomId, childBomRevisionId, childBomDetailQuery.data, revisionId]);
+
   const pickPart = (nextPartId: string) => {
     setPartId(nextPartId);
     setChildBomId('');
@@ -855,11 +902,11 @@ const BomPartPickerModal: React.FC<{
   };
 
   const pickRevision = (nextRevisionId: string) => {
-    setRevisionId(nextRevisionId);
-    if (selectedChildBom && selectedChildBom.rootPartRevisionId !== nextRevisionId) {
+    if (childBomId && nextRevisionId !== revisionId) {
       setChildBomId('');
       setChildBomRevisionId('');
     }
+    setRevisionId(nextRevisionId);
   };
 
   const pickChildBom = (nextBomId: string) => {
@@ -871,8 +918,17 @@ const BomPartPickerModal: React.FC<{
     const bom = childBoms.find((item) => item.id === nextBomId);
     if (!bom) return;
     setChildBomId(bom.id);
-    setChildBomRevisionId(bom.revision.revisionId);
-    setRevisionId(bom.rootPartRevisionId);
+    const preferredPinned =
+      initialLine?.childBomId === bom.id && initialLine.childBomRevisionId ? initialLine.childBomRevisionId : null;
+    const nextRevisionId = preferredPinned ?? bom.revision.revisionId;
+    setChildBomRevisionId(nextRevisionId);
+    if (nextRevisionId === bom.revision.revisionId) setRevisionId(bom.rootPartRevisionId);
+    setFormError(null);
+  };
+
+  const pickChildBomRevision = (nextRevisionId: string) => {
+    setChildBomRevisionId(nextRevisionId);
+    setFormError(null);
   };
 
   const submit = (e: React.FormEvent) => {
@@ -885,6 +941,24 @@ const BomPartPickerModal: React.FC<{
     if (!revisionId || !selectedRevision) {
       setFormError('고정할 자품목 개정을 선택하세요.');
       return;
+    }
+    if (childBomId) {
+      if (!childBomRevisionId) {
+        setFormError('고정할 하위 BOM 개정을 선택하세요.');
+        return;
+      }
+      if (childBomPending || !selectedChildBomDetail) {
+        setFormError('하위 BOM 개정 정보를 불러온 뒤 다시 시도하세요.');
+        return;
+      }
+      if (selectedChildBomDetail.id !== childBomId || selectedChildBomDetail.revision.revisionId !== childBomRevisionId) {
+        setFormError('선택한 하위 BOM 개정 정보가 일치하지 않습니다.');
+        return;
+      }
+      if (selectedChildBomDetail.rootPartRevisionId !== selectedRevision.revisionId) {
+        setFormError('하위 BOM 루트 개정과 자품목 개정이 일치하지 않습니다.');
+        return;
+      }
     }
     const errors = [
       validateQuantity(quantity),
@@ -914,7 +988,12 @@ const BomPartPickerModal: React.FC<{
     });
   };
 
-  const queryError = partsQuery.error ?? revisionsQuery.error ?? bomsQuery.error;
+  const queryError =
+    partsQuery.error ??
+    revisionsQuery.error ??
+    bomsQuery.error ??
+    childBomRevisionsQuery.error ??
+    childBomDetailQuery.error;
 
   return (
     <Modal
@@ -968,7 +1047,7 @@ const BomPartPickerModal: React.FC<{
               id="pdm-bom-picker-revision"
               data-testid="pdm-bom-picker-revision"
               value={revisionId}
-              disabled={!partId || revisionsQuery.status === 'loading'}
+              disabled={!partId || revisionsQuery.status === 'loading' || (!!childBomId && childBomDetailQuery.status === 'loading')}
               onChange={(e) => pickRevision(e.target.value)}
               className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
             >
@@ -995,15 +1074,57 @@ const BomPartPickerModal: React.FC<{
               <option value="">하위 BOM 없음</option>
               {childBoms.map((bom) => (
                 <option key={bom.id} value={bom.id}>
-                  {bom.rootPartNumber} · {formatPdmRevisionLabel(bom.revision.revisionLabel, bom.revision.iteration)} ({LIFECYCLE_LABELS[bom.revision.state]})
+                  {bom.rootPartNumber} {bom.rootPartName}
                 </option>
               ))}
             </select>
-            {selectedChildBom && (
-              <p className="text-[11px] text-[#525252] mt-1">
-                하위 BOM 개정{' '}
-                {formatPdmRevisionLabel(selectedChildBom.revision.revisionLabel, selectedChildBom.revision.iteration)}을 고정합니다. 루트 개정이 선택한 자품목 개정과 같아야 합니다.
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="pdm-bom-picker-child-bom-revision" className="block text-xs font-semibold text-[#161616] mb-1">
+              하위 BOM 개정 (선택)
+            </label>
+            <select
+              id="pdm-bom-picker-child-bom-revision"
+              data-testid="pdm-bom-picker-child-bom-revision"
+              value={childBomRevisionId}
+              disabled={!childBomId || childBomRevisionsQuery.status === 'loading'}
+              onChange={(e) => pickChildBomRevision(e.target.value)}
+              className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
+            >
+              <option value="">
+                {!childBomId
+                  ? '하위 BOM 없음'
+                  : childBomRevisionsQuery.status === 'loading'
+                    ? '하위 BOM 개정 불러오는 중...'
+                    : '하위 BOM 개정 선택'}
+              </option>
+              {childBomRevisions.map((rev) => (
+                <option key={rev.revisionId} value={rev.revisionId}>
+                  {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-end">
+            {childBomId ? (
+              <p
+                className="text-[11px] text-[#525252] break-all"
+                data-testid="pdm-bom-picker-child-bom-pin"
+              >
+                {childBomRevisionsQuery.status === 'loading'
+                  ? '하위 BOM 개정을 불러오는 중입니다.'
+                  : selectedChildBomRevision
+                    ? `고정 하위 BOM 개정 ${formatPdmRevisionLabel(
+                        selectedChildBomRevision.revisionLabel,
+                        selectedChildBomRevision.iteration,
+                      )} (${LIFECYCLE_LABELS[selectedChildBomRevision.state]}) · ${selectedChildBomRevision.revisionId}`
+                    : '선택한 하위 BOM 개정이 없습니다.'}
               </p>
+            ) : (
+              <p className="text-[11px] text-[#525252]">하위 BOM을 연결하지 않습니다.</p>
             )}
           </div>
         </div>
@@ -1075,7 +1196,7 @@ const BomPartPickerModal: React.FC<{
             variant="primary"
             size="md"
             type="submit"
-            disabled={!partId || partsQuery.status === 'loading' || revisionsQuery.status === 'loading'}
+            disabled={!partId || partsQuery.status === 'loading' || revisionsQuery.status === 'loading' || childBomPending}
             data-testid="pdm-bom-picker-submit"
           >
             {mode === 'replace' ? '교체 적용' : '라인 추가'}
