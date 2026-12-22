@@ -111,6 +111,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const listSeqRef = useRef(0);
   const revSeqRef = useRef(0);
   const revAbortRef = useRef<(() => void) | null>(null);
+  // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
+  const formSeqRef = useRef(0);
 
   epochRef.current = sessionEpoch;
   projectIdRef.current = project.id;
@@ -308,6 +310,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setSlotTitle('');
     setSlotOwnerId(ownerCandidates[0]?.userId ?? currentUser?.id ?? '');
     setSlotRequired(true);
+    formSeqRef.current += 1;
+    setSavingSlot(false);
     setSlotModalOpen(true);
   };
 
@@ -319,6 +323,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setSlotTitle(d.title);
     setSlotOwnerId(d.ownerId);
     setSlotRequired(d.required);
+    formSeqRef.current += 1;
+    setSavingSlot(false);
     setSlotModalOpen(true);
   };
 
@@ -326,6 +332,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     e.preventDefault();
     setError(null);
     setSavingSlot(true);
+    const formSeq = formSeqRef.current;
+    const isSameForm = () => formSeqRef.current === formSeq;
+    const selectedAtStart = selectedIdRef.current;
     try {
       if (!editingSlot) {
         const res = await plmApi.createDeliverable(
@@ -340,7 +349,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           getRequestContext(),
         );
         setListVersion(res.projectVersion);
-        setSelectedDeliverableId(res.result.id);
+        if (isSameForm() && selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(res.result.id);
       } else {
         const res = await plmApi.updateDeliverable(
           project.id,
@@ -355,14 +364,14 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         );
         setListVersion(res.projectVersion);
       }
-      setSlotModalOpen(false);
+      if (isSameForm()) setSlotModalOpen(false);
       await loadDeliverables();
       await onReloadProject();
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameForm()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSavingSlot(false);
+      if (isSameForm()) setSavingSlot(false);
     }
   };
 
@@ -370,6 +379,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setError(null);
     const nextNo = (d.currentRevision?.revNo ?? 0) + 1;
     const defaultName = `${d.title.replace(/\s+/g, '_')}_v${nextNo}.pdf`;
+    formSeqRef.current += 1;
+    setSavingRev(false);
     setRevBaseVersion(listVersion);
     setRevModalDeliverable(d);
     setRevNote('');
@@ -383,6 +394,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     if (!revModalDeliverable) return;
     setError(null);
     setSavingRev(true);
+    const formSeq = formSeqRef.current;
+    const isSameForm = () => formSeqRef.current === formSeq;
+    const selectedAtStart = selectedIdRef.current;
     try {
       const res = await plmApi.createRevision(
         project.id,
@@ -397,16 +411,18 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         getRequestContext(),
       );
       setListVersion(res.projectVersion);
-      const targetId = revModalDeliverable.id;
-      setRevModalDeliverable(null);
-      setSelectedDeliverableId(targetId);
+      if (isSameForm()) {
+        setRevModalDeliverable(null);
+        if (selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(revModalDeliverable.id);
+      }
+      // The new listVersion already re-fetches the selected deliverable's revisions
       await loadDeliverables();
-      await loadRevisions(targetId);
+      await onReloadProject();
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameForm()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSavingRev(false);
+      if (isSameForm()) setSavingRev(false);
     }
   };
 
@@ -423,6 +439,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     if (!submitTarget || approverIds.length === 0) return;
     setError(null);
     setSubmittingRev(true);
+    const formSeq = formSeqRef.current;
+    const isSameForm = () => formSeqRef.current === formSeq;
     try {
       const res = await plmApi.submitRevision(
         project.id,
@@ -433,16 +451,17 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         getRequestContext(),
       );
       setListVersion(res.projectVersion);
-      const targetId = submitTarget.deliverable.id;
-      setSubmitTarget(null);
-      setApproverIds([]);
+      if (isSameForm()) {
+        setSubmitTarget(null);
+        setApproverIds([]);
+      }
       await loadDeliverables();
-      await loadRevisions(targetId);
+      await onReloadProject();
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameForm()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSubmittingRev(false);
+      if (isSameForm()) setSubmittingRev(false);
     }
   };
 
@@ -609,6 +628,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                               onClick={() => {
                                 setError(null);
                                 setApproverIds([]);
+                                formSeqRef.current += 1;
+                                setSubmittingRev(false);
                                 setSubmitBaseVersion(listVersion);
                                 setSubmitTarget({ deliverable: d, revision: rev });
                               }}

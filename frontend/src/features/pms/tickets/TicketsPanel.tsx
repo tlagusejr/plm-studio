@@ -105,6 +105,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const epochRef = useRef(sessionEpoch);
   const projectIdRef = useRef(project.id);
   const loadSeqRef = useRef(0);
+  // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
+  const formSeqRef = useRef(0);
   epochRef.current = sessionEpoch;
   projectIdRef.current = project.id;
 
@@ -209,6 +211,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setProbability(3);
     setImpact(3);
     setStatus('OPEN');
+    formSeqRef.current += 1;
+    setSaving(false);
     setModalOpen(true);
   };
 
@@ -227,6 +231,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setProbability(t.probability ?? 3);
     setImpact(t.impact ?? 3);
     setStatus(t.status);
+    formSeqRef.current += 1;
+    setSaving(false);
     setModalOpen(true);
   };
 
@@ -234,6 +240,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     e.preventDefault();
     setError(null);
     setSaving(true);
+    const formSeq = formSeqRef.current;
+    const isSameForm = () => formSeqRef.current === formSeq;
     try {
       const ver = modalBaseVersion;
       if (!editing) {
@@ -277,14 +285,14 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         const res = await plmApi.updateTicket(project.id, editing.id, patch, ver, getRequestContext());
         setTicketsVersion(res.projectVersion);
       }
-      setModalOpen(false);
+      if (isSameForm()) setModalOpen(false);
       await loadTickets();
       if (onReloadProject) await onReloadProject();
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameForm()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSaving(false);
+      if (isSameForm()) setSaving(false);
     }
   };
 

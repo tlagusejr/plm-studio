@@ -124,6 +124,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const epochRef = useRef(sessionEpoch);
   const projectIdRef = useRef(project.id);
   const wbsSeqRef = useRef(0);
+  // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
+  const formSeqRef = useRef(0);
   epochRef.current = sessionEpoch;
   projectIdRef.current = project.id;
 
@@ -295,6 +297,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setEndDate(project.endDate);
     setWeight('1');
     setProgress('0');
+    formSeqRef.current += 1;
+    setSavingTask(false);
     setTaskModalOpen(true);
   };
 
@@ -310,6 +314,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setEndDate(task.endDate);
     setWeight(String(task.weight));
     setProgress(String(task.progress));
+    formSeqRef.current += 1;
+    setSavingTask(false);
     setTaskModalOpen(true);
   };
 
@@ -320,6 +326,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     e.preventDefault();
     setError(null);
     setSavingTask(true);
+    const formSeq = formSeqRef.current;
+    const isSameForm = () => formSeqRef.current === formSeq;
     try {
       const ver = taskBaseVersion;
       if (!editingTask) {
@@ -361,14 +369,14 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         }
         await plmApi.updateTask(project.id, editingTask.id, patch, ver, getRequestContext());
       }
-      setTaskModalOpen(false);
+      if (isSameForm()) setTaskModalOpen(false);
       await loadWbs();
       await onReloadProject();
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameForm()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSavingTask(false);
+      if (isSameForm()) setSavingTask(false);
     }
   };
 
@@ -392,6 +400,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     }
     setError(null);
     setSavingDep(true);
+    const formSeq = formSeqRef.current;
+    const isSameForm = () => formSeqRef.current === formSeq;
     try {
       await plmApi.createDependency(
         project.id,
@@ -399,16 +409,18 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         depBaseVersion,
         getRequestContext(),
       );
-      setDepModalOpen(false);
-      setPredId('');
-      setSuccId('');
+      if (isSameForm()) {
+        setDepModalOpen(false);
+        setPredId('');
+        setSuccId('');
+      }
       await loadWbs();
       await onReloadProject();
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameForm()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSavingDep(false);
+      if (isSameForm()) setSavingDep(false);
     }
   };
 
@@ -461,6 +473,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 onClick={() => {
                   setError(null);
                   setDepBaseVersion(snapshotVersion());
+                  formSeqRef.current += 1;
+                  setSavingDep(false);
                   setDepModalOpen(true);
                 }}
               >

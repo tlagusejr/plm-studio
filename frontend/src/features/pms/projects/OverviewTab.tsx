@@ -16,7 +16,6 @@ interface OverviewTabProps {
   isPm: boolean;
   isOwnerPm: boolean;
   isReadOnly: boolean;
-  onProjectUpdated: (updated: Project) => void;
   onRemoteVersionDetected: (version: number) => void;
   onReloadAll: () => Promise<void>;
   onNavigateViolation: (v: Violation) => void;
@@ -30,7 +29,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   isPm,
   isOwnerPm,
   isReadOnly,
-  onProjectUpdated,
   onRemoteVersionDetected,
   onReloadAll,
   onNavigateViolation,
@@ -64,7 +62,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   epochRef.current = sessionEpoch;
   projectIdRef.current = project.id;
 
-  // Sync form inputs ONLY on explicit project reload / save response (reloadToken) or project change —
+  // Sync form inputs ONLY on explicit project reload, including the one after a save (reloadToken) or project change —
   // NEVER on auxiliary GET /audit or /links responses!
   useEffect(() => {
     setName(project.name);
@@ -144,7 +142,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         getRequestContext(),
       );
       setFormBaseVersion(res.projectVersion);
-      onProjectUpdated(res.result);
+      await onReloadAll();
     } catch (err) {
       if (isAbortError(err)) return;
       setActionError(err instanceof ApiError ? err : String(err));
@@ -162,13 +160,12 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     setActionError(null);
     setCancelling(true);
     try {
-      const res = await plmApi.cancelProject(
+      await plmApi.cancelProject(
         project.id,
         { reason: cancelReason.trim() },
         cancelBaseVersion,
         getRequestContext(),
       );
-      onProjectUpdated(res.result);
       setCancelOpen(false);
       setCancelReason('');
       await onReloadAll();

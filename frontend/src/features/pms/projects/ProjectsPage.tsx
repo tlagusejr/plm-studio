@@ -33,10 +33,23 @@ export const ProjectsPage: React.FC = () => {
 
   const epochRef = useRef(sessionEpoch);
   epochRef.current = sessionEpoch;
+  // Bumped when the create form opens or closes and on leaving the page: a late response must not navigate then
+  const formSeqRef = useRef(0);
+  useEffect(
+    () => () => {
+      formSeqRef.current += 1;
+    },
+    [],
+  );
+  const setCreateForm = (open: boolean) => {
+    formSeqRef.current += 1;
+    setSubmitting(false);
+    setCreateOpen(open);
+  };
 
   // Close open modal immediately when user switches
   useEffect(() => {
-    setCreateOpen(false);
+    setCreateForm(false);
     setFormError(null);
   }, [sessionEpoch]);
 
@@ -94,6 +107,8 @@ export const ProjectsPage: React.FC = () => {
       return;
     }
     setSubmitting(true);
+    const formSeq = formSeqRef.current;
+    const isSameForm = () => formSeqRef.current === formSeq;
     try {
       const created = await plmApi.createProject(
         {
@@ -106,16 +121,20 @@ export const ProjectsPage: React.FC = () => {
         getRequestContext(),
       );
       await refreshProjects();
+      if (!isSameForm()) {
+        void loadProjects();
+        return;
+      }
       setCreateOpen(false);
       setCode('');
       setName('');
       setMembers([]);
       navigate(`/projects/${created.id}`);
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameForm()) return;
       setFormError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSubmitting(false);
+      if (isSameForm()) setSubmitting(false);
     }
   };
 
@@ -132,7 +151,7 @@ export const ProjectsPage: React.FC = () => {
           data-testid="open-create-project-btn"
           onClick={() => {
             setFormError(null);
-            setCreateOpen(true);
+            setCreateForm(true);
           }}
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
@@ -259,7 +278,7 @@ export const ProjectsPage: React.FC = () => {
         open={createOpen}
         title="새 프로젝트 생성"
         subtitle="생성자가 자동으로 소유 PM이 되며 PLAN·DESIGN·VERIFY·LAUNCH 게이트가 함께 초기화됩니다."
-        onClose={() => setCreateOpen(false)}
+        onClose={() => setCreateForm(false)}
         testId="create-project-modal"
       >
         <form onSubmit={handleCreateSubmit} className="space-y-4">
@@ -395,7 +414,7 @@ export const ProjectsPage: React.FC = () => {
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
-            <Button variant="tertiary" onClick={() => setCreateOpen(false)}>
+            <Button variant="tertiary" onClick={() => setCreateForm(false)}>
               취소
             </Button>
             <Button type="submit" variant="primary" disabled={submitting} data-testid="submit-create-project-btn">
