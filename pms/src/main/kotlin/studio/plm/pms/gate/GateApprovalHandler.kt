@@ -31,7 +31,8 @@ class PmsDecisionHandler(
             } else {
                 if (project.role != ProjectRole.APPROVER) throw PlmException.forbidden()
                 val line = steps.findAllByRequestIdInOrderByRequestIdAscSeqAsc(listOf(approvalId))
-                if (line.none { it.approverId == actor.userId && it.seq == request.currentSeq }) throw PlmException.forbidden()
+                // The current step can advance while waiting for the lock. The engine checks it after the version.
+                if (line.none { it.approverId == actor.userId }) throw PlmException.forbidden()
             }
         }
         locked.requireActive()
