@@ -41,12 +41,13 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
     await expect(page).toHaveURL(/\/projects\/[0-9a-f-]+/i);
     const projectUrl = page.url();
 
-    // Normalized uppercase code displayed on detail header
-    await expect(page.getByText(code)).toBeVisible();
+    // Normalized uppercase code displayed on detail header and overview
+    await expect(page.getByRole('heading', { name: new RegExp(code) })).toBeVisible();
+    await expect(page.getByTestId('overview-tab').getByText(code, { exact: true })).toBeVisible();
 
     // Verify dashboard lists the created project
     await page.goto('/dashboard');
-    await expect(page.getByRole('link', { name: code })).toBeVisible();
+    await expect(page.getByRole('link', { name: code, exact: true })).toBeVisible();
 
     // Switch to viewer -> cannot edit meta or see cancel button
     await page.goto(projectUrl);
@@ -58,10 +59,10 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
     // Switch to outsider -> project hidden from list and direct URL returns FORBIDDEN
     await switchDemoUser(page, 'outsider');
     await expect(page.getByTestId('project-detail-error')).toBeVisible();
-    await expect(page.getByTestId('api-error-banner')).toContainText('FORBIDDEN');
+    await expect(page.getByTestId('project-detail-error').getByTestId('api-error-banner')).toContainText('FORBIDDEN');
 
     await page.goto('/projects');
-    await expect(page.getByRole('link', { name: code })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: code, exact: true })).toHaveCount(0);
 
     tracker.assertClean();
   });
@@ -98,7 +99,7 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
     await page.getByTestId('task-end-input').fill('2027-02-28');
     await page.getByTestId('task-weight-input').fill('1');
     await page.getByTestId('save-task-btn').click();
-    await expect(page.getByText('1. 설계 패키지')).toBeVisible();
+    await expect(page.getByTestId('wbs-tree-pane').getByText('1. 설계 패키지')).toBeVisible();
 
     // Add Child A (weight 1, progress 100, Jan 1 ~ Jan 15)
     await page.getByRole('button', { name: '1. 설계 패키지 하위 작업 추가' }).click();
@@ -141,14 +142,14 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
     await page.getByTestId('dep-pred-select').selectOption(succOpt!);
     await page.getByTestId('dep-succ-select').selectOption(predOpt!);
     await page.getByTestId('save-dep-btn').click();
-    await expect(page.getByTestId('api-error-banner')).toContainText('FS_CONFLICT');
+    await expect(page.getByTestId('dependency-modal').getByTestId('api-error-banner')).toContainText('FS_CONFLICT');
     await page.getByRole('button', { name: '모달 닫기' }).click();
 
     // Attempt parent cycle: move '1. 설계 패키지' under 'B. 상세 모델링' -> 409 WBS_CYCLE (or 409 conflict)
     await page.getByRole('button', { name: '1. 설계 패키지 수정' }).click();
     await page.getByTestId('task-parent-select').selectOption(succOpt!);
     await page.getByTestId('save-task-btn').click();
-    await expect(page.getByTestId('api-error-banner')).toBeVisible();
+    await expect(page.getByTestId('task-modal').getByTestId('api-error-banner')).toBeVisible();
     await page.getByRole('button', { name: '모달 닫기' }).click();
 
     // Verify 1:1 row alignment between tree & Gantt and persistence across reload
@@ -159,8 +160,8 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
 
     await page.reload();
     await expect(page.getByTestId('wbs-project-progress')).toHaveText('25.00%');
-    await expect(page.getByText('A. 요구사항 확정')).toBeVisible();
-    await expect(page.getByText('B. 상세 모델링')).toBeVisible();
+    await expect(page.getByTestId('wbs-tree-pane').getByText('A. 요구사항 확정')).toBeVisible();
+    await expect(page.getByTestId('wbs-tree-pane').getByText('B. 상세 모델링')).toBeVisible();
 
     tracker.assertClean();
   });
@@ -479,7 +480,9 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
     await expect(page.getByTestId('gate-card-DESIGN')).toContainText('진행 중');
 
     await page.getByTestId('project-tab-overview').click();
-    await expect(page.getByText(/GATE_PASSED|APPROVAL_APPROVED/)).toBeVisible();
+    await expect(
+      page.getByTestId('overview-tab').getByRole('cell', { name: /GATE_PASSED|APPROVAL_APPROVED/ }).first(),
+    ).toBeVisible();
 
     tracker.assertClean();
   });
