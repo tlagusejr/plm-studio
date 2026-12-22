@@ -1,6 +1,7 @@
 {
   "description": "Flyway SQL을 고정한 커밋 목록. 뒤에 추가만 한다(tools/gates/migration_gate.py).",
   "baselines": [
-    { "commit": "11d81f291cf6eb2452b149d86e510b0c7a01eb7e", "note": "1차 PMS 완료. 2차의 기준 커밋" }
+    { "commit": "11d81f291cf6eb2452b149d86e510b0c7a01eb7e", "note": "1차 PMS 완료. 2차의 기준 커밋" },
+    { "commit": "3914186ee778e846a71426be13549d562348ced3", "note": "2차 Wave 1 동결. V202612230000 포함" }
   ]
 }
