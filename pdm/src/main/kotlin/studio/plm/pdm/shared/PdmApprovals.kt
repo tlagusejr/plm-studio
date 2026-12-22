@@ -21,6 +21,7 @@ import studio.plm.core.user.Actor
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmApprovalSubject
 import studio.plm.pdm.api.PdmRole
+import studio.plm.pdm.api.requireEditor
 
 /** 공통 결재함에 PDM 범위의 접근 권한과 scopeVersion을 제공한다. */
 @Component
@@ -57,6 +58,8 @@ class PdmApprovalDecisionHandler(
                 ?: throw PlmException.notFound("결재 요청을 찾을 수 없습니다.")
             if (decision == ApprovalDecision.WITHDRAW) {
                 if (request.requesterId != actor.userId) throw PlmException.forbidden("상신자만 결재를 회수할 수 있습니다.")
+                // 회수는 대상을 다시 편집 가능하게 열므로 상신 뒤 편집 권한을 잃었으면 거부한다. 대기 여부는 버전 확인 뒤 대상과 엔진이 판정한다.
+                member.requireEditor()
             } else {
                 val line = steps.findAllByRequestIdInOrderByRequestIdAscSeqAsc(listOf(approvalId))
                 if (member.role != PdmRole.APPROVER || line.none { it.approverId == actor.userId }) throw PlmException.forbidden("이 결재의 결재자가 아닙니다.")
