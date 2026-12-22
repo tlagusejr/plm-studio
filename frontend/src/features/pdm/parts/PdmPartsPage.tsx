@@ -1,0 +1,972 @@
+﻿import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { History, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ApiError } from '../../../api/client';
+import {
+  formatUtcDateTime,
+  LIFECYCLE_LABELS,
+  PDM_READONLY_REASON_LABELS,
+} from '../../../api/labels';
+import { pdmApi } from '../../../api/pdm';
+import type {
+  Part,
+  PartCreate,
+  PartPut,
+  PdmItemResponse,
+  PdmItemsResponse,
+  PdmRevisionCreate,
+  PdmRevisionView,
+  PdmScope,
+  PdmWriteResponse,
+  RevisionChange,
+  WhereUsedPath,
+} from '../../../api/types';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { useSession } from '../../../context/SessionContext';
+import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
+import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
+import { PdmNoScope } from '../common/PdmNoScope';
+import { PdmScopeHeader } from '../common/PdmScopeHeader';
+import {
+  isStaleVersion,
+  toDisplayError,
+  validateRequiredText,
+} from '../common/pdmHelpers';
+import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
+import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+
+function lifecycleTone(state: PdmRevisionView['state']): BadgeTone {
+  switch (state) {
+    case 'IN_WORK':
+      return 'info';
+    case 'IN_REVIEW':
+      return 'warning';
+    case 'RELEASED':
+      return 'success';
+    case 'REJECTED':
+      return 'error';
+    case 'OBSOLETE':
+      return 'neutral';
+  }
+}
+
+interface PartFormValue {
+  name: string;
+  description: string;
+  unit: string;
+}
+
+const PART_SELECTION_KEYS = ['part', 'revision'] as const;
+
+export const PdmPartsPage: React.FC = () => {
+  const scopeState = usePdmScope();
+  useResetSelectionOnUserSwitch(PART_SELECTION_KEYS);
+
+  return (
+    <div className="space-y-6" data-testid="pdm-parts-page">
+      <PdmScopeHeader
+        scopeState={scopeState}
+        title="품목 (Part)"
+        description="품목 마스터와 개정(A.1, A.2, B.1)을 관리합니다. 편집은 소유자만, 결재·발행은 ECO를 통해서만 진행됩니다."
+      />
+      {scopeState.scope ? (
+        <PartsWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+      ) : (
+        <PdmNoScope scopeState={scopeState} />
+      )}
+    </div>
+  );
+};
+
+const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
+  const { currentUser, userDisplayName, sessionEpoch } = useSession();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
+
+  const partParam = searchParams.get('part');
+  const revisionParam = searchParams.get('revision');
+  const q = searchParams.get('q') ?? '';
+  const [searchText, setSearchText] = useState(q);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  useEffect(() => {
+    setSearchText(q);
+  }, [q]);
+  useEffect(() => {
+    setCreateOpen(false);
+  }, [sessionEpoch]);
+
+  const listQuery = useScopedQuery<PdmItemsResponse<Part>>({
+    scopeId: scope.id,
+    targetId: `parts:${q}`,
+    load: (ctx) => pdmApi.listParts(scope.id, q, ctx),
+  });
+  const parts = listQuery.data?.items ?? [];
+
+  const updateParams = (change: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(searchParams);
+    change(next);
+    setSearchParams(next);
+  };
+
+  const submitSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateParams((next) => {
+      const value = searchText.trim();
+      if (value) next.set('q', value);
+      else next.delete('q');
+    });
+  };
+
+  const selectPart = (partId: string) => {
+    updateParams((next) => {
+      next.set('part', partId);
+      next.delete('revision');
+    });
+  };
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+      <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="품목 목록">
+        <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#161616]">품목 목록</h2>
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="pdm-open-create-part-btn"
+              disabled={!permissions.canEdit || listQuery.status !== 'ready'}
+              disabledReason={
+                !permissions.canEdit
+                  ? 'EDITOR 또는 MANAGER만 품목을 만들 수 있습니다.'
+                  : '목록을 불러온 뒤 만들 수 있습니다.'
+              }
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              새 품목
+            </Button>
+          </div>
+          <form onSubmit={submitSearch} className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 text-[#525252] absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <label htmlFor="pdm-part-search" className="sr-only">
+                품번·이름 검색
+              </label>
+              <input
+                id="pdm-part-search"
+                data-testid="pdm-part-search-input"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                className="w-full bg-white border border-[#e0e0e0] pl-8 pr-2 py-1.5 text-xs text-[#161616]"
+                placeholder="품번·이름 검색"
+              />
+            </div>
+            <Button variant="tertiary" size="sm" type="submit" data-testid="pdm-part-search-btn">
+              검색
+            </Button>
+          </form>
+          {!permissions.canEdit && (
+            <p className="text-[11px] text-[#525252]" data-testid="pdm-part-readonly-note">
+              현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. 품목 생성·편집은 EDITOR·MANAGER만 할 수 있습니다.
+            </p>
+          )}
+        </div>
+
+        <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
+
+        {listQuery.status === 'loading' ? (
+          <div className="p-3">
+            <LoadingState label="품목 목록을 불러오는 중입니다..." />
+          </div>
+        ) : parts.length === 0 ? (
+          <div className="p-3">
+            <EmptyState
+              title={q ? '검색 결과가 없습니다.' : '등록된 품목이 없습니다.'}
+              description={q ? '다른 검색어로 다시 찾아보세요.' : '새 품목으로 A.1 초안을 만드세요.'}
+            />
+          </div>
+        ) : (
+          <ul className="divide-y divide-[#e0e0e0]" data-testid="pdm-part-list">
+            {parts.map((part) => {
+              const selected = part.id === partParam;
+              return (
+                <li key={part.id}>
+                  <button
+                    type="button"
+                    data-testid={`pdm-part-row-${part.id}`}
+                    aria-current={selected ? 'true' : undefined}
+                    onClick={() => selectPart(part.id)}
+                    className={`w-full text-left p-3 space-y-1 transition-colors ${
+                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{part.number}</span>
+                      <StatusBadge
+                        tone={lifecycleTone(part.revision.state)}
+                        label={`${part.revision.revisionLabel} · ${LIFECYCLE_LABELS[part.revision.state]}`}
+                      />
+                    </div>
+                    <p className="text-xs text-[#161616]">{part.name}</p>
+                    <p className="text-[11px] text-[#525252]">
+                      단위 {part.unit} · 소유자 {userDisplayName(part.ownerId)}
+                    </p>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="품목 상세">
+        {partParam ? (
+          <PartDetailPanel
+            scoped={scope}
+            partId={partParam}
+            revisionParam={revisionParam}
+            listQuery={listQuery}
+            onSelectPart={selectPart}
+          />
+        ) : (
+          <EmptyState
+            title="품목을 선택하세요."
+            description="왼쪽 목록에서 품목을 선택하면 개정 이력·편집·역조회를 볼 수 있습니다."
+          />
+        )}
+      </section>
+
+      <CreatePartModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        scope={scope}
+        baseVersion={listQuery.data?.scopeVersion ?? null}
+        onCreated={(part) => {
+          setCreateOpen(false);
+          updateParams((next) => {
+            next.set('part', part.id);
+            next.delete('revision');
+            next.delete('q');
+          });
+          void listQuery.reload();
+        }}
+      />
+    </div>
+  );
+};
+
+const CreatePartModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  scope: PdmScope;
+  baseVersion: number | null;
+  onCreated: (part: Part) => void;
+}> = ({ open, onClose, scope, baseVersion, onCreated }) => {
+  const [number, setNumber] = useState('');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [unit, setUnit] = useState('EA');
+  const [formError, setFormError] = useState<string | null>(null);
+  const create = useScopedMutation<PartCreate, PdmWriteResponse<Part>>({
+    scopeId: scope.id,
+    targetId: 'part-create',
+    send: (payload, version, ctx) => pdmApi.createPart(scope.id, payload, version, ctx),
+  });
+
+  useEffect(() => {
+    if (!open) {
+      setFormError(null);
+      create.clearError();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (baseVersion === null) {
+      setFormError('목록을 불러온 뒤 다시 시도하세요.');
+      return;
+    }
+    const numberError = validateRequiredText(number, '품번', 64);
+    const nameError = validateRequiredText(name, '품목 이름', 200);
+    const unitError = validateRequiredText(unit, '단위', 16);
+    if (numberError || nameError || unitError) {
+      setFormError(numberError ?? nameError ?? unitError);
+      return;
+    }
+    const outcome = await create.run(
+      {
+        number: number.trim(),
+        name: name.trim(),
+        description: description.trim() || null,
+        unit: unit.trim(),
+      },
+      baseVersion,
+    );
+    if (outcome.kind === 'applied') {
+      setNumber('');
+      setName('');
+      setDescription('');
+      setUnit('EA');
+      onCreated(outcome.result.result);
+    }
+  };
+
+  return (
+    <Modal open={open} title="새 품목" subtitle={scope.name} onClose={onClose} testId="pdm-create-part-modal">
+      <form onSubmit={(e) => void submit(e)} className="space-y-4">
+        <ErrorBanner error={toDisplayError(create.error)} />
+        {formError && (
+          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-part-error">
+            {formError}
+          </p>
+        )}
+        <div>
+          <label htmlFor="pdm-part-number-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            품번
+          </label>
+          <input
+            id="pdm-part-number-input"
+            data-testid="pdm-part-number-input"
+            value={number}
+            onChange={(e) => setNumber(e.target.value)}
+            className="carbon-input font-mono-num"
+            placeholder="예: P-1001"
+            autoComplete="off"
+          />
+          <p className="text-[11px] text-[#525252] mt-1">범위 안에서 유일하며 영문 대문자·숫자로 정규화됩니다.</p>
+        </div>
+        <div>
+          <label htmlFor="pdm-part-name-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            이름
+          </label>
+          <input
+            id="pdm-part-name-input"
+            data-testid="pdm-part-name-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="carbon-input"
+            placeholder="예: 구동 플레이트"
+            autoComplete="off"
+          />
+        </div>
+        <div>
+          <label htmlFor="pdm-part-description-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            설명 (선택)
+          </label>
+          <textarea
+            id="pdm-part-description-input"
+            data-testid="pdm-part-description-input"
+            rows={2}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="carbon-input"
+          />
+        </div>
+        <div>
+          <label htmlFor="pdm-part-unit-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            단위
+          </label>
+          <input
+            id="pdm-part-unit-input"
+            data-testid="pdm-part-unit-input"
+            value={unit}
+            onChange={(e) => setUnit(e.target.value)}
+            className="carbon-input"
+            placeholder="EA"
+            autoComplete="off"
+          />
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="tertiary" size="md" onClick={onClose}>
+            취소
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            type="submit"
+            disabled={create.pending}
+            data-testid="pdm-create-part-submit"
+          >
+            {create.pending ? '만드는 중...' : '품목 만들기'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+};
+
+const PartDetailPanel: React.FC<{
+  scoped: PdmScope;
+  partId: string;
+  revisionParam: string | null;
+  listQuery: ReturnType<typeof useScopedQuery<PdmItemsResponse<Part>>>;
+  onSelectPart: (partId: string) => void;
+}> = ({ scoped, partId, revisionParam, listQuery, onSelectPart }) => {
+  const { currentUser, userDisplayName, sessionEpoch } = useSession();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
+  const targetId = `part:${partId}:${revisionParam ?? 'latest'}`;
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const [revisionModal, setRevisionModal] = useState<RevisionChange | null>(null);
+  const [revisionNote, setRevisionNote] = useState('');
+  const [whereUsedOpen, setWhereUsedOpen] = useState(false);
+
+  useEffect(() => {
+    setValidationError(null);
+    setDiscardOpen(false);
+    setRevisionModal(null);
+    setRevisionNote('');
+  }, [scoped.id, partId, revisionParam, sessionEpoch]);
+
+  const detailQuery = useScopedQuery<PdmItemResponse<Part>>({
+    scopeId: scoped.id,
+    targetId,
+    load: (ctx) => pdmApi.getPart(scoped.id, partId, revisionParam, ctx),
+  });
+  const revisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
+    scopeId: scoped.id,
+    targetId: `part-revisions:${partId}`,
+    load: (ctx) => pdmApi.listPartRevisions(scoped.id, partId, ctx),
+  });
+  const whereUsedQuery = useScopedQuery<PdmItemsResponse<WhereUsedPath>>({
+    scopeId: scoped.id,
+    targetId: `where-used:${partId}:${revisionParam ?? 'latest'}`,
+    enabled: whereUsedOpen,
+    load: (ctx) => pdmApi.listWhereUsed(scoped.id, partId, revisionParam, ctx),
+  });
+
+  const item = detailQuery.data?.item ?? null;
+  const isLatest = item ? item.revision.revisionId === item.latestRevisionId : false;
+  const lockedReason = !permissions.canEdit
+    ? 'ROLE'
+    : item && !permissions.isOwner(item.ownerId)
+      ? 'NOT_OWNER'
+      : item && !isLatest
+        ? 'NOT_LATEST'
+        : item && item.revision.state !== 'IN_WORK'
+          ? item.revision.state === 'IN_REVIEW'
+            ? 'IN_REVIEW'
+            : item.revision.state === 'RELEASED'
+              ? 'RELEASED'
+              : 'NOT_LATEST'
+          : null;
+  const editable = lockedReason === null;
+
+  const snapshot =
+    editable && detailQuery.data
+      ? {
+          value: {
+            name: detailQuery.data.item.name,
+            description: detailQuery.data.item.description ?? '',
+            unit: detailQuery.data.item.unit,
+          },
+          version: detailQuery.data.scopeVersion,
+        }
+      : null;
+  const draft = useVersionedDraft<PartFormValue>({
+    scopeId: scoped.id,
+    targetId,
+    snapshot,
+  });
+  const save = useScopedMutation<PartPut, PdmWriteResponse<Part>>({
+    scopeId: scoped.id,
+    targetId,
+    send: (payload, version, ctx) => pdmApi.putPart(scoped.id, partId, payload, version, ctx),
+    onLateScopeChange: () => {
+      void detailQuery.reload();
+      void listQuery.reload();
+    },
+  });
+
+  const stale = isStaleVersion(save.error);
+  const conflict = stale
+    ? ({ kind: 'save-rejected', remoteVersion: draft.remote?.version ?? null } as const)
+    : draft.remote
+      ? ({ kind: 'remote-changed', remoteVersion: draft.remote.version } as const)
+      : null;
+  const validationSummary = validationError ?? (save.error && !stale ? toDisplayError(save.error) : null);
+
+  const showRevision = (revisionId: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (revisionId) next.set('revision', revisionId);
+    else next.delete('revision');
+    setSearchParams(next);
+  };
+
+  const submitSave = async () => {
+    setValidationError(null);
+    if (!draft.value) return;
+    const nameError = validateRequiredText(draft.value.name, '이름', 200);
+    const unitError = validateRequiredText(draft.value.unit, '단위', 16);
+    const descriptionError = draft.value.description.length > 2000 ? '설명은 2000자 이하여야 합니다.' : null;
+    if (nameError || unitError || descriptionError) {
+      setValidationError(nameError ?? unitError ?? descriptionError);
+      return;
+    }
+    const submitted = draft.submission();
+    if (!submitted) return;
+    const outcome = await save.run(
+      {
+        name: submitted.value.name.trim(),
+        description: submitted.value.description.trim() || null,
+        unit: submitted.value.unit.trim(),
+      },
+      submitted.baseVersion,
+    );
+    if (outcome.kind === 'applied') {
+      const saved = outcome.result.result;
+      draft.markSaved(submitted, {
+        value: { name: saved.name, description: saved.description ?? '', unit: saved.unit },
+        version: outcome.result.scopeVersion,
+      });
+      await detailQuery.reload();
+      await revisionsQuery.reload();
+      await listQuery.reload();
+    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+      await detailQuery.reload();
+    }
+  };
+
+  const revisionMutation = useScopedMutation<PdmRevisionCreate, PdmWriteResponse<Part>>({
+    scopeId: scoped.id,
+    targetId: `part-revision:${partId}`,
+    send: (payload, version, ctx) => pdmApi.createPartRevision(scoped.id, partId, payload, version, ctx),
+  });
+
+  const detailError = detailQuery.error;
+  const fixedNotFound =
+    !!revisionParam &&
+    detailError instanceof ApiError &&
+    detailError.status === 404;
+
+  return (
+    <div className="space-y-4" data-testid="pdm-part-detail">
+      {detailQuery.status === 'loading' ? (
+        <LoadingState label="품목 상세를 불러오는 중입니다..." />
+      ) : detailQuery.data && item ? (
+        <>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{item.number}</span>
+                <StatusBadge
+                  tone={lifecycleTone(item.revision.state)}
+                  label={`${item.revision.revisionLabel} · ${LIFECYCLE_LABELS[item.revision.state]}`}
+                />
+                {!isLatest && <StatusBadge tone="neutral" label="과거 개정" />}
+              </div>
+              <h2 className="text-lg font-semibold text-[#161616] mt-1">{item.name}</h2>
+              <p className="text-xs text-[#525252] mt-1">
+                소유자 {userDisplayName(item.ownerId)} · 단위 <span className="font-mono-num">{item.unit}</span> · 개정 시작{' '}
+                <span className="font-mono-num">{formatUtcDateTime(item.revision.createdAt)}</span>
+              </p>
+              {item.description && <p className="text-sm text-[#161616] mt-2 whitespace-pre-wrap">{item.description}</p>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="tertiary"
+                size="sm"
+                data-testid="pdm-part-edit-refresh-btn"
+                onClick={() => void detailQuery.reload()}
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                다시 조회
+              </Button>
+              {editable && isLatest && item.revision.state === 'IN_WORK' && (
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  data-testid="pdm-part-new-iteration-btn"
+                  disabled={!!draft.dirty || !!conflict || save.pending || revisionMutation.pending}
+                  disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
+                  onClick={() => {
+                    setRevisionNote('');
+                    setRevisionModal('NEW_ITERATION');
+                  }}
+                >
+                  <History className="w-3.5 h-3.5" aria-hidden="true" />
+                  새 반복
+                </Button>
+              )}
+              {permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED' && (
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  data-testid="pdm-part-new-revision-btn"
+                  disabled={!!draft.dirty || !!conflict || save.pending || revisionMutation.pending}
+                  disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
+                  onClick={() => {
+                    setRevisionNote('');
+                    setRevisionModal('NEW_REVISION');
+                  }}
+                >
+                  <History className="w-3.5 h-3.5" aria-hidden="true" />
+                  새 개정
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {lockedReason && (
+            <p
+              className="border border-[#e0e0e0] border-l-4 border-l-[#8d8d8d] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]"
+              data-testid="pdm-part-readonly-reason"
+            >
+              읽기 전용 — {PDM_READONLY_REASON_LABELS[lockedReason] ?? lockedReason}
+              {lockedReason === 'ROLE' && ` (현재 역할: ${permissions.role ?? '비멤버'})`}
+            </p>
+          )}
+
+          {editable && draft.value && draft.baseVersion !== null && (
+            <form
+              className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitSave();
+              }}
+              data-testid="pdm-part-edit-form"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#161616]">초안 편집</h3>
+                <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
+                  {draft.dirty && <span data-testid="pdm-part-dirty-indicator">수정됨</span>}
+                  {save.pending && <span data-testid="pdm-part-saving-indicator">저장 중...</span>}
+                  <span className="font-mono-num">기준 v{draft.baseVersion}</span>
+                </div>
+              </div>
+
+              {conflict && (
+                <PdmDraftConflictNotice
+                  kind={conflict.kind}
+                  remoteVersion={conflict.remoteVersion}
+                  reloading={detailQuery.status === 'refreshing'}
+                  onReload={() => void detailQuery.reload()}
+                  onRebase={() => {
+                    draft.rebase();
+                    save.clearError();
+                    setValidationError(null);
+                  }}
+                  onDiscard={() => setDiscardOpen(true)}
+                />
+              )}
+
+              {validationSummary && !conflict && (
+                <ErrorBanner error={validationSummary} onDismiss={() => { setValidationError(null); save.clearError(); }} />
+              )}
+
+              <div>
+                <label htmlFor="pdm-part-edit-name" className="block text-xs font-semibold text-[#161616] mb-1">
+                  이름
+                </label>
+                <input
+                  id="pdm-part-edit-name"
+                  data-testid="pdm-part-edit-name"
+                  value={draft.value.name}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    draft.edit((cur) => ({ ...cur, name: value }));
+                  }}
+                  className="carbon-input"
+                />
+              </div>
+              <div>
+                <label htmlFor="pdm-part-edit-description" className="block text-xs font-semibold text-[#161616] mb-1">
+                  설명
+                </label>
+                <textarea
+                  id="pdm-part-edit-description"
+                  data-testid="pdm-part-edit-description"
+                  rows={2}
+                  value={draft.value.description}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    draft.edit((cur) => ({ ...cur, description: value }));
+                  }}
+                  className="carbon-input"
+                />
+              </div>
+              <div>
+                <label htmlFor="pdm-part-edit-unit" className="block text-xs font-semibold text-[#161616] mb-1">
+                  단위
+                </label>
+                <input
+                  id="pdm-part-edit-unit"
+                  data-testid="pdm-part-edit-unit"
+                  value={draft.value.unit}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    draft.edit((cur) => ({ ...cur, unit: value }));
+                  }}
+                  className="carbon-input"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  type="submit"
+                  data-testid="pdm-part-save-btn"
+                  disabled={!draft.dirty || save.pending || !!conflict}
+                  disabledReason={
+                    conflict
+                      ? '충돌을 먼저 해결하세요.'
+                      : !draft.dirty
+                        ? '변경된 내용이 없습니다.'
+                        : undefined
+                  }
+                >
+                  {save.pending ? '저장 중...' : '저장'}
+                </Button>
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  data-testid="pdm-part-discard-btn"
+                  disabled={!draft.dirty || save.pending}
+                  onClick={() => setDiscardOpen(true)}
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  변경 버리기
+                </Button>
+              </div>
+            </form>
+          )}
+
+          <section className="space-y-2" aria-label="개정 이력">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#161616]">개정 이력</h3>
+              {revisionParam && (
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  data-testid="pdm-part-show-latest-btn"
+                  onClick={() => showRevision(null)}
+                >
+                  최신 개정 보기
+                </Button>
+              )}
+            </div>
+            <ErrorBanner error={toDisplayError(revisionsQuery.error)} onReload={() => void revisionsQuery.reload()} />
+            {revisionsQuery.status === 'loading' ? (
+              <LoadingState label="개정 이력을 불러오는 중입니다..." />
+            ) : (revisionsQuery.data?.items.length ?? 0) === 0 ? (
+              <EmptyState title="개정 이력이 없습니다." />
+            ) : (
+              <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-part-revisions-list">
+                {revisionsQuery.data?.items.map((rev) => {
+                  const isCurrent = rev.revisionId === item.revision.revisionId;
+                  const isLatestRev = rev.revisionId === item.latestRevisionId;
+                  return (
+                    <li key={rev.revisionId} className={`p-2.5 flex flex-wrap items-center justify-between gap-2 ${isCurrent ? 'bg-[#edf5ff]' : ''}`}>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-num text-xs font-semibold">{rev.revisionLabel}</span>
+                          <StatusBadge tone={lifecycleTone(rev.state)} label={LIFECYCLE_LABELS[rev.state]} />
+                          {isLatestRev && <span className="text-[11px] text-[#525252]">최신</span>}
+                        </div>
+                        <p className="text-[11px] text-[#525252]">
+                          {formatUtcDateTime(rev.createdAt)}
+                          {rev.note ? ` · ${rev.note}` : ''}
+                        </p>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid={`pdm-part-rev-${rev.revisionId}`}
+                        onClick={() => showRevision(isLatestRev ? null : rev.revisionId)}
+                      >
+                        {isLatestRev ? '최신으로 보기' : '이 개정 보기'}
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="space-y-2" aria-label="역조회">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[#161616]">역조회 (Where-used)</h3>
+                <p className="text-[11px] text-[#525252]">
+                  {revisionParam ? '선택한 고정 개정' : '최신 개정'}을 사용하는 상위 BOM 경로를 찾습니다.
+                </p>
+              </div>
+              <Button
+                variant="tertiary"
+                size="sm"
+                data-testid="pdm-part-where-used-btn"
+                onClick={() => {
+                  if (whereUsedOpen) void whereUsedQuery.reload();
+                  else setWhereUsedOpen(true);
+                }}
+              >
+                {whereUsedOpen ? '다시 조회' : '역조회'}
+              </Button>
+            </div>
+            {whereUsedOpen && (
+              <div className="space-y-2" data-testid="pdm-where-used-panel">
+                <ErrorBanner error={toDisplayError(whereUsedQuery.error)} onReload={() => void whereUsedQuery.reload()} />
+                {whereUsedQuery.status === 'loading' ? (
+                  <LoadingState label="역조회 경로를 찾는 중입니다..." />
+                ) : (whereUsedQuery.data?.items.length ?? 0) === 0 ? (
+                  <EmptyState title="이 품목을 사용하는 BOM이 없습니다." />
+                ) : (
+                  <ol className="space-y-2">
+                    {whereUsedQuery.data?.items.map((path, index) => (
+                      <li
+                        key={path.steps.map((s) => `${s.bomId}:${s.lineKey}`).join('>')}
+                        data-testid={`pdm-where-used-path-${index}`}
+                        className="border border-[#e0e0e0] p-2.5 text-xs space-y-1.5"
+                      >
+                        <p className="text-[11px] text-[#525252]">경로 {index + 1}</p>
+                        <ol className="space-y-1">
+                          {path.steps.map((step, stepIndex) => (
+                            <li key={`${step.bomId}:${step.lineKey}`} className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-num text-[#525252]">{stepIndex + 1}.</span>
+                              <Link
+                                to={`/pdm/bom?scope=${encodeURIComponent(scoped.id)}&bom=${encodeURIComponent(step.bomId)}&bomRev=${encodeURIComponent(step.bomRevisionId)}`}
+                                className="text-[#0f62fe] hover:underline font-mono-num"
+                                data-testid={`pdm-where-used-link-${index}-${stepIndex}`}
+                              >
+                                {step.rootPartNumber} {step.revisionLabel}.{step.iteration}
+                              </Link>
+                              <StatusBadge tone={lifecycleTone(step.state)} label={LIFECYCLE_LABELS[step.state]} />
+                              <span className="text-[#525252]">
+                                수량 <span className="font-mono-num">{step.quantity}</span> · 라인{' '}
+                                <span className="font-mono-num">{step.lineKey.slice(0, 8)}</span>
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            )}
+          </section>
+        </>
+      ) : (
+        <div className="space-y-3">
+          <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
+          {fixedNotFound && (
+            <p
+              role="alert"
+              data-testid="pdm-part-fixed-revision-error"
+              className="border border-[#da1e28] bg-white p-3 text-sm text-[#161616]"
+            >
+              요청한 고정 개정을 찾을 수 없습니다. 최신 개정으로 대체하지 않습니다.
+              {revisionParam && <span className="block text-xs text-[#525252] mt-1 font-mono-num">revisionId: {revisionParam}</span>}
+            </p>
+          )}
+          <Button variant="tertiary" size="sm" data-testid="pdm-part-show-latest-action" onClick={() => onSelectPart(partId)}>
+            최신 개정 보기
+          </Button>
+        </div>
+      )}
+
+      <Modal
+        open={discardOpen}
+        title="변경 내용을 버릴까요?"
+        onClose={() => setDiscardOpen(false)}
+        testId="pdm-part-discard-modal"
+      >
+        <p className="text-sm text-[#161616]">저장하지 않은 초안을 버리고 최신 서버 내용으로 되돌립니다.</p>
+        <div className="flex justify-end gap-2">
+          <Button variant="tertiary" size="md" onClick={() => setDiscardOpen(false)}>
+            취소
+          </Button>
+          <Button
+            variant="danger"
+            size="md"
+            data-testid="pdm-part-discard-confirm"
+            onClick={() => {
+              draft.discard();
+              save.clearError();
+              setValidationError(null);
+              setDiscardOpen(false);
+            }}
+          >
+            버리기
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={revisionModal !== null}
+        title={revisionModal === 'NEW_REVISION' ? '새 개정 만들기' : '새 반복 만들기'}
+        subtitle={item ? `${item.number} ${item.revision.revisionLabel}` : undefined}
+        onClose={() => setRevisionModal(null)}
+        testId="pdm-part-revision-modal"
+      >
+        {revisionModal && item && (
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+            }}
+          >
+            <ErrorBanner error={toDisplayError(revisionMutation.error)} />
+            <p className="text-xs text-[#525252]">
+              {revisionModal === 'NEW_REVISION'
+                ? '발행된 개정 다음 번호(B.1 등)를 만들고 속성을 복사합니다.'
+                : '작성 중인 최신 개정의 다음 반복(A.2 등)을 만들고 속성을 복사합니다.'}
+            </p>
+            <div>
+              <label htmlFor="pdm-part-revision-note" className="block text-xs font-semibold text-[#161616] mb-1">
+                메모 (선택)
+              </label>
+              <textarea
+                id="pdm-part-revision-note"
+                data-testid="pdm-part-revision-note"
+                rows={2}
+                className="carbon-input"
+                value={revisionNote}
+                onChange={(e) => setRevisionNote(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="tertiary" size="md" onClick={() => setRevisionModal(null)}>
+                취소
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                disabled={revisionMutation.pending}
+                data-testid="pdm-part-revision-confirm"
+                onClick={async () => {
+                  const outcome = await revisionMutation.run(
+                    { change: revisionModal, note: revisionNote.trim() || null },
+                    detailQuery.data?.scopeVersion ?? 0,
+                  );
+                  if (outcome.kind === 'applied') {
+                    setRevisionModal(null);
+                    setRevisionNote('');
+                    if (revisionParam) showRevision(null);
+                    await detailQuery.reload();
+                    await revisionsQuery.reload();
+                    await listQuery.reload();
+                  }
+                }}
+              >
+                {revisionMutation.pending ? '만드는 중...' : '만들기'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {revisionsQuery.data && (
+        <span className="sr-only" data-testid="pdm-part-revision-options">
+          {revisionsQuery.data.items.map((r) => r.revisionLabel).join(',')}
+        </span>
+      )}
+    </div>
+  );
+};
+
+export default PdmPartsPage;

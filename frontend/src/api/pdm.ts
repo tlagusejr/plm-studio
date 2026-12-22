@@ -1,0 +1,422 @@
+import {
+  requestBlob,
+  requestForm,
+  requestJson,
+  type RequestContext,
+} from './client';
+import type {
+  Audit,
+  BomCreate,
+  BomDetail,
+  BomDiff,
+  BomPut,
+  BomRevisionCreate,
+  BomSummary,
+  BomTree,
+  DocumentCreate,
+  DocumentDownload,
+  DocumentPut,
+  DocumentVersion,
+  Eco,
+  EcoCreate,
+  EcoPut,
+  EcoSubmit,
+  Ecn,
+  Part,
+  PartCreate,
+  PartPut,
+  PdmDeletedResult,
+  PdmDocument,
+  PdmItemResponse,
+  PdmItemsResponse,
+  PdmMember,
+  PdmMemberPut,
+  PdmRevisionCreate,
+  PdmRevisionView,
+  PdmScope,
+  PdmScopeCreate,
+  PdmScopeList,
+  PdmWriteResponse,
+  WhereUsedPath,
+} from './types';
+
+function scopePath(scopeId: string): string {
+  return `/pdm/scopes/${encodeURIComponent(scopeId)}`;
+}
+
+function withQuery(path: string, params: Record<string, string | null | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== null && value !== undefined && value !== '') query.set(key, value);
+  }
+  const qs = query.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
+/**
+ * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 39개 작업).
+ *
+ * - 기존 범위의 모든 쓰기는 If-Match: "<scopeVersion>"을 보낸다(POST /pdm/scopes만 예외).
+ * - 고정 개정을 지정한 조회는 revisionId를 그대로 보낸다. 없으면 404이며 최신본으로 대체하지 않는다.
+ * - storageKey·저장 경로는 응답 타입에 없다.
+ */
+export const pdmApi = {
+  // Scopes & members (7)
+  listScopes(ctx: RequestContext): Promise<PdmScopeList> {
+    return requestJson<PdmScopeList>('/pdm/scopes', { ctx });
+  },
+  createScope(payload: PdmScopeCreate, ctx: RequestContext): Promise<PdmScope> {
+    return requestJson<PdmScope>('/pdm/scopes', { method: 'POST', body: payload, ctx });
+  },
+  getScope(scopeId: string, ctx: RequestContext): Promise<PdmScope> {
+    return requestJson<PdmScope>(scopePath(scopeId), { ctx });
+  },
+  listScopeMembers(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<PdmMember>> {
+    return requestJson<PdmItemsResponse<PdmMember>>(`${scopePath(scopeId)}/members`, { ctx });
+  },
+  putScopeMember(
+    scopeId: string,
+    userId: string,
+    payload: PdmMemberPut,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmMember>> {
+    return requestJson<PdmWriteResponse<PdmMember>>(
+      `${scopePath(scopeId)}/members/${encodeURIComponent(userId)}`,
+      { method: 'PUT', body: payload, ifMatchVersion: version, ctx },
+    );
+  },
+  deleteScopeMember(
+    scopeId: string,
+    userId: string,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDeletedResult>> {
+    return requestJson<PdmWriteResponse<PdmDeletedResult>>(
+      `${scopePath(scopeId)}/members/${encodeURIComponent(userId)}`,
+      { method: 'DELETE', ifMatchVersion: version, ctx },
+    );
+  },
+  listScopeAudit(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Audit>> {
+    return requestJson<PdmItemsResponse<Audit>>(`${scopePath(scopeId)}/audit`, { ctx });
+  },
+
+  // Parts (7)
+  listParts(scopeId: string, q: string, ctx: RequestContext): Promise<PdmItemsResponse<Part>> {
+    return requestJson<PdmItemsResponse<Part>>(withQuery(`${scopePath(scopeId)}/parts`, { q }), { ctx });
+  },
+  createPart(
+    scopeId: string,
+    payload: PartCreate,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<Part>> {
+    return requestJson<PdmWriteResponse<Part>>(`${scopePath(scopeId)}/parts`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  getPart(
+    scopeId: string,
+    partId: string,
+    revisionId: string | null | undefined,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<Part>> {
+    return requestJson<PdmItemResponse<Part>>(
+      withQuery(`${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}`, { revisionId }),
+      { ctx },
+    );
+  },
+  putPart(
+    scopeId: string,
+    partId: string,
+    payload: PartPut,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<Part>> {
+    return requestJson<PdmWriteResponse<Part>>(`${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}`, {
+      method: 'PUT',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  listPartRevisions(scopeId: string, partId: string, ctx: RequestContext): Promise<PdmItemsResponse<PdmRevisionView>> {
+    return requestJson<PdmItemsResponse<PdmRevisionView>>(
+      `${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}/revisions`,
+      { ctx },
+    );
+  },
+  createPartRevision(
+    scopeId: string,
+    partId: string,
+    payload: PdmRevisionCreate,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<Part>> {
+    return requestJson<PdmWriteResponse<Part>>(
+      `${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}/revisions`,
+      { method: 'POST', body: payload, ifMatchVersion: version, ctx },
+    );
+  },
+  listWhereUsed(
+    scopeId: string,
+    partId: string,
+    revisionId: string | null | undefined,
+    ctx: RequestContext,
+  ): Promise<PdmItemsResponse<WhereUsedPath>> {
+    return requestJson<PdmItemsResponse<WhereUsedPath>>(
+      withQuery(`${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}/where-used`, { revisionId }),
+      { ctx },
+    );
+  },
+
+  // BOMs (8)
+  listBoms(scopeId: string, partId: string | null | undefined, ctx: RequestContext): Promise<PdmItemsResponse<BomSummary>> {
+    return requestJson<PdmItemsResponse<BomSummary>>(withQuery(`${scopePath(scopeId)}/boms`, { partId }), { ctx });
+  },
+  createBom(
+    scopeId: string,
+    payload: BomCreate,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<BomDetail>> {
+    return requestJson<PdmWriteResponse<BomDetail>>(`${scopePath(scopeId)}/boms`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  getBom(
+    scopeId: string,
+    bomId: string,
+    revisionId: string | null | undefined,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<BomDetail>> {
+    return requestJson<PdmItemResponse<BomDetail>>(
+      withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}`, { revisionId }),
+      { ctx },
+    );
+  },
+  putBom(
+    scopeId: string,
+    bomId: string,
+    payload: BomPut,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<BomDetail>> {
+    return requestJson<PdmWriteResponse<BomDetail>>(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}`, {
+      method: 'PUT',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  listBomRevisions(scopeId: string, bomId: string, ctx: RequestContext): Promise<PdmItemsResponse<PdmRevisionView>> {
+    return requestJson<PdmItemsResponse<PdmRevisionView>>(
+      `${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/revisions`,
+      { ctx },
+    );
+  },
+  createBomRevision(
+    scopeId: string,
+    bomId: string,
+    payload: BomRevisionCreate,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<BomDetail>> {
+    return requestJson<PdmWriteResponse<BomDetail>>(
+      `${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/revisions`,
+      { method: 'POST', body: payload, ifMatchVersion: version, ctx },
+    );
+  },
+  getBomTree(
+    scopeId: string,
+    bomId: string,
+    revisionId: string | null | undefined,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<BomTree>> {
+    return requestJson<PdmItemResponse<BomTree>>(
+      withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/tree`, { revisionId }),
+      { ctx },
+    );
+  },
+  getBomDiff(
+    scopeId: string,
+    bomId: string,
+    fromRevisionId: string,
+    toRevisionId: string,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<BomDiff>> {
+    return requestJson<PdmItemResponse<BomDiff>>(
+      withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/diff`, {
+        fromRevisionId,
+        toRevisionId,
+      }),
+      { ctx },
+    );
+  },
+
+  // Documents (10)
+  listDocuments(scopeId: string, q: string, ctx: RequestContext): Promise<PdmItemsResponse<PdmDocument>> {
+    return requestJson<PdmItemsResponse<PdmDocument>>(withQuery(`${scopePath(scopeId)}/documents`, { q }), { ctx });
+  },
+  createDocument(
+    scopeId: string,
+    payload: DocumentCreate,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDocument>> {
+    return requestJson<PdmWriteResponse<PdmDocument>>(`${scopePath(scopeId)}/documents`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  getDocument(
+    scopeId: string,
+    documentId: string,
+    revisionId: string | null | undefined,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<PdmDocument>> {
+    return requestJson<PdmItemResponse<PdmDocument>>(
+      withQuery(`${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}`, { revisionId }),
+      { ctx },
+    );
+  },
+  putDocument(
+    scopeId: string,
+    documentId: string,
+    payload: DocumentPut,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDocument>> {
+    return requestJson<PdmWriteResponse<PdmDocument>>(
+      `${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}`,
+      { method: 'PUT', body: payload, ifMatchVersion: version, ctx },
+    );
+  },
+  checkoutDocument(
+    scopeId: string,
+    documentId: string,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDocument>> {
+    return requestJson<PdmWriteResponse<PdmDocument>>(
+      `${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}/checkout`,
+      { method: 'POST', ifMatchVersion: version, ctx },
+    );
+  },
+  cancelCheckout(
+    scopeId: string,
+    documentId: string,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDocument>> {
+    return requestJson<PdmWriteResponse<PdmDocument>>(
+      `${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}/cancel-checkout`,
+      { method: 'POST', ifMatchVersion: version, ctx },
+    );
+  },
+  checkinDocument(
+    scopeId: string,
+    documentId: string,
+    file: Blob,
+    note: string | null | undefined,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDocument>> {
+    const form = new FormData();
+    const fileName = typeof File !== 'undefined' && file instanceof File ? file.name : 'upload.bin';
+    form.append('file', file, fileName);
+    if (note !== null && note !== undefined && note !== '') form.append('note', note);
+    return requestForm<PdmWriteResponse<PdmDocument>>(
+      `${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}/checkin`,
+      form,
+      { ifMatchVersion: version, ctx },
+    );
+  },
+  listDocumentVersions(scopeId: string, documentId: string, ctx: RequestContext): Promise<PdmItemsResponse<DocumentVersion>> {
+    return requestJson<PdmItemsResponse<DocumentVersion>>(
+      `${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}/revisions`,
+      { ctx },
+    );
+  },
+  createDocumentRevision(
+    scopeId: string,
+    documentId: string,
+    payload: PdmRevisionCreate,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDocument>> {
+    return requestJson<PdmWriteResponse<PdmDocument>>(
+      `${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}/revisions`,
+      { method: 'POST', body: payload, ifMatchVersion: version, ctx },
+    );
+  },
+  downloadDocument(
+    scopeId: string,
+    documentId: string,
+    revisionId: string,
+    ctx: RequestContext,
+  ): Promise<DocumentDownload> {
+    return requestBlob(
+      `${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/content`,
+      { ctx },
+    );
+  },
+
+  // ECOs & ECNs (7)
+  listEcos(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Eco>> {
+    return requestJson<PdmItemsResponse<Eco>>(`${scopePath(scopeId)}/ecos`, { ctx });
+  },
+  createEco(scopeId: string, payload: EcoCreate, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Eco>> {
+    return requestJson<PdmWriteResponse<Eco>>(`${scopePath(scopeId)}/ecos`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  getEco(scopeId: string, ecoId: string, ctx: RequestContext): Promise<PdmItemResponse<Eco>> {
+    return requestJson<PdmItemResponse<Eco>>(`${scopePath(scopeId)}/ecos/${encodeURIComponent(ecoId)}`, { ctx });
+  },
+  putEco(
+    scopeId: string,
+    ecoId: string,
+    payload: EcoPut,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<Eco>> {
+    return requestJson<PdmWriteResponse<Eco>>(`${scopePath(scopeId)}/ecos/${encodeURIComponent(ecoId)}`, {
+      method: 'PUT',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  submitEco(
+    scopeId: string,
+    ecoId: string,
+    payload: EcoSubmit,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<Eco>> {
+    return requestJson<PdmWriteResponse<Eco>>(`${scopePath(scopeId)}/ecos/${encodeURIComponent(ecoId)}/submit`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  listEcns(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Ecn>> {
+    return requestJson<PdmItemsResponse<Ecn>>(`${scopePath(scopeId)}/ecns`, { ctx });
+  },
+  getEcn(scopeId: string, ecnId: string, ctx: RequestContext): Promise<PdmItemResponse<Ecn>> {
+    return requestJson<PdmItemResponse<Ecn>>(`${scopePath(scopeId)}/ecns/${encodeURIComponent(ecnId)}`, { ctx });
+  },
+};

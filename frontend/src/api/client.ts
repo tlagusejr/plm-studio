@@ -14,6 +14,7 @@ import type {
   DeliverableWriteResult,
   DependencyCreate,
   DependencyWriteResult,
+  DocumentDownload,
   GateCheck,
   GateList,
   LinkList,
@@ -82,38 +83,26 @@ export interface RequestContext {
   signal?: AbortSignal;
 }
 
-async function requestJson<T>(
-  path: string,
-  options: {
-    method?: string;
-    body?: unknown;
-    ifMatchVersion?: number;
-    ctx?: RequestContext;
-    omitDemoUser?: boolean;
-  } = {},
-): Promise<T> {
-  const { method = 'GET', body, ifMatchVersion, ctx, omitDemoUser = false } = options;
+function buildHeaders(
+  ctx: RequestContext | undefined,
+  options: { ifMatchVersion?: number; omitDemoUser?: boolean; accept?: string; contentType?: string } = {},
+): Record<string, string> {
   const headers: Record<string, string> = {
-    Accept: 'application/json',
+    Accept: options.accept ?? 'application/json',
   };
-
-  if (!omitDemoUser && ctx?.demoUser) {
+  if (!options.omitDemoUser && ctx?.demoUser) {
     headers['X-Demo-User'] = ctx.demoUser;
   }
-  if (ifMatchVersion !== undefined) {
-    headers['If-Match'] = formatIfMatch(ifMatchVersion);
+  if (options.ifMatchVersion !== undefined) {
+    headers['If-Match'] = formatIfMatch(options.ifMatchVersion);
   }
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
+  if (options.contentType) {
+    headers['Content-Type'] = options.contentType;
   }
+  return headers;
+}
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal: ctx?.signal,
-  });
-
+async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   const text = await res.text();
   let parsed: unknown = undefined;
   if (text) {
@@ -143,6 +132,97 @@ async function requestJson<T>(
   }
 
   return parsed as T;
+}
+
+export async function requestJson<T>(
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    ifMatchVersion?: number;
+    ctx?: RequestContext;
+    omitDemoUser?: boolean;
+  } = {},
+): Promise<T> {
+  const { method = 'GET', body, ifMatchVersion, ctx, omitDemoUser = false } = options;
+  const headers = buildHeaders(ctx, {
+    ifMatchVersion,
+    omitDemoUser,
+    contentType: body !== undefined ? 'application/json' : undefined,
+  });
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: ctx?.signal,
+  });
+  return parseJsonOrThrow<T>(res);
+}
+
+/** multipart/form-data 요청. Content-Type은 브라우저가 boundary와 함께 설정한다. */
+export async function requestForm<T>(
+  path: string,
+  formData: FormData,
+  options: {
+    method?: string;
+    ifMatchVersion?: number;
+    ctx?: RequestContext;
+  } = {},
+): Promise<T> {
+  const { method = 'POST', ifMatchVersion, ctx } = options;
+  const headers = buildHeaders(ctx, { ifMatchVersion });
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers,
+    body: formData,
+    signal: ctx?.signal,
+  });
+  return parseJsonOrThrow<T>(res);
+}
+
+/** application/octet-stream 응답. 오류는 다른 요청과 같은 ApiError로 던진다. */
+export async function requestBlob(
+  path: string,
+  options: { ctx?: RequestContext; ifMatchVersion?: number } = {},
+): Promise<DocumentDownload> {
+  const { ctx, ifMatchVersion } = options;
+  const headers = buildHeaders(ctx, { ifMatchVersion, accept: 'application/octet-stream' });
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'GET',
+    headers,
+    signal: ctx?.signal,
+  });
+  if (!res.ok) {
+    // 오류 본문은 JSON(Error)이므로 공통 파서로 상태와 traceId를 보존한다.
+    await parseJsonOrThrow<unknown>(res);
+    throw new ApiError(res.status, {
+      code: 'INTERNAL_ERROR',
+      message: `다운로드에 실패했습니다. (HTTP ${res.status})`,
+      traceId: res.headers.get('X-Trace-Id') ?? '',
+      violations: [],
+    });
+  }
+  const disposition = res.headers.get('Content-Disposition');
+  const fileName = disposition ? parseDispositionFileName(disposition) : null;
+  return {
+    blob: await res.blob(),
+    fileName,
+    contentType: res.headers.get('Content-Type'),
+  };
+}
+
+export function parseDispositionFileName(disposition: string): string | null {
+  const utf8 = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition);
+  if (utf8?.[1]) {
+    try {
+      return decodeURIComponent(utf8[1].trim().replace(/^"|"$/g, ''));
+    } catch {
+      // fall through to plain filename
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition);
+  return plain?.[1]?.trim() ?? null;
 }
 
 export const plmApi = {

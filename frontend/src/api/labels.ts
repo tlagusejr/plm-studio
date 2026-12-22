@@ -1,8 +1,13 @@
 import type {
   ApprovalStatus,
   ApprovalStepStatus,
+  BomDiffKind,
+  BomUsage,
+  EcoStatus,
   GateStage,
   GateStatus,
+  LifecycleState,
+  PdmRole,
   ProjectRole,
   ProjectStatus,
   RevisionStatus,
@@ -109,6 +114,56 @@ export const VIOLATION_LABELS: Partial<Record<ViolationCode, string>> = {
   DEPENDENCY_DATE_CONFLICT: 'FS 날짜 충돌',
   PREDECESSOR_INCOMPLETE: '선행 작업 미완료',
   COMMENT_REQUIRED: '반려 사유 필수',
+  MEMBER_HAS_DRAFTS: '남은 초안이 있음',
+  MEMBER_HAS_CHECKOUTS: '남은 체크아웃이 있음',
+  COMPONENT_CYCLE: 'BOM 순환 참조',
+  COMPONENT_MISMATCH: '하위 BOM·품목 개정 불일치',
+  COMPONENT_NOT_RELEASED: '미발행 하위 참조',
+  REVISION_NOT_LATEST: '최신 개정이 아님',
+  REVISION_NOT_EDITABLE: '편집할 수 없는 개정',
+  FILE_TOO_LARGE: '파일 크기 초과',
+};
+
+export const PDM_ROLE_LABELS: Record<PdmRole, string> = {
+  MANAGER: '관리자 (MANAGER)',
+  EDITOR: '편집자 (EDITOR)',
+  APPROVER: '결재자 (APPROVER)',
+  VIEWER: '조회자 (VIEWER)',
+};
+
+export const LIFECYCLE_LABELS: Record<LifecycleState, string> = {
+  IN_WORK: '작성 중',
+  IN_REVIEW: '결재 중',
+  RELEASED: '발행됨',
+  REJECTED: '반려됨',
+  OBSOLETE: '폐기됨',
+};
+
+export const ECO_STATUS_LABELS: Record<EcoStatus, string> = {
+  DRAFT: '초안',
+  IN_REVIEW: '결재 중',
+  RELEASED: '발행 완료',
+};
+
+export const BOM_USAGE_LABELS: Record<BomUsage, string> = {
+  EBOM: 'EBOM',
+  MBOM: 'MBOM',
+};
+
+export const BOM_DIFF_KIND_LABELS: Record<BomDiffKind, string> = {
+  ADDED: '추가',
+  REMOVED: '삭제',
+  QUANTITY_CHANGED: '수량 변경',
+  REVISION_CHANGED: '개정 변경',
+  ATTRIBUTE_CHANGED: '속성 변경',
+};
+
+export const PDM_READONLY_REASON_LABELS: Record<string, string> = {
+  ROLE: '이 범위에서 편집 역할이 아닙니다.',
+  NOT_OWNER: '초안 소유자만 편집할 수 있습니다.',
+  IN_REVIEW: '결재 중인 개정은 편집할 수 없습니다.',
+  RELEASED: '발행된 개정은 편집할 수 없습니다.',
+  NOT_LATEST: '최신 개정만 편집할 수 있습니다.',
 };
 
 export function formatPercent(value: number): string {

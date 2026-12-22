@@ -1,13 +1,21 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { LoadingState } from './components/CarbonUI';
 import { SessionProvider } from './context/SessionContext';
+import { PdmEcnPage } from './features/pdm/change/PdmEcnPage';
+import { PdmEcoPage } from './features/pdm/change/PdmEcoPage';
+import { PdmDocumentsPage } from './features/pdm/documents/PdmDocumentsPage';
+import { PdmPartsPage } from './features/pdm/parts/PdmPartsPage';
 import { ApprovalsPage } from './features/pms/approvals/ApprovalsPage';
 import { DashboardPage } from './features/pms/dashboard/DashboardPage';
 import { ProjectDetailPage } from './features/pms/projects/ProjectDetailPage';
 import { ProjectsPage } from './features/pms/projects/ProjectsPage';
 import { TicketsPage } from './features/pms/tickets/TicketsPage';
 import { AppShell } from './shell/AppShell';
-import { PdmSlotPage } from './slots/pdm/PdmSlotPage';
+
+// D의 bom-view는 통합 단계에서 합쳐진다. 동적 import로 두어 C 단독 테스트에서
+// D 파일 부재로 다른 라우트 테스트가 깨지지 않게 하며, 실제 경로는 features/pdm/bom/PdmBomPage가 연결한다.
+const PdmBomPage = React.lazy(() => import('./features/pdm/bom/PdmBomPage'));
 
 export const AppRoutes: React.FC = () => (
   <AppShell>
@@ -19,10 +27,19 @@ export const AppRoutes: React.FC = () => (
       <Route path="/projects/:id/:tab" element={<ProjectDetailPage />} />
       <Route path="/approvals" element={<ApprovalsPage />} />
       <Route path="/tickets" element={<TicketsPage />} />
-      <Route path="/pdm/parts" element={<PdmSlotPage slotKey="parts" />} />
-      <Route path="/pdm/bom" element={<PdmSlotPage slotKey="bom" />} />
-      <Route path="/pdm/documents" element={<PdmSlotPage slotKey="documents" />} />
-      <Route path="/pdm/eco" element={<PdmSlotPage slotKey="eco" />} />
+      <Route path="/pdm" element={<Navigate to="/pdm/parts" replace />} />
+      <Route path="/pdm/parts" element={<PdmPartsPage />} />
+      <Route
+        path="/pdm/bom"
+        element={
+          <Suspense fallback={<LoadingState label="BOM 화면을 불러오는 중입니다..." />}>
+            <PdmBomPage />
+          </Suspense>
+        }
+      />
+      <Route path="/pdm/documents" element={<PdmDocumentsPage />} />
+      <Route path="/pdm/eco" element={<PdmEcoPage />} />
+      <Route path="/pdm/ecn" element={<PdmEcnPage />} />
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   </AppShell>
