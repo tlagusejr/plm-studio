@@ -35,7 +35,7 @@ CREATE TABLE pms_ticket (
     severity    VARCHAR(16)   NOT NULL,
     probability INT           NULL,
     impact      INT           NULL,
-    due_date    DATE          NULL,
+    due_date    DATE          NOT NULL,
     blocking    BOOLEAN       NOT NULL,
     status      VARCHAR(24)   NOT NULL,
     version     BIGINT        NOT NULL,

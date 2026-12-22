@@ -376,6 +376,23 @@ class TicketServiceTest(
         assertThatThrownBy { patch(otherTicket.result.id, current + 10, actor = "pm", body = mapOf("title" to "x")) }
             .hasCode(ErrorCode.NOT_FOUND)
 
+        // PATCH의 타 프로젝트 gateId + 오래된 If-Match → authorize의 소속 검증(404)이 버전 비교보다 먼저
+        assertThatThrownBy {
+            patch(ticket.result.id, current + 10, actor = "pm", body = mapOf("gateId" to otherGateId))
+        }.hasCode(ErrorCode.NOT_FOUND)
+        assertThat(row(ticket.result.id).gateId).isEqualTo(gateId)
+        // 이 프로젝트의 유효한 gateId + 오래된 If-Match → 409 STALE_VERSION
+        val openGateForMove = UUID.randomUUID().toString()
+        (gates as FakeGateAccess).put(GateView(openGateForMove, projectId, 2, GateStage.DESIGN, GateStatus.OPEN, LocalDate.of(2027, 3, 1), null))
+        assertThatThrownBy {
+            patch(ticket.result.id, current + 10, actor = "pm", body = mapOf("gateId" to openGateForMove))
+        }.hasCode(ErrorCode.STALE_VERSION)
+        // 같은 PATCH에서도 MEMBER의 gateId 변경은 유효한 게이트로 바꾸려 해도 403으로 유지된다.
+        assertThatThrownBy {
+            patch(ticket.result.id, current, actor = "engineer", body = mapOf("gateId" to openGateForMove))
+        }.hasCode(ErrorCode.FORBIDDEN)
+        assertThat(row(ticket.result.id).gateId).isEqualTo(gateId)
+
         // CANCELLED 프로젝트에서 VIEWER + 최신 If-Match → 403 (409 INVALID_TRANSITION 아님)
         val cancelledId = UUID.randomUUID().toString()
         (projects as FakeProjectAccess).put(
