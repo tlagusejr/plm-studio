@@ -1,0 +1,1 @@
+org.springframework.boot.env.EnvironmentPostProcessor=studio.plm.app.config.StartupSafetyGuard

@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:pms-${random.uuid};MODE=MySQL;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=3000;DB_CLOSE_DELAY=-1
+  flyway:
+    locations: classpath:db/migration/core,classpath:db/migration/pms
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+      hibernate.type.preferred_instant_jdbc_type: TIMESTAMP
+logging:
+  level:
+    root: WARN

@@ -1,0 +1,12 @@
+# 컨텍스트마다 격리된 메모리 H2. E2E 서버도 이 프로파일에 PLM_DEMO/PLM_SEED를 더해 사용한다.
+spring:
+  datasource:
+    url: jdbc:h2:mem:plm-${random.uuid};MODE=MySQL;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=3000;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+server:
+  address: 127.0.0.1
+plm:
+  demo-mode:
+    enabled: ${PLM_DEMO:false}
+    seed: ${PLM_SEED:false}

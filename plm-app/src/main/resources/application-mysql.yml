@@ -1,0 +1,10 @@
+# 실제 MySQL 8.0. 연결 정보는 환경에서만 받는다.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      # 새 물리 커넥션마다 InnoDB 락 대기 한도를 5초로 맞춘다.
+      connection-init-sql: SET SESSION innodb_lock_wait_timeout=5

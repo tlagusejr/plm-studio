@@ -1,0 +1,1611 @@
+openapi: 3.0.3
+info:
+  title: plm-studio API
+  version: 1.2.0
+  description: |
+    docs/DESIGN-v1.2.md §3을 동결한 1차 HTTP 계약이다. W1만 변경하며 W2·W3·W4는 같은 커밋을 기준으로 구현한다.
+
+    ## 공통 규칙
+    - JSON은 camelCase, ID는 UUID 문자열, 날짜는 `YYYY-MM-DD`, 시각은 UTC ISO-8601이다. 값이 없는 필드는 `null`로 내려간다.
+    - 단건은 객체, 목록은 `{items:[...]}`다. 프로젝트 내부 목록은 `projectVersion`을 함께 준다.
+    - GET 200, 리소스 생성 201, PATCH·PUT·액션·DELETE 200이다.
+    - 기존 프로젝트에 대한 모든 쓰기는 `If-Match: "숫자"`가 필수다. 값은 마지막으로 받은 `projectVersion`이다.
+      성공하면 `{projectId, projectVersion, result}`를 돌려주고, 다음 쓰기에는 새 `projectVersion`을 쓴다.
+    - `POST /projects`만 If-Match가 없고 생성된 프로젝트 객체를 그대로 돌려준다.
+    - PATCH는 보낸 필드만 바꾼다. nullable 필드에 `null`을 보내면 값을 비운다(`parentId: null`은 루트 이동).
+    - 모르는 필드는 무시한다. 클라이언트가 보낸 역할·작성자 값은 사용하지 않는다.
+
+    ## 확인 순서
+    인증(401) → 입력 형식·If-Match(400) → 프로젝트 존재(404)·접근(403) → 하위 소속(404) → 행위 권한(403) → 버전(409 STALE_VERSION) → 전이·불변식(400/409).
+
+    ## 오류 코드 사용 기준
+    | code | HTTP | 상황 |
+    |---|---|---|
+    | INVALID_INPUT | 400 | 필수값·범위·날짜·If-Match 오류, 부적격 결재자, 작업 일정이 프로젝트 기간을 벗어난 생성·수정 |
+    | UNAUTHENTICATED | 401 | X-Demo-User 누락·미존재·비활성, 데모 모드가 꺼진 보호 API |
+    | FORBIDDEN | 403 | 비멤버 접근, 역할·소유자·결재 순번 위반 |
+    | NOT_FOUND | 404 | 미존재, 다른 프로젝트의 하위 ID |
+    | METHOD_NOT_ALLOWED | 405 | 지원하지 않는 메서드. `Allow` 헤더 포함 |
+    | STALE_VERSION | 409 | If-Match 불일치 또는 커밋 시 낙관적 잠금 실패. 자동 재시도하지 않는다 |
+    | LOCK_CONFLICT | 409 | 잠금 대기 시간 초과·데드락 |
+    | DUPLICATE | 409 | 프로젝트 code, login, 의존선, 멤버 등 유일성 충돌 |
+    | INVALID_TRANSITION | 409 | 상태 전이 위반, 읽기 전용 프로젝트, 열리지 않은 게이트의 변경 |
+    | APPROVAL_PENDING | 409 | 같은 대상의 대기 결재 존재, 대기 결재가 있는 프로젝트 취소 |
+    | REFERENCE_IN_USE | 409 | 담당·소유·대기 결재가 남은 멤버 해제, 자식·의존선이 있는 작업 삭제 |
+    | PERIOD_CONFLICT | 409 | 프로젝트 기간 축소로 작업·미통과 게이트가 범위를 벗어남 |
+    | WBS_CYCLE | 409 | 부모 순환 |
+    | FS_CONFLICT | 409 | 의존선 순환·날짜·리프·선행 진척 위반 |
+    | GATE_BLOCKED | 409 | 게이트 상신·최종 승인 조건 미충족 |
+    | INTERNAL_ERROR | 500 | 그 밖의 서버 오류. traceId로 로그를 찾는다 |
+servers:
+  - url: /api/v1
+tags:
+  - {name: common, description: 사용자와 대시보드}
+  - {name: projects, description: 프로젝트와 멤버}
+  - {name: gates, description: 게이트 보드와 상신}
+  - {name: wbs, description: 작업 트리와 FS 의존선}
+  - {name: deliverables, description: 산출물과 개정}
+  - {name: approvals, description: 공통 결재함}
+  - {name: tickets, description: 이슈와 리스크}
+  - {name: trace, description: 감사와 모듈 링크}
+security:
+  - demoUser: []
+
+paths:
+  /demo/users:
+    get:
+      tags: [common]
+      operationId: listDemoUsers
+      summary: 데모 사용자 목록
+      description: 데모 모드에서만 공개한다. 꺼져 있으면 404다.
+      security: []
+      responses:
+        '200':
+          description: 활성 사용자(login 순)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserList'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /me:
+    get:
+      tags: [common]
+      operationId: getMe
+      summary: 현재 사용자
+      responses:
+        '200':
+          description: 서버가 확인한 현재 사용자
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+  /dashboard:
+    get:
+      tags: [common]
+      operationId: getDashboard
+      summary: 내 대시보드
+      description: 접근 가능한 프로젝트만 집계한다. 지연은 업무 시간대(기본 Asia/Seoul)의 오늘보다 종료일이 이른 미완료 리프 작업이다.
+      responses:
+        '200':
+          description: 집계와 프로젝트 목록
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Dashboard'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+
+  /projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      summary: 접근 가능한 프로젝트 목록
+      description: ADMIN은 전체, 그 밖의 사용자는 자신이 멤버인 프로젝트를 본다.
+      responses:
+        '200':
+          description: 프로젝트 목록(code 순)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: 프로젝트 생성
+      description: 활성 사용자 누구나 만들 수 있고 생성자가 소유 PM이 된다. PLAN·DESIGN·VERIFY·LAUNCH 게이트를 함께 만들며 첫 게이트만 OPEN이다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectCreate'}
+      responses:
+        '201':
+          description: 생성된 프로젝트
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Project'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [projects]
+      operationId: getProject
+      summary: 프로젝트 상세
+      responses:
+        '200':
+          description: 프로젝트
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Project'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [projects]
+      operationId: updateProject
+      summary: 이름·기간 변경
+      description: |
+        PM만 가능하다. 기간을 좁힐 때 모든 작업과 미통과 게이트를 다시 검사한다. 하나라도 벗어나면 전체를 거절하고
+        409 PERIOD_CONFLICT에 `TASK_OUT_OF_RANGE`, `GATE_DUE_OUT_OF_RANGE`와 대상 ID를 담는다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectPatch'}
+      responses:
+        '200': {$ref: '#/components/responses/ProjectWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/cancel:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    post:
+      tags: [projects]
+      operationId: cancelProject
+      summary: 프로젝트 취소
+      description: 소유 PM만 ACTIVE 프로젝트를 취소할 수 있다. 대기 결재가 있으면 409 APPROVAL_PENDING이다. 취소 후에는 읽기 전용이다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectCancel'}
+      responses:
+        '200': {$ref: '#/components/responses/ProjectWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/members:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [projects]
+      operationId: listMembers
+      summary: 프로젝트 멤버
+      responses:
+        '200':
+          description: 멤버 목록
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemberList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/members/{userId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/UserId'}
+    put:
+      tags: [projects]
+      operationId: putMember
+      summary: 멤버 추가 또는 역할 변경
+      description: |
+        PM만 가능하다. 소유자는 항상 PM이다(`OWNER_ROLE_FIXED`). 대기 결재자·담당자·소유자의 역할을 바꾸려면 참조를 먼저
+        정리해야 하며, 남아 있으면 409 REFERENCE_IN_USE다. 활성 사용자가 아니면 400이다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MemberPut'}
+      responses:
+        '200':
+          description: 저장된 멤버
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemberWriteResult'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [projects]
+      operationId: deleteMember
+      summary: 멤버 해제
+      description: PM만 가능하다. result.id는 userId다. 참조가 남아 있으면 409 REFERENCE_IN_USE다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /projects/{projectId}/gates:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [gates]
+      operationId: listGates
+      summary: 게이트 보드
+      description: seq 순 네 단계. violations는 현재 단계(OPEN·IN_REVIEW)의 미충족 사유이며 나머지 단계는 빈 배열이다.
+      responses:
+        '200':
+          description: 게이트 목록
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GateList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/gates/{gateId}/check:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/GateId'}
+    get:
+      tags: [gates]
+      operationId: checkGate
+      summary: 게이트 통과 조건 확인
+      responses:
+        '200':
+          description: 통과 가능 여부와 사유
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GateCheck'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/gates/{gateId}/submit:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/GateId'}
+    post:
+      tags: [gates]
+      operationId: submitGate
+      summary: 게이트 상신
+      description: |
+        PM만 현재 OPEN 게이트를 상신할 수 있다. 결재자는 활성 사용자이면서 role=APPROVER인 멤버여야 하고, 아니면
+        400 INVALID_INPUT과 `APPROVER_NOT_ELIGIBLE`(field=approverIds)이며 아무것도 바뀌지 않는다.
+        통과 조건을 충족하지 못하면 409 GATE_BLOCKED다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody: {$ref: '#/components/requestBodies/Submit'}
+      responses:
+        '200': {$ref: '#/components/responses/ApprovalWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /projects/{projectId}/wbs:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [wbs]
+      operationId: getWbs
+      summary: WBS 전체
+      description: |
+        작업은 평면 목록이며 parentId로 트리를 만든다. 형제 순서는 sortNo, id다. 부모의 일정·진척은 계산값이고
+        progress는 소수 둘째 자리 HALF_UP이다. 빈 트리의 프로젝트 진척은 0이다.
+      responses:
+        '200':
+          description: 작업·의존선·프로젝트 진척
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Wbs'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/tasks:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    post:
+      tags: [wbs]
+      operationId: createTask
+      summary: 작업 생성
+      description: PM만 가능하다. 의존선이 있거나 진척이 0보다 큰 리프 아래에는 만들 수 없다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TaskCreate'}
+      responses:
+        '201': {$ref: '#/components/responses/TaskWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/tasks/{taskId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/TaskId'}
+    patch:
+      tags: [wbs]
+      operationId: updateTask
+      summary: 작업 수정·이동·진척 입력
+      description: |
+        PM은 모든 필드를, MEMBER는 자신이 담당한 리프의 progress만 바꿀 수 있다. 부모의 일정·진척은 직접 입력할 수 없다
+        (`DERIVED_FIELD_READ_ONLY`). `parentId: null`은 루트로 이동한다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TaskPatch'}
+      responses:
+        '200': {$ref: '#/components/responses/TaskWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [wbs]
+      operationId: deleteTask
+      summary: 작업 삭제
+      description: PM만 가능하다. 자식이나 의존선이 있으면 409 REFERENCE_IN_USE다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/dependencies:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    post:
+      tags: [wbs]
+      operationId: createDependency
+      summary: FS 의존선 추가
+      description: PM만 가능하다. 서로 다른 리프 사이에만 둘 수 있고 선행 종료일 < 후행 시작일이어야 한다. 순환은 409 FS_CONFLICT다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DependencyCreate'}
+      responses:
+        '201':
+          description: 추가된 의존선
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DependencyWriteResult'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/dependencies/{dependencyId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/DependencyId'}
+    delete:
+      tags: [wbs]
+      operationId: deleteDependency
+      summary: FS 의존선 삭제
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /projects/{projectId}/deliverables:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [deliverables]
+      operationId: listDeliverables
+      summary: 산출물 목록
+      responses:
+        '200':
+          description: 산출물과 최신 개정
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeliverableList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [deliverables]
+      operationId: createDeliverable
+      summary: 산출물 슬롯 등록
+      description: PM만 OPEN 게이트에 빈 슬롯을 만든다. 소유자는 PM 또는 MEMBER 역할의 프로젝트 멤버여야 한다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeliverableCreate'}
+      responses:
+        '201': {$ref: '#/components/responses/DeliverableWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/deliverables/{deliverableId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/DeliverableId'}
+    patch:
+      tags: [deliverables]
+      operationId: updateDeliverable
+      summary: 산출물 슬롯 수정
+      description: PM만 가능하다. 게이트가 OPEN이고 결재 중이 아니어야 한다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeliverablePatch'}
+      responses:
+        '200': {$ref: '#/components/responses/DeliverableWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/deliverables/{deliverableId}/revisions:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/DeliverableId'}
+    get:
+      tags: [deliverables]
+      operationId: listRevisions
+      summary: 개정 이력
+      responses:
+        '200':
+          description: 최신순 개정
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RevisionList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [deliverables]
+      operationId: createRevision
+      summary: 새 개정
+      description: |
+        PM 또는 산출물 소유 MEMBER가 새 번호의 DRAFT를 추가한다. 이전 개정과 파일 메타는 그대로 남는다.
+        파일 메타만 받으며 실파일은 저장하지 않는다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RevisionCreate'}
+      responses:
+        '201':
+          description: 추가된 개정
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RevisionWriteResult'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/deliverables/{deliverableId}/revisions/{revisionId}/submit:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/DeliverableId'}
+      - {$ref: '#/components/parameters/RevisionId'}
+    post:
+      tags: [deliverables]
+      operationId: submitRevision
+      summary: 개정 상신
+      description: PM 또는 산출물 소유 MEMBER가 최신 DRAFT만 상신한다. 결재자 자격 규칙은 게이트 상신과 같다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody: {$ref: '#/components/requestBodies/Submit'}
+      responses:
+        '200': {$ref: '#/components/responses/ApprovalWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      summary: 결재함
+      description: mine은 지금 내가 결정할 대기 결재, sent는 내가 올린 전체 결재다. 접근할 수 없는 프로젝트의 항목은 빠진다.
+      parameters:
+        - name: box
+          in: query
+          required: false
+          schema: {type: string, enum: [mine, sent], default: mine}
+      responses:
+        '200':
+          description: 최신 상신순 결재
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApprovalList'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+  /approvals/{approvalId}:
+    parameters:
+      - {$ref: '#/components/parameters/ApprovalId'}
+    get:
+      tags: [approvals]
+      operationId: getApproval
+      summary: 결재 상세
+      description: 프로젝트를 볼 수 있으면서 상신자·결재자이거나 PM·ADMIN이어야 한다.
+      responses:
+        '200':
+          description: 결재 요청과 단계
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Approval'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /approvals/{approvalId}/approve:
+    parameters:
+      - {$ref: '#/components/parameters/ApprovalId'}
+    post:
+      tags: [approvals]
+      operationId: approveApproval
+      summary: 현재 단계 승인
+      description: 현재 순번의 결재자만 가능하다. 게이트의 마지막 승인에서 조건이 깨졌으면 409 GATE_BLOCKED이고 결재는 PENDING으로 남는다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody: {$ref: '#/components/requestBodies/OptionalComment'}
+      responses:
+        '200': {$ref: '#/components/responses/ApprovalWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /approvals/{approvalId}/reject:
+    parameters:
+      - {$ref: '#/components/parameters/ApprovalId'}
+    post:
+      tags: [approvals]
+      operationId: rejectApproval
+      summary: 반려
+      description: 현재 순번의 결재자만 가능하며 comment가 필수다(`COMMENT_REQUIRED`). 남은 단계는 CANCELLED가 된다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RejectRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/ApprovalWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /approvals/{approvalId}/withdraw:
+    parameters:
+      - {$ref: '#/components/parameters/ApprovalId'}
+    post:
+      tags: [approvals]
+      operationId: withdrawApproval
+      summary: 회수
+      description: 상신자만 자신의 PENDING 결재를 회수할 수 있다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody: {$ref: '#/components/requestBodies/OptionalComment'}
+      responses:
+        '200': {$ref: '#/components/responses/ApprovalWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /projects/{projectId}/tickets:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [tickets]
+      operationId: listTickets
+      summary: 이슈·리스크 목록
+      parameters:
+        - {name: kind, in: query, schema: {$ref: '#/components/schemas/TicketKind'}}
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/TicketStatus'}}
+        - {name: gateId, in: query, schema: {type: string, format: uuid}}
+        - {name: blocking, in: query, schema: {type: boolean}}
+      responses:
+        '200':
+          description: 조건에 맞는 티켓
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TicketList'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [tickets]
+      operationId: createTicket
+      summary: 티켓 등록
+      description: |
+        PM과 MEMBER가 등록한다. MEMBER는 자신을 담당자로, blocking=false로만 등록할 수 있다(위반은 403).
+        통과한 게이트에는 연결할 수 없다. RISK는 probability·impact가 필수이고 ISSUE는 둘 다 null이어야 한다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TicketCreate'}
+      responses:
+        '201': {$ref: '#/components/responses/TicketWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/tickets/{ticketId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/TicketId'}
+    patch:
+      tags: [tickets]
+      operationId: updateTicket
+      summary: 티켓 내용·상태 변경
+      description: |
+        PM은 전체, MEMBER는 자신이 담당한 티켓의 내용과 상태만 바꾼다(담당자·blocking 변경은 PM). kind는 바꿀 수 없다.
+        상태는 OPEN→IN_PROGRESS→RESOLVED→CLOSED, OPEN→RESOLVED, RESOLVED→OPEN만 허용한다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TicketPatch'}
+      responses:
+        '200': {$ref: '#/components/responses/TicketWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /projects/{projectId}/audit:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [trace]
+      operationId: listAudit
+      summary: 감사 기록
+      description: 최신순 최대 200건이다.
+      responses:
+        '200':
+          description: 감사 기록
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuditList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/links:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    get:
+      tags: [trace]
+      operationId: listLinks
+      summary: 모듈 링크
+      description: 볼 수 있는 링크만 준다. 미등록 모듈(1차의 PDM)을 가리키는 링크는 노출하지 않으므로 빈 목록일 수 있다.
+      responses:
+        '200':
+          description: 링크 목록
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LinkList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+components:
+  securitySchemes:
+    demoUser:
+      type: apiKey
+      in: header
+      name: X-Demo-User
+      description: 데모 모드 전용. 활성 사용자의 login 하나. 대소문자를 구분하지 않는다. 데모 모드가 꺼지면 항상 401이다.
+
+  parameters:
+    ProjectId: {name: projectId, in: path, required: true, schema: {type: string, format: uuid}}
+    UserId: {name: userId, in: path, required: true, schema: {type: string, format: uuid}}
+    GateId: {name: gateId, in: path, required: true, schema: {type: string, format: uuid}}
+    TaskId: {name: taskId, in: path, required: true, schema: {type: string, format: uuid}}
+    DependencyId: {name: dependencyId, in: path, required: true, schema: {type: string, format: uuid}}
+    DeliverableId: {name: deliverableId, in: path, required: true, schema: {type: string, format: uuid}}
+    RevisionId: {name: revisionId, in: path, required: true, schema: {type: string, format: uuid}}
+    ApprovalId: {name: approvalId, in: path, required: true, schema: {type: string, format: uuid}}
+    TicketId: {name: ticketId, in: path, required: true, schema: {type: string, format: uuid}}
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: 마지막으로 받은 projectVersion을 큰따옴표로 감싼 값. 누락은 IF_MATCH_REQUIRED, 형식 오류는 IF_MATCH_INVALID다.
+      schema: {type: string, pattern: '^"(0|[1-9][0-9]*)"$'}
+      example: '"12"'
+
+  headers:
+    TraceId:
+      description: 오류 응답의 traceId, 서버 로그, 감사 기록과 같은 값
+      schema: {type: string, format: uuid}
+    Allow:
+      description: 이 경로가 지원하는 메서드
+      schema: {type: string}
+      example: GET, POST
+
+  requestBodies:
+    Submit:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/SubmitRequest'}
+    OptionalComment:
+      required: false
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CommentRequest'}
+
+  responses:
+    InvalidInput:
+      description: 입력 오류(INVALID_INPUT)
+      headers: {X-Trace-Id: {$ref: '#/components/headers/TraceId'}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          examples:
+            approverNotEligible:
+              summary: 부적격 결재자
+              value:
+                code: INVALID_INPUT
+                message: 결재자를 확인하세요.
+                traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a10
+                violations:
+                  - {code: APPROVER_NOT_ELIGIBLE, field: approverIds, entityId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d06, message: 결재자는 활성 APPROVER 멤버여야 합니다.}
+            ifMatchRequired:
+              summary: If-Match 누락
+              value:
+                code: INVALID_INPUT
+                message: If-Match 헤더가 필요합니다.
+                traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a11
+                violations:
+                  - {code: IF_MATCH_REQUIRED, field: If-Match, message: If-Match 헤더가 필요합니다.}
+            taskOutOfRange:
+              summary: 프로젝트 기간을 벗어난 작업
+              value:
+                code: INVALID_INPUT
+                message: 입력값을 확인하세요.
+                traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a12
+                violations:
+                  - {code: TASK_OUT_OF_RANGE, field: endDate, message: 작업 기간은 프로젝트 기간 안이어야 합니다.}
+            commentRequired:
+              summary: 반려 사유 누락
+              value:
+                code: INVALID_INPUT
+                message: 반려 사유를 입력하세요.
+                traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a13
+                violations:
+                  - {code: COMMENT_REQUIRED, field: comment, message: 반려 사유를 입력하세요.}
+    Unauthenticated:
+      description: 인증되지 않음(UNAUTHENTICATED)
+      headers: {X-Trace-Id: {$ref: '#/components/headers/TraceId'}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: UNAUTHENTICATED, message: 인증이 필요합니다., traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a14, violations: []}
+    Forbidden:
+      description: 권한 없음(FORBIDDEN)
+      headers: {X-Trace-Id: {$ref: '#/components/headers/TraceId'}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: FORBIDDEN, message: 현재 결재 순번이 아닙니다., traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a15, violations: []}
+    NotFound:
+      description: 대상 없음(NOT_FOUND)
+      headers: {X-Trace-Id: {$ref: '#/components/headers/TraceId'}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: NOT_FOUND, message: 대상을 찾을 수 없습니다., traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a16, violations: []}
+    MethodNotAllowed:
+      description: 허용되지 않는 메서드(METHOD_NOT_ALLOWED). 모든 경로에 공통이다.
+      headers:
+        X-Trace-Id: {$ref: '#/components/headers/TraceId'}
+        Allow: {$ref: '#/components/headers/Allow'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: METHOD_NOT_ALLOWED, message: 허용되지 않는 메서드입니다., traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a17, violations: []}
+    InternalError:
+      description: 서버 오류(INTERNAL_ERROR). 모든 경로에 공통이며 SQL·스택을 노출하지 않는다.
+      headers: {X-Trace-Id: {$ref: '#/components/headers/TraceId'}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: INTERNAL_ERROR, message: 서버 오류가 발생했습니다. 추적 ID로 문의하세요., traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a18, violations: []}
+    Conflict:
+      description: 현재 상태와 충돌. code로 원인을 구분한다.
+      headers: {X-Trace-Id: {$ref: '#/components/headers/TraceId'}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          examples:
+            staleVersion:
+              summary: 버전 불일치
+              value: {code: STALE_VERSION, message: 다른 사용자가 먼저 변경했습니다. 새로고침 후 다시 시도하세요., traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a19, violations: []}
+            lockConflict:
+              summary: 잠금 대기 초과
+              value: {code: LOCK_CONFLICT, message: 다른 작업이 진행 중입니다. 잠시 후 새로고침해 다시 시도하세요., traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a20, violations: []}
+            gateBlocked:
+              summary: 게이트 조건 미충족
+              value:
+                code: GATE_BLOCKED
+                message: 게이트 통과 조건을 충족하지 못했습니다.
+                traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a21
+                violations:
+                  - {code: DELIVERABLE_NOT_APPROVED, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f01, message: "'요구사항서'가 아직 승인되지 않았습니다."}
+                  - {code: BLOCKING_TICKET_OPEN, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f02, message: "차단 이슈 '모터 발열'이 해결되지 않았습니다."}
+            periodConflict:
+              summary: 기간 축소 거절
+              value:
+                code: PERIOD_CONFLICT
+                message: 새 기간을 벗어나는 항목이 있습니다.
+                traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a22
+                violations:
+                  - {code: TASK_OUT_OF_RANGE, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f03, message: "'시제품 제작' 일정이 새 기간을 벗어납니다."}
+                  - {code: GATE_DUE_OUT_OF_RANGE, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f04, message: LAUNCH 게이트 예정일이 새 기간을 벗어납니다.}
+            dependencyCycle:
+              summary: FS 순환
+              value:
+                code: FS_CONFLICT
+                message: 의존선이 순환합니다.
+                traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a23
+                violations:
+                  - {code: DEPENDENCY_CYCLE, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f05, message: 이 연결을 추가하면 선후행이 순환합니다.}
+            referenceInUse:
+              summary: 정리되지 않은 멤버 참조
+              value:
+                code: REFERENCE_IN_USE
+                message: 담당 업무를 먼저 정리하세요.
+                traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a24
+                violations:
+                  - {code: MEMBER_PENDING_APPROVER, field: userId, message: 결정하지 않은 결재가 있습니다.}
+    Deleted:
+      description: 삭제됨
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/DeleteWriteResult'}
+    ProjectWritten:
+      description: 변경된 프로젝트
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ProjectWriteResult'}
+    TaskWritten:
+      description: 저장된 작업
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TaskWriteResult'}
+    DeliverableWritten:
+      description: 저장된 산출물
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/DeliverableWriteResult'}
+    ApprovalWritten:
+      description: 최신 결재 요청과 단계
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ApprovalWriteResult'}
+    TicketWritten:
+      description: 저장된 티켓
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TicketWriteResult'}
+
+  schemas:
+    ErrorCode:
+      type: string
+      enum:
+        - INVALID_INPUT
+        - UNAUTHENTICATED
+        - FORBIDDEN
+        - NOT_FOUND
+        - METHOD_NOT_ALLOWED
+        - STALE_VERSION
+        - LOCK_CONFLICT
+        - DUPLICATE
+        - INVALID_TRANSITION
+        - APPROVAL_PENDING
+        - REFERENCE_IN_USE
+        - PERIOD_CONFLICT
+        - WBS_CYCLE
+        - FS_CONFLICT
+        - GATE_BLOCKED
+        - INTERNAL_ERROR
+    ViolationCode:
+      type: string
+      description: |
+        게이트 사유: REQUIRED_DELIVERABLE_MISSING(필수 슬롯 누락), DELIVERABLE_NOT_APPROVED(미승인),
+        DELIVERABLE_APPROVAL_PENDING(산출물 결재 대기), BLOCKING_TICKET_OPEN(차단 티켓), EVIDENCE_CHANGED(상신 근거 변경),
+        HOOK_VIOLATION(훅 위반), GATE_NOT_CURRENT(현재 단계 아님).
+      enum:
+        - REQUIRED
+        - INVALID_FORMAT
+        - OUT_OF_RANGE
+        - INVALID_DATE_RANGE
+        - DUPLICATE_VALUE
+        - IF_MATCH_REQUIRED
+        - IF_MATCH_INVALID
+        - APPROVER_NOT_ELIGIBLE
+        - SELF_APPROVAL
+        - DUPLICATE_APPROVER
+        - COMMENT_REQUIRED
+        - MODULE_UNAVAILABLE
+        - REFERENCE_NOT_FOUND
+        - PIN_REVISION_REQUIRED
+        - PIN_REVISION_NOT_ALLOWED
+        - PIN_REVISION_MISMATCH
+        - REQUIRED_DELIVERABLE_MISSING
+        - DELIVERABLE_NOT_APPROVED
+        - DELIVERABLE_APPROVAL_PENDING
+        - BLOCKING_TICKET_OPEN
+        - EVIDENCE_CHANGED
+        - HOOK_VIOLATION
+        - GATE_NOT_CURRENT
+        - TASK_OUT_OF_RANGE
+        - GATE_DUE_OUT_OF_RANGE
+        - PARENT_CYCLE
+        - DEPENDENCY_CYCLE
+        - DEPENDENCY_DATE_CONFLICT
+        - PREDECESSOR_INCOMPLETE
+        - NOT_A_LEAF
+        - DERIVED_FIELD_READ_ONLY
+        - TASK_HAS_CHILDREN
+        - TASK_HAS_DEPENDENCIES
+        - OWNER_ROLE_FIXED
+        - MEMBER_PENDING_APPROVER
+        - MEMBER_HAS_TASKS
+        - MEMBER_HAS_DELIVERABLES
+        - MEMBER_HAS_TICKETS
+    Violation:
+      type: object
+      description: field와 entityId는 해당할 때만 나타난다.
+      required: [code, message]
+      properties:
+        code: {$ref: '#/components/schemas/ViolationCode'}
+        field: {type: string}
+        entityId: {type: string}
+        message: {type: string}
+    Error:
+      type: object
+      required: [code, message, traceId, violations]
+      properties:
+        code: {$ref: '#/components/schemas/ErrorCode'}
+        message: {type: string}
+        traceId: {type: string}
+        violations:
+          type: array
+          items: {$ref: '#/components/schemas/Violation'}
+
+    SystemRole: {type: string, enum: [ADMIN, USER]}
+    ProjectRole: {type: string, enum: [PM, MEMBER, APPROVER, VIEWER]}
+    ProjectStatus: {type: string, enum: [ACTIVE, COMPLETED, CANCELLED]}
+    GateStage: {type: string, enum: [PLAN, DESIGN, VERIFY, LAUNCH]}
+    GateStatus: {type: string, enum: [LOCKED, OPEN, IN_REVIEW, PASSED]}
+    RevisionStatus: {type: string, enum: [DRAFT, IN_REVIEW, APPROVED, REJECTED]}
+    ApprovalStatus: {type: string, enum: [PENDING, APPROVED, REJECTED, WITHDRAWN]}
+    ApprovalStepStatus: {type: string, enum: [WAITING, PENDING, APPROVED, REJECTED, CANCELLED]}
+    TicketKind: {type: string, enum: [ISSUE, RISK]}
+    TicketStatus: {type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED]}
+    TicketSeverity: {type: string, enum: [LOW, MEDIUM, HIGH]}
+    PinPolicy: {type: string, enum: [LATEST, PINNED]}
+
+    ArtifactRef:
+      type: object
+      description: 모듈 경계를 넘는 객체 참조. entityId와 revisionId는 불투명 문자열이다.
+      required: [module, entityType, entityId, revisionId]
+      properties:
+        module: {type: string, example: PMS}
+        entityType: {type: string, description: 'PMS는 PROJECT, GATE, TASK, DELIVERABLE, TICKET, MEMBER', example: DELIVERABLE}
+        entityId: {type: string}
+        revisionId: {type: string, nullable: true}
+
+    User:
+      type: object
+      required: [id, login, displayName, systemRole]
+      properties:
+        id: {type: string, format: uuid}
+        login: {type: string}
+        displayName: {type: string}
+        systemRole: {$ref: '#/components/schemas/SystemRole'}
+      example: {id: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d02, login: pm, displayName: 박프로 PM, systemRole: USER}
+    UserList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/User'}}
+
+    Project:
+      type: object
+      required: [id, code, name, ownerId, status, currentStage, progress, startDate, endDate, myRole, projectVersion]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string}
+        name: {type: string}
+        ownerId: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/ProjectStatus'}
+        currentStage:
+          nullable: true
+          description: OPEN 또는 IN_REVIEW 단계. COMPLETED이면 null이다.
+          allOf: [{$ref: '#/components/schemas/GateStage'}]
+        progress: {type: number, minimum: 0, maximum: 100, description: 최상위 작업의 가중 진척}
+        startDate: {type: string, format: date}
+        endDate: {type: string, format: date}
+        myRole:
+          nullable: true
+          description: 멤버가 아닌 ADMIN은 null이다.
+          allOf: [{$ref: '#/components/schemas/ProjectRole'}]
+        projectVersion: {type: integer, format: int64}
+      example:
+        id: 2f1c7c2e-7b1b-4c53-9a39-2c1d7f3a1001
+        code: NPD-001
+        name: 전동 구동 모듈
+        ownerId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d02
+        status: ACTIVE
+        currentStage: PLAN
+        progress: 25.00
+        startDate: '2026-12-01'
+        endDate: '2027-06-30'
+        myRole: PM
+        projectVersion: 12
+    ProjectList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Project'}}
+    ProjectMemberInput:
+      type: object
+      required: [userId, role]
+      properties:
+        userId: {type: string, format: uuid}
+        role: {$ref: '#/components/schemas/ProjectRole'}
+    ProjectCreate:
+      type: object
+      required: [code, name, startDate, endDate]
+      properties:
+        code: {type: string, minLength: 2, maxLength: 32, pattern: '^[A-Za-z0-9-]{2,32}$', description: 대문자로 정규화해 저장·반환한다.}
+        name: {type: string, minLength: 1, maxLength: 200}
+        startDate: {type: string, format: date}
+        endDate: {type: string, format: date, description: startDate 이상}
+        members:
+          type: array
+          description: 추가 멤버. 생성자는 자동으로 소유 PM이 되므로 넣지 않아도 된다.
+          default: []
+          items: {$ref: '#/components/schemas/ProjectMemberInput'}
+      example:
+        code: npd-003
+        name: 신규 감속기
+        startDate: '2027-01-04'
+        endDate: '2027-09-30'
+        members:
+          - {userId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03, role: MEMBER}
+          - {userId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d04, role: APPROVER}
+    ProjectPatch:
+      type: object
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        startDate: {type: string, format: date}
+        endDate: {type: string, format: date}
+      example: {endDate: '2027-07-31'}
+    ProjectCancel:
+      type: object
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 1000}
+      example: {reason: 고객 요구 철회}
+    DashboardProject:
+      allOf:
+        - {$ref: '#/components/schemas/Project'}
+        - type: object
+          required: [overdueTaskCount, blockingCount]
+          properties:
+            overdueTaskCount: {type: integer}
+            blockingCount: {type: integer}
+    Dashboard:
+      type: object
+      required: [activeCount, overdueTaskCount, blockingCount, pendingMyCount, projects]
+      properties:
+        activeCount: {type: integer, description: 접근 가능한 ACTIVE 프로젝트 수}
+        overdueTaskCount: {type: integer, description: ACTIVE 프로젝트의 지연 리프 작업 수}
+        blockingCount: {type: integer, description: ACTIVE 프로젝트의 미해결 blocking 티켓 수}
+        pendingMyCount: {type: integer, description: 지금 내가 결정할 결재 수(box=mine과 같다)}
+        projects: {type: array, items: {$ref: '#/components/schemas/DashboardProject'}}
+      example: {activeCount: 2, overdueTaskCount: 1, blockingCount: 1, pendingMyCount: 1, projects: []}
+
+    Member:
+      type: object
+      required: [userId, displayName, role]
+      properties:
+        userId: {type: string, format: uuid}
+        displayName: {type: string}
+        role: {$ref: '#/components/schemas/ProjectRole'}
+      example: {userId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d04, displayName: 이품질 QA, role: APPROVER}
+    MemberList:
+      type: object
+      required: [projectVersion, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        items: {type: array, items: {$ref: '#/components/schemas/Member'}}
+    MemberPut:
+      type: object
+      required: [role]
+      properties:
+        role: {$ref: '#/components/schemas/ProjectRole'}
+      example: {role: APPROVER}
+
+    Gate:
+      type: object
+      required: [id, seq, stage, status, dueDate, activeRequestId, passedAt, baselineId, violations]
+      properties:
+        id: {type: string, format: uuid}
+        seq: {type: integer, minimum: 1, maximum: 4}
+        stage: {$ref: '#/components/schemas/GateStage'}
+        status: {$ref: '#/components/schemas/GateStatus'}
+        dueDate: {type: string, format: date, description: 초기값은 프로젝트 기간 4등분의 구간 끝 날짜}
+        activeRequestId: {type: string, format: uuid, nullable: true}
+        passedAt: {type: string, format: date-time, nullable: true}
+        baselineId: {type: string, format: uuid, nullable: true, description: PASSED일 때만 값이 있다.}
+        violations: {type: array, items: {$ref: '#/components/schemas/Violation'}}
+      example:
+        id: 3a9d5b1e-1111-4c53-9a39-2c1d7f3a2001
+        seq: 1
+        stage: PLAN
+        status: OPEN
+        dueDate: '2027-01-22'
+        activeRequestId: null
+        passedAt: null
+        baselineId: null
+        violations:
+          - {code: DELIVERABLE_NOT_APPROVED, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f01, message: "'요구사항서'가 아직 승인되지 않았습니다."}
+    GateList:
+      type: object
+      required: [projectVersion, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        items: {type: array, items: {$ref: '#/components/schemas/Gate'}}
+    GateCheck:
+      type: object
+      required: [projectVersion, eligible, violations]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        eligible: {type: boolean}
+        violations: {type: array, items: {$ref: '#/components/schemas/Violation'}}
+      example: {projectVersion: 12, eligible: true, violations: []}
+    SubmitRequest:
+      type: object
+      required: [approverIds]
+      properties:
+        approverIds:
+          type: array
+          description: 결재 순서. 서로 달라야 하고 상신자 자신은 넣을 수 없다.
+          minItems: 1
+          maxItems: 3
+          items: {type: string, format: uuid}
+      example: {approverIds: [7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d04, 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d05]}
+
+    Task:
+      type: object
+      required: [id, parentId, title, sortNo, assigneeId, startDate, endDate, weight, progress, isLeaf]
+      properties:
+        id: {type: string, format: uuid}
+        parentId: {type: string, format: uuid, nullable: true}
+        title: {type: string}
+        sortNo: {type: integer}
+        assigneeId: {type: string, format: uuid, nullable: true}
+        startDate: {type: string, format: date, description: 부모는 자식의 최솟값}
+        endDate: {type: string, format: date, description: 부모는 자식의 최댓값}
+        weight: {type: number, exclusiveMinimum: true, minimum: 0}
+        progress: {type: number, minimum: 0, maximum: 100, description: 부모는 직계 자식의 가중 평균}
+        isLeaf: {type: boolean}
+      example:
+        id: 4b7e2c90-2222-4c53-9a39-2c1d7f3a3001
+        parentId: null
+        title: 요구사항 분석
+        sortNo: 10
+        assigneeId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03
+        startDate: '2026-12-01'
+        endDate: '2026-12-12'
+        weight: 1.00
+        progress: 100.00
+        isLeaf: true
+    Dependency:
+      type: object
+      required: [id, predecessorId, successorId, type]
+      properties:
+        id: {type: string, format: uuid}
+        predecessorId: {type: string, format: uuid}
+        successorId: {type: string, format: uuid}
+        type: {type: string, enum: [FS]}
+      example: {id: 5c8f3da1-3333-4c53-9a39-2c1d7f3a4001, predecessorId: 4b7e2c90-2222-4c53-9a39-2c1d7f3a3001, successorId: 4b7e2c90-2222-4c53-9a39-2c1d7f3a3002, type: FS}
+    Wbs:
+      type: object
+      required: [projectVersion, tasks, dependencies, progress]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        tasks: {type: array, items: {$ref: '#/components/schemas/Task'}}
+        dependencies: {type: array, items: {$ref: '#/components/schemas/Dependency'}}
+        progress: {type: number, minimum: 0, maximum: 100}
+    TaskCreate:
+      type: object
+      required: [title, sortNo, startDate, endDate]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 200}
+        parentId: {type: string, format: uuid, nullable: true}
+        sortNo: {type: integer, minimum: 0}
+        assigneeId: {type: string, format: uuid, nullable: true, description: 프로젝트 멤버}
+        startDate: {type: string, format: date}
+        endDate: {type: string, format: date}
+        weight: {type: number, minimum: 0.01, maximum: 99999999.99, multipleOf: 0.01, default: 1}
+        progress: {type: number, minimum: 0, maximum: 100, multipleOf: 0.01, default: 0}
+      example: {title: 시제품 제작, sortNo: 20, assigneeId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03, startDate: '2026-12-14', endDate: '2027-01-15', weight: 3}
+    TaskPatch:
+      type: object
+      minProperties: 1
+      properties:
+        title: {type: string, minLength: 1, maxLength: 200}
+        parentId: {type: string, format: uuid, nullable: true, description: null은 루트 이동}
+        sortNo: {type: integer, minimum: 0}
+        assigneeId: {type: string, format: uuid, nullable: true}
+        startDate: {type: string, format: date}
+        endDate: {type: string, format: date}
+        weight: {type: number, minimum: 0.01, maximum: 99999999.99, multipleOf: 0.01}
+        progress: {type: number, minimum: 0, maximum: 100, multipleOf: 0.01}
+      example: {progress: 50}
+    DependencyCreate:
+      type: object
+      required: [predecessorId, successorId]
+      properties:
+        predecessorId: {type: string, format: uuid}
+        successorId: {type: string, format: uuid}
+      example: {predecessorId: 4b7e2c90-2222-4c53-9a39-2c1d7f3a3001, successorId: 4b7e2c90-2222-4c53-9a39-2c1d7f3a3002}
+
+    Revision:
+      type: object
+      required: [id, revNo, status, note, fileName, sizeBytes, sha256, mimeType, storageKey, createdBy, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        revNo: {type: integer, minimum: 1, description: v1이면 1}
+        status: {$ref: '#/components/schemas/RevisionStatus'}
+        note: {type: string, nullable: true}
+        fileName: {type: string}
+        sizeBytes: {type: integer, format: int64, minimum: 0}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        mimeType: {type: string, nullable: true}
+        storageKey: {type: string, nullable: true}
+        createdBy: {type: string, format: uuid}
+        createdAt: {type: string, format: date-time}
+      example:
+        id: 6d904eb2-4444-4c53-9a39-2c1d7f3a5001
+        revNo: 1
+        status: DRAFT
+        note: 최초 작성
+        fileName: 요구사항서_v1.pdf
+        sizeBytes: 248320
+        sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+        mimeType: null
+        storageKey: null
+        createdBy: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03
+        createdAt: '2026-12-22T01:30:00Z'
+    RevisionList:
+      type: object
+      required: [projectVersion, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        items: {type: array, items: {$ref: '#/components/schemas/Revision'}}
+    RevisionCreate:
+      type: object
+      required: [fileName, sizeBytes, sha256]
+      properties:
+        note: {type: string, maxLength: 1000, nullable: true}
+        fileName: {type: string, minLength: 1, maxLength: 255, description: 경로 구분자가 없는 표시명}
+        sizeBytes: {type: integer, format: int64, minimum: 0}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: 소문자 16진수 64자리}
+        mimeType: {type: string, maxLength: 128, nullable: true, description: 부록 A 예약 슬롯. 생략 가능}
+        storageKey: {type: string, maxLength: 512, nullable: true, description: 부록 A 예약 슬롯. 생략 가능}
+      example: {note: 시험 조건 보완, fileName: 요구사항서_v2.pdf, sizeBytes: 251904, sha256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752}
+    Deliverable:
+      type: object
+      required: [id, gateId, title, ownerId, required, currentRevision, activeRequestId]
+      properties:
+        id: {type: string, format: uuid}
+        gateId: {type: string, format: uuid}
+        title: {type: string}
+        ownerId: {type: string, format: uuid}
+        required: {type: boolean}
+        currentRevision:
+          nullable: true
+          description: 개정이 없는 빈 슬롯이면 null
+          allOf: [{$ref: '#/components/schemas/Revision'}]
+        activeRequestId: {type: string, format: uuid, nullable: true}
+      example:
+        id: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f01
+        gateId: 3a9d5b1e-1111-4c53-9a39-2c1d7f3a2001
+        title: 요구사항서
+        ownerId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03
+        required: true
+        currentRevision: null
+        activeRequestId: null
+    DeliverableList:
+      type: object
+      required: [projectVersion, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        items: {type: array, items: {$ref: '#/components/schemas/Deliverable'}}
+    DeliverableCreate:
+      type: object
+      required: [gateId, title, ownerId, required]
+      properties:
+        gateId: {type: string, format: uuid}
+        title: {type: string, minLength: 1, maxLength: 200}
+        ownerId: {type: string, format: uuid}
+        required: {type: boolean}
+      example: {gateId: 3a9d5b1e-1111-4c53-9a39-2c1d7f3a2001, title: 요구사항서, ownerId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03, required: true}
+    DeliverablePatch:
+      type: object
+      minProperties: 1
+      properties:
+        title: {type: string, minLength: 1, maxLength: 200}
+        ownerId: {type: string, format: uuid}
+        required: {type: boolean}
+      example: {required: false}
+
+    ApprovalStep:
+      type: object
+      required: [seq, approverId, status, comment, decidedAt]
+      properties:
+        seq: {type: integer, minimum: 1, maximum: 3}
+        approverId: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/ApprovalStepStatus'}
+        comment: {type: string, nullable: true}
+        decidedAt: {type: string, format: date-time, nullable: true}
+    Approval:
+      type: object
+      required: [id, projectId, projectVersion, subjectRef, subjectTitle, requesterId, status, currentSeq, submittedAt, steps]
+      properties:
+        id: {type: string, format: uuid}
+        projectId: {type: string, format: uuid}
+        projectVersion: {type: integer, format: int64, description: 결정 요청의 If-Match에 넣을 값}
+        subjectRef: {$ref: '#/components/schemas/ArtifactRef'}
+        subjectTitle: {type: string, description: 상신 시점의 제목}
+        requesterId: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/ApprovalStatus'}
+        currentSeq: {type: integer, minimum: 1, description: 끝난 결재는 마지막으로 처리한 순번}
+        submittedAt: {type: string, format: date-time}
+        steps: {type: array, items: {$ref: '#/components/schemas/ApprovalStep'}}
+      example:
+        id: 8e2b60d4-5555-4c53-9a39-2c1d7f3a6001
+        projectId: 2f1c7c2e-7b1b-4c53-9a39-2c1d7f3a1002
+        projectVersion: 5
+        subjectRef: {module: PMS, entityType: DELIVERABLE, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f09, revisionId: 6d904eb2-4444-4c53-9a39-2c1d7f3a5009}
+        subjectTitle: 센서 사양서 v1
+        requesterId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03
+        status: PENDING
+        currentSeq: 1
+        submittedAt: '2026-12-22T01:40:00Z'
+        steps:
+          - {seq: 1, approverId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d04, status: PENDING, comment: null, decidedAt: null}
+          - {seq: 2, approverId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d05, status: WAITING, comment: null, decidedAt: null}
+    ApprovalList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Approval'}}
+    CommentRequest:
+      type: object
+      properties:
+        comment: {type: string, maxLength: 1000, nullable: true}
+      example: {comment: 확인했습니다.}
+    RejectRequest:
+      type: object
+      required: [comment]
+      properties:
+        comment: {type: string, minLength: 1, maxLength: 1000, description: 공백만으로는 안 된다.}
+      example: {comment: 시험 조건 근거가 부족합니다.}
+
+    Ticket:
+      type: object
+      required: [id, kind, gateId, title, description, ownerId, severity, blocking, dueDate, probability, impact, score, status]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {$ref: '#/components/schemas/TicketKind'}
+        gateId: {type: string, format: uuid, nullable: true, description: null은 프로젝트 공통}
+        title: {type: string}
+        description: {type: string, nullable: true}
+        ownerId: {type: string, format: uuid}
+        severity: {$ref: '#/components/schemas/TicketSeverity'}
+        blocking: {type: boolean}
+        dueDate: {type: string, format: date, nullable: true}
+        probability: {type: integer, minimum: 1, maximum: 5, nullable: true, description: RISK만}
+        impact: {type: integer, minimum: 1, maximum: 5, nullable: true, description: RISK만}
+        score: {type: integer, minimum: 1, maximum: 25, nullable: true, description: probability × impact. ISSUE는 null}
+        status: {$ref: '#/components/schemas/TicketStatus'}
+      example:
+        id: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f02
+        kind: RISK
+        gateId: 3a9d5b1e-1111-4c53-9a39-2c1d7f3a2001
+        title: 모터 공급 지연
+        description: 1차 협력사 납기 불확실
+        ownerId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03
+        severity: HIGH
+        blocking: false
+        dueDate: '2027-01-10'
+        probability: 4
+        impact: 3
+        score: 12
+        status: OPEN
+    TicketList:
+      type: object
+      required: [projectVersion, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        items: {type: array, items: {$ref: '#/components/schemas/Ticket'}}
+    TicketCreate:
+      type: object
+      required: [kind, title, ownerId, severity, blocking]
+      properties:
+        kind: {$ref: '#/components/schemas/TicketKind'}
+        title: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 2000, nullable: true}
+        ownerId: {type: string, format: uuid}
+        gateId: {type: string, format: uuid, nullable: true}
+        severity: {$ref: '#/components/schemas/TicketSeverity'}
+        blocking: {type: boolean}
+        dueDate: {type: string, format: date, nullable: true}
+        probability: {type: integer, minimum: 1, maximum: 5, nullable: true}
+        impact: {type: integer, minimum: 1, maximum: 5, nullable: true}
+      example: {kind: ISSUE, title: 모터 발열, description: 연속 운전 시 90도 초과, ownerId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d03, gateId: 3a9d5b1e-1111-4c53-9a39-2c1d7f3a2001, severity: HIGH, blocking: true, dueDate: '2027-01-05'}
+    TicketPatch:
+      type: object
+      minProperties: 1
+      properties:
+        title: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 2000, nullable: true}
+        ownerId: {type: string, format: uuid}
+        gateId: {type: string, format: uuid, nullable: true}
+        severity: {$ref: '#/components/schemas/TicketSeverity'}
+        blocking: {type: boolean}
+        dueDate: {type: string, format: date, nullable: true}
+        probability: {type: integer, minimum: 1, maximum: 5, nullable: true}
+        impact: {type: integer, minimum: 1, maximum: 5, nullable: true}
+        status: {$ref: '#/components/schemas/TicketStatus'}
+      example: {status: RESOLVED}
+
+    Audit:
+      type: object
+      required: [id, actorId, action, subjectRef, beforeState, afterState, occurredAt, traceId]
+      properties:
+        id: {type: string, format: uuid}
+        actorId: {type: string, format: uuid}
+        action: {type: string, description: '대문자 식별자. 예: APPROVAL_SUBMITTED, REVISION_CREATED', example: APPROVAL_SUBMITTED}
+        subjectRef: {$ref: '#/components/schemas/ArtifactRef'}
+        beforeState: {type: string, nullable: true}
+        afterState: {type: string, nullable: true}
+        occurredAt: {type: string, format: date-time}
+        traceId: {type: string, nullable: true, description: 시드처럼 HTTP 요청이 아닌 변경은 null이다.}
+    AuditList:
+      type: object
+      required: [projectVersion, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        items: {type: array, items: {$ref: '#/components/schemas/Audit'}}
+    Link:
+      type: object
+      required: [id, source, target, relation, pinPolicy]
+      properties:
+        id: {type: string, format: uuid}
+        source: {$ref: '#/components/schemas/ArtifactRef'}
+        target: {$ref: '#/components/schemas/ArtifactRef'}
+        relation: {type: string}
+        pinPolicy: {$ref: '#/components/schemas/PinPolicy'}
+    LinkList:
+      type: object
+      required: [projectVersion, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        items: {type: array, items: {$ref: '#/components/schemas/Link'}}
+
+    WriteEnvelope:
+      type: object
+      required: [projectId, projectVersion]
+      properties:
+        projectId: {type: string, format: uuid}
+        projectVersion: {type: integer, format: int64, description: 커밋된 새 버전}
+    DeletedId:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+    DeleteWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/DeletedId'}}}
+      example: {projectId: 2f1c7c2e-7b1b-4c53-9a39-2c1d7f3a1001, projectVersion: 13, result: {id: 4b7e2c90-2222-4c53-9a39-2c1d7f3a3001}}
+    ProjectWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Project'}}}
+    MemberWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Member'}}}
+      example: {projectId: 2f1c7c2e-7b1b-4c53-9a39-2c1d7f3a1001, projectVersion: 13, result: {userId: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d04, displayName: 이품질 QA, role: APPROVER}}
+    TaskWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Task'}}}
+    DependencyWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Dependency'}}}
+    DeliverableWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Deliverable'}}}
+    RevisionWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Revision'}}}
+    ApprovalWriteResult:
+      description: envelope와 result의 projectVersion은 같은 값이다.
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Approval'}}}
+    TicketWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Ticket'}}}

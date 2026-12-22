@@ -1,0 +1,12 @@
+# 로컬 파일 H2. PLM_DEMO=true, PLM_SEED=true를 지정해야 데모 사용자와 샘플이 켜진다.
+spring:
+  datasource:
+    url: jdbc:h2:file:${PLM_LOCAL_DB:./.local/plm-studio};MODE=MySQL;DATABASE_TO_LOWER=TRUE;LOCK_TIMEOUT=3000
+    username: sa
+    password: ""
+server:
+  address: 127.0.0.1
+plm:
+  demo-mode:
+    enabled: ${PLM_DEMO:false}
+    seed: ${PLM_SEED:false}

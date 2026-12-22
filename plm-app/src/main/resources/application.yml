@@ -1,0 +1,51 @@
+# 공통 기본값. DB는 local/test/mysql 프로파일이 정하며, 프로파일 없이 실행하면 데이터소스 부재로 기동이 실패한다.
+spring:
+  application:
+    name: plm-studio
+  profiles:
+    group:
+      prod: mysql
+  datasource:
+    # H2가 클래스패스에 있어도 임시 메모리 DB로 조용히 뜨지 않게 한다.
+    embedded-database-connection: none
+  h2:
+    console:
+      enabled: false
+  flyway:
+    locations: classpath:db/migration/core,classpath:db/migration/pms
+    out-of-order: false
+    validate-on-migrate: true
+    clean-disabled: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+      # Instant를 두 DB 모두 DATETIME(6)로 다룬다.
+      hibernate.type.preferred_instant_jdbc_type: TIMESTAMP
+  mvc:
+    problemdetails:
+      enabled: false
+  jackson:
+    default-property-inclusion: always
+server:
+  port: 8080
+  error:
+    whitelabel:
+      enabled: false
+    include-message: never
+    include-stacktrace: never
+logging:
+  level:
+    # preferred_instant_jdbc_type 등 의도해서 쓰는 설정의 반복 경고를 줄인다.
+    org.hibernate.orm.incubating: ERROR
+  pattern:
+    level: "%5p [%X{traceId:-}]"
+plm:
+  time:
+    # 지연 판정 기준일에만 쓰는 업무 시간대. DB 기록은 항상 UTC다.
+    business-zone: Asia/Seoul
+  demo-mode:
+    enabled: false
+    seed: false
