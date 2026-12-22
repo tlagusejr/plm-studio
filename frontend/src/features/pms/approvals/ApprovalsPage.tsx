@@ -296,6 +296,8 @@ export const ApprovalsPage: React.FC = () => {
 
   const handleNavigateViolation = useCallback(
     (v: Violation) => {
+      const subject = matchedDetail?.subjectRef ?? selectedListItem?.subjectRef;
+      if (subject?.module === 'PDM') return;
       const projectId = matchedDetail?.projectId ?? selectedListItem?.projectId;
       if (!projectId) return;
       const url = violationToUrl(projectId, v);
@@ -305,6 +307,30 @@ export const ApprovalsPage: React.FC = () => {
   );
 
   const subjectLink = (a: Approval): string => {
+    if (a.subjectRef.module === 'PDM') {
+      const scope = encodeURIComponent(a.projectId);
+      const entityId = encodeURIComponent(a.subjectRef.entityId);
+      switch (a.subjectRef.entityType) {
+        case 'ECO':
+          return `/pdm/eco?scope=${scope}&eco=${entityId}`;
+        case 'ECN':
+          return `/pdm/ecn?scope=${scope}&ecn=${entityId}`;
+        case 'DOCUMENT':
+          return `/pdm/documents?scope=${scope}&doc=${entityId}${
+            a.subjectRef.revisionId ? `&docRev=${encodeURIComponent(a.subjectRef.revisionId)}` : ''
+          }`;
+        case 'PART':
+          return `/pdm/parts?scope=${scope}&part=${entityId}${
+            a.subjectRef.revisionId ? `&revision=${encodeURIComponent(a.subjectRef.revisionId)}` : ''
+          }`;
+        case 'BOM':
+          return `/pdm/bom?scope=${scope}&bom=${entityId}${
+            a.subjectRef.revisionId ? `&bomRev=${encodeURIComponent(a.subjectRef.revisionId)}` : ''
+          }`;
+        default:
+          return `/pdm/eco?scope=${scope}`;
+      }
+    }
     if (a.subjectRef.entityType === 'GATE') return `/projects/${a.projectId}?tab=gates`;
     if (a.subjectRef.entityType === 'DELIVERABLE') {
       return `/projects/${a.projectId}?tab=deliverables&highlight=${encodeURIComponent(a.subjectRef.entityId)}`;
@@ -316,7 +342,7 @@ export const ApprovalsPage: React.FC = () => {
     <div className="space-y-5" data-testid="approvals-page">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e0e0] pb-4">
         <div>
-          <p className="text-xs text-[#525252]">PMS 공통 결재 엔진</p>
+          <p className="text-xs text-[#525252]">공통 결재 엔진 · PMS / PDM</p>
           <h1 className="text-xl font-semibold text-[#161616] mt-0.5">결재함</h1>
         </div>
         <Button variant="tertiary" size="sm" onClick={() => void loadList()}>
@@ -399,7 +425,17 @@ export const ApprovalsPage: React.FC = () => {
                       <StatusBadge tone={approvalTone(a.status)} label={APPROVAL_STATUS_LABELS[a.status]} />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525252]">
-                      <span className="font-mono-num">
+                      <span className="font-mono-num inline-flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-1.5 py-0.5 border text-[11px] ${
+                            a.subjectRef.module === 'PDM'
+                              ? 'border-[#0f62fe] text-[#0f62fe] bg-white'
+                              : 'border-[#8d8d8d] text-[#525252] bg-white'
+                          }`}
+                          data-testid={`approval-module-${a.id}`}
+                        >
+                          {a.subjectRef.module === 'PDM' ? 'PDM' : 'PMS'}
+                        </span>
                         {a.subjectRef.entityType} · {a.currentSeq}/{a.steps.length}단계
                       </span>
                       <span className="font-mono-num">{formatUtcDateTime(a.submittedAt)}</span>
@@ -430,7 +466,17 @@ export const ApprovalsPage: React.FC = () => {
               <>
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-4">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        data-testid="approval-detail-module"
+                        className={`font-mono-num text-xs px-1.5 py-0.5 border ${
+                          matchedDetail.subjectRef.module === 'PDM'
+                            ? 'border-[#0f62fe] text-[#0f62fe] bg-white'
+                            : 'border-[#8d8d8d] text-[#525252] bg-[#f4f4f4]'
+                        }`}
+                      >
+                        {matchedDetail.subjectRef.module === 'PDM' ? 'PDM' : 'PMS'}
+                      </span>
                       <span className="font-mono-num text-xs bg-[#f4f4f4] border border-[#e0e0e0] px-1.5 py-0.5 text-[#161616]">
                         {matchedDetail.subjectRef.entityType}
                       </span>

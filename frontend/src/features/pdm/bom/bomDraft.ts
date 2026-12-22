@@ -1,0 +1,360 @@
+﻿import type { BomDetail, BomLineInput, BomLineView, BomPut, BomTree, BomTreeNode, Part, Violation } from '../../../api/types';
+import {
+  BOM_ROOT_KEY,
+  bomPathKey,
+  type BomPathKey,
+  type BomPermission,
+  type BomViewRow,
+} from '../contract/bomView';
+import { validateNote, validateQuantity, validateSortNo, validateUnit } from '../common/pdmHelpers';
+
+export type BomEditableFieldKey = 'quantity' | 'unit' | 'note' | 'sortNo' | 'row';
+export type BomFieldErrors = Partial<Record<BomEditableFieldKey, string>>;
+export type BomFieldErrorMap = Readonly<Record<string, BomFieldErrors>>;
+
+export interface BomDraftLine {
+  lineKey: string;
+  temp: boolean;
+  sortNo: string;
+  childPartId: string;
+  childPartRevisionId: string;
+  childBomId: string | null;
+  childBomRevisionId: string | null;
+  quantity: string;
+  unit: string;
+  note: string;
+  childPartNumber: string;
+  childPartName: string;
+  childPartRevisionLabel: string;
+  childPartIteration: number;
+}
+
+export interface BomDraftValue {
+  rootPartRevisionId: string;
+  lines: BomDraftLine[];
+}
+
+export interface BomSaveInput extends BomPut {}
+
+export interface BomLoadData {
+  detail: BomDetail;
+  detailScopeVersion: number;
+  tree: BomTree;
+  rootPart: Part;
+}
+
+export function toDraftValue(detail: BomDetail): BomDraftValue {
+  return {
+    rootPartRevisionId: detail.rootPartRevisionId,
+    lines: detail.lines.map((line) => ({
+      lineKey: line.lineKey,
+      temp: false,
+      sortNo: String(line.sortNo),
+      childPartId: line.childPartId,
+      childPartRevisionId: line.childPartRevisionId,
+      childBomId: line.childBomId,
+      childBomRevisionId: line.childBomRevisionId,
+      quantity: line.quantity,
+      unit: line.unit,
+      note: line.note ?? '',
+      childPartNumber: line.childPartNumber,
+      childPartName: line.childPartName,
+      childPartRevisionLabel: line.childPartRevisionLabel,
+      childPartIteration: line.childPartIteration,
+    })),
+  };
+}
+
+export function validateLine(line: BomDraftLine): BomFieldErrors {
+  const errors: BomFieldErrors = {};
+  const quantity = validateQuantity(line.quantity);
+  if (quantity) errors.quantity = quantity;
+  const unit = validateUnit(line.unit);
+  if (unit) errors.unit = unit;
+  const note = validateNote(line.note);
+  if (note) errors.note = note;
+  const sortNo = validateSortNo(line.sortNo);
+  if (sortNo) errors.sortNo = sortNo;
+  if (!line.childPartId || !line.childPartRevisionId) errors.row = '자품목과 고정 개정을 선택하세요.';
+  return errors;
+}
+
+export function validateDraft(value: BomDraftValue | null): BomFieldErrorMap {
+  const map: Record<string, BomFieldErrors> = {};
+  if (!value) return map;
+  for (const line of value.lines) {
+    const errors = validateLine(line);
+    if (Object.keys(errors).length > 0) map[line.lineKey] = errors;
+  }
+  return map;
+}
+
+export function hasFieldErrors(map: BomFieldErrorMap): boolean {
+  return Object.values(map).some((entry) => Object.keys(entry).length > 0);
+}
+
+export function toBomPut(value: BomDraftValue): BomPut {
+  const lines: BomLineInput[] = value.lines.map((line) => ({
+    lineKey: line.temp ? null : line.lineKey,
+    sortNo: Number(line.sortNo),
+    childPartId: line.childPartId,
+    childPartRevisionId: line.childPartRevisionId,
+    childBomRevisionId: line.childBomRevisionId,
+    quantity: line.quantity.trim(),
+    unit: line.unit.trim(),
+    note: line.note.trim() === '' ? null : line.note,
+  }));
+  return { rootPartRevisionId: value.rootPartRevisionId, lines };
+}
+
+/** 정밀한 10진 곱셈. D는 숫자로 바꾸지 않으며 C도 정밀도를 잃지 않는다. */
+export function multiplyDecimal(a: string, b: string): string | null {
+  const pattern = /^([0-9]{1,12})(?:\.([0-9]{1,6}))?$/;
+  const ma = pattern.exec(a.trim());
+  const mb = pattern.exec(b.trim());
+  if (!ma || !mb) return null;
+  const fracA = ma[2] ?? '';
+  const fracB = mb[2] ?? '';
+  const scale = fracA.length + fracB.length;
+  const intA = BigInt(ma[1] + fracA);
+  const intB = BigInt(mb[1] + fracB);
+  const product = intA * intB;
+  if (product <= 0n) return '0';
+  let digits = product.toString();
+  if (scale === 0) return digits;
+  digits = digits.padStart(scale + 1, '0');
+  const intPart = digits.slice(0, digits.length - scale);
+  const fracPart = digits.slice(digits.length - scale).replace(/0+$/, '');
+  return fracPart ? `${intPart}.${fracPart}` : intPart;
+}
+
+function componentChanged(line: BomDraftLine, base: BomLineView): boolean {
+  return (
+    line.childPartId !== base.childPartId ||
+    line.childPartRevisionId !== base.childPartRevisionId ||
+    (line.childBomRevisionId ?? null) !== (base.childBomRevisionId ?? null)
+  );
+}
+
+function lineChanged(line: BomDraftLine, base: BomLineView | undefined): boolean {
+  if (line.temp || !base) return true;
+  return (
+    line.quantity !== base.quantity ||
+    line.unit !== base.unit ||
+    line.note !== (base.note ?? '') ||
+    line.sortNo !== String(base.sortNo) ||
+    componentChanged(line, base)
+  );
+}
+
+export function buildBomRows(
+  value: BomDraftValue | null,
+  detail: BomDetail,
+  tree: BomTree,
+  permission: BomPermission,
+): BomViewRow[] {
+  const draft = value ?? toDraftValue(detail);
+  const baseLines = new Map(detail.lines.map((line) => [line.lineKey, line]));
+
+  const nodesByRoot = new Map<string, BomTreeNode[]>();
+  const parentPaths = new Set<string>();
+  for (const node of tree.nodes) {
+    if (node.path.length >= 2) {
+      const rootKey = node.path[0];
+      const list = nodesByRoot.get(rootKey) ?? [];
+      list.push(node);
+      nodesByRoot.set(rootKey, list);
+    }
+    if (node.path.length >= 2) parentPaths.add(node.path.slice(0, -1).join('\u0000'));
+  }
+
+  const draftQuantity = new Map<string, string>();
+  for (const line of draft.lines) draftQuantity.set(line.lineKey, line.quantity);
+  const nodeQuantityByPath = new Map<string, string>();
+  for (const node of tree.nodes) nodeQuantityByPath.set(node.path.join('\u0000'), node.line.quantity);
+
+  const rows: BomViewRow[] = [];
+  const editableDirect = permission.mode === 'edit';
+
+  for (const line of draft.lines) {
+    const base = baseLines.get(line.lineKey);
+    const directChanged = lineChanged(line, base);
+    const replaced = !!base && componentChanged(line, base);
+    const children = !line.temp && !replaced ? nodesByRoot.get(line.lineKey) ?? [] : [];
+    const directPath = bomPathKey([line.lineKey]);
+    rows.push({
+      pathKey: directPath,
+      parentKey: BOM_ROOT_KEY,
+      depth: 1,
+      lineKey: line.lineKey,
+      partId: line.childPartId,
+      partRevisionId: line.childPartRevisionId,
+      number: line.childPartNumber,
+      name: line.childPartName,
+      partRevision: line.childPartRevisionLabel,
+      hasChildren: children.length > 0 || !!line.childBomRevisionId,
+      quantity: line.quantity,
+      totalQuantity: line.quantity,
+      unit: line.unit,
+      note: line.note === '' ? null : line.note,
+      sortNo: Number.isFinite(Number(line.sortNo)) ? Number(line.sortNo) : 0,
+      editable: editableDirect,
+      change: line.temp ? 'added' : directChanged ? 'modified' : null,
+    });
+
+    for (const node of children) {
+      const pathKey = bomPathKey(node.path);
+      const parentKey = bomPathKey(node.path.slice(0, -1));
+      const hasChildren =
+        parentPaths.has(node.path.join('\u0000')) || node.line.childBomRevisionId !== null;
+      let total = node.totalQuantity;
+      if (!replaced) {
+        let product: string | null = '1';
+        for (let i = 0; i < node.path.length; i += 1) {
+          const q =
+            i === 0
+              ? draftQuantity.get(node.path[0])
+              : nodeQuantityByPath.get(node.path.slice(0, i + 1).join('\u0000'));
+          if (q === undefined) {
+            product = null;
+            break;
+          }
+          product = product === null ? null : multiplyDecimal(product, q);
+          if (product === null) break;
+        }
+        if (product !== null) total = product;
+      }
+      rows.push({
+        pathKey,
+        parentKey,
+        depth: node.depth,
+        lineKey: node.line.lineKey,
+        partId: node.line.childPartId,
+        partRevisionId: node.line.childPartRevisionId,
+        number: node.line.childPartNumber,
+        name: node.line.childPartName,
+        partRevision: node.line.childPartRevisionLabel,
+        hasChildren,
+        quantity: node.line.quantity,
+        totalQuantity: total,
+        unit: node.line.unit,
+        note: node.line.note,
+        sortNo: node.line.sortNo,
+        editable: false,
+        change: null,
+      });
+    }
+  }
+  return rows;
+}
+
+/** 저장 요청의 임시 lineKey와 응답의 새 lineKey를 같은 자품목·개정·순서 기준으로 대응시킨다. */
+export function mapTempLineKeys(
+  submitted: BomDraftLine[],
+  resultLines: BomLineView[],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  const used = new Set(submitted.filter((line) => !line.temp).map((line) => line.lineKey));
+  const remaining = resultLines.filter((line) => !used.has(line.lineKey));
+  for (const line of submitted) {
+    if (!line.temp) continue;
+    const expectedSort = Number(line.sortNo);
+    const expectedQty = line.quantity.trim();
+    let index = remaining.findIndex(
+      (candidate) =>
+        !used.has(candidate.lineKey) &&
+        candidate.childPartId === line.childPartId &&
+        candidate.childPartRevisionId === line.childPartRevisionId &&
+        (candidate.childBomRevisionId ?? null) === (line.childBomRevisionId ?? null) &&
+        candidate.sortNo === expectedSort &&
+        candidate.quantity === expectedQty,
+    );
+    if (index < 0) {
+      index = remaining.findIndex(
+        (candidate) =>
+          !used.has(candidate.lineKey) &&
+          candidate.childPartId === line.childPartId &&
+          candidate.childPartRevisionId === line.childPartRevisionId &&
+          (candidate.childBomRevisionId ?? null) === (line.childBomRevisionId ?? null),
+      );
+    }
+    if (index < 0) index = remaining.findIndex((candidate) => !used.has(candidate.lineKey));
+    if (index >= 0) {
+      const found = remaining[index];
+      map.set(line.lineKey, found.lineKey);
+      used.add(found.lineKey);
+    }
+  }
+  return map;
+}
+
+export function remapSelectedKey(
+  selectedKey: BomPathKey | null,
+  map: Map<string, string>,
+): BomPathKey | null {
+  if (!selectedKey || map.size === 0 || selectedKey === BOM_ROOT_KEY) return selectedKey;
+  const raw = selectedKey.slice(1);
+  if (!raw) return selectedKey;
+  const segments = raw.split('/').map((part) => decodeURIComponent(part));
+  const mapped = map.get(segments[0]);
+  if (!mapped) return selectedKey;
+  return bomPathKey([mapped, ...segments.slice(1)]);
+}
+
+export function mapViolationsToFieldErrors(
+  violations: readonly Violation[] | undefined,
+  lines: BomDraftLine[],
+): Record<string, BomFieldErrors> {
+  const result: Record<string, BomFieldErrors> = {};
+  if (!violations || violations.length === 0) return result;
+  const add = (lineKey: string, field: BomEditableFieldKey, message: string) => {
+    const entry = result[lineKey] ?? {};
+    entry[field] = entry[field] ? `${entry[field]} ${message}` : message;
+    result[lineKey] = entry;
+  };
+
+  for (const violation of violations) {
+    let targetLine: BomDraftLine | undefined;
+    let field: BomEditableFieldKey = 'row';
+    const fieldName = (name: string | undefined): BomEditableFieldKey =>
+      name === 'quantity' || name === 'unit' || name === 'note' || name === 'sortNo' ? name : 'row';
+
+    if (violation.entityId) {
+      targetLine = lines.find((line) => line.lineKey === violation.entityId);
+    }
+    const indexed = violation.field?.match(/^lines(?:\[(\d+)\]|\.(\d+))(?:\.([A-Za-z]+))?/);
+    if (!targetLine && indexed) {
+      const line = lines[Number(indexed[1] ?? indexed[2])];
+      if (line) {
+        targetLine = line;
+        field = fieldName(indexed[3]);
+      }
+    }
+    if (!targetLine && violation.field) {
+      const direct = violation.field.match(/^([^.]+)\.([A-Za-z]+)$/);
+      if (direct) {
+        const line = lines.find((item) => item.lineKey === direct[1]);
+        if (line) {
+          targetLine = line;
+          field = fieldName(direct[2]);
+        }
+      } else {
+        const line = lines.find((item) => item.lineKey === violation.field);
+        if (line) targetLine = line;
+      }
+    }
+    if (!targetLine && violation.entityId) {
+      const code = violation.code;
+      const matched = lines.find((line) => line.childPartId === violation.entityId);
+      if (matched && (code === 'COMPONENT_CYCLE' || code === 'COMPONENT_MISMATCH' || code === 'COMPONENT_NOT_RELEASED')) {
+        targetLine = matched;
+      }
+    }
+    if (targetLine) add(targetLine.lineKey, field, violation.message);
+  }
+  return result;
+}
+
+export function sortLinesForDisplay(lines: BomDraftLine[]): BomDraftLine[] {
+  return lines;
+}

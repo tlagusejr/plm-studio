@@ -22,6 +22,7 @@ const PDM_NAV = [
   { to: '/pdm/bom', label: 'BOM', icon: Layers },
   { to: '/pdm/documents', label: '문서', icon: FileText },
   { to: '/pdm/eco', label: 'ECO', icon: GitBranch },
+  { to: '/pdm/ecn', label: 'ECN', icon: CheckSquare },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -124,7 +125,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <div className="px-4 pb-2 flex items-center justify-between gap-2">
             <p className="text-xs font-semibold text-[#525252]">PDM</p>
             <span className="text-[11px] bg-white border border-[#c6c6c6] text-[#525252] px-1.5 py-0.5">
-              2차 확장 예정
+              제품 데이터
             </span>
           </div>
           <div className="space-y-0.5">
@@ -136,7 +137,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                     {item.label}
                   </span>
-                  <span className="text-[11px] text-[#525252]">예정</span>
                 </NavLink>
               );
             })}

@@ -11,7 +11,7 @@ export const PdmLinkCard: React.FC<{ links: ModuleLink[]; loading?: boolean }> =
           <Link2 className="w-4 h-4 text-[#161616]" aria-hidden="true" />
           <h3 className="text-sm font-semibold text-[#161616]">PDM 모듈 연결 (품목 · BOM · 문서 · ECO)</h3>
         </div>
-        <StatusBadge tone="neutral" iconType="info" label="2차 PDM 확장 예정" />
+        <StatusBadge tone="info" label="PDM 연동" />
       </div>
 
       {loading ? (
@@ -20,8 +20,7 @@ export const PdmLinkCard: React.FC<{ links: ModuleLink[]; loading?: boolean }> =
         <div className="bg-[#f4f4f4] border border-[#e0e0e0] p-4 space-y-1.5">
           <p className="text-sm font-medium text-[#161616]">연결된 PDM 항목이 없습니다.</p>
           <p className="text-xs text-[#525252]">
-            1차 PMS 범위에서는 품목(PART)·BOM·문서(DOC)·ECO 모듈이 미등록 상태입니다. 2차 PDM 모듈이 등록되면 게이트
-            베이스라인 및 산출물과 자동 연계됩니다.
+            연결된 PDM 항목이 없습니다. 좌측 PDM 메뉴의 품목·BOM·문서·ECO에서 범위 데이터를 만들고 연결할 수 있습니다.
           </p>
         </div>
       ) : (

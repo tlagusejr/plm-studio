@@ -1,0 +1,505 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Plus, RefreshCw, Settings, Users } from 'lucide-react';
+import { PDM_ROLE_LABELS, formatUtcDateTime } from '../../../api/labels';
+import { pdmApi } from '../../../api/pdm';
+import type {
+  PdmDeletedResult,
+  PdmMember,
+  PdmMemberPut,
+  PdmRole,
+  PdmScope,
+  PdmScopeCreate,
+  PdmWriteResponse,
+} from '../../../api/types';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
+import { useSession } from '../../../context/SessionContext';
+import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { toDisplayError, validateRequiredText } from './pdmHelpers';
+import type { PdmScopeState } from './usePdmScope';
+
+const ROLE_OPTIONS: PdmRole[] = ['MANAGER', 'EDITOR', 'APPROVER', 'VIEWER'];
+
+export const PdmScopeHeader: React.FC<{
+  scopeState: PdmScopeState;
+  title: string;
+  description?: string;
+  children?: React.ReactNode;
+}> = ({ scopeState, title, description, children }) => {
+  const { sessionEpoch } = useSession();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+
+  useEffect(() => {
+    setCreateOpen(false);
+    setManageOpen(false);
+  }, [sessionEpoch]);
+
+  const { scope, scopes } = scopeState;
+
+  return (
+    <div className="space-y-4" data-testid="pdm-scope-header">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-4">
+        <div>
+          <p className="text-xs text-[#525252]">PDM · 제품 데이터 관리</p>
+          <h1 className="text-xl font-semibold text-[#161616] mt-0.5">{title}</h1>
+          {description && <p className="text-xs text-[#525252] mt-1 max-w-3xl">{description}</p>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="pdm-scope-select" className="text-xs text-[#525252]">
+            PDM 범위
+          </label>
+          <select
+            id="pdm-scope-select"
+            data-testid="pdm-scope-select"
+            aria-label="PDM 범위 선택"
+            value={scope?.id ?? ''}
+            disabled={scopes.length === 0}
+            onChange={(e) => scopeState.selectScope(e.target.value)}
+            className="h-8 bg-[#f4f4f4] border border-[#8d8d8d] px-2 text-xs text-[#161616] max-w-[260px]"
+          >
+            {scopes.length === 0 && <option value="">접근 가능한 범위 없음</option>}
+            {scopes.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.code} — {item.name}
+                {item.myRole ? ` (${item.myRole})` : ''}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="tertiary"
+            size="sm"
+            data-testid="pdm-scope-refresh-btn"
+            onClick={() => void scopeState.reloadScopes()}
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            범위 새로고침
+          </Button>
+          <Button
+            variant="tertiary"
+            size="sm"
+            data-testid="pdm-open-create-scope-btn"
+            onClick={() => setCreateOpen(true)}
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            새 범위
+          </Button>
+          {scope && (
+            <Button
+              variant="tertiary"
+              size="sm"
+              data-testid="pdm-open-manage-scope-btn"
+              onClick={() => setManageOpen(true)}
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              멤버·감사
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {scope && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[#525252]" data-testid="pdm-scope-summary">
+          <span className="font-mono-num">{scope.code}</span>
+          <span aria-hidden="true">·</span>
+          <span>{scope.name}</span>
+          <span aria-hidden="true">·</span>
+          <StatusBadge
+            tone={scope.myRole === 'MANAGER' ? 'info' : scope.myRole ? 'neutral' : 'warning'}
+            label={scope.myRole ? PDM_ROLE_LABELS[scope.myRole] : 'ADMIN 읽기 전용'}
+          />
+          <span className="font-mono-num">v{scope.scopeVersion}</span>
+        </div>
+      )}
+
+      <ErrorBanner error={toDisplayError(scopeState.query.error)} onReload={() => void scopeState.reloadScopes()} />
+
+      {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
+
+      <CreateScopeModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        scopeState={scopeState}
+      />
+      {scope && (
+        <ScopeMembersModal
+          open={manageOpen}
+          onClose={() => setManageOpen(false)}
+          scope={scope}
+          onChanged={() => void scopeState.reloadScopes()}
+        />
+      )}
+    </div>
+  );
+};
+
+const CreateScopeModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  scopeState: PdmScopeState;
+}> = ({ open, onClose, scopeState }) => {
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const create = useScopedMutation<PdmScopeCreate, PdmScope>({
+    scopeId: null,
+    targetId: 'pdm-scope-create',
+    send: (payload, _version, ctx) => pdmApi.createScope(payload, ctx),
+  });
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    const codeError = validateRequiredText(code, '범위 코드', 64);
+    const nameError = validateRequiredText(name, '범위 이름', 200);
+    if (codeError || nameError) {
+      setFormError(codeError ?? nameError);
+      return;
+    }
+    const outcome = await create.run({ code: code.trim(), name: name.trim() }, 0);
+    if (outcome.kind === 'applied') {
+      setCode('');
+      setName('');
+      onClose();
+      await scopeState.reloadScopes();
+      scopeState.selectScope(outcome.result.id);
+    }
+  };
+
+  return (
+    <Modal open={open} title="PDM 범위 만들기" onClose={onClose} testId="pdm-create-scope-modal">
+      <form onSubmit={(e) => void submit(e)} className="space-y-4">
+        <ErrorBanner error={toDisplayError(create.error)} />
+        {formError && (
+          <p role="alert" className="text-xs text-[#da1e28]">
+            {formError}
+          </p>
+        )}
+        <div>
+          <label htmlFor="pdm-scope-code-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            범위 코드
+          </label>
+          <input
+            id="pdm-scope-code-input"
+            data-testid="pdm-scope-code-input"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            className="carbon-input"
+            placeholder="예: PDM-002"
+            autoComplete="off"
+          />
+        </div>
+        <div>
+          <label htmlFor="pdm-scope-name-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            범위 이름
+          </label>
+          <input
+            id="pdm-scope-name-input"
+            data-testid="pdm-scope-name-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="carbon-input"
+            placeholder="예: 양산 제품 데이터"
+            autoComplete="off"
+          />
+        </div>
+        <p className="text-xs text-[#525252]">범위를 만든 사용자가 소유 MANAGER가 되며 이후 멤버를 초대할 수 있습니다.</p>
+        <div className="flex justify-end gap-2">
+          <Button variant="tertiary" size="md" onClick={onClose}>
+            취소
+          </Button>
+          <Button variant="primary" size="md" type="submit" disabled={create.pending} data-testid="pdm-create-scope-submit">
+            {create.pending ? '만드는 중...' : '범위 만들기'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+};
+
+const ScopeMembersModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  scope: PdmScope;
+  onChanged: () => void;
+}> = ({ open, onClose, scope, onChanged }) => {
+  const { currentUser, demoUsers, userDisplayName, sessionEpoch } = useSession();
+  const [tab, setTab] = useState<'members' | 'audit'>('members');
+  const [newUserId, setNewUserId] = useState('');
+  const [newRole, setNewRole] = useState<PdmRole>('EDITOR');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab('members');
+    setNewUserId('');
+    setFormError(null);
+  }, [scope.id, sessionEpoch]);
+
+  const membersQuery = useScopedQuery({
+    scopeId: scope.id,
+    targetId: 'scope-members',
+    enabled: open,
+    load: (ctx) => pdmApi.listScopeMembers(scope.id, ctx),
+  });
+  const auditQuery = useScopedQuery({
+    scopeId: scope.id,
+    targetId: 'scope-audit',
+    enabled: open && tab === 'audit',
+    load: (ctx) => pdmApi.listScopeAudit(scope.id, ctx),
+  });
+
+  const putMember = useScopedMutation<{ userId: string; payload: PdmMemberPut }, PdmWriteResponse<PdmMember>>({
+    scopeId: scope.id,
+    targetId: 'scope-member-put',
+    send: (input, version, ctx) => pdmApi.putScopeMember(scope.id, input.userId, input.payload, version, ctx),
+  });
+  const deleteMember = useScopedMutation<string, PdmWriteResponse<PdmDeletedResult>>({
+    scopeId: scope.id,
+    targetId: 'scope-member-delete',
+    send: (userId, version, ctx) => pdmApi.deleteScopeMember(scope.id, userId, version, ctx),
+  });
+
+  const members = membersQuery.data?.items ?? [];
+  const manager = scope.myRole === 'MANAGER';
+  const candidates = useMemo(
+    () => demoUsers.filter((u) => !members.some((m) => m.userId === u.id)),
+    [demoUsers, members],
+  );
+
+  const saveMember = async (userId: string, role: PdmRole) => {
+    setFormError(null);
+    const version = membersQuery.data?.scopeVersion;
+    if (version === undefined) return;
+    const outcome = await putMember.run({ userId, payload: { role } }, version);
+    if (outcome.kind === 'applied') {
+      await membersQuery.reload();
+      if (auditQuery.status !== 'idle') await auditQuery.reload();
+      onChanged();
+    }
+  };
+
+  const removeMember = async (userId: string) => {
+    setFormError(null);
+    const version = membersQuery.data?.scopeVersion;
+    if (version === undefined) return;
+    const outcome = await deleteMember.run(userId, version);
+    if (outcome.kind === 'applied') {
+      await membersQuery.reload();
+      if (auditQuery.status !== 'idle') await auditQuery.reload();
+      onChanged();
+    }
+  };
+
+  const addMember = async () => {
+    if (!newUserId) {
+      setFormError('추가할 사용자를 선택하세요.');
+      return;
+    }
+    await saveMember(newUserId, newRole);
+    setNewUserId('');
+  };
+
+  return (
+    <Modal
+      open={open}
+      title={`범위 멤버·감사 — ${scope.code}`}
+      subtitle={scope.name}
+      onClose={onClose}
+      maxWidthClass="max-w-3xl"
+      testId="pdm-scope-manage-modal"
+    >
+      <div className="flex border-b border-[#e0e0e0]" role="tablist" aria-label="범위 관리 구분">
+        {(
+          [
+            { key: 'members', label: '멤버' },
+            { key: 'audit', label: '감사 기록' },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.key}
+            data-testid={`pdm-scope-tab-${item.key}`}
+            onClick={() => setTab(item.key)}
+            className={`px-4 py-2 text-xs border-b-2 ${
+              tab === item.key
+                ? 'border-b-[#0f62fe] text-[#161616] font-semibold'
+                : 'border-b-transparent text-[#525252] hover:text-[#161616]'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'members' ? (
+        <div className="space-y-4">
+          <ErrorBanner error={toDisplayError(membersQuery.error || putMember.error || deleteMember.error)} />
+          {formError && (
+            <p role="alert" className="text-xs text-[#da1e28]">
+              {formError}
+            </p>
+          )}
+          {membersQuery.status === 'loading' ? (
+            <LoadingState label="멤버를 불러오는 중입니다..." />
+          ) : members.length === 0 ? (
+            <EmptyState title="등록된 멤버가 없습니다." />
+          ) : (
+            <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-member-list">
+              {members.map((member) => {
+                const isOwner = member.userId === scope.ownerId;
+                const saving = putMember.pending || deleteMember.pending;
+                return (
+                  <li key={member.userId} className="p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-medium text-[#161616]">
+                        {member.displayName}
+                        {member.userId === currentUser?.id && <span className="text-xs text-[#525252]"> (나)</span>}
+                      </p>
+                      <p className="text-xs text-[#525252] font-mono-num">{member.userId}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {manager ? (
+                        <>
+                          <label htmlFor={`pdm-member-role-${member.userId}`} className="sr-only">
+                            {member.displayName} 역할
+                          </label>
+                          <select
+                            id={`pdm-member-role-${member.userId}`}
+                            data-testid={`pdm-member-role-${member.userId}`}
+                            value={member.role}
+                            disabled={isOwner || saving || membersQuery.status !== 'ready'}
+                            title={isOwner ? '범위 소유자는 MANAGER로 고정됩니다.' : undefined}
+                            onChange={(e) => void saveMember(member.userId, e.target.value as PdmRole)}
+                            className="h-8 bg-[#f4f4f4] border border-[#8d8d8d] px-2 text-xs"
+                          >
+                            {ROLE_OPTIONS.map((role) => (
+                              <option key={role} value={role}>
+                                {PDM_ROLE_LABELS[role]}
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            disabled={isOwner || saving || membersQuery.status !== 'ready'}
+                            disabledReason={isOwner ? '범위 소유자는 해제할 수 없습니다.' : undefined}
+                            data-testid={`pdm-member-remove-${member.userId}`}
+                            onClick={() => void removeMember(member.userId)}
+                          >
+                            해제
+                          </Button>
+                        </>
+                      ) : (
+                        <StatusBadge tone="neutral" label={PDM_ROLE_LABELS[member.role]} />
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {manager ? (
+            <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-2">
+              <p className="text-xs font-semibold text-[#161616]">멤버 추가·역할 변경</p>
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-[180px] flex-1">
+                  <label htmlFor="pdm-add-member-user" className="block text-xs text-[#525252] mb-1">
+                    사용자
+                  </label>
+                  <select
+                    id="pdm-add-member-user"
+                    data-testid="pdm-add-member-user"
+                    value={newUserId}
+                    onChange={(e) => setNewUserId(e.target.value)}
+                    className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+                  >
+                    <option value="">사용자 선택</option>
+                    {candidates.map((user) => (
+                      <option key={user.id} value={user.id}>
+                        {user.displayName} ({user.login})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="pdm-add-member-role" className="block text-xs text-[#525252] mb-1">
+                    역할
+                  </label>
+                  <select
+                    id="pdm-add-member-role"
+                    data-testid="pdm-add-member-role"
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value as PdmRole)}
+                    className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+                  >
+                    {ROLE_OPTIONS.map((role) => (
+                      <option key={role} value={role}>
+                        {PDM_ROLE_LABELS[role]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={putMember.pending || !newUserId || membersQuery.status !== 'ready'}
+                  data-testid="pdm-add-member-submit"
+                  onClick={() => void addMember()}
+                >
+                  <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                  {putMember.pending ? '저장 중...' : '추가'}
+                </Button>
+              </div>
+              <p className="text-[11px] text-[#525252]">
+                남은 초안·체크아웃·대기 결재가 있는 멤버는 해제하거나 편집 권한 없는 역할로 바꿀 수 없습니다(409).
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-[#525252]">멤버 변경은 MANAGER만 할 수 있습니다.</p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <ErrorBanner error={toDisplayError(auditQuery.error)} onReload={() => void auditQuery.reload()} />
+          {auditQuery.status === 'loading' ? (
+            <LoadingState label="감사 기록을 불러오는 중입니다..." />
+          ) : (auditQuery.data?.items.length ?? 0) === 0 ? (
+            <EmptyState title="감사 기록이 없습니다." />
+          ) : (
+            <div className="overflow-x-auto border border-[#e0e0e0]" data-testid="pdm-audit-list">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+                    <th className="py-2 px-3 font-semibold">동작</th>
+                    <th className="py-2 px-3 font-semibold">행위자</th>
+                    <th className="py-2 px-3 font-semibold">대상</th>
+                    <th className="py-2 px-3 font-semibold">상태</th>
+                    <th className="py-2 px-3 font-semibold">시각</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditQuery.data?.items.map((record) => (
+                    <tr key={record.id} className="border-b border-[#e0e0e0] align-top">
+                      <td className="py-2 px-3 font-mono-num">{record.action}</td>
+                      <td className="py-2 px-3">{userDisplayName(record.actorId)}</td>
+                      <td className="py-2 px-3 font-mono-num">
+                        {record.subjectRef.module}/{record.subjectRef.entityType}/
+                        {record.subjectRef.entityId.slice(0, 8)}
+                      </td>
+                      <td className="py-2 px-3">
+                        {record.beforeState ?? '—'} → {record.afterState ?? '—'}
+                      </td>
+                      <td className="py-2 px-3 font-mono-num">{formatUtcDateTime(record.occurredAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+};

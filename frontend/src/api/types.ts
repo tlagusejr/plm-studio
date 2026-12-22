@@ -14,6 +14,9 @@ export type ErrorCode =
   | 'WBS_CYCLE'
   | 'FS_CONFLICT'
   | 'GATE_BLOCKED'
+  | 'BOM_CYCLE'
+  | 'CHECKOUT_CONFLICT'
+  | 'RELEASE_BLOCKED'
   | 'INTERNAL_ERROR';
 
 export type ViolationCode =
@@ -54,7 +57,15 @@ export type ViolationCode =
   | 'MEMBER_PENDING_APPROVER'
   | 'MEMBER_HAS_TASKS'
   | 'MEMBER_HAS_DELIVERABLES'
-  | 'MEMBER_HAS_TICKETS';
+  | 'MEMBER_HAS_TICKETS'
+  | 'MEMBER_HAS_DRAFTS'
+  | 'MEMBER_HAS_CHECKOUTS'
+  | 'COMPONENT_CYCLE'
+  | 'COMPONENT_MISMATCH'
+  | 'COMPONENT_NOT_RELEASED'
+  | 'REVISION_NOT_LATEST'
+  | 'REVISION_NOT_EDITABLE'
+  | 'FILE_TOO_LARGE';
 
 export interface Violation {
   code: ViolationCode;
@@ -443,3 +454,323 @@ export type DeliverableWriteResult = WriteEnvelope<Deliverable>;
 export type RevisionWriteResult = WriteEnvelope<Revision>;
 export type ApprovalWriteResult = WriteEnvelope<Approval>;
 export type TicketWriteResult = WriteEnvelope<Ticket>;
+
+// ---- PDM (Wave 2) ----------------------------------------------------------
+// docs/pdm/openapi.yaml의 스키마와 1:1로 맞춘다. 응답 필드 이름(projectId, projectVersion)은
+// 공통 결재함 호환을 위해 PDM에서도 scopeId, scopeVersion을 뜻한다.
+
+export type PdmRole = 'MANAGER' | 'EDITOR' | 'APPROVER' | 'VIEWER';
+export type BomUsage = 'EBOM' | 'MBOM';
+export type EcoStatus = 'DRAFT' | 'IN_REVIEW' | 'RELEASED';
+export type BomDiffKind = 'ADDED' | 'REMOVED' | 'QUANTITY_CHANGED' | 'REVISION_CHANGED' | 'ATTRIBUTE_CHANGED';
+export type LifecycleState = 'IN_WORK' | 'IN_REVIEW' | 'RELEASED' | 'REJECTED' | 'OBSOLETE';
+export type RevisionChange = 'NEW_REVISION' | 'NEW_ITERATION';
+
+export interface PdmScope {
+  id: string;
+  code: string;
+  name: string;
+  ownerId: string;
+  myRole: PdmRole | null;
+  scopeVersion: number;
+}
+
+export interface PdmScopeList {
+  items: PdmScope[];
+}
+
+export interface PdmScopeCreate {
+  code: string;
+  name: string;
+}
+
+export interface PdmMember {
+  userId: string;
+  displayName: string;
+  role: PdmRole;
+}
+
+export interface PdmMemberPut {
+  role: PdmRole;
+}
+
+export interface PdmDeletedResult {
+  id: string;
+}
+
+export interface PdmItemsResponse<T> {
+  scopeVersion: number;
+  items: T[];
+}
+
+export interface PdmItemResponse<T> {
+  scopeVersion: number;
+  item: T;
+}
+
+export interface PdmWriteResponse<T> {
+  scopeId: string;
+  scopeVersion: number;
+  result: T;
+}
+
+export interface PdmRevisionView {
+  revisionId: string;
+  revisionLabel: string;
+  iteration: number;
+  sequenceNo: number;
+  state: LifecycleState;
+  createdBy: string;
+  createdAt: string;
+  note: string | null;
+}
+
+export interface PdmRevisionCreate {
+  change: RevisionChange;
+  note?: string | null;
+}
+
+export interface Part {
+  id: string;
+  number: string;
+  ownerId: string;
+  name: string;
+  description: string | null;
+  unit: string;
+  revision: PdmRevisionView;
+  latestRevisionId: string;
+}
+
+export interface PartCreate {
+  number: string;
+  name: string;
+  description?: string | null;
+  unit: string;
+}
+
+export interface PartPut {
+  name: string;
+  description?: string | null;
+  unit: string;
+}
+
+export interface BomSummary {
+  id: string;
+  usage: BomUsage;
+  ownerId: string;
+  rootPartId: string;
+  rootPartNumber: string;
+  rootPartName: string;
+  rootPartRevisionId: string;
+  revision: PdmRevisionView;
+}
+
+export interface BomLineView {
+  lineKey: string;
+  sortNo: number;
+  childPartId: string;
+  childPartNumber: string;
+  childPartName: string;
+  childPartRevisionId: string;
+  childPartRevisionLabel: string;
+  childPartIteration: number;
+  childBomId: string | null;
+  childBomRevisionId: string | null;
+  quantity: string;
+  unit: string;
+  note: string | null;
+}
+
+export interface BomDetail {
+  id: string;
+  usage: BomUsage;
+  ownerId: string;
+  rootPartId: string;
+  rootPartNumber: string;
+  rootPartName: string;
+  rootPartRevisionId: string;
+  revision: PdmRevisionView;
+  latestRevisionId: string;
+  lines: BomLineView[];
+}
+
+export interface BomCreate {
+  rootPartId: string;
+  rootPartRevisionId: string;
+  usage?: BomUsage;
+}
+
+export interface BomLineInput {
+  lineKey?: string | null;
+  sortNo: number;
+  childPartId: string;
+  childPartRevisionId: string;
+  childBomRevisionId?: string | null;
+  quantity: string;
+  unit: string;
+  note?: string | null;
+}
+
+export interface BomPut {
+  rootPartRevisionId: string;
+  lines: BomLineInput[];
+}
+
+export interface BomRevisionCreate {
+  change: RevisionChange;
+  rootPartRevisionId: string;
+  note?: string | null;
+}
+
+export interface BomTreeNode {
+  path: string[];
+  depth: number;
+  line: BomLineView;
+  totalQuantity: string;
+}
+
+export interface BomTree {
+  bomId: string;
+  bomRevisionId: string;
+  rootPartId: string;
+  rootPartRevisionId: string;
+  nodes: BomTreeNode[];
+}
+
+export interface WhereUsedStep {
+  bomId: string;
+  bomRevisionId: string;
+  usage: BomUsage;
+  revisionLabel: string;
+  iteration: number;
+  state: LifecycleState;
+  rootPartId: string;
+  rootPartNumber: string;
+  rootPartRevisionId: string;
+  lineKey: string;
+  quantity: string;
+}
+
+export interface WhereUsedPath {
+  steps: WhereUsedStep[];
+}
+
+export interface BomDiffEntry {
+  lineKey: string;
+  kinds: BomDiffKind[];
+  before: BomLineView | null;
+  after: BomLineView | null;
+}
+
+export interface BomDiff {
+  bomId: string;
+  fromRevisionId: string;
+  toRevisionId: string;
+  entries: BomDiffEntry[];
+}
+
+export interface DocumentFile {
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  mimeType: string | null;
+}
+
+export interface DocumentCheckout {
+  userId: string;
+  checkedOutAt: string;
+  baseRevisionId: string;
+}
+
+export interface PdmDocument {
+  id: string;
+  number: string;
+  title: string;
+  ownerId: string;
+  revision: PdmRevisionView;
+  latestRevisionId: string;
+  file: DocumentFile | null;
+  checkout: DocumentCheckout | null;
+}
+
+export interface DocumentCreate {
+  number: string;
+  title: string;
+}
+
+export interface DocumentPut {
+  title: string;
+}
+
+export interface DocumentVersion {
+  revision: PdmRevisionView;
+  file: DocumentFile | null;
+}
+
+export interface DocumentDownload {
+  blob: Blob;
+  fileName: string | null;
+  contentType: string | null;
+}
+
+export interface EcoItemInput {
+  entityType: string;
+  entityId: string;
+  fromRevisionId?: string | null;
+  toRevisionId: string;
+}
+
+export interface EcoRevisionRef {
+  revisionId: string;
+  revisionLabel: string;
+  iteration: number;
+  state: LifecycleState;
+}
+
+export interface EcoItem {
+  entityType: string;
+  entityId: string;
+  number: string;
+  name: string;
+  from: EcoRevisionRef | null;
+  to: EcoRevisionRef;
+}
+
+export interface Eco {
+  id: string;
+  number: string;
+  title: string;
+  reason: string | null;
+  ownerId: string;
+  status: EcoStatus;
+  items: EcoItem[];
+  lastApprovalId: string | null;
+  ecnId: string | null;
+}
+
+export interface EcoCreate {
+  number: string;
+  title: string;
+  reason?: string | null;
+}
+
+export interface EcoPut {
+  title: string;
+  reason?: string | null;
+  items: EcoItemInput[];
+}
+
+export interface EcoSubmit {
+  approverIds: string[];
+}
+
+export interface Ecn {
+  id: string;
+  number: string;
+  ecoId: string;
+  ecoNumber: string;
+  title: string;
+  issuedBy: string;
+  issuedAt: string;
+  items: EcoItem[];
+}
