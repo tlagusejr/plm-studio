@@ -850,4 +850,41 @@ class QualityFlowIntegrationTest(@Autowired mvc: MockMvc) {
         val sent = api.get("/api/v1/approvals?box=sent", "engineer").expect(200).items
         assertThat(sent.count { it["subjectRef"]["entityId"].asText() == deliverable.id }).isEqualTo(1)
     }
+
+    /** CDX-R2-04: PATCH의 타 프로젝트 gateId는 404, 유효한 gateId의 오래된 If-Match는 409 STALE_VERSION이다. */
+    @Test
+    fun `티켓 PATCH의 타 프로젝트 gateId는 404이고 유효한 gateId의 오래된 If-Match는 STALE_VERSION이다`() {
+        val users = api.demoUsers()
+        val engineerId = users.getValue("engineer")
+        val projectA = api.createProject(users)
+        val planA = projectA.gates.getValue("PLAN")
+        val projectB = api.createProject(users)
+        val planB = projectB.gates.getValue("PLAN")
+
+        val ticket = api.createTicket(
+            projectA.id,
+            projectA.version,
+            mapOf(
+                "kind" to "ISSUE", "title" to "게이트 이동 검증", "ownerId" to engineerId, "gateId" to planA,
+                "severity" to "HIGH", "blocking" to false, "dueDate" to "2027-01-05",
+            ),
+            "pm",
+        ).write(201)
+        val stale = ticket.version + 10
+
+        // 타 프로젝트 gateId는 authorize 안에서 티켓 조회 직후 404로 거부된다.
+        val foreignGate = api.updateTicket(projectA.id, ticket.id, stale, mapOf("gateId" to planB), "pm")
+        foreignGate.expect(404)
+        assertThat(foreignGate.json["code"].asText()).isEqualTo("NOT_FOUND")
+
+        // 이 프로젝트의 유효한 gateId면 소속 검증을 통과하고 버전 비교에서 409 STALE_VERSION이 난다.
+        val staleVersion = api.updateTicket(projectA.id, ticket.id, stale, mapOf("gateId" to planA), "pm")
+        staleVersion.expect(409)
+        assertThat(staleVersion.json["code"].asText()).isEqualTo("STALE_VERSION")
+
+        // 실패한 요청은 티켓 상태와 프로젝트 버전을 바꾸지 않는다.
+        val stored = api.tickets(projectA.id, login = "pm").json
+        assertThat(stored["projectVersion"].asLong()).isEqualTo(ticket.version)
+        assertThat(stored["items"].single()["gateId"].asText()).isEqualTo(planA)
+    }
 }

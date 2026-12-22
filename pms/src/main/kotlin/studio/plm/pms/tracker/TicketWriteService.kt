@@ -88,11 +88,16 @@ class TicketWriteService(
         actor: Actor,
     ): ProjectWriteResponse<TicketResponse> {
         var found: Ticket? = null
+        var requestedGate: GateView? = null
         val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
-            // ① 하위 소속 (404)
+            // ① 하위 소속 (404): 티켓과 PATCH의 비-null gateId가 이 프로젝트 게이트인지
             val ticket = tickets.findByIdAndProjectId(ticketId, projectId)
                 ?: throw PlmException.notFound("티켓을 찾을 수 없습니다.")
             found = ticket
+            val patchGateId = patch.gateId
+            if (patch.gateIdSet && patchGateId != null) {
+                requestedGate = locklessGate(projectId, patchGateId)
+            }
             // ② 행위 권한 (403)
             checkUpdatePermission(locked, ticket, patch, actor)
         }
@@ -112,10 +117,12 @@ class TicketWriteService(
         }
         var checkedNewGate: GateView? = null
         val newGateId = if (patch.gateIdSet) {
-            patch.gateId?.also { id ->
-                val gate = locklessGate(projectId, id)
+            patch.gateId?.let { id ->
+                // authorize에서 소속을 확인한 게이트를 재사용한다. PASSED 전이 검사는 버전 비교 뒤 여기서 한다.
+                val gate = checkNotNull(requestedGate) { "게이트 소속 확인 결과가 없습니다." }
                 requireAttachableGate(gate, currentGateId = ticket.gateId)
                 checkedNewGate = gate
+                id
             }
         } else {
             ticket.gateId
