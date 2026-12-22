@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, RefreshCw, Undo2, XCircle, ArrowRight } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
   APPROVAL_STATUS_LABELS,
   formatUtcDateTime,
   STEP_STATUS_LABELS,
 } from '../../../api/labels';
-import type { Approval, ApprovalBox, ApprovalStatus, ApprovalStepStatus } from '../../../api/types';
+import type { Approval, ApprovalBox, ApprovalStatus, ApprovalStepStatus, Violation } from '../../../api/types';
+import { violationToUrl } from '../../../api/violations';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 
@@ -40,8 +42,9 @@ function stepTone(st: ApprovalStepStatus): BadgeTone {
 }
 
 export const ApprovalsPage: React.FC = () => {
-  const { currentUser, sessionEpoch, getRequestContext, setProjectVersion, userDisplayName } = useSession();
+  const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
 
   const box: ApprovalBox = searchParams.get('box') === 'sent' ? 'sent' : 'mine';
   const paramId = searchParams.get('id');
@@ -57,61 +60,115 @@ export const ApprovalsPage: React.FC = () => {
   const [error, setError] = useState<ApiError | string | null>(null);
 
   const epochRef = useRef(sessionEpoch);
+  const selectedIdRef = useRef(selectedId);
+  const listSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const detailAbortRef = useRef<(() => void) | null>(null);
+
   epochRef.current = sessionEpoch;
+  selectedIdRef.current = selectedId;
 
   useEffect(() => {
+    detailAbortRef.current?.();
+    detailAbortRef.current = null;
     setComment('');
     setValidationMsg(null);
     setError(null);
     setDetail(null);
+    setItems([]);
   }, [sessionEpoch, box]);
 
   const loadList = useCallback(async () => {
     const reqEpoch = epochRef.current;
+    const seq = ++listSeqRef.current;
+    const baseCtx = getRequestContext();
+    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
     setLoadingList(true);
     setError(null);
     try {
-      const res = await plmApi.listApprovals(box, getRequestContext());
-      if (epochRef.current !== reqEpoch) return;
+      const res = await plmApi.listApprovals(box, ctx);
+      if (listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
       setItems(res.items);
-      for (const a of res.items) {
-        setProjectVersion(a.projectId, a.projectVersion);
-      }
       if (res.items.length > 0) {
         setSelectedId((prev) => {
-          if (paramId && res.items.some((i) => i.id === paramId)) return paramId;
-          if (prev && res.items.some((i) => i.id === prev)) return prev;
-          return res.items[0].id;
+          const nextId =
+            paramId && res.items.some((i) => i.id === paramId)
+              ? paramId
+              : prev && res.items.some((i) => i.id === prev)
+                ? prev
+                : res.items[0].id;
+          if (nextId !== prev) {
+            setDetail(null);
+            setComment('');
+            setValidationMsg(null);
+          }
+          return nextId;
         });
       } else {
         setSelectedId(null);
         setDetail(null);
       }
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+      if (isAbortError(err) || listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      if (epochRef.current === reqEpoch) setLoadingList(false);
+      cleanup();
+      if (listSeqRef.current === seq && epochRef.current === reqEpoch) setLoadingList(false);
     }
-  }, [box, getRequestContext, paramId, setProjectVersion]);
+  }, [box, getRequestContext, paramId]);
 
   const loadDetail = useCallback(
     async (id: string) => {
+      detailAbortRef.current?.();
+
       const reqEpoch = epochRef.current;
+      const seq = ++detailSeqRef.current;
+      const baseCtx = getRequestContext();
+      const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+      const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
+      detailAbortRef.current = () => {
+        controller.abort();
+        cleanup();
+      };
+
+      setDetail(null);
       setLoadingDetail(true);
       try {
-        const res = await plmApi.getApproval(id, getRequestContext());
-        if (epochRef.current !== reqEpoch) return;
+        const res = await plmApi.getApproval(id, ctx);
+        if (
+          detailSeqRef.current !== seq ||
+          epochRef.current !== reqEpoch ||
+          selectedIdRef.current !== id
+        ) {
+          return;
+        }
         setDetail(res);
-        setProjectVersion(res.projectId, res.projectVersion);
       } catch (err) {
-        if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+        if (
+          isAbortError(err) ||
+          detailSeqRef.current !== seq ||
+          epochRef.current !== reqEpoch ||
+          selectedIdRef.current !== id
+        ) {
+          return;
+        }
+        setDetail(null);
         setError(err instanceof ApiError ? err : String(err));
       } finally {
-        if (epochRef.current === reqEpoch) setLoadingDetail(false);
+        cleanup();
+        if (
+          detailSeqRef.current === seq &&
+          epochRef.current === reqEpoch &&
+          selectedIdRef.current === id
+        ) {
+          setLoadingDetail(false);
+        }
       }
     },
-    [getRequestContext, setProjectVersion],
+    [getRequestContext],
   );
 
   useEffect(() => {
@@ -121,25 +178,46 @@ export const ApprovalsPage: React.FC = () => {
   useEffect(() => {
     if (selectedId) {
       void loadDetail(selectedId);
+    } else {
+      detailAbortRef.current?.();
+      detailAbortRef.current = null;
+      setDetail(null);
+      setLoadingDetail(false);
     }
+    return () => {
+      detailAbortRef.current?.();
+      detailAbortRef.current = null;
+    };
   }, [selectedId, loadDetail, sessionEpoch]);
 
-  const activeApproval = detail ?? items.find((i) => i.id === selectedId) ?? null;
+  // Actions MUST ONLY bind to a verified detail snapshot matching the currently selectedId!
+  const matchedDetail = detail && detail.id === selectedId ? detail : null;
+  const selectedListItem = items.find((i) => i.id === selectedId) ?? null;
 
   const canDecide = useMemo(() => {
-    if (!activeApproval || !currentUser || activeApproval.status !== 'PENDING') return false;
-    return activeApproval.steps.some(
-      (s) => s.seq === activeApproval.currentSeq && s.status === 'PENDING' && s.approverId === currentUser.id,
+    if (!matchedDetail || !currentUser || matchedDetail.status !== 'PENDING') return false;
+    return matchedDetail.steps.some(
+      (s) => s.seq === matchedDetail.currentSeq && s.status === 'PENDING' && s.approverId === currentUser.id,
     );
-  }, [activeApproval, currentUser]);
+  }, [matchedDetail, currentUser]);
 
   const canWithdraw = useMemo(() => {
-    if (!activeApproval || !currentUser) return false;
-    return activeApproval.status === 'PENDING' && activeApproval.requesterId === currentUser.id;
-  }, [activeApproval, currentUser]);
+    if (!matchedDetail || !currentUser) return false;
+    return matchedDetail.status === 'PENDING' && matchedDetail.requesterId === currentUser.id;
+  }, [matchedDetail, currentUser]);
+
+  const handleSelectApproval = (id: string) => {
+    if (id === selectedId) return;
+    detailAbortRef.current?.();
+    setDetail(null);
+    setComment('');
+    setValidationMsg(null);
+    setError(null);
+    setSelectedId(id);
+  };
 
   const handleAction = async (action: 'approve' | 'reject' | 'withdraw') => {
-    if (!activeApproval) return;
+    if (!matchedDetail || matchedDetail.id !== selectedId) return;
     setValidationMsg(null);
     setError(null);
 
@@ -151,16 +229,17 @@ export const ApprovalsPage: React.FC = () => {
     setBusy(true);
     try {
       const ctx = getRequestContext();
-      const version = activeApproval.projectVersion;
+      const version = matchedDetail.projectVersion;
       const res =
         action === 'approve'
-          ? await plmApi.approveApproval(activeApproval.id, { comment: comment.trim() || null }, version, ctx)
+          ? await plmApi.approveApproval(matchedDetail.id, { comment: comment.trim() || null }, version, ctx)
           : action === 'reject'
-            ? await plmApi.rejectApproval(activeApproval.id, { comment: comment.trim() }, version, ctx)
-            : await plmApi.withdrawApproval(activeApproval.id, { comment: comment.trim() || null }, version, ctx);
+            ? await plmApi.rejectApproval(matchedDetail.id, { comment: comment.trim() }, version, ctx)
+            : await plmApi.withdrawApproval(matchedDetail.id, { comment: comment.trim() || null }, version, ctx);
 
-      setProjectVersion(res.projectId, res.projectVersion);
-      setDetail(res.result);
+      if (selectedIdRef.current === res.result.id) {
+        setDetail(res.result);
+      }
       setComment('');
       await loadList();
     } catch (err) {
@@ -170,6 +249,16 @@ export const ApprovalsPage: React.FC = () => {
       setBusy(false);
     }
   };
+
+  const handleNavigateViolation = useCallback(
+    (v: Violation) => {
+      const projectId = matchedDetail?.projectId ?? selectedListItem?.projectId;
+      if (!projectId) return;
+      const url = violationToUrl(projectId, v);
+      if (url) navigate(url);
+    },
+    [matchedDetail, selectedListItem, navigate],
+  );
 
   const subjectLink = (a: Approval): string => {
     if (a.subjectRef.entityType === 'GATE') return `/projects/${a.projectId}?tab=gates`;
@@ -229,6 +318,7 @@ export const ApprovalsPage: React.FC = () => {
           void loadList();
           if (selectedId) void loadDetail(selectedId);
         }}
+        onViolationClick={handleNavigateViolation}
       />
 
       {loadingList ? (
@@ -249,11 +339,7 @@ export const ApprovalsPage: React.FC = () => {
                   key={a.id}
                   type="button"
                   data-testid={`approval-item-${a.id}`}
-                  onClick={() => {
-                    setValidationMsg(null);
-                    setError(null);
-                    setSelectedId(a.id);
-                  }}
+                  onClick={() => handleSelectApproval(a.id)}
                   className={`w-full text-left p-4 transition-colors space-y-1.5 ${
                     selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
                   }`}
@@ -276,31 +362,31 @@ export const ApprovalsPage: React.FC = () => {
 
           {/* Approval Detail & Decision */}
           <section className="lg:col-span-7 border border-[#e0e0e0] bg-white p-5 space-y-5" data-testid="approval-detail">
-            {loadingDetail && !activeApproval ? (
+            {loadingDetail || (selectedId && !matchedDetail && !error) ? (
               <LoadingState label="결재 상세 정보를 불러오는 중입니다..." />
-            ) : activeApproval ? (
+            ) : matchedDetail ? (
               <>
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-4">
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-mono-num text-xs bg-[#f4f4f4] border border-[#e0e0e0] px-1.5 py-0.5 text-[#161616]">
-                        {activeApproval.subjectRef.entityType}
+                        {matchedDetail.subjectRef.entityType}
                       </span>
                       <StatusBadge
-                        tone={approvalTone(activeApproval.status)}
-                        label={APPROVAL_STATUS_LABELS[activeApproval.status]}
+                        tone={approvalTone(matchedDetail.status)}
+                        label={APPROVAL_STATUS_LABELS[matchedDetail.status]}
                       />
                     </div>
-                    <h2 className="text-lg font-semibold text-[#161616] mt-1.5">{activeApproval.subjectTitle}</h2>
+                    <h2 className="text-lg font-semibold text-[#161616] mt-1.5">{matchedDetail.subjectTitle}</h2>
                     <p className="text-xs text-[#525252] mt-1">
-                      상신자: {userDisplayName(activeApproval.requesterId)} · 상신 시각:{' '}
-                      <span className="font-mono-num">{formatUtcDateTime(activeApproval.submittedAt)}</span> · 버전:{' '}
-                      <span className="font-mono-num">v{activeApproval.projectVersion}</span>
+                      상신자: {userDisplayName(matchedDetail.requesterId)} · 상신 시각:{' '}
+                      <span className="font-mono-num">{formatUtcDateTime(matchedDetail.submittedAt)}</span> · 버전:{' '}
+                      <span className="font-mono-num">v{matchedDetail.projectVersion}</span>
                     </p>
                   </div>
 
                   <Link
-                    to={subjectLink(activeApproval)}
+                    to={subjectLink(matchedDetail)}
                     className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1"
                   >
                     대상 화면 이동 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -309,9 +395,9 @@ export const ApprovalsPage: React.FC = () => {
 
                 {/* Sequential Steps */}
                 <div className="space-y-2.5">
-                  <h3 className="text-xs font-semibold text-[#161616]">순차 결재선 ({activeApproval.steps.length}단계)</h3>
+                  <h3 className="text-xs font-semibold text-[#161616]">순차 결재선 ({matchedDetail.steps.length}단계)</h3>
                   <ol className="space-y-2" data-testid="approval-steps-list">
-                    {[...activeApproval.steps]
+                    {[...matchedDetail.steps]
                       .sort((a, b) => a.seq - b.seq)
                       .map((step) => (
                         <li
@@ -347,7 +433,7 @@ export const ApprovalsPage: React.FC = () => {
                   </ol>
                 </div>
 
-                {/* Decision / Withdraw Box */}
+                {/* Decision / Withdraw Box — ONLY active when matchedDetail.id === selectedId */}
                 {(canDecide || canWithdraw) && (
                   <div className="border-t border-[#e0e0e0] pt-4 space-y-3">
                     <div>
@@ -414,7 +500,9 @@ export const ApprovalsPage: React.FC = () => {
                   </div>
                 )}
               </>
-            ) : null}
+            ) : (
+              <EmptyState title="결재 상세를 불러올 수 없습니다." description="항목을 다시 선택하거나 새로고침하세요." />
+            )}
           </section>
         </div>
       )}

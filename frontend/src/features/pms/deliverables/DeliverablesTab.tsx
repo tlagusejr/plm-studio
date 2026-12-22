@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, History, Plus, Send, Edit2, RefreshCw } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
   formatBytes,
   formatUtcDateTime,
@@ -18,8 +19,9 @@ interface DeliverablesTabProps {
   isPm: boolean;
   isMember: boolean;
   isReadOnly: boolean;
+  initialGateId?: string | null;
   highlightDeliverableId?: string | null;
-  onVersionUpdated: (version: number) => void;
+  onRemoteVersionDetected: (version: number) => void;
   onReloadProject: () => Promise<void>;
 }
 
@@ -37,7 +39,6 @@ function revTone(status: Revision['status']): BadgeTone {
 }
 
 function makeDeterministicSha256(seed: string): string {
-  // Simple deterministic 64-hex string helper for metadata entry convenience
   let h1 = 0xdeadbeef ^ seed.length;
   let h2 = 0x41c6ce57 ^ seed.length;
   for (let i = 0; i < seed.length; i += 1) {
@@ -61,23 +62,27 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   isPm,
   isMember,
   isReadOnly,
+  initialGateId,
   highlightDeliverableId,
-  onVersionUpdated,
+  onRemoteVersionDetected,
   onReloadProject,
 }) => {
-  const { currentUser, sessionEpoch, getRequestContext, getProjectVersion, userDisplayName } = useSession();
+  const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
 
   const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
+  const [listVersion, setListVersion] = useState<number>(project.projectVersion);
+  const [listLoaded, setListLoaded] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | string | null>(null);
-  const [gateFilter, setGateFilter] = useState<string>('ALL');
+  const [gateFilter, setGateFilter] = useState<string>(initialGateId || 'ALL');
 
   const [selectedDeliverableId, setSelectedDeliverableId] = useState<string | null>(highlightDeliverableId ?? null);
   const [revisions, setRevisions] = useState<Revision[]>([]);
   const [loadingRevisions, setLoadingRevisions] = useState(false);
 
-  // Create/Edit Slot Modal
+  // Create/Edit Slot Modal (baseVersion pinned to list snapshot version when modal opens)
   const [slotModalOpen, setSlotModalOpen] = useState(false);
+  const [slotBaseVersion, setSlotBaseVersion] = useState<number>(project.projectVersion);
   const [editingSlot, setEditingSlot] = useState<Deliverable | null>(null);
   const [slotGateId, setSlotGateId] = useState('');
   const [slotTitle, setSlotTitle] = useState('');
@@ -87,6 +92,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   // Create Revision Modal
   const [revModalDeliverable, setRevModalDeliverable] = useState<Deliverable | null>(null);
+  const [revBaseVersion, setRevBaseVersion] = useState<number>(project.projectVersion);
   const [revNote, setRevNote] = useState('');
   const [revFileName, setRevFileName] = useState('');
   const [revSizeBytes, setRevSizeBytes] = useState('102400');
@@ -95,11 +101,26 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   // Submit Revision Modal
   const [submitTarget, setSubmitTarget] = useState<{ deliverable: Deliverable; revision: Revision } | null>(null);
+  const [submitBaseVersion, setSubmitBaseVersion] = useState<number>(project.projectVersion);
   const [approverIds, setApproverIds] = useState<string[]>([]);
   const [submittingRev, setSubmittingRev] = useState(false);
 
   const epochRef = useRef(sessionEpoch);
+  const projectIdRef = useRef(project.id);
+  const selectedIdRef = useRef(selectedDeliverableId);
+  const listSeqRef = useRef(0);
+  const revSeqRef = useRef(0);
+  const revAbortRef = useRef<(() => void) | null>(null);
+
   epochRef.current = sessionEpoch;
+  projectIdRef.current = project.id;
+  selectedIdRef.current = selectedDeliverableId;
+
+  useEffect(() => {
+    if (initialGateId) {
+      setGateFilter(initialGateId);
+    }
+  }, [initialGateId]);
 
   useEffect(() => {
     if (highlightDeliverableId) {
@@ -116,54 +137,142 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const loadDeliverables = useCallback(async () => {
     const reqEpoch = epochRef.current;
+    const reqProjectId = project.id;
+    const seq = ++listSeqRef.current;
+    const baseCtx = getRequestContext();
+    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
     setLoading(true);
     setError(null);
     try {
-      const res = await plmApi.listDeliverables(project.id, getRequestContext());
-      if (epochRef.current !== reqEpoch) return;
-      setDeliverables(res.items);
-      onVersionUpdated(res.projectVersion);
-      if (res.items.length > 0 && !selectedDeliverableId) {
-        setSelectedDeliverableId(res.items[0].id);
+      const res = await plmApi.listDeliverables(reqProjectId, ctx);
+      if (
+        listSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
       }
+      setDeliverables(res.items);
+      setListVersion(res.projectVersion);
+      setListLoaded(true);
+
+      if (res.projectVersion > project.projectVersion) {
+        onRemoteVersionDetected(res.projectVersion);
+      }
+
+      // Only keep a selectedDeliverableId that actually exists in loaded deliverables (prevents 404 on invalid/gateId highlight)
+      setSelectedDeliverableId((prev) => {
+        if (prev && res.items.some((d) => d.id === prev)) return prev;
+        return res.items[0]?.id ?? null;
+      });
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+      if (
+        isAbortError(err) ||
+        listSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      if (epochRef.current === reqEpoch) setLoading(false);
+      cleanup();
+      if (
+        listSeqRef.current === seq &&
+        epochRef.current === reqEpoch &&
+        projectIdRef.current === reqProjectId
+      ) {
+        setLoading(false);
+      }
     }
-  }, [project.id, getRequestContext, onVersionUpdated, selectedDeliverableId]);
+  }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
 
   const loadRevisions = useCallback(
     async (deliverableId: string) => {
+      // Abort any previous in-flight /revisions request immediately
+      revAbortRef.current?.();
+
       const reqEpoch = epochRef.current;
+      const reqProjectId = project.id;
+      const seq = ++revSeqRef.current;
+      const baseCtx = getRequestContext();
+      const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+      const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
+      revAbortRef.current = () => {
+        controller.abort();
+        cleanup();
+      };
+
+      setRevisions([]);
       setLoadingRevisions(true);
       try {
-        const res = await plmApi.listRevisions(project.id, deliverableId, getRequestContext());
-        if (epochRef.current !== reqEpoch) return;
+        const res = await plmApi.listRevisions(reqProjectId, deliverableId, ctx);
+        if (
+          revSeqRef.current !== seq ||
+          epochRef.current !== reqEpoch ||
+          projectIdRef.current !== reqProjectId ||
+          selectedIdRef.current !== deliverableId
+        ) {
+          return;
+        }
         setRevisions(res.items);
-        onVersionUpdated(res.projectVersion);
+        // Auxiliary GET /revisions MUST NOT overwrite listVersion or projectVersion!
+        if (res.projectVersion > listVersion) {
+          onRemoteVersionDetected(res.projectVersion);
+        }
       } catch (err) {
-        if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+        if (
+          isAbortError(err) ||
+          revSeqRef.current !== seq ||
+          epochRef.current !== reqEpoch ||
+          projectIdRef.current !== reqProjectId ||
+          selectedIdRef.current !== deliverableId
+        ) {
+          return;
+        }
         setError(err instanceof ApiError ? err : String(err));
       } finally {
-        if (epochRef.current === reqEpoch) setLoadingRevisions(false);
+        cleanup();
+        if (
+          revSeqRef.current === seq &&
+          epochRef.current === reqEpoch &&
+          projectIdRef.current === reqProjectId &&
+          selectedIdRef.current === deliverableId
+        ) {
+          setLoadingRevisions(false);
+        }
       }
     },
-    [project.id, getRequestContext, onVersionUpdated],
+    [project.id, listVersion, getRequestContext, onRemoteVersionDetected],
   );
 
   useEffect(() => {
     void loadDeliverables();
   }, [loadDeliverables, sessionEpoch]);
 
+  const selectedDeliverable = useMemo(
+    () => deliverables.find((d) => d.id === selectedDeliverableId) ?? null,
+    [deliverables, selectedDeliverableId],
+  );
+
+  // Only fetch revisions once list is loaded AND selectedDeliverable exists in the list!
   useEffect(() => {
-    if (selectedDeliverableId) {
-      void loadRevisions(selectedDeliverableId);
+    if (listLoaded && selectedDeliverable) {
+      void loadRevisions(selectedDeliverable.id);
     } else {
+      revAbortRef.current?.();
+      revAbortRef.current = null;
       setRevisions([]);
+      setLoadingRevisions(false);
     }
-  }, [selectedDeliverableId, loadRevisions, sessionEpoch]);
+    return () => {
+      revAbortRef.current?.();
+      revAbortRef.current = null;
+    };
+  }, [listLoaded, selectedDeliverable?.id, loadRevisions, sessionEpoch]);
 
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
@@ -183,13 +292,6 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     return deliverables.filter((d) => d.gateId === gateFilter);
   }, [deliverables, gateFilter]);
 
-  const selectedDeliverable = useMemo(
-    () => deliverables.find((d) => d.id === selectedDeliverableId) ?? null,
-    [deliverables, selectedDeliverableId],
-  );
-
-  const currentVersion = () => getProjectVersion(project.id) ?? project.projectVersion;
-
   const canModifyDeliverable = (d: Deliverable): boolean => {
     if (isReadOnly) return false;
     const gate = gateById.get(d.gateId);
@@ -201,7 +303,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const openCreateSlot = () => {
     setError(null);
     setEditingSlot(null);
-    setSlotGateId(openGates[0]?.id ?? '');
+    setSlotBaseVersion(listVersion);
+    setSlotGateId((gateFilter !== 'ALL' && openGates.some((g) => g.id === gateFilter) ? gateFilter : openGates[0]?.id) ?? '');
     setSlotTitle('');
     setSlotOwnerId(ownerCandidates[0]?.userId ?? currentUser?.id ?? '');
     setSlotRequired(true);
@@ -211,6 +314,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const openEditSlot = (d: Deliverable) => {
     setError(null);
     setEditingSlot(d);
+    setSlotBaseVersion(listVersion);
     setSlotGateId(d.gateId);
     setSlotTitle(d.title);
     setSlotOwnerId(d.ownerId);
@@ -223,7 +327,6 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setError(null);
     setSavingSlot(true);
     try {
-      const ver = currentVersion();
       if (!editingSlot) {
         const res = await plmApi.createDeliverable(
           project.id,
@@ -233,10 +336,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             ownerId: slotOwnerId,
             required: slotRequired,
           },
-          ver,
+          slotBaseVersion,
           getRequestContext(),
         );
-        onVersionUpdated(res.projectVersion);
+        setListVersion(res.projectVersion);
         setSelectedDeliverableId(res.result.id);
       } else {
         const res = await plmApi.updateDeliverable(
@@ -247,10 +350,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             ownerId: slotOwnerId,
             required: slotRequired,
           },
-          ver,
+          slotBaseVersion,
           getRequestContext(),
         );
-        onVersionUpdated(res.projectVersion);
+        setListVersion(res.projectVersion);
       }
       setSlotModalOpen(false);
       await loadDeliverables();
@@ -267,6 +370,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setError(null);
     const nextNo = (d.currentRevision?.revNo ?? 0) + 1;
     const defaultName = `${d.title.replace(/\s+/g, '_')}_v${nextNo}.pdf`;
+    setRevBaseVersion(listVersion);
     setRevModalDeliverable(d);
     setRevNote('');
     setRevFileName(defaultName);
@@ -289,10 +393,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           sizeBytes: Number(revSizeBytes),
           sha256: revSha256.trim().toLowerCase(),
         },
-        currentVersion(),
+        revBaseVersion,
         getRequestContext(),
       );
-      onVersionUpdated(res.projectVersion);
+      setListVersion(res.projectVersion);
       const targetId = revModalDeliverable.id;
       setRevModalDeliverable(null);
       setSelectedDeliverableId(targetId);
@@ -325,10 +429,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         submitTarget.deliverable.id,
         submitTarget.revision.id,
         { approverIds },
-        currentVersion(),
+        submitBaseVersion,
         getRequestContext(),
       );
-      onVersionUpdated(res.projectVersion);
+      setListVersion(res.projectVersion);
       const targetId = submitTarget.deliverable.id;
       setSubmitTarget(null);
       setApproverIds([]);
@@ -351,6 +455,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           </label>
           <select
             id="deliverable-gate-filter"
+            data-testid="deliverable-gate-filter"
             value={gateFilter}
             onChange={(e) => setGateFilter(e.target.value)}
             className="bg-white border border-[#e0e0e0] px-2.5 py-1.5 text-xs text-[#161616]"
@@ -391,7 +496,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         onReload={() => {
           setError(null);
           void loadDeliverables();
-          if (selectedDeliverableId) void loadRevisions(selectedDeliverableId);
+          if (selectedDeliverable) void loadRevisions(selectedDeliverable.id);
         }}
       />
 
@@ -431,7 +536,12 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                     <tr
                       key={d.id}
                       data-testid={`deliverable-row-${d.id}`}
-                      onClick={() => setSelectedDeliverableId(d.id)}
+                      onClick={() => {
+                        if (d.id !== selectedDeliverableId) {
+                          setRevisions([]);
+                          setSelectedDeliverableId(d.id);
+                        }
+                      }}
                       className={`border-b border-[#e0e0e0] cursor-pointer ${
                         selected || highlighted ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'
                       }`}
@@ -499,6 +609,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                               onClick={() => {
                                 setError(null);
                                 setApproverIds([]);
+                                setSubmitBaseVersion(listVersion);
                                 setSubmitTarget({ deliverable: d, revision: rev });
                               }}
                             >
@@ -593,7 +704,15 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         testId="deliverable-slot-modal"
       >
         <form onSubmit={handleSaveSlot} className="space-y-4">
-          <ErrorBanner error={error} onDismiss={() => setError(null)} />
+          <ErrorBanner
+            error={error}
+            onDismiss={() => setError(null)}
+            onReload={() => {
+              setError(null);
+              setSlotModalOpen(false);
+              void loadDeliverables();
+            }}
+          />
 
           {!editingSlot && (
             <div>

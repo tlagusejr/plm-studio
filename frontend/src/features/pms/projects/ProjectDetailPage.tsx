@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Lock } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
   formatPercent,
   PROJECT_STATUS_LABELS,
@@ -9,7 +10,8 @@ import {
   STAGE_LABELS,
 } from '../../../api/labels';
 import type { Gate, Member, Project, Violation } from '../../../api/types';
-import { ErrorBanner, LoadingState, StatusBadge } from '../../../components/CarbonUI';
+import { violationToUrl } from '../../../api/violations';
+import { ErrorBanner, LoadingState, RemoteUpdateBanner, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { DeliverablesTab } from '../deliverables/DeliverablesTab';
 import { GatesTab } from '../gates/GatesTab';
@@ -34,62 +36,131 @@ export const ProjectDetailPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const { currentUser, sessionEpoch, getRequestContext, setProjectVersion, refreshProjects } = useSession();
+  const { currentUser, sessionEpoch, getRequestContext, refreshProjects } = useSession();
 
   const rawTab = pathTab ?? searchParams.get('tab') ?? 'overview';
   const activeTab: ProjectTabKey = VALID_TABS.includes(rawTab as ProjectTabKey)
     ? (rawTab as ProjectTabKey)
     : 'overview';
   const highlightId = searchParams.get('highlight');
+  const gateIdParam = searchParams.get('gateId');
   const filterParam = searchParams.get('filter');
 
   const [project, setProject] = useState<Project | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  const [membersVersion, setMembersVersion] = useState<number | null>(null);
   const [gates, setGates] = useState<Gate[]>([]);
+  const [gatesVersion, setGatesVersion] = useState<number | null>(null);
+  const [remoteDetectedVersion, setRemoteDetectedVersion] = useState<number | null>(null);
+  const [reloadToken, setReloadToken] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
 
   const epochRef = useRef(sessionEpoch);
+  const projectIdRef = useRef(projectId);
+  const loadSeqRef = useRef(0);
+  const activeAbortRef = useRef<(() => void) | null>(null);
+
   epochRef.current = sessionEpoch;
+  projectIdRef.current = projectId;
 
   const loadAll = useCallback(async () => {
     if (!projectId) return;
+
+    // Cancel any previous in-flight project detail load
+    activeAbortRef.current?.();
+
     const reqEpoch = epochRef.current;
+    const reqProjectId = projectId;
+    const seq = ++loadSeqRef.current;
+    const baseCtx = getRequestContext();
+    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
+    activeAbortRef.current = () => {
+      controller.abort();
+      cleanup();
+    };
+
     setLoading(true);
     setError(null);
     try {
-      const ctx = getRequestContext();
       const [proj, memRes, gateRes] = await Promise.all([
-        plmApi.getProject(projectId, ctx),
-        plmApi.listMembers(projectId, ctx),
-        plmApi.listGates(projectId, ctx),
+        plmApi.getProject(reqProjectId, ctx),
+        plmApi.listMembers(reqProjectId, ctx),
+        plmApi.listGates(reqProjectId, ctx),
       ]);
-      if (epochRef.current !== reqEpoch) return;
+      if (
+        loadSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setProject(proj);
       setMembers(memRes.items);
+      setMembersVersion(memRes.projectVersion);
       setGates(gateRes.items);
-      setProjectVersion(proj.id, proj.projectVersion);
+      setGatesVersion(gateRes.projectVersion);
+      setReloadToken((t) => t + 1);
+
+      const maxOther = Math.max(memRes.projectVersion, gateRes.projectVersion);
+      setRemoteDetectedVersion(maxOther > proj.projectVersion ? maxOther : null);
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+      if (
+        isAbortError(err) ||
+        loadSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setProject(null);
+      setMembers([]);
+      setMembersVersion(null);
+      setGates([]);
+      setGatesVersion(null);
       setError(
         err instanceof ApiError
           ? err
           : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
       );
     } finally {
-      if (epochRef.current === reqEpoch) setLoading(false);
+      cleanup();
+      if (
+        loadSeqRef.current === seq &&
+        epochRef.current === reqEpoch &&
+        projectIdRef.current === reqProjectId
+      ) {
+        setLoading(false);
+      }
     }
-  }, [projectId, getRequestContext, setProjectVersion]);
+  }, [projectId, getRequestContext]);
 
+  // Immediately clear stale project data and permissions whenever user or projectId changes
   useEffect(() => {
-    void loadAll();
-  }, [loadAll, sessionEpoch]);
+    setProject(null);
+    setMembers([]);
+    setMembersVersion(null);
+    setGates([]);
+    setGatesVersion(null);
+    setRemoteDetectedVersion(null);
+    setError(null);
+    setLoading(true);
 
-  const handleTabChange = (nextTab: ProjectTabKey, extra?: { highlight?: string }) => {
+    void loadAll();
+
+    return () => {
+      activeAbortRef.current?.();
+      activeAbortRef.current = null;
+    };
+  }, [loadAll, sessionEpoch, projectId]);
+
+  const handleTabChange = (nextTab: ProjectTabKey, extra?: { highlight?: string; gateId?: string }) => {
     const nextParams = new URLSearchParams();
     nextParams.set('tab', nextTab);
     if (extra?.highlight) nextParams.set('highlight', extra.highlight);
+    if (extra?.gateId) nextParams.set('gateId', extra.gateId);
     if (pathTab) {
       navigate(`/projects/${projectId}?${nextParams.toString()}`);
     } else {
@@ -97,35 +168,20 @@ export const ProjectDetailPage: React.FC = () => {
     }
   };
 
-  const handleVersionUpdated = useCallback(
-    (ver: number) => {
-      setProjectVersion(projectId, ver);
-      setProject((prev) => (prev ? { ...prev, projectVersion: ver } : prev));
+  const handleRemoteVersionDetected = useCallback((version: number) => {
+    setRemoteDetectedVersion((prev) => (prev === null || version > prev ? version : prev));
+  }, []);
+
+  const handleNavigateViolation = useCallback(
+    (v: Violation) => {
+      const url = violationToUrl(projectId, v);
+      if (url) navigate(url);
     },
-    [projectId, setProjectVersion],
+    [projectId, navigate],
   );
 
-  const handleNavigateViolation = (v: Violation) => {
-    if (
-      v.code === 'DELIVERABLE_NOT_APPROVED' ||
-      v.code === 'DELIVERABLE_APPROVAL_PENDING' ||
-      v.code === 'REQUIRED_DELIVERABLE_MISSING' ||
-      v.code === 'EVIDENCE_CHANGED'
-    ) {
-      handleTabChange('deliverables', v.entityId ? { highlight: v.entityId } : undefined);
-      return;
-    }
-    if (v.code === 'BLOCKING_TICKET_OPEN') {
-      handleTabChange('tickets', v.entityId ? { highlight: v.entityId } : undefined);
-      return;
-    }
-    if (v.code === 'TASK_OUT_OF_RANGE') {
-      handleTabChange('wbs', v.entityId ? { highlight: v.entityId } : undefined);
-      return;
-    }
-  };
-
-  if (loading && !project) {
+  // Never show previous user's or previous project's data/actions while switching
+  if (loading && (!project || project.id !== projectId)) {
     return <LoadingState label="프로젝트 상세 정보를 불러오는 중입니다..." />;
   }
 
@@ -141,12 +197,13 @@ export const ProjectDetailPage: React.FC = () => {
     );
   }
 
-  if (!project) return null;
+  if (!project || project.id !== projectId) return null;
 
   const isPm = project.myRole === 'PM';
   const isMember = project.myRole === 'MEMBER';
   const isOwnerPm = isPm && currentUser?.id === project.ownerId;
   const isReadOnly = project.status !== 'ACTIVE';
+  const scopeKey = `${sessionEpoch}:${project.id}`;
 
   return (
     <div className="space-y-5" data-testid="project-detail-page">
@@ -200,6 +257,16 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
         </div>
 
+        <RemoteUpdateBanner
+          currentVersion={project.projectVersion}
+          detectedVersion={remoteDetectedVersion}
+          onReload={() => {
+            setRemoteDetectedVersion(null);
+            void loadAll();
+          }}
+          onDismiss={() => setRemoteDetectedVersion(null)}
+        />
+
         {isReadOnly && (
           <div
             data-testid="project-readonly-banner"
@@ -238,35 +305,44 @@ export const ProjectDetailPage: React.FC = () => {
         })}
       </div>
 
-      {/* Tab Content */}
+      {/* Tab Content (keyed by sessionEpoch:projectId so user/project switches reset all local state cleanly) */}
       <div>
         {activeTab === 'overview' && (
           <OverviewTab
+            key={scopeKey}
             project={project}
             members={members}
+            membersVersion={membersVersion ?? project.projectVersion}
+            reloadToken={reloadToken}
             isPm={isPm}
             isOwnerPm={isOwnerPm}
             isReadOnly={isReadOnly}
             onProjectUpdated={(updated) => {
               setProject(updated);
+              setMembersVersion(updated.projectVersion);
+              setReloadToken((t) => t + 1);
+              setRemoteDetectedVersion((prev) => (prev !== null && prev > updated.projectVersion ? prev : null));
               void refreshProjects();
             }}
-            onVersionUpdated={handleVersionUpdated}
+            onRemoteVersionDetected={handleRemoteVersionDetected}
             onReloadAll={async () => {
               await loadAll();
               await refreshProjects();
             }}
+            onNavigateViolation={handleNavigateViolation}
           />
         )}
 
         {activeTab === 'gates' && (
           <GatesTab
+            key={scopeKey}
             project={project}
             gates={gates}
+            gatesVersion={gatesVersion ?? project.projectVersion}
             members={members}
             isPm={isPm}
             isReadOnly={isReadOnly}
-            onVersionUpdated={handleVersionUpdated}
+            onRemoteVersionDetected={handleRemoteVersionDetected}
             onReloadAll={async () => {
               await loadAll();
               await refreshProjects();
@@ -277,6 +353,7 @@ export const ProjectDetailPage: React.FC = () => {
 
         {activeTab === 'wbs' && (
           <WbsTab
+            key={scopeKey}
             project={project}
             members={members}
             isPm={isPm}
@@ -284,7 +361,7 @@ export const ProjectDetailPage: React.FC = () => {
             isReadOnly={isReadOnly}
             highlightTaskId={highlightId}
             overdueOnly={filterParam === 'overdue'}
-            onVersionUpdated={handleVersionUpdated}
+            onRemoteVersionDetected={handleRemoteVersionDetected}
             onReloadProject={async () => {
               await loadAll();
               await refreshProjects();
@@ -294,20 +371,23 @@ export const ProjectDetailPage: React.FC = () => {
 
         {activeTab === 'deliverables' && (
           <DeliverablesTab
+            key={scopeKey}
             project={project}
             gates={gates}
             members={members}
             isPm={isPm}
             isMember={isMember}
             isReadOnly={isReadOnly}
+            initialGateId={gateIdParam}
             highlightDeliverableId={highlightId}
-            onVersionUpdated={handleVersionUpdated}
+            onRemoteVersionDetected={handleRemoteVersionDetected}
             onReloadProject={loadAll}
           />
         )}
 
         {activeTab === 'tickets' && (
           <TicketsPanel
+            key={scopeKey}
             project={project}
             gates={gates}
             members={members}
@@ -315,7 +395,7 @@ export const ProjectDetailPage: React.FC = () => {
             isMember={isMember}
             isReadOnly={isReadOnly}
             highlightTicketId={highlightId}
-            onVersionUpdated={handleVersionUpdated}
+            onRemoteVersionDetected={handleRemoteVersionDetected}
             onReloadProject={loadAll}
           />
         )}

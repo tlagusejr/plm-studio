@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ApiError } from '../api/client';
 import type { Violation } from '../api/types';
+import { isNavigableViolation } from '../api/violations';
 
 export type BadgeTone = 'success' | 'warning' | 'error' | 'info' | 'neutral';
 
@@ -110,6 +112,42 @@ export const Button: React.FC<ButtonProps> = ({
   </button>
 );
 
+export const RemoteUpdateBanner: React.FC<{
+  currentVersion: number;
+  detectedVersion: number | null;
+  onReload: () => void;
+  onDismiss?: () => void;
+}> = ({ currentVersion, detectedVersion, onReload, onDismiss }) => {
+  if (detectedVersion === null || detectedVersion <= currentVersion) return null;
+  return (
+    <div
+      role="status"
+      data-testid="remote-update-banner"
+      className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-4 py-3 text-xs text-[#161616] flex flex-wrap items-center justify-between gap-3"
+    >
+      <div className="flex items-center gap-2">
+        <Info className="w-4 h-4 text-[#161616] shrink-0" aria-hidden="true" />
+        <span>
+          다른 변경이 감지되었습니다 (현재 화면 <strong className="font-mono-num">v{currentVersion}</strong> · 서버{' '}
+          <strong className="font-mono-num">v{detectedVersion}</strong>). 편집 중인 값은 유지되며, 최신 상태를 보려면
+          새로고침하세요.
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button variant="primary" size="sm" onClick={onReload} data-testid="remote-update-reload-btn">
+          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+          최신 상태 불러오기
+        </Button>
+        {onDismiss && (
+          <Button variant="tertiary" size="sm" onClick={onDismiss}>
+            닫기
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const ErrorBanner: React.FC<{
   error: ApiError | string | null;
   onReload?: () => void;
@@ -202,9 +240,10 @@ export const ErrorBanner: React.FC<{
                 <li key={`${v.code}-${v.entityId ?? idx}`}>
                   <span className="font-mono-num text-[#da1e28] mr-1.5">{v.code}</span>
                   {v.field && <span className="font-mono-num text-[#525252] mr-1.5">[{v.field}]</span>}
-                  {onViolationClick && v.entityId ? (
+                  {onViolationClick && isNavigableViolation(v) ? (
                     <button
                       type="button"
+                      data-testid={`banner-violation-link-${v.code}${v.entityId ? `-${v.entityId}` : ''}`}
                       onClick={() => onViolationClick(v)}
                       className="text-[#0f62fe] underline hover:text-[#0043ce] text-left"
                     >
@@ -236,6 +275,21 @@ export const ErrorBanner: React.FC<{
   );
 };
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
+  );
+}
+
 export const Modal: React.FC<{
   open: boolean;
   title: string;
@@ -245,29 +299,116 @@ export const Modal: React.FC<{
   maxWidthClass?: string;
   testId?: string;
 }> = ({ open, title, subtitle, onClose, children, maxWidthClass = 'max-w-xl', testId }) => {
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
+
+    // 1. Save previously focused element to restore on close
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    // 2. Mark background siblings in document.body as inert / aria-hidden (excluding this modal portal)
+    const modifiedSiblings: Array<{
+      el: HTMLElement;
+      hadInert: boolean;
+      prevAriaHidden: string | null;
+    }> = [];
+    const overlayEl = overlayRef.current;
+    for (const child of Array.from(document.body.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (overlayEl && (child === overlayEl || child.contains(overlayEl))) continue;
+      const hadInert = child.hasAttribute('inert');
+      const prevAriaHidden = child.getAttribute('aria-hidden');
+      child.setAttribute('inert', '');
+      child.setAttribute('aria-hidden', 'true');
+      modifiedSiblings.push({ el: child, hadInert, prevAriaHidden });
+    }
+
+    // 3. Move initial focus into the modal
+    const dialogEl = dialogRef.current;
+    if (dialogEl) {
+      const focusables = getFocusableElements(dialogEl);
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        dialogEl.focus();
+      }
+    }
+
+    // 4. Keyboard handling: Escape to close + Tab / Shift+Tab focus trap
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = getFocusableElements(dialogRef.current);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (e.shiftKey) {
+          if (!active || active === first || !dialogRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (!active || active === last || !dialogRef.current.contains(active)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      // Restore background inert/aria-hidden state
+      for (const item of modifiedSiblings) {
+        if (!item.hadInert) item.el.removeAttribute('inert');
+        if (item.prevAriaHidden === null) item.el.removeAttribute('aria-hidden');
+        else item.el.setAttribute('aria-hidden', item.prevAriaHidden);
+      }
+      // Restore focus to trigger element
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 
-  return (
+  const modalNode = (
     <div
+      ref={overlayRef}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
       data-testid={testId}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onCloseRef.current();
       }}
     >
-      <div className={`w-full ${maxWidthClass} bg-white border border-[#161616] max-h-[90vh] flex flex-col`}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`w-full ${maxWidthClass} bg-white border border-[#161616] max-h-[90vh] flex flex-col focus:outline-none`}
+      >
         <div className="flex items-start justify-between gap-4 border-b border-[#e0e0e0] px-5 py-4 bg-[#f4f4f4]">
           <div>
             <h2 className="text-base font-semibold text-[#161616]">{title}</h2>
@@ -276,7 +417,7 @@ export const Modal: React.FC<{
           <button
             type="button"
             aria-label="모달 닫기"
-            onClick={onClose}
+            onClick={() => onCloseRef.current()}
             className="p-1 text-[#161616] hover:bg-[#e0e0e0]"
           >
             <X className="w-4 h-4" />
@@ -286,6 +427,8 @@ export const Modal: React.FC<{
       </div>
     </div>
   );
+
+  return createPortal(modalNode, document.body);
 };
 
 export const LoadingState: React.FC<{ label?: string }> = ({ label = '데이터를 불러오는 중입니다...' }) => (

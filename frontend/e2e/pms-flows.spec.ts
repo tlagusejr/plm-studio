@@ -145,21 +145,47 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
     await expect(page.getByTestId('dependency-modal').getByTestId('api-error-banner')).toContainText('FS_CONFLICT');
     await page.getByRole('button', { name: '모달 닫기' }).click();
 
-    // Attempt parent cycle: move '1. 설계 패키지' under 'B. 상세 모델링' -> 409 WBS_CYCLE (or 409 conflict)
-    await page.getByRole('button', { name: '1. 설계 패키지 수정' }).click();
+    // Create a second group task '2. 검증 패키지' and move 'B. 상세 모델링' under it (valid WBS move)
+    await page.getByTestId('open-add-task-btn').click();
+    await page.getByTestId('task-title-input').fill('2. 검증 패키지');
+    await page.getByTestId('task-start-input').fill('2027-01-20');
+    await page.getByTestId('task-end-input').fill('2027-03-15');
+    await page.getByTestId('task-weight-input').fill('3');
+    await page.getByTestId('save-task-btn').click();
+    await expect(page.getByTestId('wbs-tree-pane').getByText('2. 검증 패키지')).toBeVisible();
+
+    await page.getByRole('button', { name: 'B. 상세 모델링 수정' }).click();
+    const pkg2Opt = await page
+      .getByTestId('task-parent-select')
+      .locator('option', { hasText: '2. 검증 패키지' })
+      .getAttribute('value');
+    expect(pkg2Opt).toBeTruthy();
+    await page.getByTestId('task-parent-select').selectOption(pkg2Opt!);
+    await page.getByTestId('save-task-btn').click();
+    await expect(page.getByTestId('task-modal')).toHaveCount(0);
+
+    // Verify recalculated rollups after valid move:
+    // '1. 설계 패키지' now has only Child A (100%), '2. 검증 패키지' has Child B (0%), project weight 1:3 = 25.00%
+    await expect(page.getByTestId('wbs-project-progress')).toHaveText('25.00%');
+    await expect(page.getByTestId(`wbs-progress-${pkg2Opt}`)).toHaveText('0.00%');
+
+    // Attempt parent cycle: move '2. 검증 패키지' under its child 'B. 상세 모델링' -> 409 WBS_CYCLE
+    await page.getByRole('button', { name: '2. 검증 패키지 수정' }).click();
     await page.getByTestId('task-parent-select').selectOption(succOpt!);
     await page.getByTestId('save-task-btn').click();
-    await expect(page.getByTestId('task-modal').getByTestId('api-error-banner')).toBeVisible();
+    await expect(page.getByTestId('task-modal').getByTestId('api-error-banner')).toContainText('WBS_CYCLE');
     await page.getByRole('button', { name: '모달 닫기' }).click();
 
     // Verify 1:1 row alignment between tree & Gantt and persistence across reload
     const treeCount = await page.locator('[data-testid="wbs-tree-pane"] [data-row-task-id]').count();
     const ganttCount = await page.locator('[data-testid="gantt-scroll-container"] [data-row-task-id]').count();
-    expect(treeCount).toBe(3);
-    expect(ganttCount).toBe(3);
+    expect(treeCount).toBe(4);
+    expect(ganttCount).toBe(4);
 
     await page.reload();
     await expect(page.getByTestId('wbs-project-progress')).toHaveText('25.00%');
+    await expect(page.getByTestId('wbs-tree-pane').getByText('1. 설계 패키지')).toBeVisible();
+    await expect(page.getByTestId('wbs-tree-pane').getByText('2. 검증 패키지')).toBeVisible();
     await expect(page.getByTestId('wbs-tree-pane').getByText('A. 요구사항 확정')).toBeVisible();
     await expect(page.getByTestId('wbs-tree-pane').getByText('B. 상세 모델링')).toBeVisible();
 
@@ -317,21 +343,36 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
     expect(demoteRes.status()).toBe(200);
     const demoteEnv = (await demoteRes.json()) as { projectVersion: number };
 
-    // Send actual submit with latest projectVersion and previously selected qa.id via browser request context
-    const submitRes = await page.request.post(
-      `/api/v1/projects/${project.id}/deliverables/${delivEnv.result.id}/revisions/${revEnv.result.id}/submit`,
-      {
-        headers: { 'X-Demo-User': 'pm', 'If-Match': `"${demoteEnv.projectVersion}"` },
-        data: { approverIds: [users.qa.id] },
-      },
-    );
-    expect(submitRes.status()).toBe(400);
-    const errBody = (await submitRes.json()) as {
+    // Forward the real browser UI submit request with the post-demotion If-Match (real backend, no mock)
+    // so we assert BOTH real HTTP 400 INVALID_INPUT + APPROVER_NOT_ELIGIBLE and UI error banner rendering
+    const submitPath = `/api/v1/projects/${project.id}/deliverables/${delivEnv.result.id}/revisions/${revEnv.result.id}/submit`;
+    await page.route(`**${submitPath}`, async (route) => {
+      const headers = {
+        ...route.request().headers(),
+        'if-match': `"${demoteEnv.projectVersion}"`,
+      };
+      await route.continue({ headers });
+    });
+
+    const [uiSubmitResponse] = await Promise.all([
+      page.waitForResponse((res) => res.url().includes(submitPath) && res.request().method() === 'POST'),
+      page.getByTestId('confirm-submit-revision-btn').click(),
+    ]);
+    await page.unroute(`**${submitPath}`);
+
+    expect(uiSubmitResponse.status()).toBe(400);
+    const errBody = (await uiSubmitResponse.json()) as {
       code: string;
       violations: Array<{ code: string; field?: string }>;
     };
     expect(errBody.code).toBe('INVALID_INPUT');
     expect(errBody.violations.some((v) => v.code === 'APPROVER_NOT_ELIGIBLE')).toBe(true);
+    await expect(page.getByTestId('submit-revision-modal').getByTestId('api-error-banner')).toContainText(
+      'INVALID_INPUT',
+    );
+    await expect(page.getByTestId('submit-revision-modal').getByTestId('api-error-banner')).toContainText(
+      'APPROVER_NOT_ELIGIBLE',
+    );
 
     // Confirm no approval was created
     const sentRes = await request.get('/api/v1/approvals?box=sent', { headers: { 'X-Demo-User': 'pm' } });
@@ -481,7 +522,7 @@ test.describe('PLM Studio Real-API E2E Flows', () => {
 
     await page.getByTestId('project-tab-overview').click();
     await expect(
-      page.getByTestId('overview-tab').getByRole('cell', { name: /GATE_PASSED|APPROVAL_APPROVED/ }).first(),
+      page.getByTestId('overview-tab').getByRole('cell', { name: 'GATE_PASSED', exact: true }).first(),
     ).toBeVisible();
 
     tracker.assertClean();

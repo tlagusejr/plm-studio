@@ -15,10 +15,11 @@ import { useSession } from '../../../context/SessionContext';
 interface GatesTabProps {
   project: Project;
   gates: Gate[];
+  gatesVersion: number;
   members: Member[];
   isPm: boolean;
   isReadOnly: boolean;
-  onVersionUpdated: (version: number) => void;
+  onRemoteVersionDetected: (version: number) => void;
   onReloadAll: () => Promise<void>;
   onNavigateViolation: (v: Violation) => void;
 }
@@ -39,18 +40,20 @@ function gateTone(status: Gate['status']): BadgeTone {
 export const GatesTab: React.FC<GatesTabProps> = ({
   project,
   gates,
+  gatesVersion,
   members,
   isPm,
   isReadOnly,
-  onVersionUpdated,
+  onRemoteVersionDetected,
   onReloadAll,
   onNavigateViolation,
 }) => {
-  const { currentUser, sessionEpoch, getRequestContext, getProjectVersion } = useSession();
+  const { currentUser, sessionEpoch, getRequestContext } = useSession();
 
   const [checkResults, setCheckResults] = useState<Record<string, GateCheck>>({});
   const [checkingGateId, setCheckingGateId] = useState<string | null>(null);
   const [submitGate, setSubmitGate] = useState<Gate | null>(null);
+  const [submitBaseVersion, setSubmitBaseVersion] = useState<number>(gatesVersion);
   const [selectedApprovers, setSelectedApprovers] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | string | null>(null);
@@ -72,7 +75,10 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     setCheckingGateId(gate.id);
     try {
       const res = await plmApi.checkGate(project.id, gate.id, getRequestContext());
-      onVersionUpdated(res.projectVersion);
+      // Auxiliary check GET never silently overwrites editable project/gates version
+      if (res.projectVersion > gatesVersion) {
+        onRemoteVersionDetected(res.projectVersion);
+      }
       setCheckResults((prev) => ({ ...prev, [gate.id]: res }));
     } catch (err) {
       if (isAbortError(err)) return;
@@ -102,15 +108,13 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     setError(null);
     setSubmitting(true);
     try {
-      const version = getProjectVersion(project.id) ?? project.projectVersion;
-      const res = await plmApi.submitGate(
+      await plmApi.submitGate(
         project.id,
         submitGate.id,
         { approverIds: selectedApprovers },
-        version,
+        submitBaseVersion,
         getRequestContext(),
       );
-      onVersionUpdated(res.projectVersion);
       setSubmitGate(null);
       setSelectedApprovers([]);
       await onReloadAll();
@@ -283,6 +287,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                       onClick={() => {
                         setError(null);
                         setSelectedApprovers([]);
+                        setSubmitBaseVersion(gatesVersion);
                         setSubmitGate(gate);
                       }}
                     >

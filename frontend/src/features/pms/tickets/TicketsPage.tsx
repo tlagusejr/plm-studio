@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { createLinkedAbortController } from '../../../api/dateUtils';
 import type { Gate, Member, Project, TicketFilter, TicketKind, TicketStatus } from '../../../api/types';
-import { EmptyState, ErrorBanner, LoadingState } from '../../../components/CarbonUI';
+import { EmptyState, ErrorBanner, LoadingState, RemoteUpdateBanner } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { TicketsPanel } from './TicketsPanel';
 
 export const TicketsPage: React.FC = () => {
-  const { projects, sessionEpoch, getRequestContext, setProjectVersion } = useSession();
+  const { projects, sessionEpoch, getRequestContext } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const paramProjectId = searchParams.get('projectId') ?? '';
@@ -16,50 +17,107 @@ export const TicketsPage: React.FC = () => {
   const [project, setProject] = useState<Project | null>(null);
   const [gates, setGates] = useState<Gate[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [remoteDetectedVersion, setRemoteDetectedVersion] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
   const epochRef = useRef(sessionEpoch);
+  const projectIdRef = useRef(selectedProjectId);
+  const loadSeqRef = useRef(0);
+  const activeAbortRef = useRef<(() => void) | null>(null);
+
   epochRef.current = sessionEpoch;
+  projectIdRef.current = selectedProjectId;
 
   const loadSelectedProject = useCallback(async () => {
+    activeAbortRef.current?.();
+
     if (!selectedProjectId) {
       setProject(null);
       setGates([]);
       setMembers([]);
+      setLoading(false);
       return;
     }
     const reqEpoch = epochRef.current;
+    const reqProjectId = selectedProjectId;
+    const seq = ++loadSeqRef.current;
+    const baseCtx = getRequestContext();
+    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+
+    activeAbortRef.current = () => {
+      controller.abort();
+      cleanup();
+    };
+
     setLoading(true);
     setError(null);
     try {
-      const ctx = getRequestContext();
       const [p, g, m] = await Promise.all([
-        plmApi.getProject(selectedProjectId, ctx),
-        plmApi.listGates(selectedProjectId, ctx),
-        plmApi.listMembers(selectedProjectId, ctx),
+        plmApi.getProject(reqProjectId, ctx),
+        plmApi.listGates(reqProjectId, ctx),
+        plmApi.listMembers(reqProjectId, ctx),
       ]);
-      if (epochRef.current !== reqEpoch) return;
+      if (
+        loadSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setProject(p);
       setGates(g.items);
       setMembers(m.items);
-      setProjectVersion(p.id, p.projectVersion);
+      const maxOther = Math.max(g.projectVersion, m.projectVersion);
+      setRemoteDetectedVersion(maxOther > p.projectVersion ? maxOther : null);
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== reqEpoch) return;
+      if (
+        isAbortError(err) ||
+        loadSeqRef.current !== seq ||
+        epochRef.current !== reqEpoch ||
+        projectIdRef.current !== reqProjectId
+      ) {
+        return;
+      }
       setError(
         err instanceof ApiError
           ? err
           : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
       );
       setProject(null);
+      setGates([]);
+      setMembers([]);
     } finally {
-      if (epochRef.current === reqEpoch) setLoading(false);
+      cleanup();
+      if (
+        loadSeqRef.current === seq &&
+        epochRef.current === reqEpoch &&
+        projectIdRef.current === reqProjectId
+      ) {
+        setLoading(false);
+      }
     }
-  }, [selectedProjectId, getRequestContext, setProjectVersion]);
+  }, [selectedProjectId, getRequestContext]);
 
+  // Immediately clear stale project data and buttons on user or project switch
   useEffect(() => {
+    setProject(null);
+    setGates([]);
+    setMembers([]);
+    setRemoteDetectedVersion(null);
+    setError(null);
+    if (selectedProjectId) {
+      setLoading(true);
+    }
+
     void loadSelectedProject();
-  }, [loadSelectedProject, sessionEpoch]);
+
+    return () => {
+      activeAbortRef.current?.();
+      activeAbortRef.current = null;
+    };
+  }, [loadSelectedProject, sessionEpoch, selectedProjectId]);
 
   const initialFilter = useMemo<TicketFilter>(() => {
     const f: TicketFilter = {};
@@ -113,12 +171,25 @@ export const TicketsPage: React.FC = () => {
 
       <ErrorBanner error={error} onReload={() => void loadSelectedProject()} />
 
+      {project && (
+        <RemoteUpdateBanner
+          currentVersion={project.projectVersion}
+          detectedVersion={remoteDetectedVersion}
+          onReload={() => {
+            setRemoteDetectedVersion(null);
+            void loadSelectedProject();
+          }}
+          onDismiss={() => setRemoteDetectedVersion(null)}
+        />
+      )}
+
       {!selectedProjectId ? (
         <EmptyState title="선택된 프로젝트가 없습니다." description="접근 가능한 프로젝트가 있어야 티켓을 관리할 수 있습니다." />
-      ) : loading ? (
+      ) : loading || !project || project.id !== selectedProjectId ? (
         <LoadingState label="프로젝트 티켓 정보를 불러오는 중입니다..." />
-      ) : project ? (
+      ) : (
         <TicketsPanel
+          key={`${sessionEpoch}:${project.id}`}
           project={project}
           gates={gates}
           members={members}
@@ -126,10 +197,10 @@ export const TicketsPage: React.FC = () => {
           isMember={project.myRole === 'MEMBER'}
           isReadOnly={project.status !== 'ACTIVE'}
           initialFilter={initialFilter}
-          onVersionUpdated={(v) => setProjectVersion(project.id, v)}
+          onRemoteVersionDetected={(v) => setRemoteDetectedVersion((prev) => (prev === null || v > prev ? v : prev))}
           onReloadProject={loadSelectedProject}
         />
-      ) : null}
+      )}
     </div>
   );
 };
