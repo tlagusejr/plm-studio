@@ -88,6 +88,7 @@ interface PdmEcoRepository : JpaRepository<PdmEco, String> {
     fun findAllByScopeIdOrderByNumberAsc(scopeId: String): List<PdmEco>
     fun existsByScopeIdAndNumber(scopeId: String, number: String): Boolean
     fun findAllByScopeIdAndOwnerIdAndStatus(scopeId: String, ownerId: String, status: EcoStatus): List<PdmEco>
+    fun findAllByScopeIdAndOwnerIdAndStatusIn(scopeId: String, ownerId: String, statuses: Collection<EcoStatus>): List<PdmEco>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from PdmEco e where e.id = :id and e.scopeId = :scopeId")

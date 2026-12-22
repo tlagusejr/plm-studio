@@ -134,13 +134,17 @@ class EcnReferenceReader(private val ecns: PdmEcnRepository) : PdmReferenceReade
         ecns.findById(entityId).orElse(null)?.let { PdmReference(it.scopeId, "${it.number} ${it.title}", null) }
 }
 
-/** 초안 ECO가 남은 멤버의 해제·편집 권한 없는 역할 변경을 막는다. */
+/** 작성 중이거나 결재 중인 ECO가 남은 멤버의 해제·편집 권한 없는 역할 변경을 막는다. */
 @Component
 class EcoMembershipGuard(private val ecos: PdmEcoRepository) : PdmMembershipGuard {
     override fun blockers(scopeId: String, userId: String): List<Violation> =
-        if (ecos.findAllByScopeIdAndOwnerIdAndStatus(scopeId, userId, EcoStatus.DRAFT).isEmpty()) {
+        if (ecos.findAllByScopeIdAndOwnerIdAndStatusIn(scopeId, userId, ACTIVE_STATUSES).isEmpty()) {
             emptyList()
         } else {
-            listOf(Violation(ViolationCode.MEMBER_HAS_DRAFTS, "작성 중인 ECO가 남아 있습니다.", "userId", userId))
+            listOf(Violation(ViolationCode.MEMBER_HAS_DRAFTS, "진행 중인 ECO가 남아 있습니다.", "userId", userId))
         }
+
+    private companion object {
+        val ACTIVE_STATUSES = listOf(EcoStatus.DRAFT, EcoStatus.IN_REVIEW)
+    }
 }
