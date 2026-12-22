@@ -39,7 +39,11 @@ data class ReleaseRevisionInfo(
 interface PdmReleaseTarget {
     val entityType: String
 
-    /** 마스터 행을 주어진 순서(ID 오름차순)대로 FOR UPDATE로 잠근다. 없거나 다른 범위의 ID는 404다. */
+    /**
+     * 마스터 행을 주어진 순서(ID 오름차순)대로 FOR UPDATE로 잠근다. 없거나 다른 범위의 ID는 404다.
+     *
+     * core_revision은 코디네이터가 바로 이어서 잠그므로 여기서 잠그지 않는다.
+     */
     fun lockAll(scopeId: String, entityIds: List<String>)
 
     /** 개정 ID → 표시 정보. 없거나 다른 범위의 개정은 결과에서 뺀다. 권한 검사는 호출자가 끝낸 상태다. */
@@ -66,7 +70,8 @@ interface PdmApprovalSubject : ApprovalTargetHandler {
     /**
      * 범위 루트를 잠근 직후, 결재 요청·단계 행을 잠그기 전에 호출된다.
      *
-     * 대상 마스터(ECO)를 먼저, 이어서 릴리스 대상 행을 (유형, ID) 순으로 잠그고, 요청이 현재 활성 결재인지 확인한다.
+     * 대상 마스터(ECO)를 먼저 잠그고, 이어서 `PdmReleaseCoordinator.lock`으로 릴리스 대상 마스터와 개정을 (유형, ID) 순으로 잠근다.
+     * 그다음 요청이 현재 활성 결재인지 확인한다.
      * 아니면 409 INVALID_TRANSITION이다. 상태를 바꾸지 않는다.
      */
     fun lockForDecision(scope: LockedPdmScope, approvalId: String, subject: ExternalArtifactRef, decision: ApprovalDecision)

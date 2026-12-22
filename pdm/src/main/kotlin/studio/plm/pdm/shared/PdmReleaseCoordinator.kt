@@ -28,10 +28,16 @@ class PdmReleaseCoordinator(
     private val revisions: RevisionService,
     private val targets: ObjectProvider<PdmReleaseTarget>,
 ) {
-    /** 대상 마스터를 (유형, ID) 오름차순으로 잠근다. 없는 유형·대상은 404다. */
+    /**
+     * 유형 오름차순으로 대상 마스터와 그 변경 전후 개정을 각각 ID 오름차순으로 잠근다. 없는 유형·대상은 404다.
+     *
+     * 결재 요청·단계보다 먼저 잠가야 하므로 상신은 `ApprovalEngine.submit` 앞, 결정은 `lockForDecision`에서 호출한다.
+     * 없는 개정은 여기서 거부하지 않고 [requireValid]가 위반으로 돌려준다.
+     */
     fun lock(scopeId: String, items: List<ReleaseItem>) {
         items.groupBy { it.entityType }.toSortedMap().forEach { (type, group) ->
             targetFor(type).lockAll(scopeId, group.map { it.entityId }.distinct().sorted())
+            revisions.lockAll(group.flatMap { listOfNotNull(it.fromRevisionId, it.toRevisionId) })
         }
     }
 

@@ -5,7 +5,7 @@ import { useTargetKey, type TargetParts } from './targetKey';
 export type MutationOutcome<R> =
   | { kind: 'applied'; result: R }
   | { kind: 'failed'; error: unknown }
-  /** 응답을 받기 전에 사용자·범위·대상이 바뀌었거나 화면이 사라졌다. 화면 상태를 바꾸면 안 된다. */
+  /** 응답을 받기 전에 사용자·범위·대상을 떠났거나(되돌아온 경우 포함) 화면이 사라졌다. 화면 상태를 바꾸면 안 된다. */
   | { kind: 'discarded' }
   /** 같은 대상의 앞선 쓰기가 끝나지 않아 보내지 않았다. */
   | { kind: 'busy' };
@@ -22,7 +22,7 @@ export interface ScopedMutationOptions<I, R> extends TargetParts {
   /** baseVersion을 If-Match로 보낸다. 화면의 최신 버전으로 바꿔 보내지 않는다. */
   send: (input: I, baseVersion: number, ctx: RequestContext) => Promise<R>;
   /**
-   * 같은 사용자·범위에서 다른 대상으로 옮긴 뒤 이전 쓰기가 성공했을 때만 불린다.
+   * 요청한 대상을 떠난 뒤 이전 쓰기가 성공했고, 지금 같은 사용자·범위를 보고 있을 때만 불린다. 같은 대상으로 되돌아온 경우도 포함한다.
    * 범위 버전이 올랐으므로 현재 대상과 목록을 재조회한다. 이전 대상의 결과를 화면에 넣지 않는다.
    */
   onLateScopeChange?: () => void;

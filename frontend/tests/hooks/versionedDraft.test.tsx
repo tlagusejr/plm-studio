@@ -78,6 +78,20 @@ describe('useVersionedDraft', () => {
     expect(view.current.value).toEqual({ name: 'x', note: 'y' });
   });
 
+  it('ignores a save submitted before leaving the target and coming back', async () => {
+    const view = await setup(at(1));
+    await type(view, 'old edit');
+    const sent = view.current.submission()!;
+    await view.show({ scopeId: 's1', targetId: 'b', snapshot: at(1, 'b') });
+    await view.show(a(at(1)));
+    expect(view.current).toMatchObject({ value: { name: 'server' }, baseVersion: 1, dirty: false });
+    await type(view, 'new edit');
+    await act(async () => view.current.markSaved(sent, at(2, 'old edit')));
+    expect(view.current).toMatchObject({ value: { name: 'new edit' }, baseVersion: 1, dirty: true });
+    await view.show(a(at(2, 'old edit')));
+    expect(view.current).toMatchObject({ value: { name: 'new edit' }, baseVersion: 1, remote: { version: 2, value: { name: 'old edit' } } });
+  });
+
   it('drops the draft in the same render when the target or user changes and ignores a late markSaved', async () => {
     const view = await setup();
     await type(view, 'secret');

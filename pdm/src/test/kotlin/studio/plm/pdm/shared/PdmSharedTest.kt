@@ -5,7 +5,6 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import studio.plm.core.approval.ApprovalCommandFacade
@@ -70,7 +69,7 @@ class PdmSharedTest(
             if (userId == blocked) listOf(Violation(ViolationCode.MEMBER_HAS_DRAFTS, "초안이 남아 있습니다.", "userId", userId)) else emptyList()
     }
 
-    @TestConfiguration
+    /** pdm.shared는 테스트 클래스까지 스캔되므로 설정 애너테이션을 붙이지 않는다. @Import로 이 테스트에만 등록한다. */
     class Fakes {
         @Bean fun eco() = RecordingPdmApprovalSubject(PdmRefs.ECO)
         @Bean fun partTarget() = FakeReleaseTarget(PdmRefs.PART)

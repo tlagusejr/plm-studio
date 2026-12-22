@@ -14,6 +14,8 @@ import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
@@ -116,6 +118,13 @@ class PdmAccessService(
         if (locked.version != expectedVersion) throw PlmException.staleVersion()
         check(scope.lockedVersion == null) { "한 트랜잭션에서 같은 PDM 범위를 두 번 잠글 수 없습니다." }
         scope.lockedVersion = locked.version
+        TransactionSynchronizationManager.registerSynchronization(
+            object : TransactionSynchronization {
+                // 여기서 던지면 커밋 대신 전체가 롤백된다. 버전을 올리지 않은 변경이 남지 않는다.
+                override fun beforeCommit(readOnly: Boolean) =
+                    check(scope.lockedVersion == null) { "lockForWrite 뒤에 finishWrite를 호출하지 않아 커밋할 수 없습니다." }
+            },
+        )
         return locked
     }
 

@@ -44,7 +44,11 @@ interface PdmAccess {
      */
     fun lockForWrite(scopeId: String, actor: Actor, expectedVersion: Long, authorize: (LockedPdmScope) -> Unit): LockedPdmScope
 
-    /** 변경을 모두 끝낸 뒤 정확히 한 번 호출한다. flush하고 1 증가한 새 scopeVersion을 돌려준다(MANDATORY). */
+    /**
+     * 변경을 모두 끝낸 뒤 정확히 한 번 호출한다. flush하고 1 증가한 새 scopeVersion을 돌려준다(MANDATORY).
+     *
+     * [lockForWrite] 뒤에 빠뜨리면 커밋 직전에 IllegalStateException으로 트랜잭션 전체를 롤백한다.
+     */
     fun finishWrite(scopeId: String): Long
 
     /** 모든 ID가 role=APPROVER인 활성 멤버여야 한다. 아니면 400 INVALID_INPUT과 APPROVER_NOT_ELIGIBLE이다. */

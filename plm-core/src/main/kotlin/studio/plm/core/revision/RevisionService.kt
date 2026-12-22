@@ -128,6 +128,16 @@ class RevisionService(
         return revision.toView(file)
     }
 
+    /**
+     * 리비전 행을 ID 오름차순으로 FOR UPDATE로 잠근다. 없는 ID는 무시하며 존재·상태 검사는 호출자가 한다.
+     *
+     * scope와 소유 마스터를 잠근 뒤, 결재 요청·단계나 종속 행을 잠그기 전에 호출한다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun lockAll(revisionIds: Collection<String>) {
+        if (revisionIds.isNotEmpty()) revisions.findAllByIdForUpdate(revisionIds.toSortedSet())
+    }
+
     @Transactional(readOnly = true)
     fun find(revisionId: String): RevisionView? = revisions.findById(revisionId).map { withFiles(listOf(it)).single() }.orElse(null)
 

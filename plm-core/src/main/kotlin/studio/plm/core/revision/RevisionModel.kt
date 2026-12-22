@@ -4,6 +4,7 @@ import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
 import jakarta.persistence.Enumerated
+import jakarta.persistence.LockModeType
 import jakarta.persistence.PostLoad
 import jakarta.persistence.PostPersist
 import jakarta.persistence.PostUpdate
@@ -14,6 +15,7 @@ import jakarta.persistence.Transient
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.Repository
 import studio.plm.core.common.ExternalArtifactRef
@@ -127,6 +129,10 @@ class CoreFileMeta(
 ) : VersionedEntity()
 
 interface CoreRevisionRepository : JpaRepository<CoreRevision, String> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from CoreRevision r where r.id in :ids order by r.id")
+    fun findAllByIdForUpdate(ids: Collection<String>): List<CoreRevision>
+
     fun findFirstByOwnerModuleAndOwnerTypeAndOwnerIdOrderBySequenceNoDesc(
         ownerModule: String,
         ownerType: String,

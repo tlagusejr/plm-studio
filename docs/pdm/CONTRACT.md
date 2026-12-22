@@ -92,16 +92,18 @@ Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 �
 모든 쓰기와 결재 결정이 같은 순서로 잠근다.
 
 1. `pdm_scope` 한 행 FOR UPDATE. 트랜잭션의 첫 업무 SQL이다.
-2. 대상 마스터. ECO 쓰기와 결재는 `pdm_eco` 행을 먼저, 이어서 릴리스 대상을 `(유형, ID)` 오름차순(BOM → DOCUMENT → PART)으로 잠근다.
+2. 대상 마스터와 그 개정. 유형마다 마스터를 ID 오름차순으로 잠근 뒤, 바뀔 `core_revision` 행을 ID 오름차순으로 잠근다. 유형 순서는 BOM → DOCUMENT → PART다. ECO 쓰기와 결재는 `pdm_eco` 행을 이보다 먼저 잠근다.
 3. `core_approval_request`
 4. `core_approval_step`
 5. 종속 행(라인, 체크아웃, ECO 대상, ECN)
 
-`core_revision` 행은 따로 잠그지 않는다. 범위 루트 잠금과 `@Version`이 보호한다.
+- 릴리스 대상은 `PdmReleaseCoordinator.lock`이 2번 전체를 처리한다. ECO는 변경 전후 개정을 모두 잠근다.
+- 그 밖의 쓰기는 자기 마스터를 FOR UPDATE로 잠근 뒤 `RevisionService.lockAll(개정 ID들)`을 부른다. 새 개정을 만들 때는 마스터와 현재 최신 개정을 잠근다.
+- 읽기만 하는 하위 참조의 개정은 잠그지 않는다. 상태 변경도 같은 범위 루트를 먼저 잠그므로 그사이 바뀌지 않는다.
 
 ```kotlin
 @Service
-class PartService(private val access: PdmAccess, private val parts: PartRepository, private val audit: AuditLogService) {
+class PartService(private val access: PdmAccess, private val parts: PartRepository, private val revisions: RevisionService) {
     @Transactional
     fun put(scopeId: String, partId: String, body: PartPut, actor: Actor, expected: Long): PdmWriteResponse<PartView> {
         lateinit var part: Part
@@ -109,7 +111,10 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
             part = parts.findByIdAndScopeId(partId, scopeId) ?: throw PlmException.notFound("품목을 찾을 수 없습니다.") // 404
             scope.requireDraftOwner(part.ownerId, actor)                                                              // 403
         }
-        // 여기부터 버전이 확인된 상태다. 전이·불변식 검사 → 변경 → 감사 기록.
+        // 여기부터 버전이 확인된 상태다. 마스터 → 개정 순으로 잠근다.
+        parts.lockById(partId)
+        revisions.lockAll(listOf(latestRevisionId(part)))
+        // 전이·불변식 검사 → 변경 → 감사 기록.
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), view(part))
     }
 }
@@ -117,7 +122,7 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 
 - `lockForWrite`보다 먼저 같은 트랜잭션에서 SELECT하지 않는다. 범위를 추론하려고 미리 읽었다면 잠근 뒤 다시 확인한다.
 - `authorize` 안에서는 404와 403만 던진다. 400·409 업무 검사는 그 뒤에 한다.
-- `finishWrite`는 마지막에 정확히 한 번 부른다. 실패하면 상태·감사·통지·버전이 모두 롤백된다.
+- `finishWrite`는 마지막에 정확히 한 번 부른다. 빠뜨리면 커밋 직전에, 두 번 부르면 그 자리에서 `IllegalStateException`이 나고 상태·감사·통지·버전이 모두 롤백된다. 바뀐 값이 없는 성공도 예외가 아니다.
 - 컨트롤러는 `actor: Actor`, `expected: ExpectedVersion` 파라미터를 받는다. 오류는 `PlmException`으로 던진다.
 - 읽기는 항상 `requireRead`를 먼저 부른다. 역조회·diff·감사·다운로드도 같다.
 
@@ -141,8 +146,8 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 // 상신: ECO 행을 잠근 뒤
 coordinator.lock(scopeId, items)
 coordinator.requireValid(scopeId, items, LifecycleState.IN_WORK)
-coordinator.freeze(scopeId, items, actor)                    // 전체 IN_WORK → IN_REVIEW
-// lockForDecision: ECO 마스터와 릴리스 대상을 2절의 순서로 잠그고 활성 결재인지 확인한다
+engine.submit(command)                                       // onSubmitted에서 freeze: 전체 IN_WORK → IN_REVIEW
+// lockForDecision: ECO 행 → coordinator.lock(scopeId, items) 순으로 잠그고 활성 결재인지 확인한다
 // onRejected · onWithdrawn: reopen + ECO DRAFT
 // onApproved: 최종 승인 때만 불린다
 coordinator.requireValid(scopeId, items, LifecycleState.IN_REVIEW)
@@ -151,7 +156,9 @@ coordinator.release(scopeId, items, actor)                   // 전체 RELEASED,
 
 ECO 행은 항상 `coordinator.lock`보다 먼저 잠근다. 수정·상신·결재 모두 `pdm_scope → pdm_eco → coordinator.lock` 순서다.
 
-**릴리스 대상(A)**: `lockAll`은 받은 ID 순서대로 잠그고 다른 범위면 404다. `validate`는 데이터를 바꾸지 않고 유형 고유 위반만 돌려준다. BOM은 루트 개정·자품목 개정·하위 BOM 개정이 각각 RELEASED이거나 `plannedRevisionIds`에 있어야 하며 아니면 `COMPONENT_NOT_RELEASED`다. 최신 여부와 상태는 코디네이터가 검사한다.
+결재 권한은 `PdmApprovalDecisionHandler`가 버전보다 먼저 확인한다. 지정된 결재자라도 자기 차례가 아니면 버전과 관계없이 403이다. 이미 끝난 결재는 409다.
+
+**릴리스 대상(A)**: `lockAll`은 마스터만 받은 ID 순서대로 잠그고 다른 범위면 404다. 개정은 코디네이터가 잠근다. `validate`는 데이터를 바꾸지 않고 유형 고유 위반만 돌려준다. BOM은 루트 개정·자품목 개정·하위 BOM 개정이 각각 RELEASED이거나 `plannedRevisionIds`에 있어야 하며 아니면 `COMPONENT_NOT_RELEASED`다. 최신 여부와 상태는 코디네이터가 검사한다.
 
 ## 6. 데이터 계약
 

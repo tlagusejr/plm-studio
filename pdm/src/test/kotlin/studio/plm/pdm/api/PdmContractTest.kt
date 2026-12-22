@@ -84,12 +84,26 @@ class PdmContractTest {
     }
 
     @Test
+    fun `대역도 finishWrite 없이 커밋하지 못한다`() {
+        fake.lockForWrite(scope.id, editor, 3) {}
+        assertThatThrownBy { beforeCommit() }.isInstanceOf(IllegalStateException::class.java).hasMessageContaining("finishWrite")
+        complete(TransactionSynchronization.STATUS_ROLLED_BACK)
+        fake.lockForWrite(scope.id, editor, 3) {}
+        fake.finishWrite(scope.id)
+        beforeCommit()
+        complete(TransactionSynchronization.STATUS_COMMITTED)
+        assertThat(fake.get(scope.id).version).isEqualTo(4)
+    }
+
+    @Test
     fun `남의 초안은 MANAGER도 고칠 수 없다`() {
         fun locked(role: PdmRole) = LockedPdmScope("s", "u-0", role, 1)
         locked(PdmRole.EDITOR).requireDraftOwner(editor.userId, editor)
         assertCode(ErrorCode.FORBIDDEN) { locked(PdmRole.MANAGER).requireDraftOwner("u-0", editor) }
         listOf(PdmRole.VIEWER, PdmRole.APPROVER).forEach { role -> assertCode(ErrorCode.FORBIDDEN) { locked(role).requireDraftOwner(editor.userId, editor) } }
     }
+
+    private fun beforeCommit() = TransactionSynchronizationManager.getSynchronizations().forEach { it.beforeCommit(false) }
 
     private fun complete(status: Int) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) return

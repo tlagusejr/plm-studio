@@ -301,6 +301,23 @@
         "tests/hooks/versionedDraft.test.tsx :: useVersionedDraft keeps the draft and its base version through a refetch while editing",
         "tests/hooks/versionedDraft.test.tsx :: useVersionedDraft sees an edit made in the same event when submitting"
       ]
+    },
+    {
+      "name": "wave1-fix1",
+      "junit": [
+        "studio.plm.pdm.api.PdmContractTest.대역도 finishWrite 없이 커밋하지 못한다()",
+        "studio.plm.pdm.shared.PdmWriteProtocolTest.finishWrite를 빠뜨리면 커밋하지 못하고 감사와 상태, 버전이 모두 롤백된다()",
+        "studio.plm.pdm.shared.PdmWriteProtocolTest.상신과 결재는 범위, 대상 마스터와 개정, 결재 요청과 단계 순으로 잠근다()",
+        "studio.plm.pdm.shared.PdmWriteProtocolTest.차례가 아닌 결재자는 낡은 버전이어도 403이고 아무것도 바뀌지 않는다()"
+      ],
+      "vitest": [
+        "tests/hooks/bomViewContract.test.tsx :: BOM view contract keeps the new draft when a save from an earlier visit to the same BOM succeeds late",
+        "tests/hooks/scopedMutation.test.tsx :: useScopedMutation discards a late failure after leaving the target and coming back",
+        "tests/hooks/scopedMutation.test.tsx :: useScopedMutation discards a late success after leaving the scope and coming back, and asks for a reload",
+        "tests/hooks/scopedMutation.test.tsx :: useScopedMutation discards a late success after leaving the target and coming back, and asks for a reload",
+        "tests/hooks/scopedMutation.test.tsx :: useScopedMutation does not show an old error again after leaving the target and coming back",
+        "tests/hooks/versionedDraft.test.tsx :: useVersionedDraft ignores a save submitted before leaving the target and coming back"
+      ]
     }
   ]
 }

@@ -82,6 +82,45 @@ describe('useScopedMutation', () => {
     if (change !== 'unmount') expect(view.current).toMatchObject({ pending: false, error: null });
   });
 
+  it.each([
+    ['target', { scopeId: 's1', targetId: 'b' }],
+    ['scope', { scopeId: 's2', targetId: 'a' }],
+  ])('discards a late success after leaving the %s and coming back, and asks for a reload', async (_name, away) => {
+    const { view, start, onLateScopeChange } = await setup();
+    const old = await start('old', 1);
+    await view.show(away);
+    await view.show({ ...A });
+    expect(view.current.pending).toBe(false);
+    const fresh = await start('new', 1);
+    await old.call.resolve('saved old');
+    expect(await old.outcome).toEqual({ kind: 'discarded' });
+    expect(onLateScopeChange).toHaveBeenCalledTimes(1);
+    expect(view.current.pending).toBe(true);
+    await fresh.call.resolve('saved new');
+    expect(await fresh.outcome).toEqual({ kind: 'applied', result: 'saved new' });
+  });
+
+  it('discards a late failure after leaving the target and coming back', async () => {
+    const { view, start, onLateScopeChange } = await setup();
+    const old = await start('old', 1);
+    await view.show({ scopeId: 's1', targetId: 'b' });
+    await view.show({ ...A });
+    await old.call.reject(apiError(409, 'STALE_VERSION'));
+    expect(await old.outcome).toEqual({ kind: 'discarded' });
+    expect(view.current.error).toBeNull();
+    expect(onLateScopeChange).not.toHaveBeenCalled();
+  });
+
+  it('does not show an old error again after leaving the target and coming back', async () => {
+    const { view, start } = await setup();
+    const failed = await start('x', 1);
+    await failed.call.reject(apiError(500, 'INTERNAL_ERROR'));
+    expect(view.current.error).toMatchObject({ code: 'INTERNAL_ERROR' });
+    await view.show({ scopeId: 's1', targetId: 'b' });
+    await view.show({ ...A });
+    expect(view.current.error).toBeNull();
+  });
+
   it('keeps the pending state of each target separate and never retries a 409', async () => {
     const { api, view, start } = await setup();
     const a = await start('a', 5);

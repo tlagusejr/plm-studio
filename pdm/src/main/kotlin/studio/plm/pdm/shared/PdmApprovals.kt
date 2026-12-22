@@ -13,6 +13,7 @@ import studio.plm.core.approval.ApprovalRequest
 import studio.plm.core.approval.ApprovalRequestRepository
 import studio.plm.core.approval.ApprovalScopeAccess
 import studio.plm.core.approval.ApprovalScopeReader
+import studio.plm.core.approval.ApprovalStatus
 import studio.plm.core.approval.ApprovalStepRepository
 import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
@@ -35,7 +36,7 @@ class PdmApprovalScopeReader(private val access: PdmAccess) : ApprovalScopeReade
 /**
  * PDM 결재 결정의 유일한 진입점. 유형별 처리는 [PdmApprovalSubject]로 넘긴다.
  *
- * 잠금 순서: pdm_scope → (유형, ID) 순 대상 마스터 → core_approval_request → core_approval_step → 종속 행.
+ * 잠금 순서: pdm_scope → (유형, ID) 순 대상 마스터와 개정 → core_approval_request → core_approval_step → 종속 행.
  */
 @Service
 class PdmApprovalDecisionHandler(
@@ -58,8 +59,11 @@ class PdmApprovalDecisionHandler(
                 if (request.requesterId != actor.userId) throw PlmException.forbidden("상신자만 결재를 회수할 수 있습니다.")
             } else {
                 val line = steps.findAllByRequestIdInOrderByRequestIdAscSeqAsc(listOf(approvalId))
-                // 현재 순번은 잠금 대기 중 바뀔 수 있으므로 버전 확인 뒤 엔진이 다시 본다.
                 if (member.role != PdmRole.APPROVER || line.none { it.approverId == actor.userId }) throw PlmException.forbidden("이 결재의 결재자가 아닙니다.")
+                // 범위 루트를 잠근 뒤라 순번이 더 바뀌지 않는다. 끝난 결재는 버전과 전이로 판정하고, 엔진이 요청을 잠근 뒤 다시 확인한다.
+                if (request.status == ApprovalStatus.PENDING && line.single { it.seq == request.currentSeq }.approverId != actor.userId) {
+                    throw PlmException.forbidden("현재 결재 순번이 아닙니다.")
+                }
             }
         }
         subjectFor(request.subjectType).lockForDecision(locked, approvalId, request.subjectRef, decision)

@@ -13,7 +13,7 @@ export interface DraftSubmission<T> {
   /** 편집을 시작한 기준 버전. If-Match로 보낸다. */
   baseVersion: number;
   revision: number;
-  /** 보낸 대상. 다른 대상으로 옮긴 뒤의 markSaved는 무시된다. */
+  /** 보낸 대상과 방문. 대상을 떠난 뒤의 markSaved는 같은 대상으로 되돌아와도 무시된다. */
   key: string;
 }
 

@@ -67,7 +67,14 @@ class FakePdmAccess : PdmAccess {
         if (scope.version != expectedVersion) throw PlmException.staleVersion()
         check(locked.get() == null) { "한 트랜잭션에서 같은 PDM 범위를 두 번 잠글 수 없습니다." }
         locked.set(scopeId)
-        onCompletion { locked.remove() }
+        TransactionSynchronizationManager.registerSynchronization(
+            object : TransactionSynchronization {
+                override fun beforeCommit(readOnly: Boolean) =
+                    check(locked.get() == null) { "lockForWrite 뒤에 finishWrite를 호출하지 않아 커밋할 수 없습니다." }
+
+                override fun afterCompletion(status: Int) = locked.remove()
+            },
+        )
         return result
     }
 
@@ -107,7 +114,7 @@ class FakePdmAccess : PdmAccess {
 /**
  * 상대 기능의 릴리스 대상 대역. B는 PART·BOM에, A의 통합 확인에는 DOCUMENT에 쓴다. 자동 등록되지 않는다.
  *
- * 상태 전이는 실제 코디네이터가 core_revision으로 처리하므로 테스트는 core RevisionService로 개정을 만든 뒤 [put]한다.
+ * 마스터 잠금은 [lockCalls]에만 기록한다. core_revision의 잠금과 상태 전이는 실제 코디네이터가 처리하므로 테스트는 core RevisionService로 개정을 만든 뒤 [put]한다.
  */
 class FakeReleaseTarget(override val entityType: String) : PdmReleaseTarget {
     private val infos = ConcurrentHashMap<String, Pair<String, ReleaseRevisionInfo>>()
@@ -140,7 +147,7 @@ class FakeReleaseTarget(override val entityType: String) : PdmReleaseTarget {
     override fun validate(scopeId: String, items: List<ReleaseItem>, plannedRevisionIds: Set<String>): List<Violation> = violations.toList()
 }
 
-/** 콜백과 잠금 순서를 기록하는 결재 대상 대역. 자동 등록되지 않는다. */
+/** 콜백과 잠금 순서를 기록하는 결재 대상 대역. 릴리스 대상 행은 잠그지 않으므로 SQL 잠금 순서 검증에는 쓰지 않는다. 자동 등록되지 않는다. */
 class RecordingPdmApprovalSubject(override val entityType: String) : PdmApprovalSubject {
     val calls = CopyOnWriteArrayList<String>()
 

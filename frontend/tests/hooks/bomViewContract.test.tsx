@@ -194,4 +194,29 @@ describe('BOM view contract', () => {
     await lastRead().resolve(bom(6, '3', '3'));
     expect(screen.getByTestId('base')).toHaveTextContent('6');
   });
+
+  it('keeps the new draft when a save from an earlier visit to the same BOM succeeds late', async () => {
+    const view = await open(bom(1));
+    const user = userEvent.setup();
+    await user.type(quantity(['k1']), '7');
+    await user.click(screen.getByText('저장'));
+    const old = lastWrite();
+    await act(async () => view.rerender(tree('b2')));
+    await lastRead().resolve(bom(1, '3', '3'));
+    await act(async () => view.rerender(tree('b1')));
+    expect(screen.getByTestId('load')).toHaveTextContent('loading');
+    await lastRead().resolve(bom(1));
+    await user.type(quantity(['k1']), '5');
+    expect(quantity(['k1'])).toHaveValue('15');
+
+    const count = reads.api.calls.length;
+    await old.resolve(bom(2, '17'));
+    expect(quantity(['k1'])).toHaveValue('15');
+    expect(screen.getByTestId('base')).toHaveTextContent('1');
+    expect(reads.api.calls).toHaveLength(count + 1);
+    await lastRead().resolve(bom(2, '17'));
+    expect(quantity(['k1'])).toHaveValue('15');
+    expect(screen.getByTestId('base')).toHaveTextContent('1');
+    expect(screen.getByTestId('conflict')).toHaveTextContent('remote-changed:2');
+  });
 });
