@@ -417,6 +417,13 @@ const DocumentDetailPanel: React.FC<{
               : 'NOT_LATEST'
           : null;
   const editable = lockedReason === null;
+  const checkoutByMe = !!item && item.checkout?.userId === currentUser?.id;
+  const canCheckin =
+    !!item &&
+    checkoutByMe &&
+    isLatest &&
+    item.revision.state === 'IN_WORK' &&
+    item.checkout?.baseRevisionId === item.revision.revisionId;
 
   const snapshot =
     editable && detailQuery.data
@@ -514,7 +521,10 @@ const DocumentDetailPanel: React.FC<{
   const submitCheckin = async () => {
     setValidationError(null);
     setDownloadMessage(null);
-    if (!item) return;
+    if (!item || !canCheckin) {
+      setValidationError('최신 작성 중 개정에서 본인 체크아웃 기준 개정이 일치할 때만 체크인할 수 있습니다.');
+      return;
+    }
     if (!checkinFile) {
       setValidationError('체크인할 파일을 선택하세요.');
       return;
@@ -758,7 +768,7 @@ const DocumentDetailPanel: React.FC<{
               </div>
             )}
 
-            {item.checkout && item.checkout.userId === currentUser?.id && (
+            {checkoutByMe && (
               <div className="space-y-3 border-t border-[#e0e0e0] pt-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
@@ -781,63 +791,77 @@ const DocumentDetailPanel: React.FC<{
                   </Button>
                   <span className="text-[11px] text-[#525252]">체크아웃 본인만 취소·체크인할 수 있습니다.</span>
                 </div>
-                <form
-                  className="space-y-3 border border-[#e0e0e0] bg-[#f4f4f4] p-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void submitCheckin();
-                  }}
-                  data-testid="pdm-doc-checkin-form"
-                >
-                  <p className="text-xs font-semibold text-[#161616]">체크인 파일 업로드</p>
-                  <div>
-                    <label htmlFor={fileInputId} className="block text-xs text-[#525252] mb-1">
-                      파일 (최대 20MB)
-                    </label>
-                    <input
-                      key={fileInputKey}
-                      ref={fileInputRef}
-                      id={fileInputId}
-                      type="file"
-                      data-testid="pdm-doc-checkin-file"
-                      onChange={(e) => setCheckinFile(e.target.files?.[0] ?? null)}
-                      className="block w-full text-xs text-[#161616]"
-                    />
-                    {checkinFile && (
-                      <p className="text-[11px] text-[#525252] mt-1">
-                        선택: {checkinFile.name} ({formatFileSize(checkinFile.size)})
+                {canCheckin ? (
+                  <form
+                    className="space-y-3 border border-[#e0e0e0] bg-[#f4f4f4] p-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void submitCheckin();
+                    }}
+                    data-testid="pdm-doc-checkin-form"
+                  >
+                    <p className="text-xs font-semibold text-[#161616]">체크인 파일 업로드</p>
+                    <div>
+                      <label htmlFor={fileInputId} className="block text-xs text-[#525252] mb-1">
+                        파일 (최대 20MB)
+                      </label>
+                      <input
+                        key={fileInputKey}
+                        ref={fileInputRef}
+                        id={fileInputId}
+                        type="file"
+                        data-testid="pdm-doc-checkin-file"
+                        onChange={(e) => setCheckinFile(e.target.files?.[0] ?? null)}
+                        className="block w-full text-xs text-[#161616]"
+                      />
+                      {checkinFile && (
+                        <p className="text-[11px] text-[#525252] mt-1">
+                          선택: {checkinFile.name} ({formatFileSize(checkinFile.size)})
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor="pdm-doc-checkin-note" className="block text-xs text-[#525252] mb-1">
+                        메모 (선택, 1000자 이하)
+                      </label>
+                      <textarea
+                        id="pdm-doc-checkin-note"
+                        data-testid="pdm-doc-checkin-note"
+                        rows={2}
+                        value={checkinNote}
+                        onChange={(e) => setCheckinNote(e.target.value)}
+                        className="carbon-input"
+                      />
+                    </div>
+                    {validationError && (
+                      <p role="alert" data-testid="pdm-doc-validation-error" className="text-xs text-[#da1e28]">
+                        {validationError}
                       </p>
                     )}
-                  </div>
-                  <div>
-                    <label htmlFor="pdm-doc-checkin-note" className="block text-xs text-[#525252] mb-1">
-                      메모 (선택, 1000자 이하)
-                    </label>
-                    <textarea
-                      id="pdm-doc-checkin-note"
-                      data-testid="pdm-doc-checkin-note"
-                      rows={2}
-                      value={checkinNote}
-                      onChange={(e) => setCheckinNote(e.target.value)}
-                      className="carbon-input"
-                    />
-                  </div>
-                  {validationError && (
-                    <p role="alert" data-testid="pdm-doc-validation-error" className="text-xs text-[#da1e28]">
-                      {validationError}
-                    </p>
-                  )}
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    type="submit"
-                    data-testid="pdm-doc-checkin-submit"
-                    disabled={checkinMutation.pending}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      type="submit"
+                      data-testid="pdm-doc-checkin-submit"
+                      disabled={checkinMutation.pending}
+                    >
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                      {checkinMutation.pending ? '체크인 중...' : '체크인'}
+                    </Button>
+                  </form>
+                ) : (
+                  <p
+                    role="status"
+                    data-testid="pdm-doc-checkin-blocked"
+                    className="text-xs text-[#161616] bg-[#f4f4f4] border border-[#e0e0e0] px-3 py-2"
                   >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    {checkinMutation.pending ? '체크인 중...' : '체크인'}
-                  </Button>
-                </form>
+                    {!isLatest
+                      ? '과거 개정에서는 체크인할 수 없습니다. 최신 작성 중 개정에서 체크인하세요.'
+                      : item.revision.state !== 'IN_WORK'
+                        ? '최신 개정이 작성 중(IN_WORK)일 때만 체크인할 수 있습니다.'
+                        : '체크아웃 기준 개정이 최신 개정과 일치하지 않아 체크인할 수 없습니다.'}
+                  </p>
+                )}
               </div>
             )}
 

@@ -254,39 +254,33 @@ export function buildBomRows(
   return rows;
 }
 
-/** 저장 요청의 임시 lineKey와 응답의 새 lineKey를 같은 자품목·개정·순서 기준으로 대응시킨다. */
+/** 서버의 수량 정규화(앞뒤 0 제거)와 같은 형태로 비교한다. */
+function canonicalQuantity(value: string): string {
+  return multiplyDecimal(value, '1') ?? value.trim();
+}
+
+/**
+ * 저장 요청의 임시 lineKey와 응답의 새 lineKey를 대응시킨다.
+ * 서버는 수량을 정규화하고 sortNo 순으로 정렬하므로, 모든 행의 정확한 대응을 먼저 정한 뒤 남은 행만 자품목·고정 개정으로 맞춘다.
+ */
 export function mapTempLineKeys(
   submitted: BomDraftLine[],
   resultLines: BomLineView[],
 ): Map<string, string> {
   const map = new Map<string, string>();
   const used = new Set(submitted.filter((line) => !line.temp).map((line) => line.lineKey));
-  const remaining = resultLines.filter((line) => !used.has(line.lineKey));
-  for (const line of submitted) {
-    if (!line.temp) continue;
-    const expectedSort = Number(line.sortNo);
-    const expectedQty = line.quantity.trim();
-    let index = remaining.findIndex(
-      (candidate) =>
-        !used.has(candidate.lineKey) &&
-        candidate.childPartId === line.childPartId &&
-        candidate.childPartRevisionId === line.childPartRevisionId &&
-        (candidate.childBomRevisionId ?? null) === (line.childBomRevisionId ?? null) &&
-        candidate.sortNo === expectedSort &&
-        candidate.quantity === expectedQty,
-    );
-    if (index < 0) {
-      index = remaining.findIndex(
-        (candidate) =>
-          !used.has(candidate.lineKey) &&
-          candidate.childPartId === line.childPartId &&
-          candidate.childPartRevisionId === line.childPartRevisionId &&
-          (candidate.childBomRevisionId ?? null) === (line.childBomRevisionId ?? null),
-      );
-    }
-    if (index < 0) index = remaining.findIndex((candidate) => !used.has(candidate.lineKey));
-    if (index >= 0) {
-      const found = remaining[index];
+  const sameComponent = (line: BomDraftLine, candidate: BomLineView) => !componentChanged(line, candidate);
+  const sameContent = (line: BomDraftLine, candidate: BomLineView) =>
+    sameComponent(line, candidate) &&
+    candidate.sortNo === Number(line.sortNo) &&
+    canonicalQuantity(candidate.quantity) === canonicalQuantity(line.quantity) &&
+    candidate.unit.trim() === line.unit.trim() &&
+    (candidate.note ?? '').trim() === line.note.trim();
+  for (const matches of [sameContent, sameComponent]) {
+    for (const line of submitted) {
+      if (!line.temp || map.has(line.lineKey)) continue;
+      const found = resultLines.find((candidate) => !used.has(candidate.lineKey) && matches(line, candidate));
+      if (!found) continue;
       map.set(line.lineKey, found.lineKey);
       used.add(found.lineKey);
     }
@@ -359,6 +353,20 @@ export function mapViolationsToFieldErrors(
     if (targetLine) add(targetLine.lineKey, field, violation.message);
   }
   return result;
+}
+
+/** 저장 응답으로 발급된 서버 lineKey를 현재 초안에도 반영한다. 그 사이 편집·추가된 다른 행은 보존한다. */
+export function remapDraftLineKeys(lines: BomDraftLine[], map: Map<string, string>): BomDraftLine[] {
+  if (map.size === 0) return lines;
+  let changed = false;
+  const next = lines.map((line) => {
+    if (!line.temp) return line;
+    const mapped = map.get(line.lineKey);
+    if (!mapped) return line;
+    changed = true;
+    return { ...line, lineKey: mapped, temp: false };
+  });
+  return changed ? next : lines;
 }
 
 export function sortLinesForDisplay(lines: BomDraftLine[]): BomDraftLine[] {
