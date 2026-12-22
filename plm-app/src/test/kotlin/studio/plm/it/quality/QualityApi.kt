@@ -94,6 +94,12 @@ class QualityApi(private val mvc: MockMvc) {
         return perform(builder)
     }
 
+    fun delete(path: String, login: String, ifMatch: Long? = null): ApiResponse {
+        val builder = MockMvcRequestBuilders.delete(path).header("X-Demo-User", login)
+        if (ifMatch != null) builder.header(HttpHeaders.IF_MATCH, "\"$ifMatch\"")
+        return perform(builder)
+    }
+
     fun deliverables(projectId: String, login: String = "pm"): ApiResponse =
         get("/api/v1/projects/$projectId/deliverables", login).expect(200)
 

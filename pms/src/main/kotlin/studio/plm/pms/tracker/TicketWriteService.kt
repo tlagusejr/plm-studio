@@ -10,16 +10,17 @@ import studio.plm.core.common.ViolationCode
 import studio.plm.core.user.Actor
 import studio.plm.pms.api.GateAccess
 import studio.plm.pms.api.GateStatus
+import studio.plm.pms.api.GateView
 import studio.plm.pms.api.LockedProjectScope
 import studio.plm.pms.api.PmsRefs
 import studio.plm.pms.api.ProjectAccess
 import studio.plm.pms.api.ProjectRole
 import studio.plm.pms.api.ProjectWriteResponse
-import java.time.LocalDate
 
 /**
- * 이슈·리스크 티켓 쓰기. 각 메서드는 별도 프록시의 @Transactional 경계이며 첫 업무 호출은 항상
- * [ProjectAccess.lockForWrite]다.
+ * 이슈·리스크 티켓 쓰기. 각 메서드는 별도 프록시의 @Transactional 경계이며, 첫 업무 호출은
+ * [ProjectAccess.lockForWriteAuthorized]다. 확인 순서는 프로젝트 존재(404) → 멤버(403) →
+ * authorize의 하위 소속(404)·행위 권한(403) → 버전(409 STALE_VERSION) → 종료 상태·전이(409)다.
  */
 @Service
 class TicketWriteService(
@@ -36,19 +37,18 @@ class TicketWriteService(
         request: TicketCreateRequest,
         actor: Actor,
     ): ProjectWriteResponse<TicketResponse> {
-        val scope = projects.lockForWrite(projectId, actor, expectedVersion)
+        var checkedGate: GateView? = null
+        val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
+            // ① 하위 자원 소속 (404)
+            checkedGate = request.gateId?.let { locklessGate(projectId, it) }
+            // ② 행위 권한 (403)
+            checkCreatePermission(locked, request, actor)
+        }
         requireWritable(scope)
-        if (scope.role != ProjectRole.PM && scope.role != ProjectRole.MEMBER) {
-            throw PlmException.forbidden("PM과 MEMBER만 티켓을 등록할 수 있습니다.")
-        }
-        if (scope.role == ProjectRole.MEMBER) {
-            if (request.ownerId != actor.userId) throw PlmException.forbidden("MEMBER는 자신을 담당자로 지정해야 합니다.")
-            if (request.blocking) throw PlmException.forbidden("MEMBER는 차단 티켓을 등록할 수 없습니다.")
-        }
         val title = requireTitle(request.title)
         val description = normalizeDescription(request.description)
         requireMemberOwner(projectId, request.ownerId)
-        val gateId = request.gateId?.also { requireAttachableGate(projectId, it, currentGateId = null) }
+        val gateId = checkedGate?.also { requireAttachableGate(it, currentGateId = null) }?.id
         validateQuantifiers(request.kind, request.probability, request.impact)
 
         val ticket = tickets.saveAndFlush(
@@ -62,7 +62,7 @@ class TicketWriteService(
                 severity = request.severity,
                 probability = request.probability,
                 impact = request.impact,
-                dueDate = request.dueDate ?: scope.endDate,
+                dueDate = request.dueDate,
                 blocking = request.blocking,
                 status = TicketStatus.OPEN,
             ),
@@ -87,11 +87,17 @@ class TicketWriteService(
         patch: TicketPatch,
         actor: Actor,
     ): ProjectWriteResponse<TicketResponse> {
-        val scope = projects.lockForWrite(projectId, actor, expectedVersion)
+        var found: Ticket? = null
+        val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
+            // ① 하위 소속 (404)
+            val ticket = tickets.findByIdAndProjectId(ticketId, projectId)
+                ?: throw PlmException.notFound("티켓을 찾을 수 없습니다.")
+            found = ticket
+            // ② 행위 권한 (403)
+            checkUpdatePermission(locked, ticket, patch, actor)
+        }
         requireWritable(scope)
-        val ticket = tickets.findByIdAndProjectId(ticketId, projectId)
-            ?: throw PlmException.notFound("티켓을 찾을 수 없습니다.")
-        checkUpdatePermission(scope, ticket, patch, actor)
+        val ticket = checkNotNull(found)
         if (!patch.hasAny) {
             throw PlmException.invalidInput(ViolationCode.REQUIRED, "body", "변경할 필드를 하나 이상 보내야 합니다.")
         }
@@ -104,20 +110,35 @@ class TicketWriteService(
         } else {
             ticket.ownerId
         }
+        var checkedNewGate: GateView? = null
         val newGateId = if (patch.gateIdSet) {
-            patch.gateId?.also { requireAttachableGate(projectId, it, currentGateId = ticket.gateId) }
+            patch.gateId?.also { id ->
+                val gate = locklessGate(projectId, id)
+                requireAttachableGate(gate, currentGateId = ticket.gateId)
+                checkedNewGate = gate
+            }
         } else {
             ticket.gateId
         }
         val newSeverity = if (patch.severitySet) patch.severity!! else ticket.severity
         val newBlocking = if (patch.blockingSet) patch.blocking!! else ticket.blocking
-        val newDueDate = if (patch.dueDateSet) patch.dueDate ?: scope.endDate else ticket.dueDate
+        val newDueDate = if (patch.dueDateSet) patch.dueDate else ticket.dueDate
         val newProbability = if (patch.probabilitySet) patch.probability else ticket.probability
         val newImpact = if (patch.impactSet) patch.impact else ticket.impact
         val newStatus = if (patch.statusSet) patch.status!! else ticket.status
         validateQuantifiers(ticket.kind, newProbability, newImpact)
         if (newStatus != ticket.status && !ticket.status.canMoveTo(newStatus)) {
             throw PlmException.invalidTransition("${ticket.status.name} 상태의 티켓은 ${newStatus.name} 상태로 바꿀 수 없습니다.")
+        }
+        // RESOLVED에서 미해결 상태로 재오픈할 때 최종 담당자 멤버십과 연결 게이트 통과 여부를 다시 검증한다.
+        if (ticket.status == TicketStatus.RESOLVED && newStatus in TicketStatus.UNRESOLVED) {
+            requireMemberOwner(projectId, newOwnerId)
+            if (newGateId != null) {
+                val gate = checkedNewGate ?: locklessGate(projectId, newGateId)
+                if (gate.status == GateStatus.PASSED) {
+                    throw PlmException.invalidTransition("통과한 게이트의 티켓은 다시 열 수 없습니다.")
+                }
+            }
         }
 
         val before = describe(ticket)
@@ -144,7 +165,21 @@ class TicketWriteService(
         return ProjectWriteResponse(projectId, version, ticket.toResponse())
     }
 
-    /** PM은 전체, MEMBER는 자신이 담당한 티켓의 내용·상태만 바꾼다(담당자·blocking 변경은 PM). */
+    /** PM과 MEMBER가 등록하되 MEMBER는 자신 담당·blocking=false로만 등록한다. */
+    private fun checkCreatePermission(scope: LockedProjectScope, request: TicketCreateRequest, actor: Actor) {
+        if (scope.role != ProjectRole.PM && scope.role != ProjectRole.MEMBER) {
+            throw PlmException.forbidden("PM과 MEMBER만 티켓을 등록할 수 있습니다.")
+        }
+        if (scope.role == ProjectRole.MEMBER) {
+            if (request.ownerId != actor.userId) throw PlmException.forbidden("MEMBER는 자신을 담당자로 지정해야 합니다.")
+            if (request.blocking) throw PlmException.forbidden("MEMBER는 차단 티켓을 등록할 수 없습니다.")
+        }
+    }
+
+    /**
+     * PM은 전체, MEMBER는 자신이 담당한 티켓의 내용·상태만 바꾼다.
+     * 담당자·blocking·연결 게이트 변경은 PM만 할 수 있다.
+     */
     private fun checkUpdatePermission(scope: LockedProjectScope, ticket: Ticket, patch: TicketPatch, actor: Actor) {
         when (scope.role) {
             ProjectRole.PM -> Unit
@@ -158,10 +193,15 @@ class TicketWriteService(
                 if (patch.blockingSet && patch.blocking != ticket.blocking) {
                     throw PlmException.forbidden("차단 여부 변경은 PM만 할 수 있습니다.")
                 }
+                if (patch.gateIdSet && patch.gateId != ticket.gateId) {
+                    throw PlmException.forbidden("연결 게이트 변경은 PM만 할 수 있습니다.")
+                }
             }
             else -> throw PlmException.forbidden("PM과 MEMBER만 티켓을 수정할 수 있습니다.")
         }
     }
+
+    private fun locklessGate(projectId: String, gateId: String): GateView = gates.requireGate(projectId, gateId)
 
     private fun requireWritable(scope: LockedProjectScope) {
         if (!scope.status.writable) throw PlmException.invalidTransition("종료된 프로젝트는 변경할 수 없습니다.")
@@ -199,8 +239,7 @@ class TicketWriteService(
     }
 
     /** 통과한 게이트에는 티켓을 새로 연결하거나 옮길 수 없다. 같은 게이트를 유지하는 것은 허용한다. */
-    private fun requireAttachableGate(projectId: String, gateId: String, currentGateId: String?) {
-        val gate = gates.requireGate(projectId, gateId)
+    private fun requireAttachableGate(gate: GateView, currentGateId: String?) {
         if (gate.status == GateStatus.PASSED && gate.id != currentGateId) {
             throw PlmException.invalidTransition("통과한 게이트에는 티켓을 연결할 수 없습니다.")
         }
@@ -234,7 +273,7 @@ class TicketWriteService(
     private fun describe(ticket: Ticket): String =
         "status=${ticket.status},kind=${ticket.kind},severity=${ticket.severity},blocking=${ticket.blocking}," +
             "owner=${ticket.ownerId},gate=${ticket.gateId ?: "-"},p=${ticket.probability ?: "-"},i=${ticket.impact ?: "-"}," +
-            "due=${ticket.dueDate}"
+            "due=${ticket.dueDate ?: "-"}"
 
     private companion object {
         const val MAX_TITLE = 200

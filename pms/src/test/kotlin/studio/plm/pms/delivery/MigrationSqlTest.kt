@@ -34,7 +34,7 @@ class MigrationSqlTest {
             )
             assertThat(nullable(connection, "pms_deliverable", "current_revision_id")).isEqualTo("YES")
             assertThat(nullable(connection, "pms_deliverable", "active_request_id")).isEqualTo("YES")
-            assertThat(nullable(connection, "pms_ticket", "due_date")).isEqualTo("NO")
+            assertThat(nullable(connection, "pms_ticket", "due_date")).isEqualTo("YES")
             assertThat(nullable(connection, "pms_ticket", "gate_id")).isEqualTo("YES")
 
             val indexes = connection.prepareStatement(
