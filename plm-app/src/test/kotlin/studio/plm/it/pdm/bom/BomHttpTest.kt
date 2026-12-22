@@ -541,6 +541,77 @@ class BomHttpTest(
         assertThat(call("GET", "/pdm/scopes/$scopeId", "engineer").expect(200)["scopeVersion"].asLong()).isEqualTo(beforeVersion)
     }
 
+    @Test
+    fun `A-1 다른 범위 루트는 오래된 If-Match에도 404이고 상태가 불변이다`() {
+        val other = newScope()
+        val foreign = createPart("A1-ROOT", sc = other, login = other.editor)
+        val valid = createPart("A1-001")
+        val version = scope.version
+        val stale = version - 1
+        val auditBefore = get(scope, "/audit")["items"].size()
+        call(
+            "POST",
+            scope.path + "/boms",
+            scope.editor,
+            stale,
+            mapOf(
+                "rootPartId" to foreign["id"].asText(),
+                "rootPartRevisionId" to foreign["revision"]["revisionId"].asText(),
+            ),
+        ).expect(404, "NOT_FOUND")
+        call(
+            "POST",
+            scope.path + "/boms",
+            scope.editor,
+            stale,
+            mapOf(
+                "rootPartId" to valid["id"].asText(),
+                "rootPartRevisionId" to foreign["revision"]["revisionId"].asText(),
+            ),
+        ).expect(404, "NOT_FOUND")
+        call(
+            "POST",
+            scope.path + "/boms",
+            scope.editor,
+            stale,
+            mapOf(
+                "rootPartId" to valid["id"].asText(),
+                "rootPartRevisionId" to valid["revision"]["revisionId"].asText(),
+            ),
+        ).expect(409, "STALE_VERSION")
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(version)
+        assertThat(get(scope, "/audit")["items"].size()).isEqualTo(auditBefore)
+        assertThat(get(scope, "/boms")["items"]).isEmpty()
+    }
+
+    @Test
+    fun `A-1 BOM 생성은 소속 404, 권한 403, 버전 409, 업무 400 순서로 거절한다`() {
+        val other = newScope()
+        val foreign = createPart("A1-ORDER-0", sc = other, login = other.editor)
+        val root = createPart("A1-ORDER-1")
+        val sibling = createPart("A1-ORDER-2")
+        val version = scope.version
+        val auditBefore = get(scope, "/audit")["items"].size()
+        fun create(login: String, ifMatch: Long, part: JsonNode, revisionOf: JsonNode = part) = call(
+            "POST",
+            scope.path + "/boms",
+            login,
+            ifMatch,
+            mapOf("rootPartId" to part["id"].asText(), "rootPartRevisionId" to revisionOf["revision"]["revisionId"].asText()),
+        )
+
+        create(scope.viewer, version - 1, foreign).expect(404, "NOT_FOUND")
+        create(scope.viewer, version - 1, root).expect(403, "FORBIDDEN")
+        create(scope.editor, version, foreign).expect(404, "NOT_FOUND")
+        create(scope.editor, version - 1, root, revisionOf = sibling).expect(409, "STALE_VERSION")
+        val mismatch = create(scope.editor, version, root, revisionOf = sibling).expect(400, "INVALID_INPUT")
+        assertThat(mismatch["violations"].map { it["code"].asText() }).containsExactly("COMPONENT_MISMATCH")
+
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(version)
+        assertThat(get(scope, "/audit")["items"].size()).isEqualTo(auditBefore)
+        assertThat(get(scope, "/boms")["items"]).isEmpty()
+    }
+
     private fun createPart(number: String, sc: Scope = scope, login: String = sc.editor): JsonNode =
         write(
             sc,

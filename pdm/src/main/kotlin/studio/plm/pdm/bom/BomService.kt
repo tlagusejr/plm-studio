@@ -101,13 +101,20 @@ class BomService(
 
     @Transactional
     fun create(scopeId: String, actor: Actor, expected: Long, input: BomCreate): PdmWriteResponse<BomDetail> {
-        access.lockForWrite(scopeId, actor, expected) { it.requireEditor() }
+        lateinit var rootPart: PdmPart
+        lateinit var rootAttributes: PdmPartRevision
+        access.lockForWrite(scopeId, actor, expected) { locked ->
+            rootPart = parts.findByIdAndScopeId(input.rootPartId, scopeId)
+                ?: throw PlmException.notFound("루트 품목을 찾을 수 없습니다.")
+            rootAttributes = requirePartRevisionInScope(scopeId, input.rootPartRevisionId, "루트 품목 개정을 찾을 수 없습니다.")
+            locked.requireEditor()
+        }
         if (input.usage != BomUsage.EBOM) {
             throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "usage", "현재는 EBOM만 만들 수 있습니다.")
         }
-        val rootPart = parts.findByIdAndScopeId(input.rootPartId, scopeId)
-            ?: throw PlmException.notFound("루트 품목을 찾을 수 없습니다.")
-        requireRootRevision(scopeId, rootPart.id, input.rootPartRevisionId)
+        if (rootAttributes.partId != rootPart.id) {
+            throw mismatch("rootPartRevisionId", "루트 품목 개정이 루트 품목에 속하지 않습니다.")
+        }
         if (boms.existsByScopeIdAndRootPartIdAndUsage(scopeId, rootPart.id, input.usage)) {
             throw PlmException.duplicate("이미 같은 루트 품목의 BOM이 있습니다.")
         }
@@ -381,18 +388,37 @@ class BomService(
             ),
         )
 
-        fun paths(line: PdmBomLine, visited: Set<String>): List<List<WhereUsedStep>> {
-            val currentStep = step(line) ?: return emptyList()
-            val parents = if (line.bomRevisionId in visited) emptyList() else sortLines(upstream[line.bomRevisionId].orEmpty())
-            if (parents.isEmpty()) return listOf(listOf(currentStep))
-            val nextVisited = visited + line.bomRevisionId
-            return parents.flatMap { parent ->
-                paths(parent, nextVisited).map { higher -> listOf(currentStep) + higher }
+        var expanded = 0
+        val result = mutableListOf<WhereUsedPath>()
+        val current = ArrayList<WhereUsedStep>()
+
+        fun visit(line: PdmBomLine, visited: Set<String>) {
+            val currentStep = step(line) ?: return
+            expanded++
+            if (expanded > MAX_TREE_NODES) {
+                throw PlmException.invalidInput(
+                    ViolationCode.OUT_OF_RANGE,
+                    "where-used",
+                    "BOM 역조회 전개 항목이 ${MAX_TREE_NODES}개를 넘을 수 없습니다.",
+                )
             }
+            current.add(currentStep)
+            val parents = if (line.bomRevisionId in visited) {
+                emptyList()
+            } else {
+                sortLines(upstream[line.bomRevisionId].orEmpty())
+            }
+            if (parents.isEmpty()) {
+                result += WhereUsedPath(current.toList())
+            } else {
+                val nextVisited = visited + line.bomRevisionId
+                parents.forEach { parent -> visit(parent, nextVisited) }
+            }
+            current.removeAt(current.lastIndex)
         }
 
         val direct = sortLines(allLines.filter { it.childPartId == part.id && it.childPartRevisionId == targetRevision.id })
-        val result = direct.flatMap { line -> paths(line, emptySet()) }.map { WhereUsedPath(it) }
+        direct.forEach { line -> visit(line, emptySet()) }
         return PdmItemsResponse(scope.version, result)
     }
 

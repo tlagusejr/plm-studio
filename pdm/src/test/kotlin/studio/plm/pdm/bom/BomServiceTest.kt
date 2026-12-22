@@ -296,6 +296,86 @@ class BomServiceTest(
         assertThat(partTarget.describe(scope.id, setOf(part.revision.revisionId))).hasSize(1)
     }
 
+    @Test
+    fun `A-2 tree 상한 이내의 공유 하위 조립품 경로는 모두 보존된다`() {
+        val (leaf, top) = buildSharedChain("OK", 11)
+        val tree = boms.tree(scope.id, top.id, null, scope.viewer).item
+        assertThat(tree.nodes).hasSize(4094)
+        val paths = boms.whereUsed(scope.id, leaf.id, null, scope.viewer).items
+        assertThat(paths).hasSize(2048)
+        assertThat(paths.map { it.steps.size }.distinct()).containsExactly(11)
+        assertThat(paths.first().steps.first().bomId).isNotEqualTo(top.id)
+        assertThat(paths.first().steps.last().bomId).isEqualTo(top.id)
+        assertThat(paths.first().steps.last().rootPartId).isEqualTo(top.rootPartId)
+    }
+
+    @Test
+    fun `A-2 tree 상한을 넘는 Where-Used는 재귀 확장 중 결정론적으로 거절된다`() {
+        val (leaf, top) = buildSharedChain("NO", 12)
+        assertThatThrownBy { boms.tree(scope.id, top.id, null, scope.viewer) }
+            .isInstanceOfSatisfying(PlmException::class.java) {
+                assertThat(it.code).isEqualTo(ErrorCode.INVALID_INPUT)
+                assertThat(it.violations.map { v -> v.code }).contains(ViolationCode.OUT_OF_RANGE)
+                assertThat(it.violations.first().field).isEqualTo("tree")
+            }
+        val first = failure { boms.whereUsed(scope.id, leaf.id, null, scope.viewer) }
+        assertThat(first).describedAs("상한을 넘는 Where-Used는 응답을 만들지 않고 거절해야 한다").isNotNull
+        assertThat(first!!.code).isEqualTo(ErrorCode.INVALID_INPUT)
+        assertThat(first.violations.first().code).isEqualTo(ViolationCode.OUT_OF_RANGE)
+        assertThat(first.violations.first().field).isEqualTo("where-used")
+        val second = failure { boms.whereUsed(scope.id, leaf.id, null, scope.viewer) }
+        assertThat(second).isNotNull
+        assertThat(second!!.code).isEqualTo(first.code)
+        assertThat(second.violations).isEqualTo(first.violations)
+        assertThat(second.message).isEqualTo(first.message)
+    }
+
+    @Test
+    fun `A-2 Where-Used는 방문 단계 5000개까지 모두 돌려주고 5001개째에 거절한다`() {
+        val leaf = createPart("A2-EDGE-0")
+        val shared = createPart("A2-EDGE-1")
+        val top = createPart("A2-EDGE-2")
+        val sharedBom = createBom(shared, (1..50).map { line(leaf, sortNo = it) })
+        createBom(top, (1..99).map { line(shared, childBomRevisionId = sharedBom.revision.revisionId, sortNo = it) })
+
+        // 하위 단계 50개 + 경로별 상위 단계 50 * 99개 = 5000개. 하위 단계는 상위 경로가 공유해도 한 번만 센다.
+        val paths = boms.whereUsed(scope.id, leaf.id, null, scope.viewer).items
+        assertThat(paths).hasSize(4950)
+        assertThat(paths.map { path -> path.steps.map { it.lineKey } }.distinct()).hasSize(4950)
+
+        createBom(createPart("A2-EDGE-3"), listOf(line(leaf)))
+        val rejected = failure { boms.whereUsed(scope.id, leaf.id, null, scope.viewer) }
+        assertThat(rejected).describedAs("5001개째 단계에서 거절해야 한다").isNotNull
+        assertThat(rejected!!.code).isEqualTo(ErrorCode.INVALID_INPUT)
+        assertThat(rejected.violations.map { it.code to it.field }).containsExactly(ViolationCode.OUT_OF_RANGE to "where-used")
+    }
+
+    private fun buildSharedChain(prefix: String, levels: Int): Pair<PartView, BomDetail> {
+        val leaf = createPart("A2-$prefix-0")
+        var child = leaf
+        var childBomRevisionId: String? = null
+        var top: BomDetail? = null
+        for (level in 1..levels) {
+            val parent = createPart("A2-$prefix-$level")
+            val lines = listOf(
+                line(child, "1", childBomRevisionId = childBomRevisionId, sortNo = 1),
+                line(child, "1", childBomRevisionId = childBomRevisionId, sortNo = 2),
+            )
+            top = createBom(parent, lines)
+            child = parent
+            childBomRevisionId = top.revision.revisionId
+        }
+        return leaf to checkNotNull(top)
+    }
+
+    private fun failure(block: () -> Unit): PlmException? =
+        try {
+            block()
+            null
+        } catch (error: PlmException) {
+            error
+        }
+
     private fun line(
         part: PartView,
         quantity: String = "1",
