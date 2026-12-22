@@ -49,6 +49,8 @@ tasks.register<Test>("testMysql") {
     testClassesDirs = testSourceSet.output.classesDirs
     classpath = testSourceSet.runtimeClasspath
     useJUnitPlatform { includeTags("mysql") }
+    // 단독 실행이나 --tests 부분 실행도 필수 5건·스킵 0건 기준선을 통과해야 성공한다. check에는 연결하지 않는다.
+    finalizedBy(rootProject.tasks.named("verifyMysqlTestXml"))
 
     val executed = intArrayOf(0)
     addTestListener(object : TestListener {

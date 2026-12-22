@@ -66,14 +66,25 @@ class FakeProjectAccess : ProjectAccess {
     override fun findReadable(projectIds: Set<String>, actor: Actor): Map<String, ProjectReadScope> =
         projectIds.mapNotNull { projects[it]?.readableBy(actor) }.associateBy { it.projectId }
 
-    override fun lockForWrite(projectId: String, actor: Actor, expectedVersion: Long): LockedProjectScope {
+    override fun lockForWrite(projectId: String, actor: Actor, expectedVersion: Long): LockedProjectScope =
+        lockForWriteAuthorized(projectId, actor, expectedVersion) {}
+
+    /** 계약 순서대로 멤버(403) → authorize(404·403) → 버전(409)을 확인한다. */
+    override fun lockForWriteAuthorized(
+        projectId: String,
+        actor: Actor,
+        expectedVersion: Long,
+        authorize: (LockedProjectScope) -> Unit,
+    ): LockedProjectScope {
         TransactionGuard.requireActive("lockForWrite")
         val project = get(projectId)
         val role = project.members[actor.userId] ?: throw PlmException.forbidden("프로젝트 멤버가 아닙니다.")
-        if (project.version != expectedVersion) throw PlmException.staleVersion()
-        return LockedProjectScope(
+        val scope = LockedProjectScope(
             projectId, project.ownerId, role, project.status, project.currentGateId, project.version, project.startDate, project.endDate,
         )
+        authorize(scope)
+        if (project.version != expectedVersion) throw PlmException.staleVersion()
+        return scope
     }
 
     override fun finishWrite(projectId: String): Long {
