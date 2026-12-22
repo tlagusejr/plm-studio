@@ -18,7 +18,6 @@ export const TicketsPage: React.FC = () => {
   const [gates, setGates] = useState<Gate[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [remoteDetectedVersion, setRemoteDetectedVersion] = useState<number | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
   const epochRef = useRef(sessionEpoch);
@@ -30,13 +29,14 @@ export const TicketsPage: React.FC = () => {
   projectIdRef.current = selectedProjectId;
 
   const loadSelectedProject = useCallback(async () => {
+    // TicketsPanel also calls this when a write completes; by then the user may be on another project or session
+    if (epochRef.current !== sessionEpoch || projectIdRef.current !== selectedProjectId) return;
     activeAbortRef.current?.();
 
     if (!selectedProjectId) {
       setProject(null);
       setGates([]);
       setMembers([]);
-      setLoading(false);
       return;
     }
     const reqEpoch = epochRef.current;
@@ -51,7 +51,6 @@ export const TicketsPage: React.FC = () => {
       cleanup();
     };
 
-    setLoading(true);
     setError(null);
     try {
       const [p, g, m] = await Promise.all([
@@ -90,15 +89,16 @@ export const TicketsPage: React.FC = () => {
       setMembers([]);
     } finally {
       cleanup();
-      if (
-        loadSeqRef.current === seq &&
-        epochRef.current === reqEpoch &&
-        projectIdRef.current === reqProjectId
-      ) {
-        setLoading(false);
-      }
     }
-  }, [selectedProjectId, getRequestContext]);
+  }, [selectedProjectId, sessionEpoch, getRequestContext]);
+
+  const handleRemoteVersionDetected = useCallback(
+    (version: number) => {
+      if (epochRef.current !== sessionEpoch || projectIdRef.current !== selectedProjectId) return;
+      setRemoteDetectedVersion((prev) => (prev === null || version > prev ? version : prev));
+    },
+    [sessionEpoch, selectedProjectId],
+  );
 
   // Immediately clear stale project data and buttons on user or project switch
   useEffect(() => {
@@ -107,9 +107,6 @@ export const TicketsPage: React.FC = () => {
     setMembers([]);
     setRemoteDetectedVersion(null);
     setError(null);
-    if (selectedProjectId) {
-      setLoading(true);
-    }
 
     void loadSelectedProject();
 
@@ -185,7 +182,7 @@ export const TicketsPage: React.FC = () => {
 
       {!selectedProjectId ? (
         <EmptyState title="선택된 프로젝트가 없습니다." description="접근 가능한 프로젝트가 있어야 티켓을 관리할 수 있습니다." />
-      ) : loading || !project || project.id !== selectedProjectId ? (
+      ) : !project || project.id !== selectedProjectId ? (
         <LoadingState label="프로젝트 티켓 정보를 불러오는 중입니다..." />
       ) : (
         <TicketsPanel
@@ -197,7 +194,7 @@ export const TicketsPage: React.FC = () => {
           isMember={project.myRole === 'MEMBER'}
           isReadOnly={project.status !== 'ACTIVE'}
           initialFilter={initialFilter}
-          onRemoteVersionDetected={(v) => setRemoteDetectedVersion((prev) => (prev === null || v > prev ? v : prev))}
+          onRemoteVersionDetected={handleRemoteVersionDetected}
           onReloadProject={loadSelectedProject}
         />
       )}

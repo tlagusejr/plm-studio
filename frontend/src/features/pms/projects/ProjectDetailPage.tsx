@@ -66,6 +66,8 @@ export const ProjectDetailPage: React.FC = () => {
 
   const loadAll = useCallback(async () => {
     if (!projectId) return;
+    // Tabs also call this when a write completes; by then the user may be on another project or session
+    if (epochRef.current !== sessionEpoch || projectIdRef.current !== projectId) return;
 
     // Cancel any previous in-flight project detail load
     activeAbortRef.current?.();
@@ -135,7 +137,13 @@ export const ProjectDetailPage: React.FC = () => {
         setLoading(false);
       }
     }
-  }, [projectId, getRequestContext]);
+  }, [projectId, sessionEpoch, getRequestContext]);
+
+  // Every tab reports a completed write here so all snapshots move to the new version together
+  const reloadAll = useCallback(async () => {
+    await loadAll();
+    await refreshProjects();
+  }, [loadAll, refreshProjects]);
 
   // Immediately clear stale project data and permissions whenever user or projectId changes
   useEffect(() => {
@@ -168,9 +176,13 @@ export const ProjectDetailPage: React.FC = () => {
     }
   };
 
-  const handleRemoteVersionDetected = useCallback((version: number) => {
-    setRemoteDetectedVersion((prev) => (prev === null || version > prev ? version : prev));
-  }, []);
+  const handleRemoteVersionDetected = useCallback(
+    (version: number) => {
+      if (epochRef.current !== sessionEpoch || projectIdRef.current !== projectId) return;
+      setRemoteDetectedVersion((prev) => (prev === null || version > prev ? version : prev));
+    },
+    [sessionEpoch, projectId],
+  );
 
   const handleNavigateViolation = useCallback(
     (v: Violation) => {
@@ -317,18 +329,8 @@ export const ProjectDetailPage: React.FC = () => {
             isPm={isPm}
             isOwnerPm={isOwnerPm}
             isReadOnly={isReadOnly}
-            onProjectUpdated={(updated) => {
-              setProject(updated);
-              setMembersVersion(updated.projectVersion);
-              setReloadToken((t) => t + 1);
-              setRemoteDetectedVersion((prev) => (prev !== null && prev > updated.projectVersion ? prev : null));
-              void refreshProjects();
-            }}
             onRemoteVersionDetected={handleRemoteVersionDetected}
-            onReloadAll={async () => {
-              await loadAll();
-              await refreshProjects();
-            }}
+            onReloadAll={reloadAll}
             onNavigateViolation={handleNavigateViolation}
           />
         )}
@@ -343,10 +345,7 @@ export const ProjectDetailPage: React.FC = () => {
             isPm={isPm}
             isReadOnly={isReadOnly}
             onRemoteVersionDetected={handleRemoteVersionDetected}
-            onReloadAll={async () => {
-              await loadAll();
-              await refreshProjects();
-            }}
+            onReloadAll={reloadAll}
             onNavigateViolation={handleNavigateViolation}
           />
         )}
@@ -362,10 +361,7 @@ export const ProjectDetailPage: React.FC = () => {
             highlightTaskId={highlightId}
             overdueOnly={filterParam === 'overdue'}
             onRemoteVersionDetected={handleRemoteVersionDetected}
-            onReloadProject={async () => {
-              await loadAll();
-              await refreshProjects();
-            }}
+            onReloadProject={reloadAll}
           />
         )}
 

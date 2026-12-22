@@ -50,33 +50,40 @@ export const ApprovalsPage: React.FC = () => {
   const paramId = searchParams.get('id');
 
   const [items, setItems] = useState<Approval[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(paramId);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Approval | null>(null);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [comment, setComment] = useState('');
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Decisions in flight, keyed by session + approval so one item never locks or unlocks another
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<ApiError | string | null>(null);
 
+  // Drop everything that belongs to the previous user/box before it can render or trigger a request
+  const viewKey = `${sessionEpoch}:${box}`;
+  const [renderedViewKey, setRenderedViewKey] = useState(viewKey);
+  if (renderedViewKey !== viewKey) {
+    setRenderedViewKey(viewKey);
+    setSelectedId(null);
+    setDetail(null);
+    setItems([]);
+    setComment('');
+    setValidationMsg(null);
+    setError(null);
+    setLoadingList(true);
+  }
+
   const epochRef = useRef(sessionEpoch);
+  const boxRef = useRef(box);
   const selectedIdRef = useRef(selectedId);
   const listSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<(() => void) | null>(null);
 
   epochRef.current = sessionEpoch;
+  boxRef.current = box;
   selectedIdRef.current = selectedId;
-
-  useEffect(() => {
-    detailAbortRef.current?.();
-    detailAbortRef.current = null;
-    setComment('');
-    setValidationMsg(null);
-    setError(null);
-    setDetail(null);
-    setItems([]);
-  }, [sessionEpoch, box]);
 
   const loadList = useCallback(
     async (options?: { preserveSelection?: boolean }) => {
@@ -89,8 +96,8 @@ export const ApprovalsPage: React.FC = () => {
 
       if (!preserveSelection) {
         setLoadingList(true);
+        setError(null);
       }
-      setError(null);
       try {
         const res = await plmApi.listApprovals(box, ctx);
         if (listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
@@ -112,6 +119,7 @@ export const ApprovalsPage: React.FC = () => {
               setDetail(null);
               setComment('');
               setValidationMsg(null);
+              setError(null);
             }
             return nextId;
           });
@@ -217,6 +225,8 @@ export const ApprovalsPage: React.FC = () => {
     return matchedDetail.status === 'PENDING' && matchedDetail.requesterId === currentUser.id;
   }, [matchedDetail, currentUser]);
 
+  const busy = selectedId !== null && busyKeys.has(`${sessionEpoch}:${selectedId}`);
+
   const handleSelectApproval = (id: string) => {
     if (id === selectedId) return;
     detailAbortRef.current?.();
@@ -237,7 +247,15 @@ export const ApprovalsPage: React.FC = () => {
       return;
     }
 
-    setBusy(true);
+    const reqEpoch = epochRef.current;
+    const reqBox = box;
+    const reqId = matchedDetail.id;
+    const busyKey = `${reqEpoch}:${reqId}`;
+    // The user may switch user, box or item before the response arrives
+    const isSameBox = () => epochRef.current === reqEpoch && boxRef.current === reqBox;
+    const isSameItem = () => isSameBox() && selectedIdRef.current === reqId;
+
+    setBusyKeys((prev) => new Set(prev).add(busyKey));
     try {
       const ctx = getRequestContext();
       const version = matchedDetail.projectVersion;
@@ -248,16 +266,26 @@ export const ApprovalsPage: React.FC = () => {
             ? await plmApi.rejectApproval(matchedDetail.id, { comment: comment.trim() }, version, ctx)
             : await plmApi.withdrawApproval(matchedDetail.id, { comment: comment.trim() || null }, version, ctx);
 
-      if (selectedIdRef.current === res.result.id) {
+      if (isSameItem()) {
+        // Supersede any detail GET that started before the decision was committed
+        detailAbortRef.current?.();
+        detailSeqRef.current += 1;
+        setLoadingDetail(false);
         setDetail(res.result);
+        setComment('');
       }
-      setComment('');
-      await loadList({ preserveSelection: true });
+      if (isSameBox()) {
+        await loadList({ preserveSelection: selectedIdRef.current !== null });
+      }
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameItem()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      setBusy(false);
+      setBusyKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(busyKey);
+        return next;
+      });
     }
   };
 

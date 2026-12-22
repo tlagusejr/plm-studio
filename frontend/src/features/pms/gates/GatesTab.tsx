@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle, ShieldAlert, Send, RefreshCw, BookmarkCheck } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
@@ -57,6 +57,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
   const [selectedApprovers, setSelectedApprovers] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | string | null>(null);
+  // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
+  const formSeqRef = useRef(0);
 
   useEffect(() => {
     setSubmitGate(null);
@@ -107,6 +109,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     }
     setError(null);
     setSubmitting(true);
+    const formSeq = formSeqRef.current;
+    const isSameForm = () => formSeqRef.current === formSeq;
     try {
       await plmApi.submitGate(
         project.id,
@@ -115,14 +119,16 @@ export const GatesTab: React.FC<GatesTabProps> = ({
         submitBaseVersion,
         getRequestContext(),
       );
-      setSubmitGate(null);
-      setSelectedApprovers([]);
+      if (isSameForm()) {
+        setSubmitGate(null);
+        setSelectedApprovers([]);
+      }
       await onReloadAll();
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (isAbortError(err) || !isSameForm()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
-      setSubmitting(false);
+      if (isSameForm()) setSubmitting(false);
     }
   };
 
@@ -287,6 +293,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                       onClick={() => {
                         setError(null);
                         setSelectedApprovers([]);
+                        formSeqRef.current += 1;
+                        setSubmitting(false);
                         setSubmitBaseVersion(gatesVersion);
                         setSubmitGate(gate);
                       }}
