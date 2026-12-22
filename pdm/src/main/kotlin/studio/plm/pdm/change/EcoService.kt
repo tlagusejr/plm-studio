@@ -1,5 +1,6 @@
 package studio.plm.pdm.change
 
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.approval.ApprovalEngine
@@ -22,12 +23,14 @@ import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmItemResponse
 import studio.plm.pdm.api.PdmItemsResponse
 import studio.plm.pdm.api.PdmNumbers
+import studio.plm.pdm.api.PdmReferenceReader
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.requireEditor
 import studio.plm.pdm.shared.PdmReleaseCoordinator
+import studio.plm.pdm.shared.singleFor
 
 /** ECO 초안·상신·조회와 ECN 읽기. 상신·결재는 범위 루트 → ECO → 대상 마스터·개정 순으로 잠근다. */
 @Service
@@ -41,6 +44,7 @@ class EcoService(
     private val engine: ApprovalEngine,
     private val audit: AuditLogService,
     private val views: EcoViews,
+    private val readers: ObjectProvider<PdmReferenceReader>,
 ) {
     @Transactional(readOnly = true)
     fun list(scopeId: String, actor: Actor): PdmItemsResponse<EcoView> {
@@ -73,13 +77,15 @@ class EcoService(
 
     @Transactional
     fun put(scopeId: String, ecoId: String, actor: Actor, expected: Long, input: EcoPut): PdmWriteResponse<EcoView> {
+        // 형식 오류를 던지는 시점은 그대로 두고, 형식이 맞는 본문만 버전보다 먼저 소속을 확인한다.
+        val parsed = runCatching { Triple(requireTitle(input.title), requireReason(input.reason), parseItems(input.items)) }
         access.lockForWrite(scopeId, actor, expected) { locked ->
             val eco = findEco(scopeId, ecoId)
+            parsed.onSuccess { (_, _, targets) -> requireTargetsInScope(scopeId, targets) }
             locked.requireDraftOwner(eco.ownerId, actor)
         }
-        val title = requireTitle(input.title)
-        val reason = requireReason(input.reason)
-        val releaseItems = validateItems(input.items)
+        val (title, reason, releaseItems) = parsed.getOrThrow()
+        requireDistinctTargets(releaseItems)
         val target = lockEco(scopeId, ecoId)
         coordinator.lock(scopeId, releaseItems)
         if (target.status != EcoStatus.DRAFT) throw PlmException.invalidTransition("ECO 초안일 때만 수정할 수 있습니다.")
@@ -159,22 +165,30 @@ class EcoService(
     private fun lockEco(scopeId: String, ecoId: String): PdmEco =
         ecos.findByIdAndScopeIdForUpdate(ecoId, scopeId) ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
 
-    private fun validateItems(inputs: List<EcoItemInput>): List<ReleaseItem> {
+    private fun parseItems(inputs: List<EcoItemInput>): List<ReleaseItem> = inputs.mapIndexed { index, item ->
+        if (item.entityType !in PdmRefs.RELEASABLE) {
+            throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "items[$index].entityType", "릴리스할 수 없는 대상 유형입니다.")
+        }
+        if (item.entityId.isBlank() || item.toRevisionId.isBlank() || item.fromRevisionId?.isBlank() == true || item.entityId.length > 64) {
+            throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "items[$index]", "대상 ID와 개정 ID를 확인하세요.")
+        }
+        ReleaseItem(item.entityType, item.entityId, item.fromRevisionId, item.toRevisionId)
+    }
+
+    /** 잠그지 않고 대상 마스터의 소속만 본다. 해석기가 없는 유형은 뒤의 `coordinator.lock`이 같은 404로 판정한다. */
+    private fun requireTargetsInScope(scopeId: String, releaseItems: List<ReleaseItem>) =
+        releaseItems.distinctBy { it.entityType to it.entityId }.forEach { item ->
+            val reader = readers.singleFor(item.entityType, "PdmReferenceReader") { it.entityType } ?: return@forEach
+            if (reader.find(item.entityId, null)?.scopeId != scopeId) throw PlmException.notFound("ECO 대상을 찾을 수 없습니다.")
+        }
+
+    private fun requireDistinctTargets(releaseItems: List<ReleaseItem>) {
         val seen = mutableSetOf<Pair<String, String>>()
-        return inputs.mapIndexed { index, item ->
-            if (item.entityType !in PdmRefs.RELEASABLE) {
-                throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "items[$index].entityType", "릴리스할 수 없는 대상 유형입니다.")
-            }
-            if (item.entityId.isBlank() || item.toRevisionId.isBlank() || item.fromRevisionId?.isBlank() == true || item.entityId.length > 64) {
-                throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "items[$index]", "대상 ID와 개정 ID를 확인하세요.")
-            }
-            if (!seen.add(item.entityType to item.entityId)) {
-                throw PlmException.invalidInput(
-                    "ECO 대상을 확인하세요.",
-                    Violation(ViolationCode.DUPLICATE_VALUE, "같은 대상을 두 번 넣을 수 없습니다.", "items", item.entityId),
-                )
-            }
-            ReleaseItem(item.entityType, item.entityId, item.fromRevisionId, item.toRevisionId)
+        releaseItems.firstOrNull { !seen.add(it.entityType to it.entityId) }?.let { item ->
+            throw PlmException.invalidInput(
+                "ECO 대상을 확인하세요.",
+                Violation(ViolationCode.DUPLICATE_VALUE, "같은 대상을 두 번 넣을 수 없습니다.", "items", item.entityId),
+            )
         }
     }
 
