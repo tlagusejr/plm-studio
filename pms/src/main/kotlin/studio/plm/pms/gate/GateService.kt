@@ -1,0 +1,151 @@
+package studio.plm.pms.gate
+
+import com.fasterxml.jackson.annotation.JsonInclude
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.bind.annotation.*
+import studio.plm.core.approval.*
+import studio.plm.core.common.*
+import studio.plm.core.common.ViolationCode.*
+import studio.plm.core.gate.*
+import studio.plm.core.link.ModuleLinkService
+import studio.plm.core.user.Actor
+import studio.plm.core.user.UserService
+import studio.plm.pms.api.*
+import studio.plm.pms.project.*
+import java.time.Instant
+import java.time.LocalDate
+
+@JsonInclude(JsonInclude.Include.NON_NULL)
+data class GateViolation(val code: ViolationCode, val message: String, val field: String?, val entityId: String?)
+
+private fun Verification.response() = violations.map { GateViolation(it.code, it.message, it.field, it.entityId) }
+
+data class GateResponse(
+    val id: String, val seq: Int, val stage: GateStage, val status: GateStatus, val dueDate: LocalDate,
+    val activeRequestId: String?, val passedAt: Instant?, val baselineId: String?, val violations: List<GateViolation>,
+)
+data class GateCheck(val projectVersion: Long, val eligible: Boolean, val violations: List<GateViolation>)
+data class GateSubmit(val approverIds: List<String>)
+data class Verification(val refs: List<ExternalArtifactRef>, val violations: List<Violation>) {
+    fun requireEligible(): List<ExternalArtifactRef> {
+        if (violations.isNotEmpty()) throw PlmException.gateBlocked(violations)
+        return refs
+    }
+}
+
+@Service
+class GateRules(
+    private val projects: ProjectAccessService,
+    private val quality: QualityRead,
+    private val evidence: EvidenceRepository,
+    private val hooks: GateVerificationService,
+    private val links: ModuleLinkService,
+) {
+    fun verify(gate: Gate, actor: Actor): Verification {
+        val id = gate.projectId
+        val p = projects.project(id)
+        val issues = mutableListOf<Violation>()
+        if (!p.status.writable || p.currentSeq != gate.seq || gate.status !in setOf(GateStatus.OPEN, GateStatus.IN_REVIEW)) {
+            issues.add(Violation(GATE_NOT_CURRENT, "현재 진행 단계가 아닙니다.", entityId = gate.id))
+        }
+        val required = quality.evidence(id, gate.id)
+        if (required.isEmpty()) issues.add(Violation(REQUIRED_DELIVERABLE_MISSING, "필수 산출물이 없습니다.", entityId = gate.id))
+        val refs = required.mapNotNull {
+            if (it.status == DeliverableStatus.APPROVED && it.revisionId != null) PmsRefs.deliverable(it.deliverableId, it.revisionId)
+            else {
+                issues.add(Violation(DELIVERABLE_NOT_APPROVED, "최신 개정이 승인되지 않았습니다.", entityId = it.deliverableId))
+                null
+            }
+        }
+        quality.pendingDeliverables(id, gate.id).forEach {
+            issues.add(Violation(DELIVERABLE_APPROVAL_PENDING, "산출물 결재가 진행 중입니다.", entityId = it.deliverableId))
+        }
+        quality.blockers(id, gate.id).forEach {
+            issues.add(Violation(BLOCKING_TICKET_OPEN, "미해결 차단 티켓이 있습니다.", entityId = it.ticketId))
+        }
+        gate.activeRequestId?.let { request ->
+            val snapshot = evidence.findAllByRequestId(request).associate { it.deliverableId to it.revisionId }
+            val latest = required.associate { it.deliverableId to it.revisionId }
+            (snapshot.keys + latest.keys).filter { it !in snapshot || snapshot[it] != latest[it] }.forEach {
+                issues.add(Violation(EVIDENCE_CHANGED, "상신 근거가 변경되었습니다.", entityId = it))
+            }
+        }
+        val visible = links.listFrom(ModuleCodes.PMS, PmsRefs.PROJECT, listOf(id), actor) +
+            links.listFrom(ModuleCodes.PMS, PmsRefs.GATE, listOf(gate.id), actor) +
+            links.listFrom(ModuleCodes.PMS, PmsRefs.DELIVERABLE, required.map { it.deliverableId }, actor)
+        issues += hooks.verify(GateContext(id, gate.id, gate.stage.name, actor.userId, refs, visible))
+        return Verification(refs, issues)
+    }
+}
+
+@Service
+@Transactional(readOnly = true)
+class GateService(
+    private val projects: ProjectAccessService,
+    private val access: GateAccessService,
+    private val gates: GateRepository,
+    private val members: MemberRepository,
+    private val users: UserService,
+    private val rules: GateRules,
+    private val engine: ApprovalEngine,
+    private val evidence: EvidenceRepository,
+) {
+    fun list(id: String, actor: Actor): ProjectItemsResponse<GateResponse> {
+        val scope = projects.requireRead(id, actor)
+        return ProjectItemsResponse(scope.version, gates.findAllByProjectIdOrderBySeq(id).map {
+            val issues = if (it.status == GateStatus.OPEN || it.status == GateStatus.IN_REVIEW)
+                rules.verify(it, actor).response() else emptyList()
+            GateResponse(it.id, it.seq, it.stage, it.status, it.dueDate, it.activeRequestId, it.passedAt, it.baselineId, issues)
+        })
+    }
+
+    fun check(id: String, gateId: String, actor: Actor): GateCheck {
+        val scope = projects.requireRead(id, actor)
+        val issues = rules.verify(access.get(id, gateId), actor).response()
+        return GateCheck(scope.version, issues.isEmpty(), issues)
+    }
+
+    @Transactional
+    fun submit(id: String, gateId: String, actor: Actor, version: Long, ids: List<String>): ProjectWriteResponse<ApprovalResponse> {
+        lateinit var gate: Gate
+        val scope = projects.lockForWrite(id, actor, version) {
+            gate = access.get(id, gateId)
+            it.requirePm()
+        }
+        scope.requireActive()
+        if (ids.size !in 1..ApprovalEngine.MAX_STEPS) throw PlmException.invalidInput(OUT_OF_RANGE, "approverIds", "결재자는 1~3명입니다.")
+        val active = users.findActiveIds(ids)
+        val roles = members.findAllByProjectId(id).associate { it.userId to it.memberRole }
+        val issues = buildList {
+            ids.distinct().forEach { user ->
+                if (user !in active || roles[user] != ProjectRole.APPROVER)
+                    add(Violation(APPROVER_NOT_ELIGIBLE, "활성 결재자만 지정할 수 있습니다.", "approverIds", user))
+                if (user == actor.userId) add(Violation(SELF_APPROVAL, "자기 결재는 불가합니다.", "approverIds", user))
+                if (ids.count { it == user } > 1) add(Violation(DUPLICATE_APPROVER, "중복 결재자입니다.", "approverIds", user))
+            }
+        }
+        if (issues.isNotEmpty()) throw PlmException(ErrorCode.INVALID_INPUT, "결재자를 확인하세요.", issues)
+        if (gate.status == GateStatus.IN_REVIEW) throw PlmException(ErrorCode.APPROVAL_PENDING, "결재 중입니다.")
+        val refs = rules.verify(gate, actor).requireEligible()
+        val approval = engine.submit(SubmitApprovalCommand(PmsRefs.gate(gate.id), PmsRefs.scope(id),
+            projects.project(id).name + " · " + gate.stage.name, ids, actor))
+        evidence.saveAll(refs.map { GateEvidence(approval.id, it.entityId, it.revisionId!!) })
+        val next = projects.finishWrite(id)
+        return ProjectWriteResponse(id, next, ApprovalResponse.of(approval, next))
+    }
+}
+
+@RestController
+@RequestMapping("/api/v1/projects/{id}/gates")
+class GateController(private val service: GateService) {
+    @GetMapping
+    fun list(@PathVariable id: String, actor: Actor) = service.list(id, actor)
+
+    @GetMapping("/{gateId}/check")
+    fun check(@PathVariable id: String, @PathVariable gateId: String, actor: Actor) = service.check(id, gateId, actor)
+
+    @PostMapping("/{gateId}/submit")
+    fun submit(@PathVariable id: String, @PathVariable gateId: String, actor: Actor, expected: ExpectedVersion,
+               @RequestBody input: GateSubmit) = service.submit(id, gateId, actor, expected.value, input.approverIds)
+}
