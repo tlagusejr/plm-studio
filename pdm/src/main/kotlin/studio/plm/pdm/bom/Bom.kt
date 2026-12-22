@@ -1,0 +1,122 @@
+package studio.plm.pdm.bom
+
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
+import jakarta.persistence.LockModeType
+import jakarta.persistence.Table
+import org.hibernate.annotations.JdbcTypeCode
+import org.hibernate.type.SqlTypes
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
+import studio.plm.core.persistence.VersionedEntity
+import studio.plm.pdm.api.BomUsage
+import java.math.BigDecimal
+
+/** BOM 뷰. 루트 품목과 용도(현재 EBOM만 생성)의 조합이 하나의 뷰다. */
+@Entity
+@Table(name = "pdm_bom_view")
+class PdmBomView(
+    @Column(name = "scope_id", nullable = false, length = 36, updatable = false)
+    val scopeId: String,
+    @Column(name = "root_part_id", nullable = false, length = 36, updatable = false)
+    val rootPartId: String,
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "usage_code", nullable = false, length = 16, updatable = false)
+    val usage: BomUsage,
+    @Column(name = "owner_id", nullable = false, length = 36, updatable = false)
+    val ownerId: String,
+) : VersionedEntity()
+
+/** BOM 개정. id는 core_revision.id와 같고 고정한 루트 품목 개정을 가리킨다. */
+@Entity
+@Table(name = "pdm_bom_revision")
+class PdmBomRevision(
+    id: String,
+    @Column(name = "bom_id", nullable = false, length = 36, updatable = false)
+    val bomId: String,
+    @Column(name = "root_part_id", nullable = false, length = 36, updatable = false)
+    val rootPartId: String,
+    @Column(name = "root_part_revision_id", nullable = false, length = 36)
+    var rootPartRevisionId: String,
+) : VersionedEntity(id)
+
+/** BOM 라인. line_key는 개정을 넘어 유지되는 불변 계보 키이며 자품목과 하위 BOM 개정을 고정한다. */
+@Entity
+@Table(name = "pdm_bom_line")
+class PdmBomLine(
+    @Column(name = "bom_revision_id", nullable = false, length = 36, updatable = false)
+    val bomRevisionId: String,
+    @Column(name = "line_key", nullable = false, length = 36, updatable = false)
+    val lineKey: String,
+    @Column(name = "sort_no", nullable = false)
+    var sortNo: Int,
+    @Column(name = "child_part_id", nullable = false, length = 36)
+    var childPartId: String,
+    @Column(name = "child_part_revision_id", nullable = false, length = 36)
+    var childPartRevisionId: String,
+    @Column(name = "child_bom_revision_id", length = 36)
+    var childBomRevisionId: String?,
+    @Column(name = "quantity", nullable = false, precision = 18, scale = 6)
+    var quantity: BigDecimal,
+    @Column(name = "unit", nullable = false, length = 16)
+    var unit: String,
+    @Column(name = "note", length = 1000)
+    var note: String?,
+) : VersionedEntity()
+
+interface PdmBomViewRepository : JpaRepository<PdmBomView, String> {
+    fun findByIdAndScopeId(id: String, scopeId: String): PdmBomView?
+
+    fun findAllByScopeId(scopeId: String): List<PdmBomView>
+
+    fun findAllByScopeIdAndOwnerId(scopeId: String, ownerId: String): List<PdmBomView>
+
+    fun existsByScopeIdAndRootPartIdAndUsage(scopeId: String, rootPartId: String, usage: BomUsage): Boolean
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select b from PdmBomView b where b.id = :id and b.scopeId = :scopeId")
+    fun findForUpdate(@Param("id") id: String, @Param("scopeId") scopeId: String): PdmBomView?
+}
+
+interface PdmBomRevisionRepository : JpaRepository<PdmBomRevision, String> {
+    fun findByIdAndBomId(id: String, bomId: String): PdmBomRevision?
+
+    fun findAllByBomIdOrderByIdAsc(bomId: String): List<PdmBomRevision>
+
+    @Query(
+        """
+        select r from PdmBomRevision r, PdmBomView b
+        where r.bomId = b.id and b.scopeId = :scopeId and r.id in :ids
+        """,
+    )
+    fun findAllInScopeByIds(@Param("scopeId") scopeId: String, @Param("ids") ids: Collection<String>): List<PdmBomRevision>
+
+    @Query(
+        """
+        select r from PdmBomRevision r, PdmBomView b
+        where r.bomId = b.id and b.scopeId = :scopeId
+        """,
+    )
+    fun findAllInScope(@Param("scopeId") scopeId: String): List<PdmBomRevision>
+}
+
+interface PdmBomLineRepository : JpaRepository<PdmBomLine, String> {
+    fun findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(bomRevisionId: String): List<PdmBomLine>
+
+    fun findAllByBomRevisionIdIn(bomRevisionIds: Collection<String>): List<PdmBomLine>
+
+    fun existsByChildBomRevisionId(childBomRevisionId: String): Boolean
+
+    @Query(
+        """
+        select l from PdmBomLine l, PdmBomRevision r, PdmBomView v
+        where l.bomRevisionId = r.id and r.bomId = v.id and v.scopeId = :scopeId
+        """,
+    )
+    fun findAllInScope(@Param("scopeId") scopeId: String): List<PdmBomLine>
+}
