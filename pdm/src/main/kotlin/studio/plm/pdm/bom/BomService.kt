@@ -139,6 +139,8 @@ class BomService(
         lateinit var bom: PdmBomView
         access.lockForWrite(scopeId, actor, expected) { locked ->
             bom = requireBom(scopeId, bomId)
+            requirePartRevisionInScope(scopeId, input.rootPartRevisionId, "루트 품목 개정을 찾을 수 없습니다.")
+            requireLineReferencesInScope(scopeId, input.lines)
             locked.requireDraftOwner(bom.ownerId, actor)
         }
         boms.findForUpdate(bomId, scopeId) ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
@@ -194,6 +196,7 @@ class BomService(
         lateinit var bom: PdmBomView
         access.lockForWrite(scopeId, actor, expected) { locked ->
             bom = requireBom(scopeId, bomId)
+            requirePartRevisionInScope(scopeId, input.rootPartRevisionId, "루트 품목 개정을 찾을 수 없습니다.")
             locked.requireDraftOwner(bom.ownerId, actor)
         }
         boms.findForUpdate(bomId, scopeId) ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
@@ -454,6 +457,22 @@ class BomService(
         val owner = parts.findById(attributes.partId).orElse(null)?.takeIf { it.scopeId == scopeId }
             ?: throw PlmException.notFound(notFoundMessage)
         return attributes
+    }
+
+    /** 버전보다 먼저 판정할 라인 참조의 소속만 확인한다. 형식·불일치·순환은 버전 확인 뒤 [validateLines]와 [requireAcyclic]이 본다. */
+    private fun requireLineReferencesInScope(scopeId: String, inputs: List<BomLineInput>) {
+        val partIds = inputs.map { it.childPartId }.toSet()
+        val revisionIds = inputs.map { it.childPartRevisionId }.toSet()
+        val bomRevisionIds = inputs.mapNotNull { it.childBomRevisionId }.toSet()
+        val attributes = partRevisions.findAllById(revisionIds)
+        val scopeParts = parts.findAllById(partIds + attributes.map { it.partId }).filter { it.scopeId == scopeId }.map { it.id }.toSet()
+        if (!scopeParts.containsAll(partIds)) throw PlmException.notFound("자품목을 찾을 수 없습니다.")
+        if (attributes.size != revisionIds.size || attributes.any { it.partId !in scopeParts }) {
+            throw PlmException.notFound("자품목 개정을 찾을 수 없습니다.")
+        }
+        if (bomRevisionIds.isNotEmpty() && bomRevisions.findAllInScopeByIds(scopeId, bomRevisionIds).size != bomRevisionIds.size) {
+            throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
+        }
     }
 
     private fun validateLines(scopeId: String, inputs: List<BomLineInput>, existingKeys: Set<String>): List<ValidatedLine> {
