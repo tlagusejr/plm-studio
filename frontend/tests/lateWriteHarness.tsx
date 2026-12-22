@@ -20,6 +20,7 @@ const MEMBERS: Member[] = [
 
 interface ProjectState {
   project: Project;
+  members: Member[];
   gates: Gate[];
   deliverables: Deliverable[];
   revisions: Record<string, Revision[]>;
@@ -79,6 +80,7 @@ export function makeProjectState(id: string, name: string, version: number): Pro
       myRole: 'PM',
       projectVersion: version,
     },
+    members: MEMBERS.map((m) => ({ ...m })),
     gates: [
       {
         id: `${id}-g`,
@@ -223,7 +225,7 @@ export class FakeBackend {
 
     if (method === 'GET') {
       if (!section) return json(s.project);
-      if (section === 'members') return json({ projectVersion: version(), items: MEMBERS });
+      if (section === 'members') return json({ projectVersion: version(), items: s.members });
       if (section === 'gates') return json({ projectVersion: version(), items: s.gates });
       if (section === 'wbs') return json({ projectVersion: version(), progress: 0, tasks: s.tasks, dependencies: [] });
       if (section === 'tickets') return json({ projectVersion: version(), items: s.tickets });
@@ -241,6 +243,23 @@ export class FakeBackend {
     if (!section) {
       s.project = { ...s.project, ...body };
       return wrote(s.project);
+    }
+    if (section === 'members' && entityId) {
+      if (method === 'DELETE') {
+        s.members = s.members.filter((m) => m.userId !== entityId);
+        return wrote({ deleted: true });
+      }
+      const u = USERS.find((x) => x.id === entityId);
+      const updated: Member = {
+        userId: entityId,
+        displayName: u?.displayName ?? entityId,
+        role: body.role,
+      };
+      const exists = s.members.some((m) => m.userId === entityId);
+      s.members = exists
+        ? s.members.map((m) => (m.userId === entityId ? updated : m))
+        : [...s.members, updated];
+      return wrote(updated);
     }
     if (section === 'gates' && sub === 'submit') {
       s.gates = s.gates.map((g) => (g.id === entityId ? { ...g, status: 'IN_REVIEW', activeRequestId: 'app-x' } : g));

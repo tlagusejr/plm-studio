@@ -58,7 +58,8 @@ export const ApprovalsPage: React.FC = () => {
   const [validationMsg, setValidationMsg] = useState<string | null>(null);
   // Decisions in flight, keyed by session + approval so one item never locks or unlocks another
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [error, setError] = useState<ApiError | string | null>(null);
+  const [listError, setListError] = useState<ApiError | string | null>(null);
+  const [detailError, setDetailError] = useState<ApiError | string | null>(null);
 
   // Drop everything that belongs to the previous user/box before it can render or trigger a request
   const viewKey = `${sessionEpoch}:${box}`;
@@ -70,7 +71,8 @@ export const ApprovalsPage: React.FC = () => {
     setItems([]);
     setComment('');
     setValidationMsg(null);
-    setError(null);
+    setListError(null);
+    setDetailError(null);
     setLoadingList(true);
   }
 
@@ -96,11 +98,12 @@ export const ApprovalsPage: React.FC = () => {
 
       if (!preserveSelection) {
         setLoadingList(true);
-        setError(null);
+        setListError(null);
       }
       try {
         const res = await plmApi.listApprovals(box, ctx);
         if (listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
+        setListError(null);
         setItems(res.items);
         if (preserveSelection) {
           // Keep the just-decided approval selected & displayed in detail panel;
@@ -119,17 +122,18 @@ export const ApprovalsPage: React.FC = () => {
               setDetail(null);
               setComment('');
               setValidationMsg(null);
-              setError(null);
+              setDetailError(null);
             }
             return nextId;
           });
         } else {
           setSelectedId(null);
           setDetail(null);
+          setDetailError(null);
         }
       } catch (err) {
         if (isAbortError(err) || listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
-        setError(err instanceof ApiError ? err : String(err));
+        setListError(err instanceof ApiError ? err : String(err));
       } finally {
         cleanup();
         if (listSeqRef.current === seq && epochRef.current === reqEpoch) setLoadingList(false);
@@ -154,6 +158,7 @@ export const ApprovalsPage: React.FC = () => {
       };
 
       setDetail(null);
+      setDetailError(null);
       setLoadingDetail(true);
       try {
         const res = await plmApi.getApproval(id, ctx);
@@ -175,7 +180,7 @@ export const ApprovalsPage: React.FC = () => {
           return;
         }
         setDetail(null);
-        setError(err instanceof ApiError ? err : String(err));
+        setDetailError(err instanceof ApiError ? err : String(err));
       } finally {
         cleanup();
         if (
@@ -233,14 +238,14 @@ export const ApprovalsPage: React.FC = () => {
     setDetail(null);
     setComment('');
     setValidationMsg(null);
-    setError(null);
+    setDetailError(null);
     setSelectedId(id);
   };
 
   const handleAction = async (action: 'approve' | 'reject' | 'withdraw') => {
     if (!matchedDetail || matchedDetail.id !== selectedId) return;
     setValidationMsg(null);
-    setError(null);
+    setDetailError(null);
 
     if (action === 'reject' && !comment.trim()) {
       setValidationMsg('반려 사유는 필수입니다. 공백 없이 사유를 입력하세요.');
@@ -279,7 +284,7 @@ export const ApprovalsPage: React.FC = () => {
       }
     } catch (err) {
       if (isAbortError(err) || !isSameItem()) return;
-      setError(err instanceof ApiError ? err : String(err));
+      setDetailError(err instanceof ApiError ? err : String(err));
     } finally {
       setBusyKeys((prev) => {
         const next = new Set(prev);
@@ -350,19 +355,17 @@ export const ApprovalsPage: React.FC = () => {
       </div>
 
       <ErrorBanner
-        error={error}
-        onDismiss={() => setError(null)}
+        error={listError}
+        onDismiss={() => setListError(null)}
         onReload={() => {
-          setError(null);
-          void loadList();
-          if (selectedId) void loadDetail(selectedId);
+          setListError(null);
+          void loadList({ preserveSelection: selectedId !== null });
         }}
-        onViolationClick={handleNavigateViolation}
       />
 
       {loadingList ? (
         <LoadingState label="결재 목록을 불러오는 중입니다..." />
-      ) : items.length === 0 && !matchedDetail ? (
+      ) : items.length === 0 && !matchedDetail && !detailError ? (
         <EmptyState
           title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
           description="게이트 또는 산출물 개정을 상신하면 순차 결재가 여기에 표시됩니다."
@@ -410,7 +413,18 @@ export const ApprovalsPage: React.FC = () => {
 
           {/* Approval Detail & Decision */}
           <section className="lg:col-span-7 border border-[#e0e0e0] bg-white p-5 space-y-5" data-testid="approval-detail">
-            {loadingDetail || (selectedId && !matchedDetail && !error) ? (
+            <ErrorBanner
+              error={detailError}
+              onDismiss={() => setDetailError(null)}
+              onReload={() => {
+                setDetailError(null);
+                void loadList({ preserveSelection: true });
+                if (selectedId) void loadDetail(selectedId);
+              }}
+              onViolationClick={handleNavigateViolation}
+            />
+
+            {loadingDetail || (selectedId && !matchedDetail && !detailError) ? (
               <LoadingState label="결재 상세 정보를 불러오는 중입니다..." />
             ) : matchedDetail ? (
               <>
