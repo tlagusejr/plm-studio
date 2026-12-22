@@ -90,6 +90,15 @@ describe('409 STALE_VERSION conflict banner & manual reload recovery', () => {
     const nameInput = await screen.findByTestId('overview-project-name');
     expect(screen.getByTestId('project-header-version')).toHaveTextContent('v10');
 
+    // Wait for all initial background fetches (/projects, /members, /audit, /links) to settle
+    // before bumping serverVersion, preventing a late initial GET from overwriting v10 with v11.
+    await waitFor(() => {
+      expect(screen.getByTestId('member-row-u-pm')).toHaveTextContent('박프로 PM');
+      expect(screen.getByText('감사 기록이 없습니다.')).toBeInTheDocument();
+      expect(screen.getByText('연결된 PDM 항목이 없습니다.')).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: /NPD-001/ })).toBeInTheDocument();
+    });
+
     // Simulate another user bumping version on the server to 11
     serverVersion = 11;
 
