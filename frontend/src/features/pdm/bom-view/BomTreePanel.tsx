@@ -214,6 +214,7 @@ export const BomTreePanel: React.FC<BomTreePanelProps> = ({
             const isExpanded = expandable && !collapsedKeys.has(row.pathKey);
             const isSelected = row.pathKey === selectedKey;
             const isTabStop = row.pathKey === activeTabStopKey;
+            const isSubBomRow = row.parentKey !== BOM_ROOT_KEY;
             const pos = treeIndex.siblingPositions.get(row.pathKey) ?? {
               posInSet: 1,
               setSize: 1,
@@ -295,7 +296,7 @@ export const BomTreePanel: React.FC<BomTreePanelProps> = ({
                           <span>{changeMeta.label}</span>
                         </span>
                       )}
-                      {!row.editable && (
+                      {isSubBomRow && (
                         <span
                           className="bom-view__badge bom-view__badge--neutral"
                           title="하위 BOM에 속한 행은 해당 하위 BOM에서 편집할 수 있습니다."
