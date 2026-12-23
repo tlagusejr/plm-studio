@@ -7,11 +7,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.multipart.MultipartFile
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.EntityIds
+import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.CreateRevisionCommand
 import studio.plm.core.revision.FileMetaInput
+import studio.plm.core.revision.FileMetaView
 import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionChange
 import studio.plm.core.revision.RevisionService
@@ -34,6 +36,7 @@ import studio.plm.pdm.api.PdmRevisionView
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.requireEditor
+import studio.plm.pdm.shared.displayLabel
 import java.io.IOException
 import java.security.MessageDigest
 import java.time.Clock
@@ -52,6 +55,10 @@ class DocumentService(
     private val vault: PdmVaultStorage,
     private val clock: Clock,
 ) {
+    private data class LockedDocument(val doc: PdmDocument, val latest: RevisionView)
+
+    private class Upload(val fileName: String, val bytes: ByteArray, val mimeType: String?)
+
     @Transactional(readOnly = true)
     fun list(scopeId: String, q: String?, actor: Actor): PdmItemsResponse<DocumentView> {
         val scope = access.requireRead(scopeId, actor)
@@ -89,8 +96,7 @@ class DocumentService(
         val doc = documents.saveAndFlush(PdmDocument(scopeId, number, title, actor.userId))
         revisions.create(CreateRevisionCommand(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), PdmRefs.scope(scopeId), null, null, actor))
         audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), "PDM_DOCUMENT_CREATED", afterState = number)
-        val version = access.finishWrite(scopeId)
-        return PdmWriteResponse(scopeId, version, currentView(doc))
+        return finish(scopeId, doc)
     }
 
     @Transactional
@@ -99,17 +105,13 @@ class DocumentService(
             val doc = findDocument(scopeId, documentId)
             locked.requireDraftOwner(doc.ownerId, actor)
         }
-        vault.requireEnabled()
-        val doc = lockDocument(scopeId, documentId)
-        val latest = latestRevision(doc)
-        revisions.lockAll(listOf(latest.id))
+        val (doc, latest) = lockForChange(scopeId, documentId)
         if (latest.lifecycleState != LifecycleState.IN_WORK) throw PlmException.invalidTransition("작성 중인 최신 개정만 편집할 수 있습니다.")
         val title = requireTitle(input.title)
         val before = doc.title
         doc.title = title
         audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), "PDM_DOCUMENT_PUT", before, title)
-        val version = access.finishWrite(scopeId)
-        return PdmWriteResponse(scopeId, version, currentView(doc))
+        return finish(scopeId, doc)
     }
 
     @Transactional
@@ -118,16 +120,12 @@ class DocumentService(
             findDocument(scopeId, documentId)
             locked.requireEditor()
         }
-        vault.requireEnabled()
-        val doc = lockDocument(scopeId, documentId)
-        val latest = latestRevision(doc)
-        revisions.lockAll(listOf(latest.id))
+        val (doc, latest) = lockForChange(scopeId, documentId)
         if (latest.lifecycleState != LifecycleState.IN_WORK) throw PlmException.invalidTransition("작성 중인 최신 개정만 체크아웃할 수 있습니다.")
-        if (checkouts.existsByDocumentId(doc.id)) throw PlmException(studio.plm.core.common.ErrorCode.CHECKOUT_CONFLICT, "이미 체크아웃된 문서입니다.")
+        if (checkouts.existsByDocumentId(doc.id)) throw PlmException(ErrorCode.CHECKOUT_CONFLICT, "이미 체크아웃된 문서입니다.")
         checkouts.saveAndFlush(PdmDocumentCheckout(doc.id, actor.userId, clock.nowUtc(), latest.id))
         audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), "PDM_DOCUMENT_CHECKED_OUT", afterState = latest.id)
-        val version = access.finishWrite(scopeId)
-        return PdmWriteResponse(scopeId, version, currentView(doc))
+        return finish(scopeId, doc)
     }
 
     @Transactional
@@ -135,19 +133,14 @@ class DocumentService(
         access.lockForWrite(scopeId, actor, expected) { locked ->
             val doc = findDocument(scopeId, documentId)
             locked.requireEditor()
-            val checkout = checkouts.findByDocumentId(doc.id)
-            if (checkout != null && checkout.userId != actor.userId) throw PlmException.forbidden("체크아웃한 본인만 취소할 수 있습니다.")
+            requireNotHeldByOther(doc, actor, "체크아웃한 본인만 취소할 수 있습니다.")
         }
-        vault.requireEnabled()
-        val doc = lockDocument(scopeId, documentId)
-        val latest = latestRevision(doc)
-        revisions.lockAll(listOf(latest.id))
-        val checkout = checkouts.findByDocumentId(doc.id) ?: throw PlmException.invalidTransition("체크아웃 상태가 아닙니다.")
+        val (doc) = lockForChange(scopeId, documentId)
+        val checkout = requireCheckout(doc)
         checkouts.delete(checkout)
         checkouts.flush()
         audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), "PDM_DOCUMENT_CHECKOUT_CANCELLED", beforeState = checkout.userId)
-        val version = access.finishWrite(scopeId)
-        return PdmWriteResponse(scopeId, version, currentView(doc))
+        return finish(scopeId, doc)
     }
 
     @Transactional
@@ -162,34 +155,19 @@ class DocumentService(
         access.lockForWrite(scopeId, actor, expected) { locked ->
             val doc = findDocument(scopeId, documentId)
             locked.requireEditor()
-            val checkout = checkouts.findByDocumentId(doc.id)
-            if (checkout != null && checkout.userId != actor.userId) throw PlmException.forbidden("체크아웃한 본인만 체크인할 수 있습니다.")
+            requireNotHeldByOther(doc, actor, "체크아웃한 본인만 체크인할 수 있습니다.")
         }
-        vault.requireEnabled()
-        val doc = lockDocument(scopeId, documentId)
-        val latest = latestRevision(doc)
-        revisions.lockAll(listOf(latest.id))
-        val checkout = checkouts.findByDocumentId(doc.id) ?: throw PlmException.invalidTransition("체크아웃 상태가 아닙니다.")
+        val (doc, latest) = lockForChange(scopeId, documentId)
+        val checkout = requireCheckout(doc)
         if (checkout.baseRevisionId != latest.id || latest.lifecycleState != LifecycleState.IN_WORK) {
             throw PlmException.invalidTransition("체크아웃 기준의 작성 중 개정만 체크인할 수 있습니다.")
         }
         val normalizedNote = normalizeNote(note)
-        val fileName = requireFileName(file.originalFilename)
-        if (file.size > vault.maxBytes) {
-            throw PlmException.invalidInput(ViolationCode.FILE_TOO_LARGE, "file", "파일은 ${vault.maxBytes}바이트까지 저장할 수 있습니다.")
-        }
-        val bytes = readBytes(file)
-        if (bytes.size.toLong() > vault.maxBytes) {
-            throw PlmException.invalidInput(ViolationCode.FILE_TOO_LARGE, "file", "파일은 ${vault.maxBytes}바이트까지 저장할 수 있습니다.")
-        }
-        val mimeType = file.contentType?.trim()?.takeIf { it.isNotEmpty() }
-        if ((mimeType?.length ?: 0) > MAX_MIME_LENGTH) {
-            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "mimeType", "MIME 형식은 ${MAX_MIME_LENGTH}자 이하입니다.")
-        }
-        val storageKey = vault.store(bytes)
+        val upload = readUpload(file)
+        val storageKey = vault.store(upload.bytes)
         deleteOnRollback(storageKey)
         try {
-            val meta = FileMetaInput(fileName, bytes.size.toLong(), sha256(bytes), mimeType, storageKey)
+            val meta = FileMetaInput(upload.fileName, upload.bytes.size.toLong(), sha256(upload.bytes), upload.mimeType, storageKey)
             val scope = PdmRefs.scope(scopeId)
             val target = if (latest.file == null) {
                 revisions.attachFile(latest.id, scope, meta, actor)
@@ -202,10 +180,9 @@ class DocumentService(
             checkouts.flush()
             audit.record(
                 actor.userId, scope, PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), "PDM_DOCUMENT_CHECKED_IN",
-                beforeState = "${latest.revisionLabel}.${latest.iteration}", afterState = "${target.revisionLabel}.${target.iteration}",
+                beforeState = latest.displayLabel, afterState = target.displayLabel,
             )
-            val version = access.finishWrite(scopeId)
-            return PdmWriteResponse(scopeId, version, currentView(doc))
+            return finish(scopeId, doc)
         } catch (error: Throwable) {
             vault.delete(storageKey)
             throw error
@@ -234,10 +211,7 @@ class DocumentService(
             val doc = findDocument(scopeId, documentId)
             locked.requireDraftOwner(doc.ownerId, actor)
         }
-        vault.requireEnabled()
-        val doc = lockDocument(scopeId, documentId)
-        val latest = latestRevision(doc)
-        revisions.lockAll(listOf(latest.id))
+        val (doc, latest) = lockForChange(scopeId, documentId)
         if (input.change != RevisionChange.NEW_REVISION) {
             throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "change", "새 개정은 NEW_REVISION으로만 만들 수 있습니다.")
         }
@@ -249,10 +223,9 @@ class DocumentService(
         )
         audit.record(
             actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), "PDM_DOCUMENT_REVISION_CREATED",
-            beforeState = "${latest.revisionLabel}.${latest.iteration}", afterState = "${created.revisionLabel}.${created.iteration}",
+            beforeState = latest.displayLabel, afterState = created.displayLabel,
         )
-        val version = access.finishWrite(scopeId)
-        return PdmWriteResponse(scopeId, version, currentView(doc))
+        return finish(scopeId, doc)
     }
 
     @Transactional(readOnly = true)
@@ -270,8 +243,26 @@ class DocumentService(
         documentId.takeIf(EntityIds::isCanonical)?.let { documents.findByIdAndScopeId(it, scopeId) }
             ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
 
-    private fun lockDocument(scopeId: String, documentId: String): PdmDocument =
-        documents.findByIdAndScopeIdForUpdate(documentId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
+    /** 저장소 사용 여부를 확인한 뒤 문서 마스터 → 최신 개정 순으로 잠근다. 범위 루트를 잠근 뒤에만 부른다. */
+    private fun lockForChange(scopeId: String, documentId: String): LockedDocument {
+        vault.requireEnabled()
+        val doc = documents.findByIdAndScopeIdForUpdate(documentId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
+        val latest = latestRevision(doc)
+        revisions.lockAll(listOf(latest.id))
+        return LockedDocument(doc, latest)
+    }
+
+    private fun finish(scopeId: String, doc: PdmDocument): PdmWriteResponse<DocumentView> =
+        PdmWriteResponse(scopeId, access.finishWrite(scopeId), currentView(doc))
+
+    /** 버전 확인보다 먼저 보는 행위 권한. 체크아웃이 없는 상태는 잠근 뒤 [requireCheckout]이 전이 오류로 판정한다. */
+    private fun requireNotHeldByOther(doc: PdmDocument, actor: Actor, message: String) {
+        val checkout = checkouts.findByDocumentId(doc.id)
+        if (checkout != null && checkout.userId != actor.userId) throw PlmException.forbidden(message)
+    }
+
+    private fun requireCheckout(doc: PdmDocument): PdmDocumentCheckout =
+        checkouts.findByDocumentId(doc.id) ?: throw PlmException.invalidTransition("체크아웃 상태가 아닙니다.")
 
     private fun latestRevision(doc: PdmDocument): RevisionView =
         revisions.findLatest(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id)) ?: throw PlmException.notFound("문서 개정을 찾을 수 없습니다.")
@@ -298,7 +289,7 @@ class DocumentService(
             checkout = checkout?.let { DocumentCheckoutView(it.userId, it.checkedOutAt, it.baseRevisionId) },
         )
 
-    private fun fileView(file: studio.plm.core.revision.FileMetaView): DocumentFileView =
+    private fun fileView(file: FileMetaView): DocumentFileView =
         DocumentFileView(file.fileName, file.sizeBytes, file.sha256, file.mimeType)
 
     private fun requireTitle(raw: String): String {
@@ -312,6 +303,25 @@ class DocumentService(
         val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (value.length > MAX_NOTE_LENGTH) throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "note", "사유는 ${MAX_NOTE_LENGTH}자 이하입니다.")
         return value
+    }
+
+    /** 파일명 → 신고된 크기 → 실제 크기 → MIME 순으로 확인한다. 신고된 크기가 넘으면 본문을 읽지 않는다. */
+    private fun readUpload(file: MultipartFile): Upload {
+        val fileName = requireFileName(file.originalFilename)
+        requireWithinLimit(file.size)
+        val bytes = readBytes(file)
+        requireWithinLimit(bytes.size.toLong())
+        val mimeType = file.contentType?.trim()?.takeIf { it.isNotEmpty() }
+        if ((mimeType?.length ?: 0) > MAX_MIME_LENGTH) {
+            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "mimeType", "MIME 형식은 ${MAX_MIME_LENGTH}자 이하입니다.")
+        }
+        return Upload(fileName, bytes, mimeType)
+    }
+
+    private fun requireWithinLimit(size: Long) {
+        if (size > vault.maxBytes) {
+            throw PlmException.invalidInput(ViolationCode.FILE_TOO_LARGE, "file", "파일은 ${vault.maxBytes}바이트까지 저장할 수 있습니다.")
+        }
     }
 
     private fun requireFileName(raw: String?): String {

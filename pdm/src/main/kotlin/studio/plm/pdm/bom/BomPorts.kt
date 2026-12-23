@@ -28,6 +28,7 @@ import studio.plm.pdm.part.PartService
 import studio.plm.pdm.part.PdmPartRepository
 import studio.plm.pdm.part.PdmPartRevisionRepository
 import studio.plm.pdm.shared.PdmScopeRepository
+import studio.plm.pdm.shared.displayLabel
 
 /** ECO 릴리스 대상 BOM. 유형 고유 검증은 고정한 루트·자품목·하위 BOM 개정의 발행 여부다. */
 @Component
@@ -128,7 +129,7 @@ class BomReferenceReader(
         val rootPart = parts.findById(bom.rootPartId).orElse(null)
         return PdmReference(
             scopeId = bom.scopeId,
-            displayName = "${rootPart?.number ?: bom.rootPartId} BOM ${selected.revisionLabel}.${selected.iteration}",
+            displayName = "${rootPart?.number ?: bom.rootPartId} BOM ${selected.displayLabel}",
             revisionId = selected.id,
         )
     }

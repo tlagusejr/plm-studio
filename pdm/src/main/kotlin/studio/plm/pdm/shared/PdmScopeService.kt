@@ -26,6 +26,7 @@ import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
+import studio.plm.pdm.api.LockedPdmScope
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmDeletedResult
 import studio.plm.pdm.api.PdmDemoContributor
@@ -90,15 +91,19 @@ class PdmScopeService(
 
     @Transactional
     fun putMember(scopeId: String, userId: String, role: PdmRole, actor: Actor, expected: Long): PdmWriteResponse<PdmMemberView> {
-        val scope = access.lockForWrite(scopeId, actor, expected) { if (it.role != PdmRole.MANAGER) throw PlmException.forbidden() }
+        val scope = access.lockForWrite(scopeId, actor, expected) { it.requireManager() }
         if (!EntityIds.isCanonical(userId) || userId !in users.findActiveIds(listOf(userId))) {
             throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, "userId", "활성 사용자가 아닙니다.")
         }
         val existing = members.findByScopeIdAndUserId(scopeId, userId)
         val before = existing?.role
         if (before != role) {
-            if (existing != null) requireReleasable(scope.ownerId, existing, keepsEditing = role.canEdit)
-            if (existing == null) members.saveAndFlush(PdmScopeMember(scopeId, userId, role)) else existing.role = role
+            if (existing == null) {
+                members.saveAndFlush(PdmScopeMember(scopeId, userId, role))
+            } else {
+                requireReleasable(scope.ownerId, existing, keepsEditing = role.canEdit)
+                existing.role = role
+            }
         }
         audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.MEMBER, userId), "PDM_MEMBER_PUT", before?.name, role.name)
         val view = PdmMemberView(userId, users.findViews(listOf(userId)).getValue(userId).displayName, role)
@@ -111,7 +116,7 @@ class PdmScopeService(
         val scope = access.lockForWrite(scopeId, actor, expected) {
             member = userId.takeIf(EntityIds::isCanonical)?.let { id -> members.findByScopeIdAndUserId(scopeId, id) }
                 ?: throw PlmException.notFound("멤버를 찾을 수 없습니다.")
-            if (it.role != PdmRole.MANAGER) throw PlmException.forbidden()
+            it.requireManager()
         }
         requireReleasable(scope.ownerId, member, keepsEditing = false)
         members.delete(member)
@@ -122,6 +127,10 @@ class PdmScopeService(
     @Transactional(readOnly = true)
     fun audit(scopeId: String, actor: Actor): PdmItemsResponse<AuditView> =
         PdmItemsResponse(access.requireRead(scopeId, actor).version, audit.list(PdmRefs.scope(scopeId)))
+
+    private fun LockedPdmScope.requireManager() {
+        if (role != PdmRole.MANAGER) throw PlmException.forbidden()
+    }
 
     /** 요청 문자열이 아니라 DB에서 읽은 멤버의 ID로 비교한다. 대소문자를 구분하지 않는 DB에서도 소유자 보호가 풀리지 않는다. */
     private fun requireReleasable(ownerId: String, member: PdmScopeMember, keepsEditing: Boolean) {
