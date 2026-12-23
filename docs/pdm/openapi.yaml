@@ -536,6 +536,31 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/export:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: exportBom
+      summary: 다단계 전개 XLSX
+      description: |-
+        revisionId가 있으면 그 개정, 없으면 최신 개정이다. 없는 개정은 404이며 최신본으로 대체하지 않는다. 권한은 트리와 같다.
+        시트 하나(BOM)에 머리글, 루트(레벨 0, 수량 1), 트리 순서의 전개 행을 담는다. 열은 레벨, 상위 품번, 순번, 품번, 품명, 품목 개정, 수량, 누계 수량, 단위, 비고, 하위 BOM(Y/N)이며 모든 셀은 수식이 아닌 inline text다.
+        전개 라인은 5,000개(루트 포함 5,001행), 레벨은 100, 셀은 32,767자까지다. 넘으면 일부만 돌려주지 않고 400 INVALID_INPUT + OUT_OF_RANGE다.
+        Content-Disposition은 attachment이며 파일 이름은 <루트 품번>_BOM_<개정>.<반복>_<상태>.xlsx다. X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다.
+      parameters:
+        - {name: revisionId, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/boms/{bomId}/diff:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}

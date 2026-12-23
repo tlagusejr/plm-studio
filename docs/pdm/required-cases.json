@@ -65,6 +65,13 @@
     {"id": "PDF-11", "owner": "C", "layer": "vitest", "case": "사용자 전환 시 미리보기 해제, 늦은 본문 버림"},
     {"id": "PDF-12", "owner": "C", "layer": "vitest", "case": "PDF 개정 연결·해제의 If-Match, 버전 충돌은 자동 재전송 없음"},
     {"id": "PDF-13", "owner": "C", "layer": "vitest", "case": "저장 전 초안이 있으면 첨부 변경 차단, PDF 아닌 응답은 열지 않음"},
-    {"id": "E2E-06", "owner": "C", "layer": "e2e", "case": "Vault PDF 연결 → 미리보기·다운로드 → 고정 확인 → 새 반복 복사 → 해제"}
+    {"id": "E2E-06", "owner": "C", "layer": "e2e", "case": "Vault PDF 연결 → 미리보기·다운로드 → 고정 확인 → 새 반복 복사 → 해제"},
+    {"id": "BOM-13", "owner": "A", "layer": "junit", "case": "XLSX 행이 트리와 같고 공유 조립품·정확한 소수 누계·고정 개정을 유지하며 생략하면 최신 개정"},
+    {"id": "BOM-14", "owner": "A", "layer": "junit", "case": "내보내기의 401·403·404와 정규 ID, 없는 개정 대체 금지, 상태·감사·버전 불변"},
+    {"id": "BOM-15", "owner": "A", "layer": "junit", "case": "라인 5,000·레벨 100·셀 32,767자 경계와 손상 순환 방어"},
+    {"id": "BOM-16", "owner": "A", "layer": "junit", "case": "수식 없는 올바른 XLSX, 특수 문자·_xHHHH_ 보존, 같은 입력은 같은 바이트"},
+    {"id": "UI-06", "owner": "C", "layer": "vitest", "case": "보이는 BOM 개정 ID로 인증 Blob을 받아 저장하고 URL을 해제, 오류 표시"},
+    {"id": "UI-07", "owner": "C", "layer": "vitest", "case": "초안·충돌 상태의 내보내기 차단, 사용자·개정 전환 뒤 늦은 파일 버림"},
+    {"id": "E2E-07", "owner": "C", "layer": "e2e", "case": "다단계 BOM XLSX 다운로드의 행 확인 → 새 반복 뒤 과거 개정 불변"}
   ]
 }

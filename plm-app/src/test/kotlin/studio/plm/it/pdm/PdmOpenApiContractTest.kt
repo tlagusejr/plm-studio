@@ -34,7 +34,7 @@ class PdmOpenApiContractTest {
             "get S/parts", "post S/parts", "get S/parts/{partId}", "put S/parts/{partId}", "get S/parts/{partId}/revisions",
             "post S/parts/{partId}/revisions", "get S/parts/{partId}/where-used",
             "get S/boms", "post S/boms", "get S/boms/{bomId}", "put S/boms/{bomId}", "get S/boms/{bomId}/revisions",
-            "post S/boms/{bomId}/revisions", "get S/boms/{bomId}/tree", "get S/boms/{bomId}/diff",
+            "post S/boms/{bomId}/revisions", "get S/boms/{bomId}/tree", "get S/boms/{bomId}/diff", "get S/boms/{bomId}/export",
             "get S/documents", "post S/documents", "get S/documents/{documentId}", "put S/documents/{documentId}",
             "post S/documents/{documentId}/checkout", "post S/documents/{documentId}/checkin", "post S/documents/{documentId}/cancel-checkout",
             "get S/documents/{documentId}/revisions", "post S/documents/{documentId}/revisions",

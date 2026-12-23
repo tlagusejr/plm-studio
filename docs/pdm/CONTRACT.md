@@ -30,7 +30,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 
 ## 2. HTTP 규칙
 
-경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 43개 작업은 openapi.yaml에 있다.
+경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 44개 작업은 openapi.yaml에 있다.
 
 | 종류 | 응답 |
 |---|---|
@@ -205,6 +205,14 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`), `%PDF-` 시작, 20MB 상한을 연결과 본문 읽기 때 확인한다. 위반은 400이다. **악성 코드 검사가 아니다.**
 - 저장소가 꺼져 있으면 연결과 본문은 404이고 목록과 해제는 된다.
 - 문서 개정의 발행 여부는 표시만 한다. ECO 대상과 품목 발행 조건은 바꾸지 않는다.
+
+**BOM XLSX 내보내기(3-A)**: `GET …/boms/{bomId}/export?revisionId=`는 저장 없이 상세·트리 조회를 그대로 써서 시트 하나를 만든다. 형식과 열은 openapi.yaml이 기준이다. SQL·의존성 추가는 없다.
+
+- REPEATABLE READ 읽기 전용 트랜잭션에서 개정을 먼저 확정하고 그 개정의 트리를 만든다. `revisionId`를 지정했는데 없으면 404다. scopeVersion·감사·데이터를 바꾸지 않는다.
+- 행 수는 머리글을 빼고 루트 1행 + 전개 라인이다. 라인 상한은 트리와 같은 5,000개다. 레벨 100 상한은 내보내기에만 있고 트리 API는 그대로다. 손상된 순환 데이터는 트리처럼 같은 하위 BOM 개정을 경로 안에서 다시 펼치지 않는다.
+- 수량과 누계는 `BigDecimal`의 `toPlainString` 문자열이며 단위를 환산하지 않는다. 문자열은 원문 그대로 inline text로 넣어 수식이 되지 않는다. XML에 넣을 수 없는 문자는 `_xHHHH_`로 쓴다.
+- 같은 데이터는 같은 바이트다. 작성 중인 고정 품목 개정을 고치면 그 개정을 쓰는 파일의 품명도 트리처럼 바뀐다.
+- 화면은 보이는 BOM 개정 ID를 지정해 받는다. 저장하지 않은 초안, 충돌, 재조회 실패 상태에서는 받지 않는다.
 
 **MBOM 확장**: 이번에 구현하지 않는다. `usage_code`가 MBOM을 이미 허용하고 `(bom_revision_id, line_key)`가 유일하므로, 기존 테이블과 발행본을 바꾸지 않고 원본 EBOM 개정·행 대응 테이블만 더하면 된다. `bom-mbom-extension.sql`이 그 예시이며 계약 테스트가 H2에서 실행한다.
 

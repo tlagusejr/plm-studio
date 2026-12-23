@@ -235,8 +235,9 @@ class BomService(
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), detail(scopeId, bom, row, created, created.id))
     }
 
+    /** [maxDepth]를 주면 그 레벨을 넘는 전개를 거절한다. 트리 API는 주지 않아 기존처럼 노드 수만 제한한다. */
     @Transactional(readOnly = true)
-    fun tree(scopeId: String, bomId: String, revisionId: String?, actor: Actor): PdmItemResponse<BomTree> {
+    fun tree(scopeId: String, bomId: String, revisionId: String?, actor: Actor, maxDepth: Int? = null): PdmItemResponse<BomTree> {
         val scope = access.requireRead(scopeId, actor)
         val bom = requireBom(scopeId, bomId)
         val (row, _) = if (revisionId == null) requireCurrentRevision(bom) else requireRevision(bom.id, revisionId)
@@ -245,6 +246,9 @@ class BomService(
 
         fun walk(bomRevisionId: String, path: List<String>, parentQuantity: BigDecimal, depth: Int, visiting: Set<String>) {
             cache.getOrPut(bomRevisionId) { lineViewsOf(bomRevisionId) }.forEach { line ->
+                if (maxDepth != null && depth > maxDepth) {
+                    throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 레벨은 ${maxDepth}을 넘을 수 없습니다.")
+                }
                 val childPath = path + line.lineKey
                 val total = parentQuantity.multiply(PdmQuantity.parse(line.quantity, "quantity"))
                 nodes += BomTreeNode(

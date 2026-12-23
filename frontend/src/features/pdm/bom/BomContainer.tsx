@@ -1,11 +1,12 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { History, RefreshCw } from 'lucide-react';
+import { Download, History, RefreshCw } from 'lucide-react';
 import { ApiError } from '../../../api/client';
-import { pdmApi } from '../../../api/pdm';
+import { pdmApi, XLSX_TYPE } from '../../../api/pdm';
 import type {
   BomDetail,
   BomRevisionCreate,
+  DocumentDownload,
   PdmItemsResponse,
   PdmRevisionView,
   PdmScope,
@@ -36,6 +37,7 @@ import {
   isStaleVersion,
   toDisplayError,
   toViewError,
+  triggerBrowserDownload,
 } from '../common/pdmHelpers';
 import { pdmPermissions } from '../common/usePdmScope';
 import {
@@ -160,6 +162,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     targetId: `bom-revision:${bomId}`,
     send: (payload, version, ctx) => pdmApi.createBomRevision(scoped.id, bomId, payload, version, ctx),
   });
+
+  // 화면에 보이는 개정이 바뀌면 대상 키도 바뀌어 늦게 온 파일은 저장하지 않는다.
+  const shownRevisionId = detail?.revision.revisionId ?? '';
+  const exportMutation = useScopedMutation<string, DocumentDownload>({
+    scopeId: scoped.id,
+    targetId: `bom-export:${bomId}:${revisionId ?? 'latest'}:${shownRevisionId}`,
+    send: (exportRevisionId, _version, ctx) => pdmApi.exportBom(scoped.id, bomId, exportRevisionId, ctx),
+  });
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  useEffect(() => setExportMessage(null), [contextKey, sessionEpoch, shownRevisionId]);
 
   const clientFieldErrors = useMemo(() => validateDraft(draft.value), [draft.value]);
   const fieldErrors = useMemo(() => {
@@ -410,6 +422,26 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const revisionCreateDisabledReason =
     draft.dirty || conflict || save.pending ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.' : undefined;
 
+  // 파일은 저장된 서버 개정으로 만든다. 화면과 다를 수 있는 상태에서는 받지 않는다.
+  const exportDisabledReason =
+    draft.dirty || conflict || save.pending
+      ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.'
+      : stale || dataQuery.status !== 'ready' || revisionMutation.pending
+        ? '최신 데이터를 확인한 뒤 내보내세요.'
+        : undefined;
+
+  const onExport = async () => {
+    setExportMessage(null);
+    const outcome = await exportMutation.run(shownRevisionId, 0);
+    if (outcome.kind !== 'applied') return;
+    const { blob, contentType, fileName } = outcome.result;
+    if (contentType?.split(';')[0].trim().toLowerCase() !== XLSX_TYPE) {
+      setExportMessage('XLSX가 아닌 응답이라 저장하지 않았습니다.');
+      return;
+    }
+    triggerBrowserDownload(blob, fileName ?? 'bom.xlsx');
+  };
+
   return (
     <div className="space-y-4" data-testid="pdm-bom-container">
       {data && detail && root && (
@@ -480,6 +512,17 @@ export const BomContainer: React.FC<BomContainerProps> = ({
               <Button
                 variant="tertiary"
                 size="sm"
+                data-testid="pdm-bom-export-btn"
+                disabled={!!exportDisabledReason || exportMutation.pending}
+                disabledReason={exportDisabledReason}
+                onClick={() => void onExport()}
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                {exportMutation.pending ? '내보내는 중...' : 'XLSX 내보내기'}
+              </Button>
+              <Button
+                variant="tertiary"
+                size="sm"
                 data-testid="pdm-bom-reload-btn"
                 onClick={() => {
                   void dataQuery.reload();
@@ -494,6 +537,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           {dataQuery.error ? (
             <ErrorBanner error={toDisplayError(dataQuery.error)} onReload={() => void dataQuery.reload()} />
           ) : null}
+          <ErrorBanner error={toDisplayError(exportMutation.error)} onDismiss={exportMutation.clearError} />
+          {exportMessage && (
+            <p role="alert" className="text-xs text-[#da1e28]">
+              {exportMessage}
+            </p>
+          )}
         </div>
       )}
 

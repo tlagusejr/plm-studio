@@ -42,6 +42,8 @@ import type {
   WhereUsedPath,
 } from './types';
 
+export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
 function scopePath(scopeId: string): string {
   return `/pdm/scopes/${encodeURIComponent(scopeId)}`;
 }
@@ -60,7 +62,7 @@ function attachmentsPath(scopeId: string, partId: string, revisionId: string): s
 }
 
 /**
- * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 43개 작업).
+ * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 44개 작업).
  *
  * - 기존 범위의 모든 쓰기는 If-Match: "<scopeVersion>"을 보낸다(POST /pdm/scopes만 예외).
  * - 고정 개정을 지정한 조회는 revisionId를 그대로 보낸다. 없으면 404이며 최신본으로 대체하지 않는다.
@@ -300,6 +302,13 @@ export const pdmApi = {
       withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/tree`, { revisionId }),
       { ctx },
     );
+  },
+  /** 지정한 BOM 개정의 다단계 전개를 XLSX로 받는다. 오류 본문은 JSON이라 Accept에 함께 넣는다. */
+  exportBom(scopeId: string, bomId: string, revisionId: string, ctx: RequestContext): Promise<DocumentDownload> {
+    return requestBlob(withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/export`, { revisionId }), {
+      ctx,
+      accept: `${XLSX_TYPE}, application/json`,
+    });
   },
   getBomDiff(
     scopeId: string,
