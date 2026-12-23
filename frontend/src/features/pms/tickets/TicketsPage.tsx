@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import { createLinkedAbortController } from '../../../api/dateUtils';
 import type { Gate, Member, Project, TicketFilter, TicketKind, TicketStatus } from '../../../api/types';
 import { EmptyState, ErrorBanner, LoadingState, RemoteUpdateBanner } from '../../../components/CarbonUI';
@@ -70,11 +70,7 @@ export const TicketsPage: React.FC = () => {
       setRemoteDetectedVersion(maxOther > p.projectVersion ? maxOther : null);
     } catch (err) {
       if (isAbortError(err) || !isCurrent()) return;
-      setError(
-        err instanceof ApiError
-          ? err
-          : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
-      );
+      setError(toApiError(err));
       setProject(null);
       setGates([]);
       setMembers([]);

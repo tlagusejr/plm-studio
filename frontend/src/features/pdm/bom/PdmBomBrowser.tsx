@@ -12,11 +12,12 @@ import type {
   PdmScope,
   PdmWriteResponse,
 } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import type { BomViewProps } from '../contract/bomView';
 import { PdmNoScope } from '../common/PdmNoScope';
+import { PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
@@ -24,21 +25,6 @@ import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUser
 import { BomContainer } from './BomContainer';
 
 const BOM_SELECTION_KEYS = ['bom', 'bomRev'] as const;
-
-function lifecycleTone(state: BomSummary['revision']['state']): BadgeTone {
-  switch (state) {
-    case 'IN_WORK':
-      return 'info';
-    case 'IN_REVIEW':
-      return 'warning';
-    case 'RELEASED':
-      return 'success';
-    case 'REJECTED':
-      return 'error';
-    case 'OBSOLETE':
-      return 'neutral';
-  }
-}
 
 export interface PdmBomBrowserProps {
   View: React.ComponentType<BomViewProps>;
@@ -201,10 +187,7 @@ const BomWorkspace: React.FC<{
                       <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">
                         {bom.rootPartNumber}
                       </span>
-                      <StatusBadge
-                        tone={lifecycleTone(bom.revision.state)}
-                        label={`${formatPdmRevisionLabel(bom.revision.revisionLabel, bom.revision.iteration)} · ${LIFECYCLE_LABELS[bom.revision.state]}`}
-                      />
+                      <PdmRevisionBadge revision={bom.revision} />
                     </div>
                     <p className="text-xs text-[#161616]">
                       {bom.rootPartName} · {bom.usage}

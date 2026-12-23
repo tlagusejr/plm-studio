@@ -194,7 +194,7 @@ class ProjectService(
     fun member(id: String, userId: String, actor: Actor, version: Long, role: ProjectRole?): ProjectWriteResponse<Any> {
         var old: ProjectMember? = null
         val scope = access.lockForWrite(id, actor, version) {
-            old = userId.takeIf(EntityIds::isCanonical)?.let { user -> members.findByProjectIdAndUserId(id, user) }
+            old = EntityIds.findCanonical(userId) { user -> members.findByProjectIdAndUserId(id, user) }
             if (old == null && role == null) throw PlmException.notFound()
             it.requirePm()
         }

@@ -2,7 +2,6 @@
 import { Link } from 'react-router-dom';
 import { History, RefreshCw } from 'lucide-react';
 import { ApiError } from '../../../api/client';
-import { LIFECYCLE_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
   BomDetail,
@@ -26,9 +25,11 @@ import {
   type BomViewRoot,
   type BomViewRow,
 } from '../contract/bomView';
-import { Button, ErrorBanner, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { Button, ErrorBanner, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
+import { draftConflict } from '../common/pdmDraftState';
+import { PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import {
   asApiError,
   formatPdmRevisionLabel,
@@ -66,21 +67,6 @@ export interface BomContainerProps {
   onSelectRevision: (revisionId: string | null) => void;
   onListChanged: () => void;
   onOpenPart: (partId: string, partRevisionId: string) => void;
-}
-
-function revisionTone(state: PdmRevisionView['state']): BadgeTone {
-  switch (state) {
-    case 'IN_WORK':
-      return 'info';
-    case 'IN_REVIEW':
-      return 'warning';
-    case 'RELEASED':
-      return 'success';
-    case 'REJECTED':
-      return 'error';
-    case 'OBSOLETE':
-      return 'neutral';
-  }
 }
 
 export const BomContainer: React.FC<BomContainerProps> = ({
@@ -194,11 +180,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stale, draft.baseVersion]);
-  const conflict: BomDraftState['conflict'] = stale
-    ? { kind: 'save-rejected', remoteVersion: draft.remote?.version ?? null }
-    : draft.remote
-      ? { kind: 'remote-changed', remoteVersion: draft.remote.version }
-      : null;
+  const conflict = draftConflict(stale, draft.remote);
   const saveError = conflict
     ? null
     : clientSaveError
@@ -449,10 +431,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 </option>
                 <BomRevisionOptions revisions={revisions} />
               </select>
-              <StatusBadge
-                tone={revisionTone(detail.revision.state)}
-                label={`${formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)} · ${LIFECYCLE_LABELS[detail.revision.state]}`}
-              />
+              <PdmRevisionBadge revision={detail.revision} />
               {revisionId && <StatusBadge tone="neutral" label="고정 개정" />}
               <span className="text-[11px] text-[#525252] font-mono-num">
                 루트 {detail.rootPartNumber} {root.partRevision}

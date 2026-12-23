@@ -31,7 +31,7 @@ class ApprovalCommandFacade(
         expectedVersion: Long,
     ): ApprovalDecisionResult {
         TransactionGuard.requireInactive("결재 결정 파사드")
-        val scope = approvalId.takeIf(EntityIds::isCanonical)?.let(::findScope) ?: throw PlmException.notFound("결재 요청을 찾을 수 없습니다.")
+        val scope = EntityIds.findCanonical(approvalId, ::findScope) ?: throw PlmException.notFound("결재 요청을 찾을 수 없습니다.")
         val handler = handlerFor(scope.module)
         probe.ifAvailable { it.afterScopeResolved(approvalId, scope) }
         return handler.decide(ApprovalDecisionCommand(approvalId, scope, decision, comment, actor, expectedVersion))

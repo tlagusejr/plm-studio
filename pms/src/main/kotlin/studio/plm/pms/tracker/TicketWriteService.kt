@@ -184,7 +184,7 @@ class TicketWriteService(
     }
 
     private fun findTicket(projectId: String, ticketId: String): Ticket =
-        ticketId.takeIf(EntityIds::isCanonical)?.let { tickets.findByIdAndProjectId(it, projectId) }
+        EntityIds.findCanonical(ticketId) { tickets.findByIdAndProjectId(it, projectId) }
             ?: throw PlmException.notFound("티켓을 찾을 수 없습니다.")
 
     /** PM과 MEMBER가 등록하되 MEMBER는 자신 담당·blocking=false로만 등록한다. */

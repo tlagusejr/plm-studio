@@ -114,7 +114,7 @@ class PdmScopeService(
     fun deleteMember(scopeId: String, userId: String, actor: Actor, expected: Long): PdmWriteResponse<PdmDeletedResult> {
         lateinit var member: PdmScopeMember
         val scope = access.lockForWrite(scopeId, actor, expected) {
-            member = userId.takeIf(EntityIds::isCanonical)?.let { id -> members.findByScopeIdAndUserId(scopeId, id) }
+            member = EntityIds.findCanonical(userId) { id -> members.findByScopeIdAndUserId(scopeId, id) }
                 ?: throw PlmException.notFound("멤버를 찾을 수 없습니다.")
             it.requireManager()
         }

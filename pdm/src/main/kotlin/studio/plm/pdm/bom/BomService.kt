@@ -352,10 +352,10 @@ class BomService(
     }
 
     private fun requirePart(scopeId: String, partId: String, notFoundMessage: String): PdmPart =
-        partId.takeIf(EntityIds::isCanonical)?.let { parts.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound(notFoundMessage)
+        EntityIds.findCanonical(partId) { parts.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound(notFoundMessage)
 
     private fun requireBom(scopeId: String, bomId: String): PdmBomView =
-        bomId.takeIf(EntityIds::isCanonical)?.let { boms.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
+        EntityIds.findCanonical(bomId) { boms.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
 
     private fun requireCurrentRevision(bom: PdmBomView): Pair<PdmBomRevision, RevisionView> {
         val core = requireLatest(bom)
@@ -390,7 +390,7 @@ class BomService(
 
     /** 다른 범위의 개정은 존재 여부를 숨겨 404로, 같은 범위의 다른 품목 개정은 400 불일치로 거부한다. */
     private fun requirePartRevisionInScope(scopeId: String, revisionId: String, notFoundMessage: String): PdmPartRevision {
-        val attributes = revisionId.takeIf(EntityIds::isCanonical)?.let { partRevisions.findById(it).orElse(null) }
+        val attributes = EntityIds.findCanonical(revisionId) { partRevisions.findById(it).orElse(null) }
             ?: throw PlmException.notFound(notFoundMessage)
         parts.findById(attributes.partId).orElse(null)?.takeIf { it.scopeId == scopeId }
             ?: throw PlmException.notFound(notFoundMessage)

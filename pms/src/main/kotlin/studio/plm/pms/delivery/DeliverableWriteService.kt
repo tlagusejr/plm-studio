@@ -234,7 +234,7 @@ class DeliverableWriteService(
     }
 
     private fun findRevisionOf(projectId: String, deliverable: Deliverable, revisionId: String): RevisionView {
-        val revision = revisionId.takeIf(EntityIds::isCanonical)?.let { revisions.find(it) } ?: throw PlmException.notFound("리비전을 찾을 수 없습니다.")
+        val revision = EntityIds.findCanonical(revisionId) { revisions.find(it) } ?: throw PlmException.notFound("리비전을 찾을 수 없습니다.")
         if (revision.ownerRef.withoutRevision() != PmsRefs.deliverable(deliverable.id)) {
             throw PlmException.notFound("산출물의 리비전을 찾을 수 없습니다.")
         }

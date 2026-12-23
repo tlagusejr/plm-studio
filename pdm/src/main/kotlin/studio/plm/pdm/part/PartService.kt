@@ -175,15 +175,14 @@ class PartService(
 
     /** 릴리스 대상과 참조 해석도 이 조회 창구를 쓴다. 범위 확인은 호출자가 먼저 한다. */
     internal fun requirePart(scopeId: String, partId: String): PdmPart =
-        partId.takeIf(EntityIds::isCanonical)?.let { parts.findByIdAndScopeId(it, scopeId) }
+        EntityIds.findCanonical(partId) { parts.findByIdAndScopeId(it, scopeId) }
             ?: throw PlmException.notFound("품목을 찾을 수 없습니다.")
 
     internal fun requireLatest(part: PdmPart): RevisionView =
         revisions.findLatest(PdmRefs.ref(PdmRefs.PART, part.id)) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
 
     private fun requireRevision(part: PdmPart, revisionId: String): RevisionView =
-        revisionId.takeIf(EntityIds::isCanonical)
-            ?.let { partRevisions.findByIdAndPartId(it, part.id) }
+        EntityIds.findCanonical(revisionId) { partRevisions.findByIdAndPartId(it, part.id) }
             ?.let { revisions.find(it.id) }
             ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
 

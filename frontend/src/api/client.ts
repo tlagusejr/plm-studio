@@ -67,6 +67,13 @@ export class ApiError extends Error {
   }
 }
 
+/** 서버 오류는 그대로, 네트워크 실패처럼 응답이 없는 오류는 원문(String(err))을 담은 ApiError로 바꾼다. */
+export function toApiError(err: unknown): ApiError {
+  return err instanceof ApiError
+    ? err
+    : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] });
+}
+
 export function isAbortError(err: unknown): boolean {
   return (
     (err instanceof DOMException && err.name === 'AbortError') ||

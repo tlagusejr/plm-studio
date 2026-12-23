@@ -8,6 +8,7 @@ import org.springframework.web.multipart.MultipartFile
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ErrorCode
+import studio.plm.core.common.FileNames
 import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
@@ -240,7 +241,7 @@ class DocumentService(
     }
 
     private fun findDocument(scopeId: String, documentId: String): PdmDocument =
-        documentId.takeIf(EntityIds::isCanonical)?.let { documents.findByIdAndScopeId(it, scopeId) }
+        EntityIds.findCanonical(documentId) { documents.findByIdAndScopeId(it, scopeId) }
             ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
 
     /** 저장소 사용 여부를 확인한 뒤 문서 마스터 → 최신 개정 순으로 잠근다. 범위 루트를 잠근 뒤에만 부른다. */
@@ -268,7 +269,7 @@ class DocumentService(
         revisions.findLatest(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id)) ?: throw PlmException.notFound("문서 개정을 찾을 수 없습니다.")
 
     private fun pinnedRevision(doc: PdmDocument, revisionId: String): RevisionView =
-        revisionId.takeIf(EntityIds::isCanonical)?.let { revisions.find(it) }
+        EntityIds.findCanonical(revisionId) { revisions.find(it) }
             ?.takeIf { it.ownerRef.withoutRevision() == PdmRefs.ref(PdmRefs.DOCUMENT, doc.id) }
             ?: throw PlmException.notFound("문서 개정을 찾을 수 없습니다.")
 
@@ -326,9 +327,7 @@ class DocumentService(
 
     private fun requireFileName(raw: String?): String {
         val name = raw?.trim().orEmpty()
-        val invalid = name.isEmpty() || name.length > 255 || name == "." || name == ".." ||
-            name.any { it == '/' || it == '\\' || it.isISOControl() }
-        if (invalid) {
+        if (!FileNames.isValid(name)) {
             throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "fileName", "파일명은 경로 없는 1~255자 이름이어야 합니다.")
         }
         return name

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Lock } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
   formatPercent,
@@ -124,11 +124,7 @@ export const ProjectDetailPage: React.FC = () => {
       setMembersVersion(null);
       setGates([]);
       setGatesVersion(null);
-      setError(
-        err instanceof ApiError
-          ? err
-          : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
-      );
+      setError(toApiError(err));
     } finally {
       cleanup();
       if (isCurrent()) setLoading(false);

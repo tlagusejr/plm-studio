@@ -46,5 +46,5 @@ interface DeliverableRepository : JpaRepository<Deliverable, String> {
 
 /** 요청으로 받은 ID의 산출물. 정규 형식이 아니거나 다른 프로젝트의 산출물이면 404다. */
 internal fun DeliverableRepository.requireInProject(projectId: String, deliverableId: String): Deliverable =
-    deliverableId.takeIf(EntityIds::isCanonical)?.let { findByIdAndProjectId(it, projectId) }
+    EntityIds.findCanonical(deliverableId) { findByIdAndProjectId(it, projectId) }
         ?: throw PlmException.notFound("산출물을 찾을 수 없습니다.")
