@@ -116,6 +116,7 @@ export const PdmScopeHeader: React.FC<{
       {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
 
       <CreateScopeModal
+        key={sessionEpoch}
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         scopeState={scopeState}
