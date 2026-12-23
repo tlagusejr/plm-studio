@@ -94,6 +94,10 @@
     {"id": "PDF-16", "owner": "A", "layer": "junit", "case": "본문 disposition 검증은 404·403 확인 뒤 400"},
     {"id": "PDF-17", "owner": "A", "layer": "junit", "case": "연결·본문 확인은 크기를 먼저 보고 스트림으로 검사해 파일 전체를 메모리에 올리지 않음"},
     {"id": "BOM-18", "owner": "A", "layer": "junit", "case": "Accept가 XLSX뿐인 내보내기의 오류 본문은 JSON"},
-    {"id": "PDF-18", "owner": "C", "layer": "vitest", "case": "파일 본문 요청의 Accept는 파일 형식과 application/json"}
+    {"id": "PDF-18", "owner": "C", "layer": "vitest", "case": "파일 본문 요청의 Accept는 파일 형식과 application/json"},
+    {"id": "BOM-19", "owner": "A", "layer": "junit", "case": "트리 깊이 기본값 100 경계, 초과는 잘림 없이 400, 요청 파라미터로 우회 불가, 401·403·404 우선, 노드 5000 상한 유지"},
+    {"id": "BOM-20", "owner": "A", "layer": "junit", "case": "환경 변수·설정으로 바꾼 작은 값과 100 초과 값의 경계, 엑셀 100단 상한 불변, 정상 조회의 순서·누계 유지"},
+    {"id": "BOM-21", "owner": "A", "layer": "junit", "case": "범위 밖·숫자가 아닌·빈 트리 깊이 설정은 키와 범위를 알리며 기동 실패"},
+    {"id": "UI-08", "owner": "C", "layer": "vitest", "case": "트리 깊이 초과 400의 이유를 BOM 화면의 기존 오류 표시로 보여 줌"}
   ]
 }

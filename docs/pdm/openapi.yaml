@@ -523,7 +523,10 @@ paths:
       tags: [boms]
       operationId: getBomTree
       summary: 다단계 전개
-      description: '전위 순서. 5,000 노드를 넘으면 400 OUT_OF_RANGE.'
+      description: |-
+        전위 순서. 5,000 노드를 넘으면 400 OUT_OF_RANGE.
+        레벨은 서버 설정 plm.pdm.bom.max-tree-depth(환경 변수 PLM_PDM_BOM_MAX_TREE_DEPTH, 기본값 100, 1~5000, 변경은 재시작 필요)까지다. 넘으면 일부만 돌려주지 않고 400 INVALID_INPUT + OUT_OF_RANGE(field tree)이며 404·403 판정이 먼저다. 요청 파라미터로는 바꿀 수 없다.
+        값을 크게 올리면 응답이 커진다(한 줄 체인 측정값: 100단 245KB, 1000단 20MB, 5000단 490MB).
       parameters:
         - {name: revisionId, in: query, required: false, schema: {type: string}}
       responses:

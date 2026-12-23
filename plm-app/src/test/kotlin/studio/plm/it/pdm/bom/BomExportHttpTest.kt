@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.TestPropertySource
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get as httpGet
 import studio.plm.it.pdm.PdmFixture
@@ -13,6 +14,8 @@ import studio.plm.it.pdm.PdmIntegrationTest
 import java.util.UUID
 
 @PdmIntegrationTest
+// BOM-15가 101단 트리 조회까지 대조하므로 트리 설정만 올린다. 엑셀의 100단 상한은 설정과 무관하다.
+@TestPropertySource(properties = ["plm.pdm.bom.max-tree-depth=200"])
 class BomExportHttpTest(@Autowired private val jdbc: JdbcTemplate) : PdmFixture() {
     private lateinit var scope: Scope
 

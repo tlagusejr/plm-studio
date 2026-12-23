@@ -36,8 +36,8 @@ tasks.named<BootRun>("bootRun") {
 tasks.withType<Test>().configureEach {
     // 계약 테스트가 docs/openapi.yaml을 읽는다.
     systemProperty("plm.repo.root", rootProject.projectDir.absolutePath)
-    // 개발자 셸의 데모 스위치가 "기본 OFF" 검증을 바꾸지 않게 한다.
-    listOf("PLM_DEMO", "PLM_SEED").forEach { environment.remove(it) }
+    // 개발자 셸의 데모 스위치와 트리 깊이가 "기본값" 검증을 바꾸지 않게 한다.
+    listOf("PLM_DEMO", "PLM_SEED", "PLM_PDM_BOM_MAX_TREE_DEPTH").forEach { environment.remove(it) }
 }
 
 tasks.named<Test>("test") {

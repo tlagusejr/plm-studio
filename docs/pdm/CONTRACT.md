@@ -192,6 +192,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 다른 BOM이 하위로 고정한 개정의 루트 개정을 바꾸면 409 `REFERENCE_IN_USE`다. FK 오류가 500으로 새지 않게 먼저 검사한다.
 - 다른 범위의 자품목은 쓸 수 없다. `usage=MBOM` 요청은 400이다.
 - 전개는 요청당 5,000개까지다. 넘으면 일부만 돌려주지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`로 거절한다. 트리는 노드 수를 세고 `field=tree`다. 역조회는 전개하며 방문한 단계 수를 세고 `field=where-used`다. 여러 경로가 공유하는 하위 쪽 단계는 한 번만 세므로 응답의 경로 수나 `steps` 총합과는 다르다.
+- 트리 조회의 깊이는 서버 설정 `plm.pdm.bom.max-tree-depth`(환경 변수 `PLM_PDM_BOM_MAX_TREE_DEPTH`)로 제한한다. 기본값은 100, 범위는 1~5000의 정수이며 벗어나거나 비어 있으면 서버가 기동하지 않는다. 바꾸면 재시작해야 한다. 루트의 직접 자품목이 1레벨이다. 설정 레벨을 넘으면 자르지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`(`field=tree`)로 거절하며, 404·403 판정이 먼저다. 요청 파라미터로는 바꿀 수 없다. 저장은 이 값으로 거절하지 않는다. 값을 크게 올리면 노드마다 경로를 담으므로 응답이 빠르게 커진다(한 줄 체인 측정값: 100단 245KB, 1000단 20MB, 5000단 490MB).
 
 **B**: `pdm_document`(범위 내 번호 유일), `pdm_document_checkout`(PK `document_id`), 파일 메타는 core의 파일 메타를 쓴다. `pdm_eco`(범위 내 번호 유일), `pdm_eco_item`(UNIQUE `eco_id, entity_type, entity_id`), `pdm_ecn`(UNIQUE `eco_id`). `pdm_eco_item`은 A의 테이블이 아니라 `core_revision`만 FK로 참조한다.
 
@@ -220,7 +221,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 **BOM XLSX 내보내기(3-A)**: `GET …/boms/{bomId}/export?revisionId=`는 저장 없이 상세·트리 조회를 그대로 써서 시트 하나를 만든다. 형식과 열은 openapi.yaml이 기준이다. SQL·의존성 추가는 없다.
 
 - REPEATABLE READ 읽기 전용 트랜잭션에서 개정을 먼저 확정하고 그 개정의 트리를 만든다. `revisionId`를 지정했는데 없으면 404다. scopeVersion·감사·데이터를 바꾸지 않는다.
-- 행 수는 머리글을 빼고 루트 1행 + 전개 라인이다. 라인 상한은 트리와 같은 5,000개다. 레벨 100 상한은 내보내기에만 있고 트리 API는 그대로다. 손상된 순환 데이터는 트리처럼 같은 하위 BOM 개정을 경로 안에서 다시 펼치지 않는다.
+- 행 수는 머리글을 빼고 루트 1행 + 전개 라인이다. 라인 상한은 트리와 같은 5,000개다. 내보내기의 레벨 상한은 트리 설정과 무관하게 100이다. 손상된 순환 데이터는 트리처럼 같은 하위 BOM 개정을 경로 안에서 다시 펼치지 않는다.
 - 수량과 누계는 `BigDecimal`의 `toPlainString` 문자열이며 단위를 환산하지 않는다. 문자열은 원문 그대로 inline text로 넣어 수식이 되지 않는다. XML에 넣을 수 없는 문자는 `_xHHHH_`로 쓴다.
 - 같은 데이터는 같은 바이트다. 작성 중인 고정 품목 개정을 고치면 그 개정을 쓰는 파일의 품명도 트리처럼 바뀐다.
 - 화면은 보이는 BOM 개정 ID를 지정해 받는다. 저장하지 않은 초안, 충돌, 재조회 실패 상태에서는 받지 않는다.

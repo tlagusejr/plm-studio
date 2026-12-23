@@ -1,6 +1,7 @@
 package studio.plm.pdm.bom
 
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.invocation.InvocationOnMock
@@ -61,7 +62,10 @@ class BomTreeDepthTest {
         val revisions = stub<RevisionService> { call ->
             if (call.method.name == "findAll") mapOf(partRevision.id to core) else core
         }
-        val service = BomService(access, boms, bomRevisions, lines, parts, partRevisions, revisions, mock(AuditLogService::class.java))
+        val service = BomService(
+            access, boms, bomRevisions, lines, parts, partRevisions, revisions, mock(AuditLogService::class.java),
+            PdmBomProperties("5000"),
+        )
         return service.tree(scopeId, bom.id, rootId, actor).item
     }
 
@@ -88,6 +92,17 @@ class BomTreeDepthTest {
         assertThat(nodes.map { it.depth }).isEqualTo((1..5000).toList())
         assertThat(nodes.last().path).isEqualTo(List(5000) { "k$it" })
         assertThat(nodes.last().totalQuantity).isEqualTo("1")
+    }
+
+    @Test
+    fun `BOM-19 깊이 설정이 5000이어도 노드 5000개 상한은 그대로다`() {
+        val (root, sub) = List(2) { UUID.randomUUID().toString() }
+        val graph = mapOf(
+            root to List(5) { Triple("r$it", "1", sub) },
+            sub to List(1000) { Triple("s$it", "1", null) },
+        )
+
+        assertThatThrownBy { tree(graph) }.hasMessageContaining("BOM 트리 노드는 5000개를 넘을 수 없습니다.")
     }
 
     @Test

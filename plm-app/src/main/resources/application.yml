@@ -55,6 +55,9 @@ plm:
     enabled: false
     seed: false
   pdm:
+    bom:
+      # 트리 조회의 최대 레벨(1~5000). 넘으면 400이다. 바꾸면 재시작해야 한다.
+      max-tree-depth: ${PLM_PDM_BOM_MAX_TREE_DEPTH:100}
     vault:
       # 로컬 전용 문서 저장소. local/test 프로파일만 켤 수 있다(StartupSafetyGuard).
       enabled: false

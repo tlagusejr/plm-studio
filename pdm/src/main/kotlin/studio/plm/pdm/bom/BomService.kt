@@ -1,5 +1,6 @@
 package studio.plm.pdm.bom
 
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -63,6 +64,7 @@ internal const val MAX_BOM_NODES = 5000
 
 /** EBOM 작성·조회·트리·역조회·개정 diff. 개정은 core_revision만 바꾸고 라인은 불변 계보 키로 대응한다. */
 @Service
+@EnableConfigurationProperties(PdmBomProperties::class)
 class BomService(
     private val access: PdmAccess,
     private val boms: PdmBomViewRepository,
@@ -72,6 +74,7 @@ class BomService(
     private val partRevisions: PdmPartRevisionRepository,
     private val revisions: RevisionService,
     private val audit: AuditLogService,
+    private val properties: PdmBomProperties,
 ) {
     private data class ValidatedLine(
         val lineKey: String?,
@@ -235,9 +238,14 @@ class BomService(
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), detail(scopeId, bom, row, created, created.id))
     }
 
-    /** [maxDepth]를 주면 그 레벨을 넘는 전개를 거절한다. 트리 API는 주지 않아 기존처럼 노드 수만 제한한다. */
+    /** 트리 API의 조회. 깊이 상한은 서버 설정이며 호출자가 바꿀 수 없다. */
     @Transactional(readOnly = true)
-    fun tree(scopeId: String, bomId: String, revisionId: String?, actor: Actor, maxDepth: Int? = null): PdmItemResponse<BomTree> {
+    fun tree(scopeId: String, bomId: String, revisionId: String?, actor: Actor): PdmItemResponse<BomTree> =
+        tree(scopeId, bomId, revisionId, actor, properties.treeDepthLimit)
+
+    /** [maxDepth] 레벨을 넘는 전개는 일부만 돌려주지 않고 거절한다. */
+    @Transactional(readOnly = true)
+    fun tree(scopeId: String, bomId: String, revisionId: String?, actor: Actor, maxDepth: Int): PdmItemResponse<BomTree> {
         val scope = access.requireRead(scopeId, actor)
         val bom = requireBom(scopeId, bomId)
         val (row, _) = if (revisionId == null) requireCurrentRevision(bom) else requireRevision(bom.id, revisionId)
@@ -264,7 +272,7 @@ class BomService(
             }
             val line = frame.lines.next()
             val depth = stack.size
-            if (maxDepth != null && depth > maxDepth) {
+            if (depth > maxDepth) {
                 throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 레벨은 ${maxDepth}을 넘을 수 없습니다.")
             }
             val childPath = frame.path + line.lineKey
