@@ -942,6 +942,139 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecrs:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: listEcrs
+      summary: ECR 목록
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/EcrView'}}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    post:
+      tags: [changes]
+      operationId: createEcr
+      summary: ECR(변경 요청) 생성
+      description: '편집 역할만. 사유는 필수(1000자 이하)다. DRAFT, draftRevision 1, 대상 없음으로 시작한다. 번호는 범위 안에서 유일하다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EcrCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/EcrView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecrs/{ecrId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecrId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: getEcr
+      summary: ECR 상세
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/EcrView'}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    put:
+      tags: [changes]
+      operationId: putEcr
+      summary: ECR 초안과 대상 전체 저장
+      description: '소유자만, DRAFT에서만. 대상은 이미 발행(RELEASED)된 개정이다. 대상이나 개정이 없거나 비표준 ID이거나 다른 부모·다른 범위 소속이면 소유자·버전보다 먼저 같은 404 NOT_FOUND(violations 없음)다. 발행되지 않은 개정(REFERENCE_NOT_FOUND)과 중복 대상(DUPLICATE_VALUE)은 400 INVALID_INPUT이다. 대상 개정의 상태는 바꾸지 않는다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EcrPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/EcrView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecrs/{ecrId}/submit:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecrId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [changes]
+      operationId: submitEcr
+      summary: ECR 결재 상신
+      description: '소유자만, DRAFT에서만. 대상이 비었으면 400 INVALID_INPUT(REQUIRED, field=items), 부적격 결재자와 자기결재는 400이다. 승인은 ECR만 APPROVED로 바꾸며 개정의 동결·발행과 ECN 생성이 없다. 반려·회수하면 DRAFT로 돌아가고 draftRevision이 1 오른다. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EcrSubmit'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/EcrView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecrs/{ecrId}/eco:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecrId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [changes]
+      operationId: createEcoFromEcr
+      summary: 승인된 ECR에서 ECO 초안 생성
+      description: '범위의 편집 역할이면 누구나 만들 수 있고 만든 사람이 ECO 소유자다. 제목·사유를 복사한 대상 없는 DRAFT ECO를 만들며 새 개정은 만들지 않는다. ECR당 한 건이다. 승인 전이거나 이미 연결됐으면 409 INVALID_TRANSITION, ECO 번호 중복은 409 DUPLICATE이며 전체가 롤백된다. 생성과 연결은 한 트랜잭션이고 scopeVersion은 1만 오른다. ECO의 진행은 ECR 상태를 바꾸지 않는다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EcrEcoCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/EcoView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
 
 components:
   securitySchemes:
@@ -1014,6 +1147,12 @@ components:
         - DRAFT
         - IN_REVIEW
         - RELEASED
+    EcrStatus:
+      type: string
+      enum:
+        - DRAFT
+        - IN_REVIEW
+        - APPROVED
     BomDiffKind:
       type: string
       enum:
@@ -1408,7 +1547,7 @@ components:
         to: {$ref: '#/components/schemas/EcoRevisionRef'}
     EcoView:
       type: object
-      required: [id, number, title, reason, ownerId, status, items, lastApprovalId, ecnId]
+      required: [id, number, title, reason, ownerId, status, items, lastApprovalId, ecnId, ecrId]
       properties:
         id: {type: string}
         number: {type: string}
@@ -1419,6 +1558,7 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/EcoItemView'}}
         lastApprovalId: {nullable: true, type: string}
         ecnId: {nullable: true, type: string}
+        ecrId: {nullable: true, type: string}
     EcoCreate:
       type: object
       required: [number, title]
@@ -1450,3 +1590,59 @@ components:
         issuedBy: {type: string}
         issuedAt: {type: string, format: date-time}
         items: {type: array, items: {$ref: '#/components/schemas/EcoItemView'}}
+    EcrItemInput:
+      type: object
+      required: [entityType, entityId, revisionId]
+      properties:
+        entityType: {type: string}
+        entityId: {type: string}
+        revisionId: {type: string}
+    EcrItemView:
+      type: object
+      required: [entityType, entityId, number, name, revision]
+      properties:
+        entityType: {type: string}
+        entityId: {type: string}
+        number: {type: string}
+        name: {type: string}
+        revision: {$ref: '#/components/schemas/EcoRevisionRef'}
+    EcrView:
+      type: object
+      required: [id, number, title, reason, ownerId, status, draftRevision, items, lastApprovalId, ecoId, ecoNumber, ecoStatus]
+      properties:
+        id: {type: string}
+        number: {type: string}
+        title: {type: string}
+        reason: {type: string}
+        ownerId: {type: string}
+        status: {$ref: '#/components/schemas/EcrStatus'}
+        draftRevision: {type: integer}
+        items: {type: array, items: {$ref: '#/components/schemas/EcrItemView'}}
+        lastApprovalId: {nullable: true, type: string}
+        ecoId: {nullable: true, type: string}
+        ecoNumber: {nullable: true, type: string}
+        ecoStatus: {nullable: true, allOf: [{$ref: '#/components/schemas/EcoStatus'}]}
+    EcrCreate:
+      type: object
+      required: [number, title, reason]
+      properties:
+        number: {type: string}
+        title: {type: string}
+        reason: {type: string}
+    EcrPut:
+      type: object
+      required: [title, reason, items]
+      properties:
+        title: {type: string}
+        reason: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/EcrItemInput'}}
+    EcrSubmit:
+      type: object
+      required: [approverIds]
+      properties:
+        approverIds: {type: array, items: {type: string}}
+    EcrEcoCreate:
+      type: object
+      required: [number]
+      properties:
+        number: {type: string}

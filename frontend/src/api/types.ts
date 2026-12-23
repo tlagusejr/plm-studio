@@ -764,6 +764,59 @@ export interface Eco {
   items: EcoItem[];
   lastApprovalId: string | null;
   ecnId: string | null;
+  /** 이 ECO를 만든 ECR. 직접 만든 ECO는 null이다. */
+  ecrId?: string | null;
+}
+
+export type EcrStatus = 'DRAFT' | 'IN_REVIEW' | 'APPROVED';
+
+export interface EcrItemInput {
+  entityType: string;
+  entityId: string;
+  revisionId: string;
+}
+
+export interface EcrItem {
+  entityType: string;
+  entityId: string;
+  number: string;
+  name: string;
+  revision: EcoRevisionRef;
+}
+
+export interface Ecr {
+  id: string;
+  number: string;
+  title: string;
+  reason: string;
+  ownerId: string;
+  status: EcrStatus;
+  draftRevision: number;
+  items: EcrItem[];
+  lastApprovalId: string | null;
+  ecoId: string | null;
+  ecoNumber: string | null;
+  ecoStatus: EcoStatus | null;
+}
+
+export interface EcrCreate {
+  number: string;
+  title: string;
+  reason: string;
+}
+
+export interface EcrPut {
+  title: string;
+  reason: string;
+  items: EcrItemInput[];
+}
+
+export interface EcrSubmit {
+  approverIds: string[];
+}
+
+export interface EcrEcoCreate {
+  number: string;
 }
 
 export interface EcoCreate {

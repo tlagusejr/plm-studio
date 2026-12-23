@@ -30,7 +30,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 
 ## 2. HTTP 규칙
 
-경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 44개 작업은 openapi.yaml에 있다.
+경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 50개 작업은 openapi.yaml에 있다.
 
 | 종류 | 응답 |
 |---|---|
@@ -83,6 +83,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 | 남은 업무 | 막는 조건 | 위반 코드 |
 |---|---|---|
 | 소유한 ECO | DRAFT 또는 IN_REVIEW | `MEMBER_HAS_DRAFTS` |
+| 소유한 ECR | IN_REVIEW(결재 중). 버려진 DRAFT와 APPROVED는 막지 않음 | `MEMBER_HAS_DRAFTS` |
 | 소유한 문서 | 문서별 **최신** 개정이 IN_WORK 또는 IN_REVIEW | `MEMBER_HAS_DRAFTS` |
 | 소유한 품목·BOM | 객체별 **최신** 개정이 IN_WORK | `MEMBER_HAS_DRAFTS` |
 | 본인이 체크아웃한 문서 | 체크아웃이 남아 있음(문서 소유자와 무관) | `MEMBER_HAS_CHECKOUTS` |
@@ -148,9 +149,9 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 |---|---|---|
 | `PdmAccess` | Wave 1 `PdmAccessService` | A, B |
 | `PdmReleaseTarget` | A: PART, BOM · B: DOCUMENT | `PdmReleaseCoordinator` |
-| `PdmApprovalSubject` | B: ECO | `PdmApprovalDecisionHandler` |
-| `PdmReferenceReader` | A: PART, BOM · B: DOCUMENT, ECO, ECN | `PdmObjectRefResolver` |
-| `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃 | `PdmScopeService` |
+| `PdmApprovalSubject` | B: ECO, ECR | `PdmApprovalDecisionHandler` |
+| `PdmReferenceReader` | A: PART, BOM · B: DOCUMENT, ECO, ECN, ECR | `PdmObjectRefResolver` |
+| `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃, 결재 중인 ECR | `PdmScopeService` |
 | `PdmDemoContributor` | Wave 1 `@Order(10)`, A `@Order(20)`, B `@Order(30)` | `DemoSeed` |
 | `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF 첨부 |
 
@@ -197,6 +198,15 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
 - 저장소는 `PdmVaultProperties`만 쓴다. local·test에서만 켤 수 있다. 꺼져 있으면 문서 쓰기와 다운로드는 404다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다.
 - ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
+
+**ECR/ECO 분리(3-A)**: ECR은 "왜 바꾸는가", ECO는 "어떻게 바꾸고 발행하는가"다. `pdm_ecr`(`V202612230016`, UNIQUE `scope_id, number`와 `eco_id`)과 `pdm_ecr_item`(`V202612230017`, UNIQUE `ecr_id, entity_type, entity_id`)이 저장한다. `pdm_ecr_item`은 `core_revision`만 FK로 참조한다.
+
+- 상태는 `DRAFT → IN_REVIEW → APPROVED`다. 반려·회수하면 `DRAFT`로 돌아가고 1에서 시작한 `draftRevision`이 1 오른다. 저장은 올리지 않는다.
+- 대상은 이미 **발행(RELEASED)된** 품목·BOM·문서 개정이며 과거 발행 개정도 된다. 소속 확인 404는 ECO 저장과 같은 순서이고, 미발행(`REFERENCE_NOT_FOUND`)·중복(`DUPLICATE_VALUE`)·빈 상신(`REQUIRED`)은 400 `INVALID_INPUT`이다. 사유는 필수이며 1000자까지다.
+- 결재는 공통 결재 엔진을 그대로 쓴다(`subjectRef.entityType=ECR`). **ECR 승인은 개정의 동결·발행과 ECN 생성을 하지 않는다.** 잠금 순서는 `pdm_scope → pdm_ecr → core_approval_request → core_approval_step`이다.
+- 승인된 ECR에서 `POST …/ecrs/{ecrId}/eco`로 ECO를 **한 건만** 만든다. 편집 역할이면 누구나 만들고 만든 사람이 ECO 소유자다. 제목·사유를 복사한 대상 없는 DRAFT이며 새 개정은 자동으로 만들지 않는다. 생성·연결·두 감사 기록·scopeVersion 1 증가가 한 트랜잭션이다. 낡은 버전은 `STALE_VERSION`, 최신 버전의 재연결은 `INVALID_TRANSITION`, 번호 중복은 `DUPLICATE`이며 전체가 롤백된다.
+- ECO 응답의 `ecrId`는 ECR 없이 만든 ECO에서 null이다. ECO 직접 생성은 그대로이며, ECO의 상태는 ECR의 상태를 바꾸지 않는다. ECR 응답의 `ecoStatus`는 연결 ECO의 현재 상태다.
+- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`).
 
 **품목 PDF 첨부(3-A)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
 

@@ -72,6 +72,21 @@
     {"id": "BOM-16", "owner": "A", "layer": "junit", "case": "수식 없는 올바른 XLSX, 특수 문자·_xHHHH_ 보존, 같은 입력은 같은 바이트"},
     {"id": "UI-06", "owner": "C", "layer": "vitest", "case": "보이는 BOM 개정 ID로 인증 Blob을 받아 저장하고 URL을 해제, 오류 표시"},
     {"id": "UI-07", "owner": "C", "layer": "vitest", "case": "초안·충돌 상태의 내보내기 차단, 사용자·개정 전환 뒤 늦은 파일 버림"},
-    {"id": "E2E-07", "owner": "C", "layer": "e2e", "case": "다단계 BOM XLSX 다운로드의 행 확인 → 새 반복 뒤 과거 개정 불변"}
+    {"id": "E2E-07", "owner": "C", "layer": "e2e", "case": "다단계 BOM XLSX 다운로드의 행 확인 → 새 반복 뒤 과거 개정 불변"},
+    {"id": "ECR-01", "owner": "B", "layer": "junit", "case": "반려·회수하면 DRAFT와 draftRevision 1 증가, 감사"},
+    {"id": "ECR-02", "owner": "B", "layer": "junit", "case": "승인은 ECR만 APPROVED, 개정 발행·ECN 없음"},
+    {"id": "ECR-03", "owner": "B", "layer": "junit", "case": "역할·소유자·버전 확인 순서와 입력 검증"},
+    {"id": "ECR-04", "owner": "B", "layer": "junit", "case": "다른 범위·부모·비표준 ID 404, 미발행·중복·빈 상신 400"},
+    {"id": "ECR-05", "owner": "B", "layer": "junit", "case": "승인된 ECR의 ECO 생성·1:1 연결, ECO 진행이 ECR을 바꾸지 않고 직접 ECO 유지"},
+    {"id": "ECR-06", "owner": "B", "layer": "junit", "case": "ECO 번호 중복이면 연결·감사·버전 전체 롤백"},
+    {"id": "ECR-07", "owner": "B", "layer": "junit", "case": "같은 버전의 동시 연결은 한 건만 성공"},
+    {"id": "ECR-08", "owner": "B", "layer": "junit", "case": "결재 중인 상신자만 해제를 막고 버려진 초안은 막지 않음"},
+    {"id": "ECR-09", "owner": "B", "layer": "junit", "case": "범위 → ECR → 결재 순 잠금, 개정 불변"},
+    {"id": "ECR-UI-01", "owner": "C", "layer": "vitest", "case": "작성·저장·상신의 If-Match, 발행 개정만 선택, 반려 뒤 draftRevision 표시"},
+    {"id": "ECR-UI-02", "owner": "C", "layer": "vitest", "case": "승인 뒤 ECO 생성과 양방향 링크, 연결 ECO 상태 표시"},
+    {"id": "ECR-UI-03", "owner": "C", "layer": "vitest", "case": "역할·소유자·상태별 동작 제한, 충돌 시 자동 재전송 없음"},
+    {"id": "ECR-UI-04", "owner": "C", "layer": "vitest", "case": "사용자 전환 뒤 늦은 ECR 응답 버림"},
+    {"id": "ECR-UI-05", "owner": "C", "layer": "vitest", "case": "공통 결재함의 ECR 이동과 승인·반려·회수"},
+    {"id": "E2E-08", "owner": "C", "layer": "e2e", "case": "ECR 반려 → draft 2 → 승인 → ECO 생성·대상·승인 → ECN 한 건, 직접 ECO 병행"}
   ]
 }

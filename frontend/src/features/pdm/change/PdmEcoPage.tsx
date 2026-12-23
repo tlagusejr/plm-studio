@@ -480,6 +480,16 @@ const EcoDetailPanel: React.FC<{
                 {item.reason ? ` · 사유: ${item.reason}` : ''}
               </p>
               <div className="flex flex-wrap items-center gap-3 mt-2 text-xs">
+                {item.ecrId && (
+                  <Link
+                    to={`/pdm/ecr?scope=${encodeURIComponent(scoped.id)}&ecr=${encodeURIComponent(item.ecrId)}`}
+                    className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                    data-testid="pdm-eco-ecr-link"
+                  >
+                    원본 ECR 보기
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                  </Link>
+                )}
                 {item.lastApprovalId && (
                   <Link
                     to={`/approvals?box=sent&id=${encodeURIComponent(item.lastApprovalId)}`}

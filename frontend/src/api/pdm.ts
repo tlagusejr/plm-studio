@@ -22,6 +22,11 @@ import type {
   EcoPut,
   EcoSubmit,
   Ecn,
+  Ecr,
+  EcrCreate,
+  EcrEcoCreate,
+  EcrPut,
+  EcrSubmit,
   Part,
   PartAttachment,
   PartAttachmentLink,
@@ -484,5 +489,45 @@ export const pdmApi = {
   },
   getEcn(scopeId: string, ecnId: string, ctx: RequestContext): Promise<PdmItemResponse<Ecn>> {
     return requestJson<PdmItemResponse<Ecn>>(`${scopePath(scopeId)}/ecns/${encodeURIComponent(ecnId)}`, { ctx });
+  },
+
+  // ECRs (6)
+  listEcrs(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Ecr>> {
+    return requestJson<PdmItemsResponse<Ecr>>(`${scopePath(scopeId)}/ecrs`, { ctx });
+  },
+  createEcr(scopeId: string, payload: EcrCreate, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Ecr>> {
+    return requestJson<PdmWriteResponse<Ecr>>(`${scopePath(scopeId)}/ecrs`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  getEcr(scopeId: string, ecrId: string, ctx: RequestContext): Promise<PdmItemResponse<Ecr>> {
+    return requestJson<PdmItemResponse<Ecr>>(`${scopePath(scopeId)}/ecrs/${encodeURIComponent(ecrId)}`, { ctx });
+  },
+  putEcr(scopeId: string, ecrId: string, payload: EcrPut, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Ecr>> {
+    return requestJson<PdmWriteResponse<Ecr>>(`${scopePath(scopeId)}/ecrs/${encodeURIComponent(ecrId)}`, {
+      method: 'PUT',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  submitEcr(scopeId: string, ecrId: string, payload: EcrSubmit, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Ecr>> {
+    return requestJson<PdmWriteResponse<Ecr>>(`${scopePath(scopeId)}/ecrs/${encodeURIComponent(ecrId)}/submit`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  createEcoFromEcr(scopeId: string, ecrId: string, payload: EcrEcoCreate, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Eco>> {
+    return requestJson<PdmWriteResponse<Eco>>(`${scopePath(scopeId)}/ecrs/${encodeURIComponent(ecrId)}/eco`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
   },
 };

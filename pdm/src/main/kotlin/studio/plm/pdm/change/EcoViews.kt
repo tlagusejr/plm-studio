@@ -18,6 +18,7 @@ class EcoViews(
     private val revisions: RevisionService,
     private val coordinator: PdmReleaseCoordinator,
     private val ecns: PdmEcnRepository,
+    private val ecrs: PdmEcrRepository,
 ) {
     fun toReleaseItems(items: List<PdmEcoItem>): List<ReleaseItem> =
         items.map { ReleaseItem(it.entityType, it.entityId, it.fromRevisionId, it.toRevisionId) }
@@ -52,6 +53,7 @@ class EcoViews(
         items = items(eco.scopeId, items),
         lastApprovalId = eco.lastApprovalId,
         ecnId = ecns.findByEcoId(eco.id)?.id,
+        ecrId = ecrs.findByEcoId(eco.id)?.id,
     )
 
     fun ecnView(ecn: PdmEcn, eco: PdmEco, items: List<PdmEcoItem>): EcnView = EcnView(

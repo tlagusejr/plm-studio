@@ -4,6 +4,7 @@ import type {
   BomDiffKind,
   BomUsage,
   EcoStatus,
+  EcrStatus,
   GateStage,
   GateStatus,
   LifecycleState,
@@ -143,6 +144,12 @@ export const ECO_STATUS_LABELS: Record<EcoStatus, string> = {
   DRAFT: '초안',
   IN_REVIEW: '결재 중',
   RELEASED: '발행 완료',
+};
+
+export const ECR_STATUS_LABELS: Record<EcrStatus, string> = {
+  DRAFT: '초안',
+  IN_REVIEW: '결재 중',
+  APPROVED: '승인됨',
 };
 
 export const BOM_USAGE_LABELS: Record<BomUsage, string> = {

@@ -22,7 +22,6 @@ import studio.plm.pdm.api.EcoView
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmItemResponse
 import studio.plm.pdm.api.PdmItemsResponse
-import studio.plm.pdm.api.PdmNumbers
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.ReleaseItem
@@ -63,12 +62,10 @@ class EcoService(
     @Transactional
     fun create(scopeId: String, actor: Actor, expected: Long, input: EcoCreate): PdmWriteResponse<EcoView> {
         access.lockForWrite(scopeId, actor, expected) { it.requireEditor() }
-        val number = requireNumber(input.number)
+        val number = requireEcoNumber(input.number)
         val title = requireTitle(input.title)
         val reason = requireReason(input.reason)
-        if (ecos.existsByScopeIdAndNumber(scopeId, number)) throw PlmException.duplicate("이미 사용 중인 ECO 번호입니다.")
-        val eco = ecos.saveAndFlush(PdmEco(scopeId, number, title, reason, actor.userId))
-        audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.ECO, eco.id), "PDM_ECO_CREATED", afterState = number)
+        val eco = ecos.insertDraft(audit, scopeId, number, title, reason, actor)
         val version = access.finishWrite(scopeId)
         return PdmWriteResponse(scopeId, version, views.ecoView(eco, emptyList()))
     }
@@ -211,14 +208,6 @@ class EcoService(
 
     private fun targetNotFound() = PlmException.notFound("ECO 대상을 찾을 수 없습니다.")
 
-    private fun requireNumber(raw: String): String {
-        val value = PdmNumbers.normalize(raw, "number")
-        if (value.length > MAX_ECO_NUMBER_LENGTH) {
-            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "number", "ECO 번호는 ${MAX_ECO_NUMBER_LENGTH}자 이하입니다.")
-        }
-        return value
-    }
-
     private fun requireTitle(raw: String): String {
         val value = raw.trim()
         if (value.isEmpty()) throw PlmException.invalidInput(ViolationCode.REQUIRED, "title", "제목을 입력하세요.")
@@ -235,7 +224,6 @@ class EcoService(
     }
 
     private companion object {
-        const val MAX_ECO_NUMBER_LENGTH = 60
         const val MAX_TITLE_LENGTH = 255
         const val MAX_REASON_LENGTH = 1000
     }

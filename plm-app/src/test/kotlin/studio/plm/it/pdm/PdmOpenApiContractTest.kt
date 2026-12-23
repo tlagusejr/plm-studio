@@ -41,6 +41,7 @@ class PdmOpenApiContractTest {
             "get S/documents/{documentId}/revisions/{revisionId}/content",
             "get S/ecos", "post S/ecos", "get S/ecos/{ecoId}", "put S/ecos/{ecoId}", "post S/ecos/{ecoId}/submit",
             "get S/ecns", "get S/ecns/{ecnId}",
+            "get S/ecrs", "post S/ecrs", "get S/ecrs/{ecrId}", "put S/ecrs/{ecrId}", "post S/ecrs/{ecrId}/submit", "post S/ecrs/{ecrId}/eco",
             "get S/parts/{partId}/revisions/{revisionId}/attachments", "post S/parts/{partId}/revisions/{revisionId}/attachments",
             "delete S/parts/{partId}/revisions/{revisionId}/attachments/{attachmentId}",
             "get S/parts/{partId}/revisions/{revisionId}/attachments/{attachmentId}/content",
@@ -80,7 +81,7 @@ class PdmOpenApiContractTest {
         mapOf(
             "ErrorCode" to ErrorCode.entries, "ViolationCode" to ViolationCode.entries, "PdmRole" to PdmRole.entries, "BomUsage" to BomUsage.entries,
             "EcoStatus" to EcoStatus.entries, "BomDiffKind" to BomDiffKind.entries, "LifecycleState" to LifecycleState.entries,
-            "RevisionChange" to RevisionChange.entries,
+            "RevisionChange" to RevisionChange.entries, "EcrStatus" to EcrStatus.entries,
         ).forEach { (name, entries) -> assertThat(schemas.getValue(name)["enum"]).describedAs(name).isEqualTo(entries.map { it.name }) }
     }
 
@@ -94,6 +95,7 @@ class PdmOpenApiContractTest {
             DocumentFileView::class, DocumentCheckoutView::class, DocumentView::class, DocumentCreate::class, DocumentPut::class, DocumentVersionView::class,
             EcoItemInput::class, EcoRevisionRef::class, EcoItemView::class, EcoView::class, EcoCreate::class, EcoPut::class, EcoSubmit::class, EcnView::class,
             PartAttachmentLink::class, PartAttachmentView::class,
+            EcrItemInput::class, EcrItemView::class, EcrView::class, EcrCreate::class, EcrPut::class, EcrSubmit::class, EcrEcoCreate::class,
         )
         (dtos.map { it.simpleName!! to it } + listOf("Audit" to AuditView::class, "ArtifactRef" to ExternalArtifactRef::class)).forEach { (name, type) ->
             val parameters = type.primaryConstructor!!.parameters

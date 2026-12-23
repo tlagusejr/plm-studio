@@ -301,6 +301,8 @@ export const ApprovalsPage: React.FC = () => {
           return `/pdm/eco?scope=${scope}&eco=${entityId}`;
         case 'ECN':
           return `/pdm/ecn?scope=${scope}&ecn=${entityId}`;
+        case 'ECR':
+          return `/pdm/ecr?scope=${scope}&ecr=${entityId}`;
         case 'DOCUMENT':
           return `/pdm/documents?scope=${scope}&doc=${entityId}${
             a.subjectRef.revisionId ? `&docRev=${encodeURIComponent(a.subjectRef.revisionId)}` : ''
