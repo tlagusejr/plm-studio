@@ -8,8 +8,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import migration_gate  # noqa: E402
@@ -216,6 +218,32 @@ class MigrationGateTest(unittest.TestCase):
         side = self.commit("side")
         self.git("checkout", "-q", "work")
         self.fails("조상이 아닙니다", "--base", side)
+
+    def test_runs_without_stdlib_junction_check(self):
+        """Python 3.12 전에는 os.path.isjunction이 없고, 3.10 전에는 zip이 strict를 받지 않는다."""
+        self.write(f"{PDM}/V202612230000__pdm_scope.sql", "CREATE TABLE c (id INT);\n")
+        old_zip = lambda *iterables: zip(*iterables)
+        with mock.patch.object(os.path, "isjunction", None, create=True), mock.patch.object(migration_gate, "zip", old_zip, create=True):
+            self.assertIn("신규 1개", self.passes())
+
+    def test_junction_resource_directory_fails_with_and_without_stdlib_check(self):
+        """junction은 Windows에만 있으므로 lstat의 reparse 태그를 흉내 낸다."""
+        linked = self.repo / PDM
+        linked.mkdir(parents=True)
+        target, real_lstat = linked.resolve(), os.lstat
+
+        def lstat(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            if os.fspath(path) != str(target):
+                return info
+            return types.SimpleNamespace(st_mode=info.st_mode, st_reparse_tag=0xA0000003)
+
+        expected = f"작업 트리: 리소스 디렉터리 링크는 허용하지 않습니다: {PDM}"
+        with mock.patch.object(os, "lstat", lstat):
+            with mock.patch.object(os.path, "isjunction", None, create=True):
+                self.fails(expected)
+            with mock.patch.object(os.path, "isjunction", lambda path: os.fspath(path) == str(target), create=True):
+                self.fails(expected)
 
     def test_allowed_range(self):
         self.write(f"{PDM}/V202612230005__a.sql", "SELECT 1;\n")

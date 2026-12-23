@@ -90,6 +90,13 @@ class WbsService(
             throw PlmException.invalidInput(TASK_OUT_OF_RANGE, "startDate", "프로젝트 기간을 벗어납니다.")
     }
 
+    /** 그룹의 일정·진척률을 다시 계산해 저장하고 의존선까지 검증한 뒤 [taskId]의 결과를 돌려준다. */
+    private fun settle(tree: Wbs, version: Long, taskId: String): TaskView {
+        val result = tree.view(version, persistGroups = true).tasks.single { it.id == taskId }
+        tree.validateFs()
+        return result
+    }
+
     private fun <T> finish(id: String, actor: Actor, taskId: String, action: String, result: T): ProjectWriteResponse<T> {
         audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.task(taskId), action)
         return ProjectWriteResponse(id, access.finishWrite(id), result)
@@ -108,8 +115,7 @@ class WbsService(
             input.assigneeId, input.startDate, input.endDate, input.weight, progress(input.progress))
         validate(task, scope)
         tree.tasks[task.id] = task
-        val result = tree.view(version, true).tasks.single { it.id == task.id }
-        tree.validateFs()
+        val result = settle(tree, version, task.id)
         tasks.save(task)
         return finish(id, actor, task.id, "TASK_CREATED", result)
     }
@@ -121,8 +127,7 @@ class WbsService(
             tree = load(id)
             row = tree.task(taskId)
             input.parent?.let(tree::task)
-            if (it.role != ProjectRole.MEMBER || row.assigneeId != actor.userId || row.progress == null || input.structural())
-                it.requirePm()
+            if (!isOwnProgressUpdate(it, row, input, actor)) it.requirePm()
         }
         scope.requireActive()
         if (!input.structural() && input.progress == null) throw PlmException.invalidInput("변경할 필드가 필요합니다.")
@@ -140,10 +145,13 @@ class WbsService(
         input.weight?.let { row.weight = it }
         input.progress?.let { row.progress = progress(it) }
         validate(row, scope)
-        val result = tree.view(version, true).tasks.single { it.id == taskId }
-        tree.validateFs()
+        val result = settle(tree, version, taskId)
         return finish(id, actor, taskId, "TASK_UPDATED", result)
     }
+
+    /** MEMBER는 자신이 담당한 리프 작업의 진척률만 바꿀 수 있다. */
+    private fun isOwnProgressUpdate(scope: LockedProjectScope, row: Task, input: TaskPatch, actor: Actor) =
+        scope.role == ProjectRole.MEMBER && row.assigneeId == actor.userId && row.progress != null && !input.structural()
 
     fun delete(id: String, taskId: String, actor: Actor, version: Long): ProjectWriteResponse<DeletedResult> {
         lateinit var tree: Wbs
@@ -182,7 +190,7 @@ class WbsService(
     fun unlink(id: String, edgeId: String, actor: Actor, version: Long): ProjectWriteResponse<DeletedResult> {
         lateinit var edge: Dependency
         access.lockForWrite(id, actor, version) { scope ->
-            edge = edgeId.takeIf(EntityIds::isCanonical)?.let { dependencies.findById(it).orElse(null) }
+            edge = EntityIds.findCanonical(edgeId) { dependencies.findById(it).orElse(null) }
                 ?.takeIf { it.projectId == id } ?: throw PlmException.notFound()
             scope.requirePm()
         }.requireActive()

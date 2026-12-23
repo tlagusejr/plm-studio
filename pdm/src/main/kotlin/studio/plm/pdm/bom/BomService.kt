@@ -1,5 +1,6 @@
 package studio.plm.pdm.bom
 
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -47,18 +48,23 @@ import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmRevisionView
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.WhereUsedPath
-import studio.plm.pdm.api.WhereUsedStep
 import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.requireEditor
 import studio.plm.pdm.part.PdmPart
 import studio.plm.pdm.part.PdmPartRepository
 import studio.plm.pdm.part.PdmPartRevision
 import studio.plm.pdm.part.PdmPartRevisionRepository
+import studio.plm.pdm.shared.displayLabel
+import studio.plm.pdm.shared.requireChangeAllowed
 import java.math.BigDecimal
 import java.util.UUID
 
+/** 트리와 역조회가 한 번에 전개하는 항목 수의 상한. */
+internal const val MAX_BOM_NODES = 5000
+
 /** EBOM 작성·조회·트리·역조회·개정 diff. 개정은 core_revision만 바꾸고 라인은 불변 계보 키로 대응한다. */
 @Service
+@EnableConfigurationProperties(PdmBomProperties::class)
 class BomService(
     private val access: PdmAccess,
     private val boms: PdmBomViewRepository,
@@ -68,6 +74,7 @@ class BomService(
     private val partRevisions: PdmPartRevisionRepository,
     private val revisions: RevisionService,
     private val audit: AuditLogService,
+    private val properties: PdmBomProperties,
 ) {
     private data class ValidatedLine(
         val lineKey: String?,
@@ -127,7 +134,7 @@ class BomService(
             PdmRefs.scope(scopeId),
             owner,
             "BOM_CREATED",
-            afterState = "${rootPart.number} ${label(revision)}",
+            afterState = "${rootPart.number} ${revision.displayLabel}",
         )
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), detail(scopeId, bom, row, revision, revision.id))
     }
@@ -141,15 +148,12 @@ class BomService(
             requireLineReferencesInScope(scopeId, input.lines)
             locked.requireDraftOwner(bom.ownerId, actor)
         }
-        boms.findForUpdate(bomId, scopeId) ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
         val owner = PdmRefs.ref(PdmRefs.BOM, bomId)
-        val latest = revisions.findLatest(owner) ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
-        revisions.lockAll(listOf(latest.id))
+        val latest = lockLatest(bom)
         if (latest.lifecycleState != LifecycleState.IN_WORK) {
             throw PlmException.invalidTransition("최신 작성 중 BOM 개정만 편집할 수 있습니다.")
         }
-        val row = bomRevisions.findByIdAndBomId(latest.id, bomId)
-            ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
+        val row = requireRow(bomId, latest.id)
         requireRootRevision(scopeId, bom.rootPartId, input.rootPartRevisionId)
         if (input.rootPartRevisionId != row.rootPartRevisionId && lines.existsByChildBomRevisionId(row.id)) {
             throw PlmException(ErrorCode.REFERENCE_IN_USE, "다른 BOM이 하위로 고정한 개정의 루트 개정은 바꿀 수 없습니다.")
@@ -197,25 +201,11 @@ class BomService(
             requirePartRevisionInScope(scopeId, input.rootPartRevisionId, "루트 품목 개정을 찾을 수 없습니다.")
             locked.requireDraftOwner(bom.ownerId, actor)
         }
-        boms.findForUpdate(bomId, scopeId) ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
         val owner = PdmRefs.ref(PdmRefs.BOM, bomId)
-        val latest = revisions.findLatest(owner) ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
-        revisions.lockAll(listOf(latest.id))
-        val allowed = when (input.change) {
-            RevisionChange.NEW_ITERATION -> latest.lifecycleState == LifecycleState.IN_WORK
-            RevisionChange.NEW_REVISION -> latest.lifecycleState == LifecycleState.RELEASED
-        }
-        if (!allowed) {
-            throw PlmException.invalidTransition(
-                when (input.change) {
-                    RevisionChange.NEW_ITERATION -> "새 반복은 최신 개정이 작성 중일 때만 만들 수 있습니다."
-                    RevisionChange.NEW_REVISION -> "새 개정은 최신 개정이 발행된 뒤에만 만들 수 있습니다."
-                },
-            )
-        }
+        val latest = lockLatest(bom)
+        latest.requireChangeAllowed(input.change)
         requireRootRevision(scopeId, bom.rootPartId, input.rootPartRevisionId)
-        val previous = bomRevisions.findByIdAndBomId(latest.id, bomId)
-            ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
+        val previous = requireRow(bomId, latest.id)
         val oldLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(previous.id)
         val created = revisions.create(
             CreateRevisionCommand(owner, PdmRefs.scope(scopeId), input.note, null, actor, input.change),
@@ -242,47 +232,63 @@ class BomService(
             PdmRefs.scope(scopeId),
             owner,
             "BOM_REVISION_CREATED",
-            beforeState = label(latest),
-            afterState = label(created),
+            beforeState = latest.displayLabel,
+            afterState = created.displayLabel,
         )
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), detail(scopeId, bom, row, created, created.id))
     }
 
+    /** 트리 API의 조회. 깊이 상한은 서버 설정이며 호출자가 바꿀 수 없다. */
     @Transactional(readOnly = true)
-    fun tree(scopeId: String, bomId: String, revisionId: String?, actor: Actor): PdmItemResponse<BomTree> {
+    fun tree(scopeId: String, bomId: String, revisionId: String?, actor: Actor): PdmItemResponse<BomTree> =
+        tree(scopeId, bomId, revisionId, actor, properties.treeDepthLimit)
+
+    /** [maxDepth] 레벨을 넘는 전개는 일부만 돌려주지 않고 거절한다. */
+    @Transactional(readOnly = true)
+    fun tree(scopeId: String, bomId: String, revisionId: String?, actor: Actor, maxDepth: Int): PdmItemResponse<BomTree> {
         val scope = access.requireRead(scopeId, actor)
         val bom = requireBom(scopeId, bomId)
         val (row, _) = if (revisionId == null) requireCurrentRevision(bom) else requireRevision(bom.id, revisionId)
         val nodes = mutableListOf<BomTreeNode>()
         val cache = mutableMapOf<String, List<BomLineView>>()
 
-        fun linesOf(bomRevisionId: String): List<BomLineView> = cache.getOrPut(bomRevisionId) {
-            val rows = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(bomRevisionId)
-            val views = toLineViews(rows)
-            rows.map { views.getValue(it.id) }
+        // 깊은 BOM에서 호출 스택이 넘치지 않도록 반복문 DFS로 전개한다. 쌓인 프레임이 현재 경로다.
+        class Frame(val bomRevisionId: String, val path: List<String>, val quantity: BigDecimal, val lines: Iterator<BomLineView>)
+        val stack = ArrayDeque<Frame>()
+        val visiting = mutableSetOf<String>()
+
+        fun enter(bomRevisionId: String, path: List<String>, quantity: BigDecimal) {
+            visiting += bomRevisionId
+            stack.addLast(Frame(bomRevisionId, path, quantity, cache.getOrPut(bomRevisionId) { lineViewsOf(bomRevisionId) }.iterator()))
         }
 
-        fun walk(bomRevisionId: String, path: List<String>, parentQuantity: BigDecimal, depth: Int, visiting: Set<String>) {
-            linesOf(bomRevisionId).forEach { line ->
-                val childPath = path + line.lineKey
-                val total = parentQuantity.multiply(PdmQuantity.parse(line.quantity, "quantity"))
-                nodes += BomTreeNode(
-                    path = childPath,
-                    depth = depth,
-                    line = line,
-                    totalQuantity = PdmQuantity.format(total),
-                )
-                if (nodes.size > MAX_TREE_NODES) {
-                    throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 트리 노드는 ${MAX_TREE_NODES}개를 넘을 수 없습니다.")
-                }
-                val childBomRevisionId = line.childBomRevisionId
-                if (childBomRevisionId != null && childBomRevisionId !in visiting) {
-                    walk(childBomRevisionId, childPath, total, depth + 1, visiting + childBomRevisionId)
-                }
+        enter(row.id, emptyList(), BigDecimal.ONE)
+        while (stack.isNotEmpty()) {
+            val frame = stack.last()
+            if (!frame.lines.hasNext()) {
+                stack.removeLast()
+                visiting -= frame.bomRevisionId
+                continue
             }
+            val line = frame.lines.next()
+            val depth = stack.size
+            if (depth > maxDepth) {
+                throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 레벨은 ${maxDepth}을 넘을 수 없습니다.")
+            }
+            val childPath = frame.path + line.lineKey
+            val total = frame.quantity.multiply(PdmQuantity.parse(line.quantity, "quantity"))
+            nodes += BomTreeNode(
+                path = childPath,
+                depth = depth,
+                line = line,
+                totalQuantity = PdmQuantity.format(total),
+            )
+            if (nodes.size > MAX_BOM_NODES) {
+                throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 트리 노드는 ${MAX_BOM_NODES}개를 넘을 수 없습니다.")
+            }
+            val childBomRevisionId = line.childBomRevisionId
+            if (childBomRevisionId != null && childBomRevisionId !in visiting) enter(childBomRevisionId, childPath, total)
         }
-
-        walk(row.id, emptyList(), BigDecimal.ONE, 1, setOf(row.id))
         return PdmItemResponse(
             scope.version,
             BomTree(
@@ -317,146 +323,101 @@ class BomService(
             val afterRow = toLines[key]
             val before = beforeRow?.let { fromViews.getValue(it.id) }
             val after = afterRow?.let { toViews.getValue(it.id) }
-            val kinds = buildList {
-                when {
-                    beforeRow == null -> add(BomDiffKind.ADDED)
-                    afterRow == null -> add(BomDiffKind.REMOVED)
-                    else -> {
-                        if (beforeRow.quantity.compareTo(afterRow.quantity) != 0) add(BomDiffKind.QUANTITY_CHANGED)
-                        if (beforeRow.childPartId != afterRow.childPartId ||
-                            beforeRow.childPartRevisionId != afterRow.childPartRevisionId ||
-                            beforeRow.childBomRevisionId != afterRow.childBomRevisionId
-                        ) add(BomDiffKind.REVISION_CHANGED)
-                        if (beforeRow.sortNo != afterRow.sortNo || beforeRow.unit != afterRow.unit || beforeRow.note != afterRow.note) {
-                            add(BomDiffKind.ATTRIBUTE_CHANGED)
-                        }
-                    }
-                }
-            }
+            val kinds = diffKinds(beforeRow, afterRow)
             if (kinds.isEmpty()) null else BomDiffEntry(key, kinds, before, after)
         }
         return PdmItemResponse(scope.version, BomDiff(bomId, fromRevisionId, toRevisionId, entries))
+    }
+
+    /** 같은 라인 키의 변경 종류. 바뀐 것이 없으면 빈 목록이다. */
+    private fun diffKinds(before: PdmBomLine?, after: PdmBomLine?): List<BomDiffKind> {
+        if (before == null) return listOf(BomDiffKind.ADDED)
+        if (after == null) return listOf(BomDiffKind.REMOVED)
+        return buildList {
+            if (before.quantity.compareTo(after.quantity) != 0) add(BomDiffKind.QUANTITY_CHANGED)
+            if (before.childPartId != after.childPartId ||
+                before.childPartRevisionId != after.childPartRevisionId ||
+                before.childBomRevisionId != after.childBomRevisionId
+            ) add(BomDiffKind.REVISION_CHANGED)
+            if (before.sortNo != after.sortNo || before.unit != after.unit || before.note != after.note) {
+                add(BomDiffKind.ATTRIBUTE_CHANGED)
+            }
+        }
     }
 
     @Transactional(readOnly = true)
     fun whereUsed(scopeId: String, partId: String, revisionId: String?, actor: Actor): PdmItemsResponse<WhereUsedPath> {
         val scope = access.requireRead(scopeId, actor)
         val part = requirePart(scopeId, partId, "품목을 찾을 수 없습니다.")
-        val targetRevision = if (revisionId == null) {
-            val latest = revisions.findLatest(PdmRefs.ref(PdmRefs.PART, part.id))
-                ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
-            partRevisions.findByIdAndPartId(latest.id, part.id)
-                ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
-            latest
-        } else {
-            revisionId.takeIf(EntityIds::isCanonical)?.let { partRevisions.findByIdAndPartId(it, part.id) }
-                ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
-            revisions.find(revisionId) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
-        }
+        val targetRevisionId = requireWhereUsedRevisionId(part, revisionId)
 
         val allLines = lines.findAllInScope(scopeId)
         val scopeRevisions = bomRevisions.findAllInScope(scopeId).associateBy { it.id }
-        val scopeBoms = boms.findAllByScopeId(scopeId).associateBy { it.id }
-        val scopeParts = parts.findAllByScopeIdOrderByNumber(scopeId).associateBy { it.id }
-        val coreRevisions = revisions.findAll(scopeRevisions.keys)
-
-        fun step(line: PdmBomLine): WhereUsedStep? {
-            val bomRevision = scopeRevisions[line.bomRevisionId] ?: return null
-            val bom = scopeBoms[bomRevision.bomId] ?: return null
-            val core = coreRevisions[bomRevision.id] ?: return null
-            val rootPart = scopeParts[bomRevision.rootPartId] ?: return null
-            return WhereUsedStep(
-                bomId = bom.id,
-                bomRevisionId = bomRevision.id,
-                usage = bom.usage,
-                revisionLabel = core.revisionLabel,
-                iteration = core.iteration,
-                state = core.lifecycleState,
-                rootPartId = rootPart.id,
-                rootPartNumber = rootPart.number,
-                rootPartRevisionId = bomRevision.rootPartRevisionId,
-                lineKey = line.lineKey,
-                quantity = PdmQuantity.format(line.quantity),
-            )
-        }
-
-        val upstream = allLines.filter { it.childBomRevisionId != null }.groupBy { it.childBomRevisionId!! }
-        fun sortLines(rows: List<PdmBomLine>) = rows.sortedWith(
-            compareBy(
-                { scopeRevisions[it.bomRevisionId]?.rootPartId?.let { id -> scopeParts[id]?.number } ?: "" },
-                { it.bomRevisionId },
-                { it.lineKey },
-            ),
+        val whereUsed = BomWhereUsed(
+            lines = allLines,
+            bomRevisions = scopeRevisions,
+            boms = boms.findAllByScopeId(scopeId).associateBy { it.id },
+            parts = parts.findAllByScopeIdOrderByNumber(scopeId).associateBy { it.id },
+            coreRevisions = revisions.findAll(scopeRevisions.keys),
         )
+        return PdmItemsResponse(scope.version, whereUsed.pathsOf(part.id, targetRevisionId))
+    }
 
-        var expanded = 0
-        val result = mutableListOf<WhereUsedPath>()
-        val current = ArrayList<WhereUsedStep>()
-
-        fun visit(line: PdmBomLine, visited: Set<String>) {
-            val currentStep = step(line) ?: return
-            expanded++
-            if (expanded > MAX_TREE_NODES) {
-                throw PlmException.invalidInput(
-                    ViolationCode.OUT_OF_RANGE,
-                    "where-used",
-                    "BOM 역조회 전개 항목이 ${MAX_TREE_NODES}개를 넘을 수 없습니다.",
-                )
-            }
-            current.add(currentStep)
-            val parents = if (line.bomRevisionId in visited) {
-                emptyList()
-            } else {
-                sortLines(upstream[line.bomRevisionId].orEmpty())
-            }
-            if (parents.isEmpty()) {
-                result += WhereUsedPath(current.toList())
-            } else {
-                val nextVisited = visited + line.bomRevisionId
-                parents.forEach { parent -> visit(parent, nextVisited) }
-            }
-            current.removeAt(current.lastIndex)
+    /** 고정 개정이 없으면 최신 개정을 쓴다. 다른 품목의 개정은 없는 개정과 같은 404다. */
+    private fun requireWhereUsedRevisionId(part: PdmPart, revisionId: String?): String {
+        val selectedId = if (revisionId == null) {
+            revisions.findLatest(PdmRefs.ref(PdmRefs.PART, part.id))?.id
+        } else {
+            revisionId.takeIf(EntityIds::isCanonical)
         }
-
-        val direct = sortLines(allLines.filter { it.childPartId == part.id && it.childPartRevisionId == targetRevision.id })
-        direct.forEach { line -> visit(line, emptySet()) }
-        return PdmItemsResponse(scope.version, result)
+        val row = selectedId?.let { partRevisions.findByIdAndPartId(it, part.id) }
+            ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
+        if (revisionId != null && revisions.find(row.id) == null) throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
+        return row.id
     }
 
     private fun requirePart(scopeId: String, partId: String, notFoundMessage: String): PdmPart =
-        partId.takeIf(EntityIds::isCanonical)?.let { parts.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound(notFoundMessage)
+        EntityIds.findCanonical(partId) { parts.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound(notFoundMessage)
 
     private fun requireBom(scopeId: String, bomId: String): PdmBomView =
-        bomId.takeIf(EntityIds::isCanonical)?.let { boms.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
+        EntityIds.findCanonical(bomId) { boms.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
 
     private fun requireCurrentRevision(bom: PdmBomView): Pair<PdmBomRevision, RevisionView> {
-        val owner = PdmRefs.ref(PdmRefs.BOM, bom.id)
-        val core = revisions.findLatest(owner) ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
-        val row = bomRevisions.findByIdAndBomId(core.id, bom.id)
-            ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
-        return row to core
+        val core = requireLatest(bom)
+        return requireRow(bom.id, core.id) to core
     }
 
     private fun requireRevision(bomId: String, revisionId: String): Pair<PdmBomRevision, RevisionView> {
-        val row = revisionId.takeIf(EntityIds::isCanonical)?.let { bomRevisions.findByIdAndBomId(it, bomId) }
-            ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
-        val core = revisions.find(revisionId) ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
+        if (!EntityIds.isCanonical(revisionId)) throw revisionNotFound()
+        val row = requireRow(bomId, revisionId)
+        val core = revisions.find(revisionId) ?: throw revisionNotFound()
         return row to core
     }
 
-    private fun requireRootRevision(scopeId: String, rootPartId: String, revisionId: String): PdmPartRevision {
+    private fun requireRow(bomId: String, revisionId: String): PdmBomRevision =
+        bomRevisions.findByIdAndBomId(revisionId, bomId) ?: throw revisionNotFound()
+
+    private fun requireLatest(bom: PdmBomView): RevisionView =
+        revisions.findLatest(PdmRefs.ref(PdmRefs.BOM, bom.id)) ?: throw revisionNotFound()
+
+    /** BOM 마스터 → 최신 개정 순으로 잠근다. 범위 루트를 잠근 뒤에만 부른다. */
+    private fun lockLatest(bom: PdmBomView): RevisionView {
+        boms.findForUpdate(bom.id, bom.scopeId) ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
+        return requireLatest(bom).also { revisions.lockAll(listOf(it.id)) }
+    }
+
+    private fun requireRootRevision(scopeId: String, rootPartId: String, revisionId: String) {
         val rootPart = parts.findByIdAndScopeId(rootPartId, scopeId)
             ?: throw PlmException.notFound("루트 품목을 찾을 수 없습니다.")
         val attributes = requirePartRevisionInScope(scopeId, revisionId, "루트 품목 개정을 찾을 수 없습니다.")
         if (attributes.partId != rootPart.id) throw mismatch("rootPartRevisionId", "루트 품목 개정이 루트 품목에 속하지 않습니다.")
-        return attributes
     }
 
     /** 다른 범위의 개정은 존재 여부를 숨겨 404로, 같은 범위의 다른 품목 개정은 400 불일치로 거부한다. */
     private fun requirePartRevisionInScope(scopeId: String, revisionId: String, notFoundMessage: String): PdmPartRevision {
-        val attributes = revisionId.takeIf(EntityIds::isCanonical)?.let { partRevisions.findById(it).orElse(null) }
+        val attributes = EntityIds.findCanonical(revisionId) { partRevisions.findById(it).orElse(null) }
             ?: throw PlmException.notFound(notFoundMessage)
-        val owner = parts.findById(attributes.partId).orElse(null)?.takeIf { it.scopeId == scopeId }
+        parts.findById(attributes.partId).orElse(null)?.takeIf { it.scopeId == scopeId }
             ?: throw PlmException.notFound(notFoundMessage)
         return attributes
     }
@@ -484,24 +445,7 @@ class BomService(
         val seenKeys = mutableSetOf<String>()
         return inputs.mapIndexed { index, input ->
             val prefix = "lines[$index]"
-            val lineKey = input.lineKey
-            if (lineKey != null) {
-                if (lineKey.isBlank() || lineKey.length > 36) {
-                    throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "$prefix.lineKey", "라인 키는 1~36자입니다.")
-                }
-                if (!seenKeys.add(lineKey)) {
-                    throw PlmException.invalidInput(
-                        "라인 키가 중복됐습니다.",
-                        Violation(ViolationCode.DUPLICATE_VALUE, "라인 키가 중복됐습니다.", "$prefix.lineKey"),
-                    )
-                }
-                if (lineKey !in existingKeys) {
-                    throw PlmException.invalidInput(
-                        "현재 개정에 없는 라인 키입니다.",
-                        Violation(ViolationCode.REFERENCE_NOT_FOUND, "현재 개정에 없는 라인 키입니다.", "$prefix.lineKey"),
-                    )
-                }
-            }
+            input.lineKey?.let { requireLineKey(it, "$prefix.lineKey", existingKeys, seenKeys) }
             if (input.sortNo < 0) {
                 throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "$prefix.sortNo", "정렬 번호는 0 이상입니다.")
             }
@@ -514,24 +458,38 @@ class BomService(
             if ((note?.length ?: 0) > 1000) {
                 throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "$prefix.note", "비고는 1000자 이하입니다.")
             }
-            val childPart = parts.findByIdAndScopeId(input.childPartId, scopeId)
-                ?: throw PlmException.notFound("자품목을 찾을 수 없습니다.")
-            val childAttributes = requirePartRevisionInScope(scopeId, input.childPartRevisionId, "자품목 개정을 찾을 수 없습니다.")
-            if (childAttributes.partId != childPart.id) {
-                throw mismatch("$prefix.childPartRevisionId", "자품목 개정이 자품목에 속하지 않습니다.")
-            }
-            val childBomRevisionId = input.childBomRevisionId
-            if (childBomRevisionId != null) {
-                val childBomRevision = bomRevisions.findById(childBomRevisionId).orElse(null)
-                    ?: throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
-                val childBom = boms.findById(childBomRevision.bomId).orElse(null)
-                    ?.takeIf { it.scopeId == scopeId }
-                    ?: throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
-                if (childBomRevision.rootPartId != childPart.id || childBomRevision.rootPartRevisionId != input.childPartRevisionId) {
-                    throw mismatch("$prefix.childBomRevisionId", "하위 BOM의 루트 개정과 자품목 개정이 다릅니다.")
-                }
-            }
-            ValidatedLine(lineKey, input.sortNo, childPart, input.childPartRevisionId, childBomRevisionId, quantity, unit, note)
+            val childPart = requireChildPart(scopeId, input, prefix)
+            input.childBomRevisionId?.let { requireChildBom(scopeId, it, childPart, input.childPartRevisionId, prefix) }
+            ValidatedLine(input.lineKey, input.sortNo, childPart, input.childPartRevisionId, input.childBomRevisionId, quantity, unit, note)
+        }
+    }
+
+    /** 라인 키는 서버가 발급한 현재 개정의 키만 받는다. [seenKeys]에 더해 가며 요청 안의 중복을 찾는다. */
+    private fun requireLineKey(lineKey: String, field: String, existingKeys: Set<String>, seenKeys: MutableSet<String>) {
+        if (lineKey.isBlank() || lineKey.length > 36) {
+            throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, field, "라인 키는 1~36자입니다.")
+        }
+        if (!seenKeys.add(lineKey)) throw PlmException.invalidInput(ViolationCode.DUPLICATE_VALUE, field, "라인 키가 중복됐습니다.")
+        if (lineKey !in existingKeys) throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, field, "현재 개정에 없는 라인 키입니다.")
+    }
+
+    private fun requireChildPart(scopeId: String, input: BomLineInput, prefix: String): PdmPart {
+        val childPart = parts.findByIdAndScopeId(input.childPartId, scopeId)
+            ?: throw PlmException.notFound("자품목을 찾을 수 없습니다.")
+        val childAttributes = requirePartRevisionInScope(scopeId, input.childPartRevisionId, "자품목 개정을 찾을 수 없습니다.")
+        if (childAttributes.partId != childPart.id) {
+            throw mismatch("$prefix.childPartRevisionId", "자품목 개정이 자품목에 속하지 않습니다.")
+        }
+        return childPart
+    }
+
+    private fun requireChildBom(scopeId: String, childBomRevisionId: String, childPart: PdmPart, childPartRevisionId: String, prefix: String) {
+        val childBomRevision = bomRevisions.findById(childBomRevisionId).orElse(null)
+            ?: throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
+        boms.findById(childBomRevision.bomId).orElse(null)?.takeIf { it.scopeId == scopeId }
+            ?: throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
+        if (childBomRevision.rootPartId != childPart.id || childBomRevision.rootPartRevisionId != childPartRevisionId) {
+            throw mismatch("$prefix.childBomRevisionId", "하위 BOM의 루트 개정과 자품목 개정이 다릅니다.")
         }
     }
 
@@ -625,8 +583,6 @@ class BomService(
             ?: throw PlmException.notFound("루트 품목을 찾을 수 없습니다.")
         val rootAttributes = partRevisions.findById(row.rootPartRevisionId).orElse(null)
             ?: throw PlmException.notFound("루트 품목 개정을 찾을 수 없습니다.")
-        val rows = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(row.id)
-        val views = toLineViews(rows)
         return BomDetail(
             id = bom.id,
             usage = bom.usage,
@@ -637,7 +593,7 @@ class BomService(
             rootPartRevisionId = row.rootPartRevisionId,
             revision = PdmRevisionView.of(core),
             latestRevisionId = latestRevisionId,
-            lines = rows.map { views.getValue(it.id) },
+            lines = lineViewsOf(row.id),
         )
     }
 
@@ -663,6 +619,13 @@ class BomService(
                 revision = PdmRevisionView.of(core),
             )
         }.sortedWith(compareBy({ it.rootPartNumber }, { it.id }))
+    }
+
+    /** 정렬 번호·라인 키 순의 표시용 라인. */
+    private fun lineViewsOf(bomRevisionId: String): List<BomLineView> {
+        val rows = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(bomRevisionId)
+        val views = toLineViews(rows)
+        return rows.map { views.getValue(it.id) }
     }
 
     private fun toLineViews(rows: List<PdmBomLine>): Map<String, BomLineView> {
@@ -699,14 +662,9 @@ class BomService(
         }
     }
 
-    private fun mismatch(field: String, message: String): Nothing =
-        throw PlmException.invalidInput(message, Violation(ViolationCode.COMPONENT_MISMATCH, message, field))
+    private fun mismatch(field: String, message: String) = PlmException.invalidInput(ViolationCode.COMPONENT_MISMATCH, field, message)
 
-    private fun label(revision: RevisionView) = "${revision.revisionLabel}.${revision.iteration}"
-
-    private companion object {
-        const val MAX_TREE_NODES = 5000
-    }
+    private fun revisionNotFound() = PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
 }
 
 @RestController

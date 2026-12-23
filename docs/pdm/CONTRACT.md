@@ -30,7 +30,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 
 ## 2. HTTP 규칙
 
-경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 39개 작업은 openapi.yaml에 있다.
+경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 50개 작업은 openapi.yaml에 있다.
 
 | 종류 | 응답 |
 |---|---|
@@ -83,6 +83,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 | 남은 업무 | 막는 조건 | 위반 코드 |
 |---|---|---|
 | 소유한 ECO | DRAFT 또는 IN_REVIEW | `MEMBER_HAS_DRAFTS` |
+| 소유한 ECR | IN_REVIEW(결재 중). 버려진 DRAFT와 APPROVED는 막지 않음 | `MEMBER_HAS_DRAFTS` |
 | 소유한 문서 | 문서별 **최신** 개정이 IN_WORK 또는 IN_REVIEW | `MEMBER_HAS_DRAFTS` |
 | 소유한 품목·BOM | 객체별 **최신** 개정이 IN_WORK | `MEMBER_HAS_DRAFTS` |
 | 본인이 체크아웃한 문서 | 체크아웃이 남아 있음(문서 소유자와 무관) | `MEMBER_HAS_CHECKOUTS` |
@@ -148,10 +149,11 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 |---|---|---|
 | `PdmAccess` | Wave 1 `PdmAccessService` | A, B |
 | `PdmReleaseTarget` | A: PART, BOM · B: DOCUMENT | `PdmReleaseCoordinator` |
-| `PdmApprovalSubject` | B: ECO | `PdmApprovalDecisionHandler` |
-| `PdmReferenceReader` | A: PART, BOM · B: DOCUMENT, ECO, ECN | `PdmObjectRefResolver` |
-| `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃 | `PdmScopeService` |
+| `PdmApprovalSubject` | B: ECO, ECR | `PdmApprovalDecisionHandler` |
+| `PdmReferenceReader` | A: PART, BOM · B: DOCUMENT, ECO, ECN, ECR | `PdmObjectRefResolver` |
+| `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃, 결재 중인 ECR | `PdmScopeService` |
 | `PdmDemoContributor` | Wave 1 `@Order(10)`, A `@Order(20)`, B `@Order(30)` | `DemoSeed` |
+| `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF 첨부 |
 
 - 유형별 포트는 `entityType` 하나에 빈 하나다. 중복 등록은 오류다. 미등록이면 릴리스 대상은 404, 참조는 없음으로 처리하고 결재 대상은 조립 오류다. 기능이 하나도 없어도 앱은 기동한다.
 - core의 `ApprovalDecisionHandler`, `ApprovalTargetHandler`(PDM), `RevisionScheme`(PDM), `ObjectRefResolver`(PDM)를 따로 등록하지 않는다. 이미 공통 구현이 있거나 `PdmApprovalSubject`가 겸한다.
@@ -190,12 +192,39 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 다른 BOM이 하위로 고정한 개정의 루트 개정을 바꾸면 409 `REFERENCE_IN_USE`다. FK 오류가 500으로 새지 않게 먼저 검사한다.
 - 다른 범위의 자품목은 쓸 수 없다. `usage=MBOM` 요청은 400이다.
 - 전개는 요청당 5,000개까지다. 넘으면 일부만 돌려주지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`로 거절한다. 트리는 노드 수를 세고 `field=tree`다. 역조회는 전개하며 방문한 단계 수를 세고 `field=where-used`다. 여러 경로가 공유하는 하위 쪽 단계는 한 번만 세므로 응답의 경로 수나 `steps` 총합과는 다르다.
+- 트리 조회의 깊이는 서버 설정 `plm.pdm.bom.max-tree-depth`(환경 변수 `PLM_PDM_BOM_MAX_TREE_DEPTH`)로 제한한다. 기본값은 100, 범위는 1~5000의 정수이며 벗어나거나 비어 있으면 서버가 기동하지 않는다. 바꾸면 재시작해야 한다. 루트의 직접 자품목이 1레벨이다. 설정 레벨을 넘으면 자르지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`(`field=tree`)로 거절하며, 404·403 판정이 먼저다. 요청 파라미터로는 바꿀 수 없다. 저장은 이 값으로 거절하지 않는다. 값을 크게 올리면 노드마다 경로를 담으므로 응답이 빠르게 커진다(한 줄 체인 측정값: 100단 245KB, 1000단 20MB, 5000단 490MB).
 
 **B**: `pdm_document`(범위 내 번호 유일), `pdm_document_checkout`(PK `document_id`), 파일 메타는 core의 파일 메타를 쓴다. `pdm_eco`(범위 내 번호 유일), `pdm_eco_item`(UNIQUE `eco_id, entity_type, entity_id`), `pdm_ecn`(UNIQUE `eco_id`). `pdm_eco_item`은 A의 테이블이 아니라 `core_revision`만 FK로 참조한다.
 
 - 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
 - 저장소는 `PdmVaultProperties`만 쓴다. local·test에서만 켤 수 있다. 꺼져 있으면 문서 쓰기와 다운로드는 404다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다.
 - ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
+
+**ECR/ECO 분리(3-A)**: ECR은 "왜 바꾸는가", ECO는 "어떻게 바꾸고 발행하는가"다. `pdm_ecr`(`V202612230016`, UNIQUE `scope_id, number`와 `eco_id`)과 `pdm_ecr_item`(`V202612230017`, UNIQUE `ecr_id, entity_type, entity_id`)이 저장한다. `pdm_ecr_item`은 `core_revision`만 FK로 참조한다.
+
+- 상태는 `DRAFT → IN_REVIEW → APPROVED`다. 반려·회수하면 `DRAFT`로 돌아가고 1에서 시작한 `draftRevision`이 1 오른다. 저장은 올리지 않는다.
+- 대상은 이미 **발행(RELEASED)된** 품목·BOM·문서 개정이며 과거 발행 개정도 된다. 소속 확인 404는 ECO 저장과 같은 순서이고, 미발행(`REFERENCE_NOT_FOUND`)·중복(`DUPLICATE_VALUE`)·빈 상신(`REQUIRED`)은 400 `INVALID_INPUT`이다. 사유는 필수이며 1000자까지다.
+- 결재는 공통 결재 엔진을 그대로 쓴다(`subjectRef.entityType=ECR`). **ECR 승인은 개정의 동결·발행과 ECN 생성을 하지 않는다.** 잠금 순서는 `pdm_scope → pdm_ecr → core_approval_request → core_approval_step`이다.
+- 승인된 ECR에서 `POST …/ecrs/{ecrId}/eco`로 ECO를 **한 건만** 만든다. 편집 역할이면 누구나 만들고 만든 사람이 ECO 소유자다. 제목·사유를 복사한 대상 없는 DRAFT이며 새 개정은 자동으로 만들지 않는다. 생성·연결·두 감사 기록·scopeVersion 1 증가가 한 트랜잭션이다. 낡은 버전은 `STALE_VERSION`, 최신 버전의 재연결은 `INVALID_TRANSITION`, 번호 중복은 `DUPLICATE`이며 전체가 롤백된다.
+- ECO 응답의 `ecrId`는 ECR 없이 만든 ECO에서 null이다. ECO 직접 생성은 그대로이며, ECO의 상태는 ECR의 상태를 바꾸지 않는다. ECR 응답의 `ecoStatus`는 연결 ECO의 현재 상태다.
+- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`).
+
+**품목 PDF 첨부(3-A)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
+
+- 읽기는 범위 읽기 권한(멤버·ADMIN)이다. 연결·해제는 품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에서만 하고, `If-Match`가 필수이며 감사 `PART_ATTACHMENT_LINKED`·`PART_ATTACHMENT_UNLINKED`를 남긴다. 중복 연결은 409 `DUPLICATE`, 낡은 버전은 `STALE_VERSION`, 그 밖의 개정은 `INVALID_TRANSITION`이다.
+- 새 품목 반복·개정은 직전 개정의 연결을 같은 고정 값으로 복사한다. 해제는 연결 행만 지우고 문서와 파일은 남긴다.
+- 저장 파일은 크기를 먼저 확인한 뒤 스트림으로 읽어 해시와 형식을 검사하고 본문 응답도 스트림으로 보낸다. `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`. `;` 뒤 파라미터는 무시), `%PDF-` 시작, 20MB 상한을 연결과 본문 읽기 때 확인한다. 위반은 400이다. **악성 코드 검사가 아니다.**
+- 저장소가 꺼져 있으면 연결과 본문은 404이고 목록과 해제는 된다.
+- 본문의 `disposition` 값은 범위·소속(404)과 읽기 권한(403)을 확인한 뒤에 검사한다(400).
+- 문서 개정의 발행 여부는 표시만 한다. ECO 대상과 품목 발행 조건은 바꾸지 않는다.
+
+**BOM XLSX 내보내기(3-A)**: `GET …/boms/{bomId}/export?revisionId=`는 저장 없이 상세·트리 조회를 그대로 써서 시트 하나를 만든다. 형식과 열은 openapi.yaml이 기준이다. SQL·의존성 추가는 없다.
+
+- REPEATABLE READ 읽기 전용 트랜잭션에서 개정을 먼저 확정하고 그 개정의 트리를 만든다. `revisionId`를 지정했는데 없으면 404다. scopeVersion·감사·데이터를 바꾸지 않는다.
+- 행 수는 머리글을 빼고 루트 1행 + 전개 라인이다. 라인 상한은 트리와 같은 5,000개다. 내보내기의 레벨 상한은 트리 설정과 무관하게 100이다. 손상된 순환 데이터는 트리처럼 같은 하위 BOM 개정을 경로 안에서 다시 펼치지 않는다.
+- 수량과 누계는 `BigDecimal`의 `toPlainString` 문자열이며 단위를 환산하지 않는다. 문자열은 원문 그대로 inline text로 넣어 수식이 되지 않는다. XML에 넣을 수 없는 문자는 `_xHHHH_`로 쓴다.
+- 같은 데이터는 같은 바이트다. 작성 중인 고정 품목 개정을 고치면 그 개정을 쓰는 파일의 품명도 트리처럼 바뀐다.
+- 화면은 보이는 BOM 개정 ID를 지정해 받는다. 저장하지 않은 초안, 충돌, 재조회 실패 상태에서는 받지 않는다.
 
 **MBOM 확장**: 이번에 구현하지 않는다. `usage_code`가 MBOM을 이미 허용하고 `(bom_revision_id, line_key)`가 유일하므로, 기존 테이블과 발행본을 바꾸지 않고 원본 EBOM 개정·행 대응 테이블만 더하면 된다. `bom-mbom-extension.sql`이 그 예시이며 계약 테스트가 H2에서 실행한다.
 

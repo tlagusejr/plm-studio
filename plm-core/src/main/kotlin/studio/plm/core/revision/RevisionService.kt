@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.ExternalArtifactRef
+import studio.plm.core.common.FileNames
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ScopeRef
 import studio.plm.core.common.Violation
@@ -189,8 +190,7 @@ class RevisionService(
 
     private fun validateFile(file: FileMetaInput) {
         val violations = buildList {
-            val name = file.fileName.trim()
-            if (name.isEmpty() || name.length > 255 || name == "." || name == ".." || name.any { it == '/' || it == '\\' || it.isISOControl() }) {
+            if (!FileNames.isValid(file.fileName.trim())) {
                 add(Violation(ViolationCode.INVALID_FORMAT, "파일명은 경로 없는 1~255자 이름이어야 합니다.", "fileName"))
             }
             if (file.sizeBytes < 0) add(Violation(ViolationCode.OUT_OF_RANGE, "파일 크기는 0 이상이어야 합니다.", "sizeBytes"))

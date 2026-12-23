@@ -8,6 +8,7 @@ import jakarta.persistence.Table
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import org.springframework.data.jpa.repository.JpaRepository
+import studio.plm.core.common.PlmException
 import studio.plm.core.persistence.VersionedEntity
 import java.time.LocalDate
 
@@ -33,6 +34,13 @@ enum class TicketStatus {
         IN_PROGRESS -> target == RESOLVED
         RESOLVED -> target == CLOSED || target == OPEN
         CLOSED -> false
+    }
+
+    /** 허용되지 않은 상태 점프는 409다. 같은 상태는 변경 없음으로 본다. */
+    fun requireMoveTo(target: TicketStatus) {
+        if (target != this && !canMoveTo(target)) {
+            throw PlmException.invalidTransition("$name 상태의 티켓은 ${target.name} 상태로 바꿀 수 없습니다.")
+        }
     }
 
     companion object {
@@ -80,16 +88,6 @@ class Ticket(
     @Column(name = "status", nullable = false, length = 24)
     var status: TicketStatus = TicketStatus.OPEN,
 ) : VersionedEntity() {
-
-    /** 변경 가능한 상태는 현재 상태에서 허용된 전이일 때만 바꾼다. 같은 상태는 변경 없음으로 본다. */
-    fun moveTo(target: TicketStatus): Boolean {
-        if (target == status) return false
-        if (!status.canMoveTo(target)) {
-            throw studio.plm.core.common.PlmException.invalidTransition("${status.name} 상태의 티켓은 ${target.name} 상태로 바꿀 수 없습니다.")
-        }
-        status = target
-        return true
-    }
 
     val score: Int? get() = if (kind == TicketKind.RISK) probability?.let { p -> impact?.let { i -> p * i } } else null
 }

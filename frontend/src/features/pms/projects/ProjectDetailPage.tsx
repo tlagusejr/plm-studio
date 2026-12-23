@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Lock } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
   formatPercent,
@@ -81,6 +81,10 @@ export const ProjectDetailPage: React.FC = () => {
     const reqEpoch = epochRef.current;
     const reqProjectId = projectId;
     const seq = ++loadSeqRef.current;
+    const isCurrent = () =>
+      loadSeqRef.current === seq &&
+      epochRef.current === reqEpoch &&
+      projectIdRef.current === reqProjectId;
     const baseCtx = getRequestContext();
     const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
     const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -98,13 +102,7 @@ export const ProjectDetailPage: React.FC = () => {
         plmApi.listMembers(reqProjectId, ctx),
         plmApi.listGates(reqProjectId, ctx),
       ]);
-      if (
-        loadSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
       setProject(proj);
       setMembers(memRes.items);
       setMembersVersion(memRes.projectVersion);
@@ -119,34 +117,17 @@ export const ProjectDetailPage: React.FC = () => {
       const maxOther = Math.max(memRes.projectVersion, gateRes.projectVersion);
       setRemoteDetectedVersion(maxOther > proj.projectVersion ? maxOther : null);
     } catch (err) {
-      if (
-        isAbortError(err) ||
-        loadSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (isAbortError(err) || !isCurrent()) return;
       pendingExplicitReloadRef.current = false;
       setProject(null);
       setMembers([]);
       setMembersVersion(null);
       setGates([]);
       setGatesVersion(null);
-      setError(
-        err instanceof ApiError
-          ? err
-          : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
-      );
+      setError(toApiError(err));
     } finally {
       cleanup();
-      if (
-        loadSeqRef.current === seq &&
-        epochRef.current === reqEpoch &&
-        projectIdRef.current === reqProjectId
-      ) {
-        setLoading(false);
-      }
+      if (isCurrent()) setLoading(false);
     }
   }, [projectId, sessionEpoch, getRequestContext]);
 

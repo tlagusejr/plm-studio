@@ -5,6 +5,7 @@ import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
 import studio.plm.pdm.shared.PdmVaultProperties
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -62,14 +63,36 @@ class PdmVaultStorage(private val properties: PdmVaultProperties) {
     }
 
     fun load(key: String): ByteArray {
+        val file = locate(key)
+        return file.open().use {
+            try {
+                it.readAllBytes()
+            } catch (_: IOException) {
+                throw PlmException.notFound("파일을 찾을 수 없습니다.")
+            }
+        }
+    }
+
+    /** 내용을 읽지 않고 저장 파일을 찾는다. 크기를 먼저 확인하고 스트림으로 읽을 때 쓴다. */
+    fun locate(key: String): StoredFile {
         requireEnabled()
         val path = resolveKey(key)
         if (!Files.isRegularFile(path)) throw PlmException.notFound("파일을 찾을 수 없습니다.")
         val realRoot = runCatching { root.toRealPath() }.getOrNull() ?: throw PlmException.notFound("파일을 찾을 수 없습니다.")
         val real = runCatching { path.toRealPath() }.getOrNull() ?: throw PlmException.notFound("파일을 찾을 수 없습니다.")
         if (!real.startsWith(realRoot)) throw PlmException.notFound("파일을 찾을 수 없습니다.")
-        return try {
-            Files.readAllBytes(real)
+        val size = try {
+            Files.size(real)
+        } catch (_: IOException) {
+            throw PlmException.notFound("파일을 찾을 수 없습니다.")
+        }
+        return StoredFile(size, real)
+    }
+
+    /** 확인을 마친 저장 파일. 경로는 밖에 내보내지 않는다. */
+    class StoredFile internal constructor(val size: Long, private val path: Path) {
+        fun open(): InputStream = try {
+            Files.newInputStream(path)
         } catch (_: IOException) {
             throw PlmException.notFound("파일을 찾을 수 없습니다.")
         }

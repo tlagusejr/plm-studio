@@ -121,6 +121,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     const reqEpoch = epochRef.current;
     const reqProjectId = project.id;
     const seq = ++traceSeqRef.current;
+    const isCurrent = () =>
+      traceSeqRef.current === seq &&
+      epochRef.current === reqEpoch &&
+      projectIdRef.current === reqProjectId;
     const baseCtx = getRequestContext();
     const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
     const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -131,13 +135,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         plmApi.listAudit(reqProjectId, ctx),
         plmApi.listLinks(reqProjectId, ctx),
       ]);
-      if (
-        traceSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
       setAudits(auditRes.items);
       setLinks(linkRes.items);
 
@@ -147,23 +145,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         onRemoteVersionDetected(observedVersion);
       }
     } catch (err) {
-      if (
-        isAbortError(err) ||
-        traceSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (isAbortError(err) || !isCurrent()) return;
     } finally {
       cleanup();
-      if (
-        traceSeqRef.current === seq &&
-        epochRef.current === reqEpoch &&
-        projectIdRef.current === reqProjectId
-      ) {
-        setLoadingTrace(false);
-      }
+      if (isCurrent()) setLoadingTrace(false);
     }
   }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
 

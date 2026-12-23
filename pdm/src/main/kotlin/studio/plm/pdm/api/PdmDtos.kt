@@ -81,6 +81,23 @@ data class PartCreate(val number: String, val name: String, val description: Str
 /** 최신 IN_WORK 개정의 편집 필드 전체를 교체한다. */
 data class PartPut(val name: String, val description: String? = null, val unit: String)
 
+/** Vault 문서의 고정 개정을 품목 개정에 PDF로 붙인다. 파일을 새로 올리지 않는다. */
+data class PartAttachmentLink(val documentId: String, val documentRevisionId: String)
+
+/** 품목 개정의 PDF 첨부. 문서가 더 개정돼도 연결할 때의 개정·파일·해시를 그대로 가리킨다. */
+data class PartAttachmentView(
+    val id: String,
+    val partRevisionId: String,
+    val documentId: String,
+    val documentNumber: String,
+    val documentTitle: String,
+    /** 고정한 문서 개정. state가 RELEASED이면 발행본이다. */
+    val documentRevision: PdmRevisionView,
+    val file: DocumentFileView,
+    val linkedBy: String,
+    val linkedAt: Instant,
+)
+
 // ---- BOM (A) ----
 
 data class BomSummary(
@@ -243,6 +260,8 @@ data class EcoView(
     /** 진행 중이거나 마지막이었던 결재. /approvals/{id}로 조회한다. */
     val lastApprovalId: String?,
     val ecnId: String?,
+    /** 이 ECO를 만든 ECR. ECR 없이 직접 만든 ECO는 null이다. */
+    val ecrId: String?,
 )
 
 data class EcoCreate(val number: String, val title: String, val reason: String? = null)
@@ -262,3 +281,44 @@ data class EcnView(
     val issuedAt: Instant,
     val items: List<EcoItemView>,
 )
+
+// ---- 변경 요청 ECR (B) ----
+
+/** 이미 발행된 개정 하나를 가리킨다. */
+data class EcrItemInput(val entityType: String, val entityId: String, val revisionId: String)
+
+data class EcrItemView(
+    val entityType: String,
+    val entityId: String,
+    val number: String,
+    val name: String,
+    val revision: EcoRevisionRef,
+)
+
+data class EcrView(
+    val id: String,
+    val number: String,
+    val title: String,
+    val reason: String,
+    val ownerId: String,
+    val status: EcrStatus,
+    /** ECR 초안의 개정 번호. 1에서 시작하고 반려·회수마다 1 오른다. 대상 개정과는 무관하다. */
+    val draftRevision: Int,
+    val items: List<EcrItemView>,
+    /** 진행 중이거나 마지막이었던 결재. /approvals/{id}로 조회한다. */
+    val lastApprovalId: String?,
+    val ecoId: String?,
+    val ecoNumber: String?,
+    /** 연결한 ECO의 현재 상태. ECO의 진행은 ECR의 status를 바꾸지 않는다. */
+    val ecoStatus: EcoStatus?,
+)
+
+data class EcrCreate(val number: String, val title: String, val reason: String)
+
+/** DRAFT의 편집 필드와 대상 전체를 교체한다. */
+data class EcrPut(val title: String, val reason: String, val items: List<EcrItemInput>)
+
+data class EcrSubmit(val approverIds: List<String>)
+
+/** 승인된 ECR에서 만들 ECO의 번호. 제목과 사유는 ECR에서 복사한다. */
+data class EcrEcoCreate(val number: String)

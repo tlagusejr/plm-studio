@@ -27,6 +27,9 @@ enum class BomUsage { EBOM, MBOM }
 /** 반려·회수되면 DRAFT로 돌아가 다시 편집·상신할 수 있다. 이력은 결재와 감사 기록에 남는다. */
 enum class EcoStatus { DRAFT, IN_REVIEW, RELEASED }
 
+/** ECR은 변경 요청이며 릴리스하지 않는다. 반려·회수되면 DRAFT로 돌아가고 draftRevision이 1 오른다. */
+enum class EcrStatus { DRAFT, IN_REVIEW, APPROVED }
+
 enum class BomDiffKind { ADDED, REMOVED, QUANTITY_CHANGED, REVISION_CHANGED, ATTRIBUTE_CHANGED }
 
 /** PDM 객체 참조와 결재 대상 유형. 구현은 문자열을 직접 쓰지 않는다. */
@@ -40,6 +43,7 @@ object PdmRefs {
     const val DOCUMENT = "DOCUMENT"
     const val ECO = "ECO"
     const val ECN = "ECN"
+    const val ECR = "ECR"
 
     /** ECO가 릴리스할 수 있는 유형. 잠금 순서도 이 문자열의 오름차순이다. */
     val RELEASABLE: Set<String> = sortedSetOf(BOM, DOCUMENT, PART)

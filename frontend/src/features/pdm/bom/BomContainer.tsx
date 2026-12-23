@@ -1,15 +1,12 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { History, RefreshCw } from 'lucide-react';
+import { Download, History, RefreshCw } from 'lucide-react';
 import { ApiError } from '../../../api/client';
-import { BOM_DIFF_KIND_LABELS, LIFECYCLE_LABELS } from '../../../api/labels';
-import { pdmApi } from '../../../api/pdm';
+import { pdmApi, XLSX_TYPE } from '../../../api/pdm';
 import type {
   BomDetail,
-  BomDiff,
   BomRevisionCreate,
-  BomSummary,
-  PdmItemResponse,
+  DocumentDownload,
   PdmItemsResponse,
   PdmRevisionView,
   PdmScope,
@@ -29,19 +26,18 @@ import {
   type BomViewRoot,
   type BomViewRow,
 } from '../contract/bomView';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { Button, ErrorBanner, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
+import { draftConflict } from '../common/pdmDraftState';
+import { PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import {
   asApiError,
   formatPdmRevisionLabel,
   isStaleVersion,
   toDisplayError,
   toViewError,
-  validateNote,
-  validateQuantity,
-  validateSortNo,
-  validateUnit,
+  triggerBrowserDownload,
 } from '../common/pdmHelpers';
 import { pdmPermissions } from '../common/usePdmScope';
 import {
@@ -61,6 +57,9 @@ import {
   type BomLoadData,
   type BomSaveInput,
 } from './bomDraft';
+import { BomDiffPanel } from './BomDiffPanel';
+import { BomPartPickerModal } from './BomPartPickerModal';
+import { BomRevisionOptions } from './BomRevisionOptions';
 
 export interface BomContainerProps {
   scoped: PdmScope;
@@ -70,21 +69,6 @@ export interface BomContainerProps {
   onSelectRevision: (revisionId: string | null) => void;
   onListChanged: () => void;
   onOpenPart: (partId: string, partRevisionId: string) => void;
-}
-
-function revisionTone(state: PdmRevisionView['state']): BadgeTone {
-  switch (state) {
-    case 'IN_WORK':
-      return 'info';
-    case 'IN_REVIEW':
-      return 'warning';
-    case 'RELEASED':
-      return 'success';
-    case 'REJECTED':
-      return 'error';
-    case 'OBSOLETE':
-      return 'neutral';
-  }
 }
 
 export const BomContainer: React.FC<BomContainerProps> = ({
@@ -108,10 +92,6 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const [revisionNote, setRevisionNote] = useState('');
   const [serverFieldErrors, setServerFieldErrors] = useState<BomFieldErrorMap>({});
   const [clientSaveError, setClientSaveError] = useState<string | null>(null);
-  const [diffFrom, setDiffFrom] = useState('');
-  const [diffTo, setDiffTo] = useState('');
-  const [diffTarget, setDiffTarget] = useState<{ from: string; to: string } | null>(null);
-  const [diffValidation, setDiffValidation] = useState<string | null>(null);
   const tempSeqRef = useRef(1);
   /** 마지막으로 보낸 저장의 If-Match 버전. */
   const sentBaseRef = useRef<number | null>(null);
@@ -146,10 +126,6 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     setRevisionNote('');
     setServerFieldErrors({});
     setClientSaveError(null);
-    setDiffFrom('');
-    setDiffTo('');
-    setDiffTarget(null);
-    setDiffValidation(null);
   }, [contextKey, sessionEpoch]);
 
   const data = dataQuery.data;
@@ -187,6 +163,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     send: (payload, version, ctx) => pdmApi.createBomRevision(scoped.id, bomId, payload, version, ctx),
   });
 
+  // 화면에 보이는 개정이 바뀌면 대상 키도 바뀌어 늦게 온 파일은 저장하지 않는다.
+  const shownRevisionId = detail?.revision.revisionId ?? '';
+  const exportMutation = useScopedMutation<string, DocumentDownload>({
+    scopeId: scoped.id,
+    targetId: `bom-export:${bomId}:${revisionId ?? 'latest'}:${shownRevisionId}`,
+    send: (exportRevisionId, _version, ctx) => pdmApi.exportBom(scoped.id, bomId, exportRevisionId, ctx),
+  });
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  useEffect(() => setExportMessage(null), [contextKey, sessionEpoch, shownRevisionId]);
+
   const clientFieldErrors = useMemo(() => validateDraft(draft.value), [draft.value]);
   const fieldErrors = useMemo(() => {
     const result: Record<string, BomFieldErrors> = {};
@@ -206,11 +192,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stale, draft.baseVersion]);
-  const conflict: BomDraftState['conflict'] = stale
-    ? { kind: 'save-rejected', remoteVersion: draft.remote?.version ?? null }
-    : draft.remote
-      ? { kind: 'remote-changed', remoteVersion: draft.remote.version }
-      : null;
+  const conflict = draftConflict(stale, draft.remote);
   const saveError = conflict
     ? null
     : clientSaveError
@@ -424,15 +406,6 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   };
 
   const revisions = revisionsQuery.data?.items ?? [];
-  const effectiveDiffFrom = diffFrom || revisions[1]?.revisionId || revisions[0]?.revisionId || '';
-  const effectiveDiffTo = diffTo || revisions[0]?.revisionId || '';
-
-  const diffQuery = useScopedQuery<PdmItemResponse<BomDiff>>({
-    scopeId: scoped.id,
-    targetId: `bom-diff:${bomId}:${diffTarget?.from ?? 'none'}:${diffTarget?.to ?? 'none'}`,
-    enabled: !!diffTarget,
-    load: (ctx) => pdmApi.getBomDiff(scoped.id, bomId, diffTarget!.from, diffTarget!.to, ctx),
-  });
 
   const fixedNotFound =
     !!revisionId &&
@@ -448,6 +421,26 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     (latestState === 'IN_WORK' || latestState === 'RELEASED');
   const revisionCreateDisabledReason =
     draft.dirty || conflict || save.pending ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.' : undefined;
+
+  // 파일은 저장된 서버 개정으로 만든다. 화면과 다를 수 있는 상태에서는 받지 않는다.
+  const exportDisabledReason =
+    draft.dirty || conflict || save.pending
+      ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.'
+      : stale || dataQuery.status !== 'ready' || revisionMutation.pending
+        ? '최신 데이터를 확인한 뒤 내보내세요.'
+        : undefined;
+
+  const onExport = async () => {
+    setExportMessage(null);
+    const outcome = await exportMutation.run(shownRevisionId, 0);
+    if (outcome.kind !== 'applied') return;
+    const { blob, contentType, fileName } = outcome.result;
+    if (contentType?.split(';')[0].trim().toLowerCase() !== XLSX_TYPE) {
+      setExportMessage('XLSX가 아닌 응답이라 저장하지 않았습니다.');
+      return;
+    }
+    triggerBrowserDownload(blob, fileName ?? 'bom.xlsx');
+  };
 
   return (
     <div className="space-y-4" data-testid="pdm-bom-container">
@@ -468,16 +461,9 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 <option value="latest">
                   최신 ({formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)})
                 </option>
-                {revisions.map((rev) => (
-                  <option key={rev.revisionId} value={rev.revisionId}>
-                    {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
-                  </option>
-                ))}
+                <BomRevisionOptions revisions={revisions} />
               </select>
-              <StatusBadge
-                tone={revisionTone(detail.revision.state)}
-                label={`${formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)} · ${LIFECYCLE_LABELS[detail.revision.state]}`}
-              />
+              <PdmRevisionBadge revision={detail.revision} />
               {revisionId && <StatusBadge tone="neutral" label="고정 개정" />}
               <span className="text-[11px] text-[#525252] font-mono-num">
                 루트 {detail.rootPartNumber} {root.partRevision}
@@ -526,6 +512,17 @@ export const BomContainer: React.FC<BomContainerProps> = ({
               <Button
                 variant="tertiary"
                 size="sm"
+                data-testid="pdm-bom-export-btn"
+                disabled={!!exportDisabledReason || exportMutation.pending}
+                disabledReason={exportDisabledReason}
+                onClick={() => void onExport()}
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                {exportMutation.pending ? '내보내는 중...' : 'XLSX 내보내기'}
+              </Button>
+              <Button
+                variant="tertiary"
+                size="sm"
                 data-testid="pdm-bom-reload-btn"
                 onClick={() => {
                   void dataQuery.reload();
@@ -540,6 +537,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           {dataQuery.error ? (
             <ErrorBanner error={toDisplayError(dataQuery.error)} onReload={() => void dataQuery.reload()} />
           ) : null}
+          <ErrorBanner error={toDisplayError(exportMutation.error)} onDismiss={exportMutation.clearError} />
+          {exportMessage && (
+            <p role="alert" className="text-xs text-[#da1e28]">
+              {exportMessage}
+            </p>
+          )}
         </div>
       )}
 
@@ -566,136 +569,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       />
 
       {data && detail && (
-        <section className="border border-[#e0e0e0] bg-white p-4 space-y-3" aria-label="BOM 개정 비교" data-testid="pdm-bom-diff-panel">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-[#161616]">개정 비교 (diff)</h3>
-              <p className="text-[11px] text-[#525252]">lineKey로 대응시킨 추가·삭제·수량·개정·속성 변경을 보여줍니다.</p>
-            </div>
-          </div>
-          {revisions.length < 2 ? (
-            <p className="text-xs text-[#525252]" data-testid="pdm-bom-diff-empty">
-              비교할 개정이 두 개 이상 있어야 합니다. 새 반복을 만들어 라인을 바꾼 뒤 비교하세요.
-            </p>
-          ) : (
-            <div className="flex flex-wrap items-end gap-2">
-              <div>
-                <label htmlFor="pdm-bom-diff-from" className="block text-[11px] text-[#525252] mb-1">
-                  이전 개정
-                </label>
-                <select
-                  id="pdm-bom-diff-from"
-                  data-testid="pdm-bom-diff-from"
-                  value={effectiveDiffFrom}
-                  onChange={(e) => {
-                    setDiffFrom(e.target.value);
-                    setDiffValidation(null);
-                  }}
-                  className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
-                >
-                  {revisions.map((rev) => (
-                    <option key={rev.revisionId} value={rev.revisionId}>
-                      {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="pdm-bom-diff-to" className="block text-[11px] text-[#525252] mb-1">
-                  이후 개정
-                </label>
-                <select
-                  id="pdm-bom-diff-to"
-                  data-testid="pdm-bom-diff-to"
-                  value={effectiveDiffTo}
-                  onChange={(e) => {
-                    setDiffTo(e.target.value);
-                    setDiffValidation(null);
-                  }}
-                  className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
-                >
-                  {revisions.map((rev) => (
-                    <option key={rev.revisionId} value={rev.revisionId}>
-                      {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <Button
-                variant="primary"
-                size="sm"
-                data-testid="pdm-bom-diff-btn"
-                disabled={!effectiveDiffFrom || !effectiveDiffTo}
-                onClick={() => {
-                  if (effectiveDiffFrom === effectiveDiffTo) {
-                    setDiffValidation('서로 다른 두 개정을 선택하세요.');
-                    return;
-                  }
-                  setDiffValidation(null);
-                  if (diffTarget && diffTarget.from === effectiveDiffFrom && diffTarget.to === effectiveDiffTo) {
-                    void diffQuery.reload();
-                  } else {
-                    setDiffTarget({ from: effectiveDiffFrom, to: effectiveDiffTo });
-                  }
-                }}
-              >
-                비교
-              </Button>
-            </div>
-          )}
-          {diffValidation && (
-            <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-bom-diff-validation">
-              {diffValidation}
-            </p>
-          )}
-          {diffTarget && (
-            <div className="space-y-2" data-testid="pdm-bom-diff-result">
-              <ErrorBanner error={toDisplayError(diffQuery.error)} onReload={() => void diffQuery.reload()} />
-              {diffQuery.status === 'loading' ? (
-                <LoadingState label="개정 차이를 계산하는 중입니다..." />
-              ) : diffQuery.data ? (
-                diffQuery.data.item.entries.length === 0 ? (
-                  <EmptyState title="변경된 라인이 없습니다." description="두 개정의 라인이 lineKey 기준으로 동일합니다." />
-                ) : (
-                  <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]">
-                    {diffQuery.data.item.entries.map((entry, index) => (
-                      <li key={`${entry.lineKey}:${index}`} className="p-2.5 space-y-1 text-xs" data-testid={`pdm-bom-diff-entry-${entry.lineKey}-${index}`}>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-num text-[11px] text-[#525252]">{entry.lineKey}</span>
-                          {entry.kinds.map((kind) => (
-                            <StatusBadge key={kind} tone={kind === 'ADDED' ? 'success' : kind === 'REMOVED' ? 'error' : 'warning'} label={BOM_DIFF_KIND_LABELS[kind]} />
-                          ))}
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <div className="border border-[#e0e0e0] p-2 bg-[#f4f4f4]">
-                            <p className="text-[11px] text-[#525252] mb-0.5">이전</p>
-                            {entry.before ? (
-                              <p className="text-[#161616] font-mono-num break-all">
-                                {entry.before.childPartNumber} {entry.before.childPartName} · {entry.before.quantity} {entry.before.unit} · {formatPdmRevisionLabel(entry.before.childPartRevisionLabel, entry.before.childPartIteration)}
-                              </p>
-                            ) : (
-                              <p className="text-[#525252]">없음</p>
-                            )}
-                          </div>
-                          <div className="border border-[#e0e0e0] p-2 bg-white">
-                            <p className="text-[11px] text-[#525252] mb-0.5">이후</p>
-                            {entry.after ? (
-                              <p className="text-[#161616] font-mono-num break-all">
-                                {entry.after.childPartNumber} {entry.after.childPartName} · {entry.after.quantity} {entry.after.unit} · {formatPdmRevisionLabel(entry.after.childPartRevisionLabel, entry.after.childPartIteration)}
-                              </p>
-                            ) : (
-                              <p className="text-[#525252]">없음</p>
-                            )}
-                          </div>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              ) : null}
-            </div>
-          )}
-        </section>
+        <BomDiffPanel key={`${contextKey}:${sessionEpoch}`} scopeId={scoped.id} bomId={bomId} revisions={revisions} />
       )}
 
       {draft.value && detail && (
@@ -812,411 +686,6 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         )}
       </Modal>
     </div>
-  );
-};
-
-const BomPartPickerModal: React.FC<{
-  scoped: PdmScope;
-  mode: 'add' | 'replace';
-  initialLine?: BomDraftLine;
-  defaultSortNo: number;
-  onClose: () => void;
-  onSubmit: (line: BomDraftLine) => void;
-}> = ({ scoped, mode, initialLine, defaultSortNo, onClose, onSubmit }) => {
-  const [partId, setPartId] = useState(initialLine?.childPartId ?? '');
-  const [revisionId, setRevisionId] = useState(initialLine?.childPartRevisionId ?? '');
-  const [childBomId, setChildBomId] = useState(initialLine?.childBomId ?? '');
-  const [childBomRevisionId, setChildBomRevisionId] = useState(initialLine?.childBomRevisionId ?? '');
-  const [quantity, setQuantity] = useState(initialLine?.quantity ?? '1');
-  const [unit, setUnit] = useState(initialLine?.unit ?? 'EA');
-  const [note, setNote] = useState(initialLine?.note ?? '');
-  const [sortNo, setSortNo] = useState(initialLine?.sortNo ?? String(defaultSortNo));
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const partsQuery = useScopedQuery<PdmItemsResponse<import('../../../api/types').Part>>({
-    scopeId: scoped.id,
-    targetId: 'bom-picker-parts',
-    load: (ctx) => pdmApi.listParts(scoped.id, '', ctx),
-  });
-
-  const revisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
-    scopeId: scoped.id,
-    targetId: `bom-picker-revs:${partId || 'none'}`,
-    enabled: !!partId,
-    load: (ctx) => pdmApi.listPartRevisions(scoped.id, partId, ctx),
-  });
-  const bomsQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
-    scopeId: scoped.id,
-    targetId: `bom-picker-boms:${partId || 'none'}`,
-    enabled: !!partId,
-    load: (ctx) => pdmApi.listBoms(scoped.id, partId, ctx),
-  });
-  const childBomRevisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
-    scopeId: scoped.id,
-    targetId: `bom-picker-child-bom-revs:${childBomId || 'none'}`,
-    enabled: !!childBomId,
-    load: (ctx) => pdmApi.listBomRevisions(scoped.id, childBomId, ctx),
-  });
-  const childBomDetailQuery = useScopedQuery<PdmItemResponse<BomDetail>>({
-    scopeId: scoped.id,
-    targetId: `bom-picker-child-bom-detail:${childBomId || 'none'}:${childBomRevisionId || 'none'}`,
-    enabled: !!childBomId && !!childBomRevisionId,
-    load: (ctx) => pdmApi.getBom(scoped.id, childBomId, childBomRevisionId || null, ctx),
-  });
-
-  const parts = partsQuery.data?.items ?? [];
-  const selectedPart = parts.find((part) => part.id === partId) ?? null;
-  const revisions = revisionsQuery.data?.items ?? [];
-  const childBoms = bomsQuery.data?.items ?? [];
-  const childBomRevisions = childBomRevisionsQuery.data?.items ?? [];
-  const selectedRevision =
-    revisions.find((rev) => rev.revisionId === revisionId) ??
-    (selectedPart && selectedPart.revision.revisionId === revisionId ? selectedPart.revision : null);
-  const selectedChildBomRevision =
-    childBomRevisions.find((rev) => rev.revisionId === childBomRevisionId) ?? null;
-  const selectedChildBomDetail = childBomDetailQuery.data?.item ?? null;
-  const childBomPending =
-    !!childBomId &&
-    (childBomRevisionsQuery.status === 'loading' ||
-      !selectedChildBomRevision ||
-      childBomDetailQuery.status === 'loading' ||
-      !selectedChildBomDetail ||
-      selectedChildBomDetail.id !== childBomId ||
-      selectedChildBomDetail.revision.revisionId !== childBomRevisionId ||
-      selectedChildBomDetail.rootPartRevisionId !== revisionId);
-
-  useEffect(() => {
-    if (!partId) return;
-    if (initialLine && partId === initialLine.childPartId && revisionId === initialLine.childPartRevisionId) {
-      // 교체 모드의 초기 선택은 그대로 둔다.
-      return;
-    }
-    if (!revisionId) {
-      const part = partsQuery.data?.items.find((item) => item.id === partId);
-      if (part) setRevisionId(part.revision.revisionId);
-    }
-  }, [partId, revisionId, partsQuery.data, initialLine]);
-
-  useEffect(() => {
-    if (!childBomId || !childBomRevisionId) return;
-    const detail = childBomDetailQuery.data?.item;
-    if (!detail) return;
-    if (detail.id !== childBomId || detail.revision.revisionId !== childBomRevisionId) return;
-    if (revisionId !== detail.rootPartRevisionId) setRevisionId(detail.rootPartRevisionId);
-  }, [childBomId, childBomRevisionId, childBomDetailQuery.data, revisionId]);
-
-  const pickPart = (nextPartId: string) => {
-    setPartId(nextPartId);
-    setChildBomId('');
-    setChildBomRevisionId('');
-    const part = parts.find((item) => item.id === nextPartId);
-    setRevisionId(part?.revision.revisionId ?? '');
-    setFormError(null);
-  };
-
-  const pickRevision = (nextRevisionId: string) => {
-    if (childBomId && nextRevisionId !== revisionId) {
-      setChildBomId('');
-      setChildBomRevisionId('');
-    }
-    setRevisionId(nextRevisionId);
-  };
-
-  const pickChildBom = (nextBomId: string) => {
-    if (!nextBomId) {
-      setChildBomId('');
-      setChildBomRevisionId('');
-      return;
-    }
-    const bom = childBoms.find((item) => item.id === nextBomId);
-    if (!bom) return;
-    setChildBomId(bom.id);
-    const preferredPinned =
-      initialLine?.childBomId === bom.id && initialLine.childBomRevisionId ? initialLine.childBomRevisionId : null;
-    const nextRevisionId = preferredPinned ?? bom.revision.revisionId;
-    setChildBomRevisionId(nextRevisionId);
-    if (nextRevisionId === bom.revision.revisionId) setRevisionId(bom.rootPartRevisionId);
-    setFormError(null);
-  };
-
-  const pickChildBomRevision = (nextRevisionId: string) => {
-    setChildBomRevisionId(nextRevisionId);
-    setFormError(null);
-  };
-
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    if (!partId || !selectedPart) {
-      setFormError('자품목을 선택하세요.');
-      return;
-    }
-    if (!revisionId || !selectedRevision) {
-      setFormError('고정할 자품목 개정을 선택하세요.');
-      return;
-    }
-    if (childBomId) {
-      if (!childBomRevisionId) {
-        setFormError('고정할 하위 BOM 개정을 선택하세요.');
-        return;
-      }
-      if (childBomPending || !selectedChildBomDetail) {
-        setFormError('하위 BOM 개정 정보를 불러온 뒤 다시 시도하세요.');
-        return;
-      }
-      if (selectedChildBomDetail.id !== childBomId || selectedChildBomDetail.revision.revisionId !== childBomRevisionId) {
-        setFormError('선택한 하위 BOM 개정 정보가 일치하지 않습니다.');
-        return;
-      }
-      if (selectedChildBomDetail.rootPartRevisionId !== selectedRevision.revisionId) {
-        setFormError('하위 BOM 루트 개정과 자품목 개정이 일치하지 않습니다.');
-        return;
-      }
-    }
-    const errors = [
-      validateQuantity(quantity),
-      validateUnit(unit),
-      validateNote(note),
-      validateSortNo(sortNo),
-    ].filter((message): message is string => !!message);
-    if (errors.length > 0) {
-      setFormError(errors[0]);
-      return;
-    }
-    onSubmit({
-      lineKey: initialLine?.lineKey ?? '',
-      temp: initialLine?.temp ?? true,
-      sortNo: sortNo.trim(),
-      childPartId: selectedPart.id,
-      childPartRevisionId: selectedRevision.revisionId,
-      childBomId: childBomId || null,
-      childBomRevisionId: childBomRevisionId || null,
-      quantity: quantity.trim(),
-      unit: unit.trim(),
-      note,
-      childPartNumber: selectedPart.number,
-      childPartName: selectedPart.name,
-      childPartRevisionLabel: selectedRevision.revisionLabel,
-      childPartIteration: selectedRevision.iteration,
-    });
-  };
-
-  const queryError =
-    partsQuery.error ??
-    revisionsQuery.error ??
-    bomsQuery.error ??
-    childBomRevisionsQuery.error ??
-    childBomDetailQuery.error;
-
-  return (
-    <Modal
-      open
-      title={mode === 'replace' ? '자품목 교체' : '하위 품목 추가'}
-      subtitle={scoped.name}
-      onClose={onClose}
-      maxWidthClass="max-w-2xl"
-      testId="pdm-bom-picker-modal"
-    >
-      <form onSubmit={submit} className="space-y-4">
-        <ErrorBanner error={toDisplayError(queryError)} />
-        {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-bom-picker-error">
-            {formError}
-          </p>
-        )}
-        <div>
-          <label htmlFor="pdm-bom-picker-part" className="block text-xs font-semibold text-[#161616] mb-1">
-            자품목
-          </label>
-          <select
-            id="pdm-bom-picker-part"
-            data-testid="pdm-bom-picker-part"
-            value={partId}
-            disabled={partsQuery.status === 'loading'}
-            onChange={(e) => pickPart(e.target.value)}
-            className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
-          >
-            <option value="">{partsQuery.status === 'loading' ? '품목 불러오는 중...' : parts.length === 0 ? '등록된 품목 없음' : '품목 선택'}</option>
-            {parts.map((part) => (
-              <option key={part.id} value={part.id}>
-                {part.number} — {part.name} ({formatPdmRevisionLabel(part.revision.revisionLabel, part.revision.iteration)}{' '}
-                {LIFECYCLE_LABELS[part.revision.state]})
-              </option>
-            ))}
-          </select>
-          {selectedPart && (
-            <p className="text-[11px] text-[#525252] mt-1">
-              단위 {selectedPart.unit} · 소유자 {selectedPart.ownerId.slice(0, 8)} · {selectedPart.name}
-            </p>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="pdm-bom-picker-revision" className="block text-xs font-semibold text-[#161616] mb-1">
-              고정 자품목 개정
-            </label>
-            <select
-              id="pdm-bom-picker-revision"
-              data-testid="pdm-bom-picker-revision"
-              value={revisionId}
-              disabled={!partId || revisionsQuery.status === 'loading' || (!!childBomId && childBomDetailQuery.status === 'loading')}
-              onChange={(e) => pickRevision(e.target.value)}
-              className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
-            >
-              <option value="">{revisionsQuery.status === 'loading' ? '개정 불러오는 중...' : '개정 선택'}</option>
-              {revisions.map((rev) => (
-                <option key={rev.revisionId} value={rev.revisionId}>
-                  {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="pdm-bom-picker-child-bom" className="block text-xs font-semibold text-[#161616] mb-1">
-              하위 BOM (선택)
-            </label>
-            <select
-              id="pdm-bom-picker-child-bom"
-              data-testid="pdm-bom-picker-child-bom"
-              value={childBomId}
-              disabled={!partId || bomsQuery.status === 'loading'}
-              onChange={(e) => pickChildBom(e.target.value)}
-              className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
-            >
-              <option value="">하위 BOM 없음</option>
-              {childBoms.map((bom) => (
-                <option key={bom.id} value={bom.id}>
-                  {bom.rootPartNumber} {bom.rootPartName}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="pdm-bom-picker-child-bom-revision" className="block text-xs font-semibold text-[#161616] mb-1">
-              하위 BOM 개정 (선택)
-            </label>
-            <select
-              id="pdm-bom-picker-child-bom-revision"
-              data-testid="pdm-bom-picker-child-bom-revision"
-              value={childBomRevisionId}
-              disabled={!childBomId || childBomRevisionsQuery.status === 'loading'}
-              onChange={(e) => pickChildBomRevision(e.target.value)}
-              className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
-            >
-              <option value="">
-                {!childBomId
-                  ? '하위 BOM 없음'
-                  : childBomRevisionsQuery.status === 'loading'
-                    ? '하위 BOM 개정 불러오는 중...'
-                    : '하위 BOM 개정 선택'}
-              </option>
-              {childBomRevisions.map((rev) => (
-                <option key={rev.revisionId} value={rev.revisionId}>
-                  {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex items-end">
-            {childBomId ? (
-              <p
-                className="text-[11px] text-[#525252] break-all"
-                data-testid="pdm-bom-picker-child-bom-pin"
-              >
-                {childBomRevisionsQuery.status === 'loading'
-                  ? '하위 BOM 개정을 불러오는 중입니다.'
-                  : selectedChildBomRevision
-                    ? `고정 하위 BOM 개정 ${formatPdmRevisionLabel(
-                        selectedChildBomRevision.revisionLabel,
-                        selectedChildBomRevision.iteration,
-                      )} (${LIFECYCLE_LABELS[selectedChildBomRevision.state]}) · ${selectedChildBomRevision.revisionId}`
-                    : '선택한 하위 BOM 개정이 없습니다.'}
-              </p>
-            ) : (
-              <p className="text-[11px] text-[#525252]">하위 BOM을 연결하지 않습니다.</p>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label htmlFor="pdm-bom-picker-quantity" className="block text-xs font-semibold text-[#161616] mb-1">
-              수량
-            </label>
-            <input
-              id="pdm-bom-picker-quantity"
-              data-testid="pdm-bom-picker-quantity"
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-              className="carbon-input font-mono-num"
-              inputMode="decimal"
-              autoComplete="off"
-            />
-          </div>
-          <div>
-            <label htmlFor="pdm-bom-picker-unit" className="block text-xs font-semibold text-[#161616] mb-1">
-              단위
-            </label>
-            <input
-              id="pdm-bom-picker-unit"
-              data-testid="pdm-bom-picker-unit"
-              value={unit}
-              onChange={(e) => setUnit(e.target.value)}
-              className="carbon-input"
-              autoComplete="off"
-            />
-          </div>
-          <div>
-            <label htmlFor="pdm-bom-picker-sort" className="block text-xs font-semibold text-[#161616] mb-1">
-              순서
-            </label>
-            <input
-              id="pdm-bom-picker-sort"
-              data-testid="pdm-bom-picker-sort"
-              value={sortNo}
-              onChange={(e) => setSortNo(e.target.value)}
-              className="carbon-input font-mono-num"
-              inputMode="numeric"
-              autoComplete="off"
-            />
-          </div>
-        </div>
-        <div>
-          <label htmlFor="pdm-bom-picker-note" className="block text-xs font-semibold text-[#161616] mb-1">
-            비고 (선택, 1000자 이하)
-          </label>
-          <textarea
-            id="pdm-bom-picker-note"
-            data-testid="pdm-bom-picker-note"
-            rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            className="carbon-input"
-          />
-        </div>
-        <p className="text-[11px] text-[#525252]">
-          저장 전 새 행은 겹치지 않는 임시 lineKey를 쓰며 저장 요청에서 lineKey: null로 보냅니다. 저장되면 서버가 발급한 키로 선택을 옮깁니다.
-        </p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={onClose}>
-            취소
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            type="submit"
-            disabled={!partId || partsQuery.status === 'loading' || revisionsQuery.status === 'loading' || childBomPending}
-            data-testid="pdm-bom-picker-submit"
-          >
-            {mode === 'replace' ? '교체 적용' : '라인 추가'}
-          </Button>
-        </div>
-      </form>
-    </Modal>
   );
 };
 

@@ -4,6 +4,7 @@ import { LoadingState } from './components/CarbonUI';
 import { SessionProvider } from './context/SessionContext';
 import { PdmEcnPage } from './features/pdm/change/PdmEcnPage';
 import { PdmEcoPage } from './features/pdm/change/PdmEcoPage';
+import { PdmEcrPage } from './features/pdm/change/PdmEcrPage';
 import { PdmDocumentsPage } from './features/pdm/documents/PdmDocumentsPage';
 import { PdmPartsPage } from './features/pdm/parts/PdmPartsPage';
 import { ApprovalsPage } from './features/pms/approvals/ApprovalsPage';
@@ -38,6 +39,7 @@ export const AppRoutes: React.FC = () => (
         }
       />
       <Route path="/pdm/documents" element={<PdmDocumentsPage />} />
+      <Route path="/pdm/ecr" element={<PdmEcrPage />} />
       <Route path="/pdm/eco" element={<PdmEcoPage />} />
       <Route path="/pdm/ecn" element={<PdmEcnPage />} />
       <Route path="*" element={<Navigate to="/dashboard" replace />} />

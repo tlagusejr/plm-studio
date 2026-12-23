@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, FolderKanban, Clock, ShieldAlert, CheckSquare, RefreshCw } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import {
   formatPercent,
   PROJECT_STATUS_LABELS,
@@ -32,11 +32,7 @@ export const DashboardPage: React.FC = () => {
       setData(res);
     } catch (err) {
       if (isAbortError(err) || epochRef.current !== requestEpoch) return;
-      setError(
-        err instanceof ApiError
-          ? err
-          : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
-      );
+      setError(toApiError(err));
       setData(null);
     } finally {
       if (epochRef.current === requestEpoch) {
