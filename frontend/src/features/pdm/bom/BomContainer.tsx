@@ -113,6 +113,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const [diffTarget, setDiffTarget] = useState<{ from: string; to: string } | null>(null);
   const [diffValidation, setDiffValidation] = useState<string | null>(null);
   const tempSeqRef = useRef(1);
+  /** 마지막으로 보낸 저장의 If-Match 버전. */
+  const sentBaseRef = useRef<number | null>(null);
 
   const dataQuery = useScopedQuery<BomLoadData>({
     scopeId: scoped.id,
@@ -169,7 +171,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const save = useScopedMutation<BomSaveInput, PdmWriteResponse<BomDetail>>({
     scopeId: scoped.id,
     targetId,
-    send: (input, version, ctx) => pdmApi.putBom(scoped.id, bomId, input, version, ctx),
+    send: (input, version, ctx) => {
+      sentBaseRef.current = version;
+      return pdmApi.putBom(scoped.id, bomId, input, version, ctx);
+    },
     onLateScopeChange: () => {
       void dataQuery.reload();
       void revisionsQuery.reload();
@@ -193,6 +198,14 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   }, [clientFieldErrors, serverFieldErrors]);
 
   const stale = isStaleVersion(save.error);
+  useEffect(() => {
+    // 저장 중 되돌려 초안이 깨끗해지면 재조회한 최신본이 바로 기준이 된다. 거절된 버전보다 기준이 새로우면
+    // 고를 충돌이 없으므로 이전 409를 지운다. 초안이 남은 실제 충돌은 기준이 그대로라 여기서 풀리지 않는다.
+    if (stale && sentBaseRef.current !== null && draft.baseVersion !== null && draft.baseVersion > sentBaseRef.current) {
+      save.clearError();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stale, draft.baseVersion]);
   const conflict: BomDraftState['conflict'] = stale
     ? { kind: 'save-rejected', remoteVersion: draft.remote?.version ?? null }
     : draft.remote

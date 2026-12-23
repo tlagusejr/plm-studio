@@ -25,7 +25,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
 import { PdmNoScope } from '../common/PdmNoScope';
-import { PdmScopeHeader } from '../common/PdmScopeHeader';
+import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
 import {
   formatFileSize,
   formatPdmRevisionLabel,
@@ -95,6 +95,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
     targetId: `documents:${q}`,
     load: (ctx) => pdmApi.listDocuments(scope.id, q, ctx),
   });
+  useReloadListBehindScope(scope, listQuery);
   const documents = listQuery.data?.items ?? [];
 
   const updateParams = (change: (next: URLSearchParams) => void) => {
@@ -236,7 +237,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         scope={scope}
-        baseVersion={listQuery.data?.scopeVersion ?? null}
+        listQuery={listQuery}
         onCreated={(doc) => {
           setCreateOpen(false);
           updateParams((next) => {
@@ -255,9 +256,10 @@ const CreateDocumentModal: React.FC<{
   open: boolean;
   onClose: () => void;
   scope: PdmScope;
-  baseVersion: number | null;
+  listQuery: ReturnType<typeof useScopedQuery<PdmItemsResponse<PdmDocument>>>;
   onCreated: (doc: PdmDocument) => void;
-}> = ({ open, onClose, scope, baseVersion, onCreated }) => {
+}> = ({ open, onClose, scope, listQuery, onCreated }) => {
+  const baseVersion = listQuery.data?.scopeVersion ?? null;
   const [number, setNumber] = useState('');
   const [title, setTitle] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -274,6 +276,12 @@ const CreateDocumentModal: React.FC<{
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  /** 입력은 그대로 두고 오류를 지운 뒤 If-Match로 보낼 목록 버전을 새로 받는다. 만들기는 다시 보내지 않는다. */
+  const reloadLatest = () => {
+    create.clearError();
+    void listQuery.reload();
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -302,7 +310,7 @@ const CreateDocumentModal: React.FC<{
   return (
     <Modal open={open} title="새 문서" subtitle={scope.name} onClose={onClose} testId="pdm-create-doc-modal">
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
-        <ErrorBanner error={toDisplayError(create.error)} />
+        <ErrorBanner error={toDisplayError(create.error || listQuery.error)} onReload={reloadLatest} />
         {formError && (
           <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-doc-error">
             {formError}
@@ -345,7 +353,7 @@ const CreateDocumentModal: React.FC<{
             variant="primary"
             size="md"
             type="submit"
-            disabled={create.pending}
+            disabled={create.pending || listQuery.status === 'refreshing'}
             data-testid="pdm-create-doc-submit"
           >
             {create.pending ? '만드는 중...' : '문서 만들기'}
