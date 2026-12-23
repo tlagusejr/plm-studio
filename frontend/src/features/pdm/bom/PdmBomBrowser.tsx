@@ -17,7 +17,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import type { BomViewProps } from '../contract/bomView';
 import { PdmNoScope } from '../common/PdmNoScope';
-import { PdmScopeHeader } from '../common/PdmScopeHeader';
+import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
@@ -98,6 +98,7 @@ const BomWorkspace: React.FC<{
     targetId: 'boms:list',
     load: (ctx) => pdmApi.listBoms(scope.id, null, ctx),
   });
+  useReloadListBehindScope(scope, listQuery);
   const boms = listQuery.data?.items ?? [];
   const visibleBoms = filterText.trim()
     ? boms.filter((bom) => {
@@ -241,7 +242,7 @@ const BomWorkspace: React.FC<{
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         scope={scope}
-        baseVersion={listQuery.data?.scopeVersion ?? null}
+        listQuery={listQuery}
         onCreated={(detail) => {
           setCreateOpen(false);
           const next = new URLSearchParams(searchParams);
@@ -259,9 +260,10 @@ const CreateBomModal: React.FC<{
   open: boolean;
   onClose: () => void;
   scope: PdmScope;
-  baseVersion: number | null;
+  listQuery: ReturnType<typeof useScopedQuery<PdmItemsResponse<BomSummary>>>;
   onCreated: (detail: BomDetail) => void;
-}> = ({ open, onClose, scope, baseVersion, onCreated }) => {
+}> = ({ open, onClose, scope, listQuery, onCreated }) => {
+  const baseVersion = listQuery.data?.scopeVersion ?? null;
   const [rootPartId, setRootPartId] = useState('');
   const [usage, setUsage] = useState<'EBOM' | 'MBOM'>('EBOM');
   const [formError, setFormError] = useState<string | null>(null);
@@ -290,6 +292,13 @@ const CreateBomModal: React.FC<{
 
   const parts = partsQuery.data?.items ?? [];
   const selectedPart = parts.find((part) => part.id === rootPartId) ?? null;
+
+  /** 입력은 그대로 두고 오류를 지운 뒤 If-Match로 보낼 목록 버전을 새로 받는다. 만들기는 다시 보내지 않는다. */
+  const reloadLatest = () => {
+    create.clearError();
+    void listQuery.reload();
+    void partsQuery.reload();
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -322,7 +331,10 @@ const CreateBomModal: React.FC<{
   return (
     <Modal open={open} title="새 BOM" subtitle={scope.name} onClose={onClose} testId="pdm-create-bom-modal">
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
-        <ErrorBanner error={toDisplayError(partsQuery.error || create.error)} onReload={() => void partsQuery.reload()} />
+        <ErrorBanner
+          error={toDisplayError(partsQuery.error || create.error || listQuery.error)}
+          onReload={reloadLatest}
+        />
         {formError && (
           <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-bom-error">
             {formError}
@@ -389,7 +401,7 @@ const CreateBomModal: React.FC<{
             variant="primary"
             size="md"
             type="submit"
-            disabled={create.pending || !selectedPart || baseVersion === null}
+            disabled={create.pending || !selectedPart || baseVersion === null || listQuery.status === 'refreshing'}
             data-testid="pdm-bom-create-submit"
           >
             {create.pending ? '만드는 중...' : 'BOM 만들기'}

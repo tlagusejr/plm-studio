@@ -13,11 +13,27 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { useScopedMutation, useScopedQuery, type ScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError, validateRequiredText } from './pdmHelpers';
 import type { PdmScopeState } from './usePdmScope';
 
 const ROLE_OPTIONS: PdmRole[] = ['MANAGER', 'EDITOR', 'APPROVER', 'VIEWER'];
+
+/**
+ * 헤더가 범위를 다시 읽어(범위 새로고침·멤버 변경) 목록보다 새 버전을 알게 되면 목록도 다시 조회한다.
+ * 만들기 창은 목록의 scopeVersion을 If-Match로 보내므로 목록이 뒤처지면 계속 거절된다.
+ */
+export function useReloadListBehindScope(
+  scope: PdmScope,
+  listQuery: Pick<ScopedQuery<{ scopeVersion: number }>, 'data' | 'reload'>,
+): void {
+  const listVersion = listQuery.data?.scopeVersion;
+  useEffect(() => {
+    if (listVersion !== undefined && listVersion < scope.scopeVersion) void listQuery.reload();
+    // scope는 범위를 다시 읽을 때마다 새 객체다. 앞선 목록 재조회가 실패했어도 새로고침이 다시 시도한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope, listVersion]);
+}
 
 export const PdmScopeHeader: React.FC<{
   scopeState: PdmScopeState;
