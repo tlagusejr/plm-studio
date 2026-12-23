@@ -231,6 +231,12 @@ describe('BomView (Wave 2 D)', () => {
     await user.keyboard('{ArrowDown}');
     expect(screen.getByTestId(`bom-row-${k1Bolt}`)).toHaveFocus();
 
+    // ArrowUp으로 직전 표시 행으로 초점 이동
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByTestId(`bom-row-${k1}`)).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByTestId(`bom-row-${k1Bolt}`)).toHaveFocus();
+
     // 자식에서 ArrowLeft는 부모로 이동
     await user.keyboard('{ArrowLeft}');
     expect(screen.getByTestId(`bom-row-${k1}`)).toHaveFocus();
@@ -257,10 +263,14 @@ describe('BomView (Wave 2 D)', () => {
     await user.keyboard('{Enter}');
     expect(onSelect).toHaveBeenCalledWith(k3);
 
-    // Home -> 첫 행, ArrowDown 두 번 -> /k2, Space -> onSelect 호출
+    // Home -> 첫 행, ArrowDown 두 번 -> /k2, ArrowUp -> /k1/bolt, 다시 ArrowDown -> /k2, Space -> onSelect 호출
     await user.keyboard('{Home}');
     expect(screen.getByTestId(`bom-row-${k1}`)).toHaveFocus();
     await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(screen.getByTestId(`bom-row-${k2}`)).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByTestId(`bom-row-${k1Bolt}`)).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByTestId(`bom-row-${k2}`)).toHaveFocus();
     await user.keyboard(' ');
     expect(onSelect).toHaveBeenCalledWith(k2);
@@ -373,6 +383,26 @@ describe('BomView (Wave 2 D)', () => {
     await user.click(screen.getByTestId('bom-open-root-part-btn'));
     expect(onOpenPart).toHaveBeenCalledWith('part-root', 'rev-root-a2');
 
+    // M-1: RELEASED 읽기 전용에서 직접 하위 행(editable: false)에는 '하위 BOM' 배지·안내가 없고, 중첩 하위 BOM 행(editable: false)에는 유지된다
+    const readonlyRows = makeRows().map((row) => ({ ...row, editable: false }));
+    rerender(
+      <BomView
+        {...makeProps({
+          root: { ...ROOT, state: 'RELEASED' },
+          rows: readonlyRows,
+          selectedKey: k1,
+          permission: { mode: 'readonly', reason: 'RELEASED' },
+          draft: null,
+          onOpenPart,
+        })}
+      />,
+    );
+    const directRow = screen.getByTestId(`bom-row-${k1}`);
+    const nestedRow = screen.getByTestId(`bom-row-${k1Bolt}`);
+    expect(within(directRow).queryByText('하위 BOM')).not.toBeInTheDocument();
+    expect(within(directRow).queryByTitle(/하위 BOM에서 편집/)).not.toBeInTheDocument();
+    expect(within(nestedRow).getByText('하위 BOM')).toBeInTheDocument();
+
     // 편집 권한이어도 하위 BOM 행(editable=false)은 값만 표시하고 편집 입력·명령을 내지 않는다
     rerender(
       <BomView
@@ -434,7 +464,7 @@ describe('BomView (Wave 2 D)', () => {
     await user.click(screen.getByTestId('bom-remove-line-btn'));
     expect(callbacks.onRemoveLine).toHaveBeenCalledWith('k1');
 
-    // 2. 저장 중(saving=true) -> 입력은 유지하고 저장 명령만 막는다
+    // 2. 저장 중(saving=true) -> 수량·단위·순번·비고 입력은 계속 가능하고 저장·추가·교체·삭제·버리기 5개 버튼은 비활성, 종료 후 복귀
     rerender(
       <BomView
         {...makeProps({
@@ -446,7 +476,47 @@ describe('BomView (Wave 2 D)', () => {
     );
     expect(screen.getByTestId('bom-saving-banner')).toBeInTheDocument();
     expect(screen.getByTestId('bom-save-btn')).toBeDisabled();
-    expect(screen.getByLabelText('수량')).toHaveValue('1');
+    expect(screen.getByTestId('bom-add-line-btn')).toBeDisabled();
+    expect(screen.getByTestId('bom-replace-component-btn')).toBeDisabled();
+    expect(screen.getByTestId('bom-remove-line-btn')).toBeDisabled();
+    expect(screen.getByTestId('bom-discard-btn')).toBeDisabled();
+
+    const qtyInput = screen.getByLabelText('수량');
+    const unitInput = screen.getByLabelText('단위');
+    const sortNoInput = screen.getByLabelText('순번');
+    const noteInput = screen.getByLabelText('비고');
+    expect(qtyInput).toBeEnabled();
+    expect(unitInput).toBeEnabled();
+    expect(sortNoInput).toBeEnabled();
+    expect(noteInput).toBeEnabled();
+    expect(qtyInput).toHaveValue('1');
+
+    await user.type(qtyInput, '2');
+    expect(callbacks.onEditLine).toHaveBeenCalledWith('k1', { quantity: '12' });
+    await user.type(unitInput, 'X');
+    expect(callbacks.onEditLine).toHaveBeenCalledWith('k1', { unit: 'EAX' });
+    await user.type(sortNoInput, '5');
+    expect(callbacks.onEditLine).toHaveBeenCalledWith('k1', { sortNo: '105' });
+    await user.type(noteInput, '!');
+    expect(callbacks.onEditLine).toHaveBeenCalledWith('k1', { note: '좌측 기준!' });
+
+    // 저장 완료 후(saving=false) 5개 버튼 정상 복귀 및 콜백 재동작 확인
+    rerender(
+      <BomView
+        {...makeProps({
+          selectedKey: k1,
+          draft: makeDraft({ dirty: true, saving: false }),
+          ...callbacks,
+        })}
+      />,
+    );
+    expect(screen.getByTestId('bom-save-btn')).toBeEnabled();
+    expect(screen.getByTestId('bom-add-line-btn')).toBeEnabled();
+    expect(screen.getByTestId('bom-replace-component-btn')).toBeEnabled();
+    expect(screen.getByTestId('bom-remove-line-btn')).toBeEnabled();
+    expect(screen.getByTestId('bom-discard-btn')).toBeEnabled();
+    await user.click(screen.getByTestId('bom-save-btn'));
+    expect(callbacks.onSave).toHaveBeenCalledTimes(2);
 
     // 3. 저장 오류(saveError) -> 메시지·traceId 표시 및 초안 유지
     rerender(
