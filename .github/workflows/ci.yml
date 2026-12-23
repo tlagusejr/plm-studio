@@ -5,7 +5,7 @@ on:
   pull_request:
   push:
     branches:
-      - pdm-my1-fix-opus
+      - main
 
 permissions:
   contents: read
