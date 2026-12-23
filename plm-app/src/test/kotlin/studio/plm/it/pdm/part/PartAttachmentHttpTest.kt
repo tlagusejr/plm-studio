@@ -329,6 +329,22 @@ class PartAttachmentHttpTest : PdmFixture() {
         assertThat(actions().count { it == "PART_ATTACHMENT_LINKED" }).isEqualTo(1)
     }
 
+    @Test
+    fun `PDF-15 파라미터가 붙은 PDF MIME은 받고 PDF가 아닌 형식은 계속 거절한다`() {
+        val part = createPart()
+        val rejected = listOf("text/html; charset=utf-8", "text/plain;application/pdf", "application/pdfx; charset=binary", "; charset=binary")
+        rejected.forEach { mime ->
+            val doc = pdfDocument(mime = mime)
+            val error = call("POST", scope.path + part.path, scope.editor, scope.version, body(doc)).expect(400, "INVALID_INPUT")
+            assertThat(error["violations"].single()["code"].asText()).describedAs(mime).isEqualTo("INVALID_FORMAT")
+        }
+        listOf("application/pdf; charset=binary", "APPLICATION/PDF ;name=a.pdf", "application/octet-stream; x=1").forEach { mime ->
+            val attachmentId = link(part, pdfDocument(mime = mime))["id"].asText()
+            content(part, attachmentId).expect(200)
+        }
+        assertThat(list(part)["items"]).hasSize(3)
+    }
+
     private fun createPart(): Part {
         val number = "P-${UUID.randomUUID().toString().take(8)}"
         val created = write(scope, "POST", "/parts", mapOf("number" to number, "name" to "부품", "unit" to "EA"), scope.editor, 201)

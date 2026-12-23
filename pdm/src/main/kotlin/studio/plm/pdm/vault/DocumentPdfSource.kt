@@ -73,8 +73,9 @@ class DocumentPdfSource(
     /** 본문을 읽기 전에 확인할 수 있는 조건: 확장자, 신고된 MIME, 기록한 크기. */
     private fun requirePdfMeta(file: DocumentFileView) {
         if (!file.fileName.lowercase(Locale.ROOT).endsWith(".pdf")) throw invalidFormat("파일명이 .pdf로 끝나야 합니다.")
-        val mime = file.mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        if (mime.isNotEmpty() && mime !in MIME_TYPES) throw invalidFormat("PDF로 볼 수 없는 MIME 형식입니다.")
+        // `; charset=binary` 같은 파라미터는 빼고 형식만 비교한다.
+        val mime = file.mimeType?.trim().orEmpty()
+        if (mime.isNotEmpty() && mime.substringBefore(';').trim().lowercase(Locale.ROOT) !in MIME_TYPES) throw invalidFormat("PDF로 볼 수 없는 MIME 형식입니다.")
         requireWithinLimit(file.sizeBytes)
     }
 
