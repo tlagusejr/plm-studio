@@ -38,6 +38,8 @@ import studio.plm.pdm.api.PdmRevisionView
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.requireEditor
+import studio.plm.pdm.shared.displayLabel
+import studio.plm.pdm.shared.requireChangeAllowed
 import java.util.Locale
 
 /** 품목 마스터·개정·조회. 최신 개정만 편집하고 지나간 반복은 남겨 둔다. */
@@ -75,16 +77,8 @@ class PartService(
         val scope = access.requireRead(scopeId, actor)
         val part = requirePart(scopeId, partId)
         val latest = requireLatest(part)
-        val selected = if (revisionId == null) {
-            latest
-        } else {
-            val row = revisionId.takeIf(EntityIds::isCanonical)?.let { partRevisions.findByIdAndPartId(it, part.id) }
-                ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
-            revisions.find(row.id) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
-        }
-        val attributes = partRevisions.findByIdAndPartId(selected.id, part.id)
-            ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
-        return PdmItemResponse(scope.version, part.view(attributes, selected, latest.id))
+        val selected = if (revisionId == null) latest else requireRevision(part, revisionId)
+        return PdmItemResponse(scope.version, part.view(requireAttributes(part, selected), selected, latest.id))
     }
 
     @Transactional
@@ -104,7 +98,7 @@ class PartService(
             PdmRefs.scope(scopeId),
             owner,
             "PART_CREATED",
-            afterState = "${part.number} ${label(revision)}",
+            afterState = "${part.number} ${revision.displayLabel}",
         )
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), part.view(attributes, revision, revision.id))
     }
@@ -116,14 +110,11 @@ class PartService(
             part = requirePart(scopeId, partId)
             locked.requireDraftOwner(part.ownerId, actor)
         }
-        lockMaster(scopeId, partId)
         val owner = PdmRefs.ref(PdmRefs.PART, partId)
-        val latest = requireLatest(part)
-        revisions.lockAll(listOf(latest.id))
+        val latest = lockLatest(part)
         requireEditable(latest)
         val fields = normalize(input.name, input.description, input.unit)
-        val attributes = partRevisions.findByIdAndPartId(latest.id, partId)
-            ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
+        val attributes = requireAttributes(part, latest)
         val before = "${attributes.name} ${attributes.unit}"
         attributes.name = fields.name
         attributes.description = fields.description
@@ -161,24 +152,10 @@ class PartService(
             part = requirePart(scopeId, partId)
             locked.requireDraftOwner(part.ownerId, actor)
         }
-        lockMaster(scopeId, partId)
         val owner = PdmRefs.ref(PdmRefs.PART, partId)
-        val latest = requireLatest(part)
-        revisions.lockAll(listOf(latest.id))
-        val allowed = when (input.change) {
-            RevisionChange.NEW_ITERATION -> latest.lifecycleState == LifecycleState.IN_WORK
-            RevisionChange.NEW_REVISION -> latest.lifecycleState == LifecycleState.RELEASED
-        }
-        if (!allowed) {
-            throw PlmException.invalidTransition(
-                when (input.change) {
-                    RevisionChange.NEW_ITERATION -> "새 반복은 최신 개정이 작성 중일 때만 만들 수 있습니다."
-                    RevisionChange.NEW_REVISION -> "새 개정은 최신 개정이 발행된 뒤에만 만들 수 있습니다."
-                },
-            )
-        }
-        val previous = partRevisions.findByIdAndPartId(latest.id, partId)
-            ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
+        val latest = lockLatest(part)
+        latest.requireChangeAllowed(input.change)
+        val previous = requireAttributes(part, latest)
         val created = revisions.create(
             CreateRevisionCommand(owner, PdmRefs.scope(scopeId), input.note, null, actor, input.change),
         )
@@ -190,8 +167,8 @@ class PartService(
             PdmRefs.scope(scopeId),
             owner,
             "PART_REVISION_CREATED",
-            beforeState = label(latest),
-            afterState = label(created),
+            beforeState = latest.displayLabel,
+            afterState = created.displayLabel,
         )
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), part.view(attributes, created, created.id))
     }
@@ -204,8 +181,20 @@ class PartService(
     internal fun requireLatest(part: PdmPart): RevisionView =
         revisions.findLatest(PdmRefs.ref(PdmRefs.PART, part.id)) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
 
-    private fun lockMaster(scopeId: String, partId: String): PdmPart =
-        parts.findForUpdate(partId, scopeId) ?: throw PlmException.notFound("품목을 찾을 수 없습니다.")
+    private fun requireRevision(part: PdmPart, revisionId: String): RevisionView =
+        revisionId.takeIf(EntityIds::isCanonical)
+            ?.let { partRevisions.findByIdAndPartId(it, part.id) }
+            ?.let { revisions.find(it.id) }
+            ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
+
+    private fun requireAttributes(part: PdmPart, revision: RevisionView): PdmPartRevision =
+        partRevisions.findByIdAndPartId(revision.id, part.id) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
+
+    /** 품목 마스터 → 최신 개정 순으로 잠근다. 범위 루트를 잠근 뒤에만 부른다. */
+    private fun lockLatest(part: PdmPart): RevisionView {
+        parts.findForUpdate(part.id, part.scopeId) ?: throw PlmException.notFound("품목을 찾을 수 없습니다.")
+        return requireLatest(part).also { revisions.lockAll(listOf(it.id)) }
+    }
 
     private fun requireEditable(latest: RevisionView) {
         if (latest.lifecycleState != LifecycleState.IN_WORK) {
@@ -241,8 +230,6 @@ class PartService(
         revision = PdmRevisionView.of(revision),
         latestRevisionId = latestRevisionId,
     )
-
-    private fun label(revision: RevisionView) = "${revision.revisionLabel}.${revision.iteration}"
 }
 
 @RestController

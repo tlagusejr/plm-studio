@@ -503,6 +503,26 @@ const DocumentDetailPanel: React.FC<{
     await listQuery.reload();
   };
 
+  const clearActionErrors = () => {
+    checkoutMutation.clearError();
+    cancelMutation.clearError();
+    checkinMutation.clearError();
+    revisionMutation.clearError();
+    downloadMutation.clearError();
+  };
+
+  /** 체크아웃과 그 취소. 실패하면 다른 사용자의 체크아웃·범위 버전 상승을 반영하도록 최신 상태를 다시 읽는다. */
+  const runCheckoutChange = async (mutation: typeof checkoutMutation) => {
+    setValidationError(null);
+    const outcome = await mutation.run(undefined, detailQuery.data?.scopeVersion ?? 0);
+    if (outcome.kind === 'applied') {
+      await reloadAfterChange();
+    } else if (outcome.kind === 'failed') {
+      await detailQuery.reload();
+      await listQuery.reload();
+    }
+  };
+
   const submitTitle = async () => {
     setValidationError(null);
     if (!draft.value) return;
@@ -625,22 +645,12 @@ const DocumentDetailPanel: React.FC<{
             <ErrorBanner
               error={toDisplayError(actionError)}
               onReload={() => {
-                checkoutMutation.clearError();
-                cancelMutation.clearError();
-                checkinMutation.clearError();
-                revisionMutation.clearError();
-                downloadMutation.clearError();
+                clearActionErrors();
                 void detailQuery.reload();
                 void versionsQuery.reload();
                 void listQuery.reload();
               }}
-              onDismiss={() => {
-                checkoutMutation.clearError();
-                cancelMutation.clearError();
-                checkinMutation.clearError();
-                revisionMutation.clearError();
-                downloadMutation.clearError();
-              }}
+              onDismiss={clearActionErrors}
             />
           )}
           {downloadMessage && (
@@ -756,17 +766,7 @@ const DocumentDetailPanel: React.FC<{
                   size="sm"
                   data-testid="pdm-doc-checkout-btn"
                   disabled={checkoutMutation.pending || detailQuery.status !== 'ready'}
-                  onClick={async () => {
-                    setValidationError(null);
-                    const outcome = await checkoutMutation.run(undefined, detailQuery.data?.scopeVersion ?? 0);
-                    if (outcome.kind === 'applied') {
-                      await reloadAfterChange();
-                    } else if (outcome.kind === 'failed') {
-                      // 다른 사용자의 체크아웃·범위 버전 상승을 반영하도록 최신 상태를 다시 읽는다.
-                      await detailQuery.reload();
-                      await listQuery.reload();
-                    }
-                  }}
+                  onClick={() => void runCheckoutChange(checkoutMutation)}
                 >
                   {checkoutMutation.pending ? '체크아웃 중...' : '체크아웃'}
                 </Button>
@@ -784,16 +784,7 @@ const DocumentDetailPanel: React.FC<{
                     size="sm"
                     data-testid="pdm-doc-cancel-checkout-btn"
                     disabled={cancelMutation.pending}
-                    onClick={async () => {
-                      setValidationError(null);
-                      const outcome = await cancelMutation.run(undefined, detailQuery.data?.scopeVersion ?? 0);
-                      if (outcome.kind === 'applied') {
-                        await reloadAfterChange();
-                      } else if (outcome.kind === 'failed') {
-                        await detailQuery.reload();
-                        await listQuery.reload();
-                      }
-                    }}
+                    onClick={() => void runCheckoutChange(cancelMutation)}
                   >
                     {cancelMutation.pending ? '취소 중...' : '체크아웃 취소'}
                   </Button>

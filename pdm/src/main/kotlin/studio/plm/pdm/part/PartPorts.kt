@@ -11,6 +11,7 @@ import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmReleaseTarget
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.api.ReleaseRevisionInfo
+import studio.plm.pdm.shared.displayLabel
 
 /** ECO 릴리스 대상 PART. 마스터만 잠그고 개정 상태 전이는 코디네이터가 한다. */
 @Component
@@ -72,7 +73,7 @@ class PartReferenceReader(
         partRevisions.findByIdAndPartId(selected.id, part.id) ?: return null
         return PdmReference(
             scopeId = part.scopeId,
-            displayName = "${part.number} ${selected.revisionLabel}.${selected.iteration}",
+            displayName = "${part.number} ${selected.displayLabel}",
             revisionId = selected.id,
         )
     }

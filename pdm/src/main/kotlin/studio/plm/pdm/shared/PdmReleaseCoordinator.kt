@@ -17,6 +17,9 @@ import studio.plm.pdm.api.PdmReleaseTarget
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.api.ReleaseRevisionInfo
 
+/** 대상 하나가 고정한 변경 전후 개정. 첫 릴리스이면 변경 후 개정뿐이다. */
+internal val ReleaseItem.revisionIds: List<String> get() = listOfNotNull(fromRevisionId, toRevisionId)
+
 /**
  * ECO 대상의 잠금·공통 검증·일괄 전이. 유형 고유 규칙만 [PdmReleaseTarget]에 맡긴다.
  *
@@ -37,7 +40,7 @@ class PdmReleaseCoordinator(
     fun lock(scopeId: String, items: List<ReleaseItem>) {
         items.groupBy { it.entityType }.toSortedMap().forEach { (type, group) ->
             targetFor(type).lockAll(scopeId, group.map { it.entityId }.distinct().sorted())
-            revisions.lockAll(group.flatMap { listOfNotNull(it.fromRevisionId, it.toRevisionId) })
+            revisions.lockAll(group.flatMap { it.revisionIds })
         }
     }
 
@@ -45,7 +48,7 @@ class PdmReleaseCoordinator(
     @Transactional(readOnly = true, propagation = Propagation.SUPPORTS)
     fun describe(scopeId: String, items: List<ReleaseItem>): Map<String, ReleaseRevisionInfo> =
         items.groupBy { it.entityType }.toSortedMap().entries.fold(emptyMap()) { found, (type, group) ->
-            val ids = group.flatMap { listOfNotNull(it.fromRevisionId, it.toRevisionId) }.toSet()
+            val ids = group.flatMap { it.revisionIds }.toSet()
             found + find(type)?.describe(scopeId, ids).orEmpty()
         }
 
@@ -73,7 +76,7 @@ class PdmReleaseCoordinator(
 
     private fun violations(scopeId: String, items: List<ReleaseItem>, expected: LifecycleState): List<Violation> {
         if (items.isEmpty()) return listOf(Violation(ViolationCode.REQUIRED, "변경 대상이 하나 이상 필요합니다.", "items"))
-        val found = revisions.findAll(items.flatMap { listOfNotNull(it.fromRevisionId, it.toRevisionId) })
+        val found = revisions.findAll(items.flatMap { it.revisionIds })
         val planned = items.mapTo(mutableSetOf()) { it.toRevisionId }
         return buildList {
             items.groupBy { it.entityType to it.entityId }.filterValues { it.size > 1 }.keys.forEach { (_, id) ->

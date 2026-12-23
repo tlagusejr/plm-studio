@@ -3,13 +3,14 @@ package studio.plm.pdm.change
 import org.springframework.stereotype.Component
 import studio.plm.core.common.PlmException
 import studio.plm.core.revision.RevisionService
+import studio.plm.core.revision.RevisionView
 import studio.plm.pdm.api.EcnView
 import studio.plm.pdm.api.EcoItemView
 import studio.plm.pdm.api.EcoRevisionRef
 import studio.plm.pdm.api.EcoView
-import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.shared.PdmReleaseCoordinator
+import studio.plm.pdm.shared.revisionIds
 
 /** ECO/ECN 응답 조립. 개정 상태는 core_revision의 현재 값이고 번호·이름은 릴리스 대상 SPI에서 얻는다. */
 @Component
@@ -24,22 +25,19 @@ class EcoViews(
     fun items(scopeId: String, items: List<PdmEcoItem>): List<EcoItemView> {
         if (items.isEmpty()) return emptyList()
         val releaseItems = toReleaseItems(items)
-        val ids = releaseItems.flatMap { listOfNotNull(it.fromRevisionId, it.toRevisionId) }.toSet()
+        val ids = releaseItems.flatMap { it.revisionIds }.toSet()
         val found = revisions.findAll(ids)
         val described = coordinator.describe(scopeId, releaseItems)
         return items.map { item ->
             val to = found[item.toRevisionId] ?: throw PlmException.notFound("ECO 대상 개정을 찾을 수 없습니다.")
             val info = described[item.toRevisionId] ?: item.fromRevisionId?.let { described[it] }
-            val from = item.fromRevisionId?.let { id ->
-                found[id]?.let { EcoRevisionRef(it.id, it.revisionLabel, it.iteration, it.lifecycleState) }
-            }
             EcoItemView(
                 entityType = item.entityType,
                 entityId = item.entityId,
                 number = info?.number ?: item.entityId,
                 name = info?.name ?: item.entityType,
-                from = from,
-                to = EcoRevisionRef(to.id, to.revisionLabel, to.iteration, to.lifecycleState),
+                from = item.fromRevisionId?.let { found[it] }?.toRef(),
+                to = to.toRef(),
             )
         }
     }
@@ -67,5 +65,5 @@ class EcoViews(
         items = items(ecn.scopeId, items),
     )
 
-    fun targetRef(type: String, id: String) = PdmRefs.ref(type, id)
+    private fun RevisionView.toRef() = EcoRevisionRef(id, revisionLabel, iteration, lifecycleState)
 }

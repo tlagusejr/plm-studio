@@ -65,21 +65,9 @@ class EcoApprovalSubject(
         audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECO, eco.id), "PDM_ECO_SUBMITTED", EcoStatus.DRAFT.name, EcoStatus.IN_REVIEW.name)
     }
 
-    override fun onRejected(context: ApprovalTransitionContext) {
-        val eco = eco(context)
-        requireInReview(eco, context)
-        eco.status = EcoStatus.DRAFT
-        coordinator.reopen(context.scope.id, releaseItems(eco.id), context.actor)
-        audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECO, eco.id), "PDM_ECO_REJECTED", EcoStatus.IN_REVIEW.name, EcoStatus.DRAFT.name)
-    }
+    override fun onRejected(context: ApprovalTransitionContext) = returnToDraft(context, "PDM_ECO_REJECTED")
 
-    override fun onWithdrawn(context: ApprovalTransitionContext) {
-        val eco = eco(context)
-        requireInReview(eco, context)
-        eco.status = EcoStatus.DRAFT
-        coordinator.reopen(context.scope.id, releaseItems(eco.id), context.actor)
-        audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECO, eco.id), "PDM_ECO_WITHDRAWN", EcoStatus.IN_REVIEW.name, EcoStatus.DRAFT.name)
-    }
+    override fun onWithdrawn(context: ApprovalTransitionContext) = returnToDraft(context, "PDM_ECO_WITHDRAWN")
 
     override fun onApproved(context: ApprovalTransitionContext) {
         val eco = eco(context)
@@ -101,6 +89,15 @@ class EcoApprovalSubject(
         eco.status = EcoStatus.RELEASED
         audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECO, eco.id), "PDM_ECO_RELEASED", EcoStatus.IN_REVIEW.name, EcoStatus.RELEASED.name)
         audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECN, ecn.id), "PDM_ECN_ISSUED", afterState = ecn.number)
+    }
+
+    /** 반려와 회수는 감사 동작 이름만 다르다. ECO와 대상 개정을 함께 편집 가능한 상태로 되돌린다. */
+    private fun returnToDraft(context: ApprovalTransitionContext, action: String) {
+        val eco = eco(context)
+        requireInReview(eco, context)
+        eco.status = EcoStatus.DRAFT
+        coordinator.reopen(context.scope.id, releaseItems(eco.id), context.actor)
+        audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECO, eco.id), action, EcoStatus.IN_REVIEW.name, EcoStatus.DRAFT.name)
     }
 
     private fun requireInReview(eco: PdmEco, context: ApprovalTransitionContext) {
