@@ -54,3 +54,10 @@ python tools/gates/integration.py --stage integration --base <동결 SHA>
 - 쓰기 트랜잭션은 `ProjectAccess.lockForWrite`를 먼저 호출하고 `finishWrite`로 끝낸다. 승인 엔진·리비전·감사·게이트 통과 사슬은 호출자 트랜잭션을 요구한다.
 - 비밀번호·토큰·개인 경로를 코드·문서·커밋에 남기지 않는다. DB 비밀번호는 환경 변수로 받는다.
 - 기존 동작을 바꾸지 않는 리팩토링과 동작 변경은 커밋을 나눈다.
+
+## 브랜치와 머지
+
+- `main`이 안정·기본 브랜치다. 작업 브랜치 `feature/`·`fix/`·`refactor/<scope>`는 최신 `main`에서 만들고, 워커마다 worktree를 따로 쓴다.
+- 머지 조건: PR, CI `integration-gate`·`mysql-8.0` 성공, 구현과 다른 모델인 Opus의 읽기 전용 검토에서 Critical/High/Medium 미해결 0건(오너가 처리를 결정한 지적은 PR에 남은 위험으로 적는다).
+- merge commit으로만 병합한다. `main` 직접 push, 강제 push, 검사 우회, 테스트 약화, 오너 승인 없는 배포·브랜치 삭제는 금지다.
+- 전체 규칙은 [docs/BRANCHING.md](docs/BRANCHING.md)를 따른다.
