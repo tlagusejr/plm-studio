@@ -145,6 +145,10 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     const reqEpoch = epochRef.current;
     const reqProjectId = project.id;
     const seq = ++wbsSeqRef.current;
+    const isCurrent = () =>
+      wbsSeqRef.current === seq &&
+      epochRef.current === reqEpoch &&
+      projectIdRef.current === reqProjectId;
     const baseCtx = getRequestContext();
     const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
     const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -153,36 +157,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setError(null);
     try {
       const res = await plmApi.getWbs(reqProjectId, ctx);
-      if (
-        wbsSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
       setWbs(res);
       if (res.projectVersion > project.projectVersion) {
         onRemoteVersionDetected(res.projectVersion);
       }
     } catch (err) {
-      if (
-        isAbortError(err) ||
-        wbsSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
       cleanup();
-      if (
-        wbsSeqRef.current === seq &&
-        epochRef.current === reqEpoch &&
-        projectIdRef.current === reqProjectId
-      ) {
-        setLoading(false);
-      }
+      if (isCurrent()) setLoading(false);
     }
   }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
 

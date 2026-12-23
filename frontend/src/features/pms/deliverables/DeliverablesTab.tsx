@@ -11,6 +11,7 @@ import {
 import type { Deliverable, Gate, Member, Project, Revision } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useApproverSelection } from '../common/useApproverSelection';
 
 interface DeliverablesTabProps {
   project: Project;
@@ -102,7 +103,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   // Submit Revision Modal
   const [submitTarget, setSubmitTarget] = useState<{ deliverable: Deliverable; revision: Revision } | null>(null);
   const [submitBaseVersion, setSubmitBaseVersion] = useState<number>(project.projectVersion);
-  const [approverIds, setApproverIds] = useState<string[]>([]);
+  const { approverIds, setApproverIds, eligibleApprovers, toggleApprover } = useApproverSelection(
+    members,
+    currentUser?.id,
+  );
   const [submittingRev, setSubmittingRev] = useState(false);
 
   const epochRef = useRef(sessionEpoch);
@@ -141,6 +145,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     const reqEpoch = epochRef.current;
     const reqProjectId = project.id;
     const seq = ++listSeqRef.current;
+    const isCurrent = () =>
+      listSeqRef.current === seq &&
+      epochRef.current === reqEpoch &&
+      projectIdRef.current === reqProjectId;
     const baseCtx = getRequestContext();
     const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
     const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -149,13 +157,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setError(null);
     try {
       const res = await plmApi.listDeliverables(reqProjectId, ctx);
-      if (
-        listSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
       setDeliverables(res.items);
       setListVersion(res.projectVersion);
       setListLoaded(true);
@@ -170,24 +172,11 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         return res.items[0]?.id ?? null;
       });
     } catch (err) {
-      if (
-        isAbortError(err) ||
-        listSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
       cleanup();
-      if (
-        listSeqRef.current === seq &&
-        epochRef.current === reqEpoch &&
-        projectIdRef.current === reqProjectId
-      ) {
-        setLoading(false);
-      }
+      if (isCurrent()) setLoading(false);
     }
   }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
 
@@ -199,6 +188,11 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
       const reqEpoch = epochRef.current;
       const reqProjectId = project.id;
       const seq = ++revSeqRef.current;
+      const isCurrent = () =>
+        revSeqRef.current === seq &&
+        epochRef.current === reqEpoch &&
+        projectIdRef.current === reqProjectId &&
+        selectedIdRef.current === deliverableId;
       const baseCtx = getRequestContext();
       const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
       const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -212,40 +206,18 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
       setLoadingRevisions(true);
       try {
         const res = await plmApi.listRevisions(reqProjectId, deliverableId, ctx);
-        if (
-          revSeqRef.current !== seq ||
-          epochRef.current !== reqEpoch ||
-          projectIdRef.current !== reqProjectId ||
-          selectedIdRef.current !== deliverableId
-        ) {
-          return;
-        }
+        if (!isCurrent()) return;
         setRevisions(res.items);
         // Auxiliary GET /revisions MUST NOT overwrite listVersion or projectVersion!
         if (res.projectVersion > listVersion) {
           onRemoteVersionDetected(res.projectVersion);
         }
       } catch (err) {
-        if (
-          isAbortError(err) ||
-          revSeqRef.current !== seq ||
-          epochRef.current !== reqEpoch ||
-          projectIdRef.current !== reqProjectId ||
-          selectedIdRef.current !== deliverableId
-        ) {
-          return;
-        }
+        if (isAbortError(err) || !isCurrent()) return;
         setError(err instanceof ApiError ? err : String(err));
       } finally {
         cleanup();
-        if (
-          revSeqRef.current === seq &&
-          epochRef.current === reqEpoch &&
-          projectIdRef.current === reqProjectId &&
-          selectedIdRef.current === deliverableId
-        ) {
-          setLoadingRevisions(false);
-        }
+        if (isCurrent()) setLoadingRevisions(false);
       }
     },
     [project.id, listVersion, getRequestContext, onRemoteVersionDetected],
@@ -284,10 +256,6 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const openGates = useMemo(() => gates.filter((g) => g.status === 'OPEN'), [gates]);
   const ownerCandidates = useMemo(() => members.filter((m) => m.role === 'PM' || m.role === 'MEMBER'), [members]);
-  const eligibleApprovers = useMemo(
-    () => members.filter((m) => m.role === 'APPROVER' && m.userId !== currentUser?.id),
-    [members, currentUser],
-  );
 
   const filteredDeliverables = useMemo(() => {
     if (gateFilter === 'ALL') return deliverables;
@@ -424,14 +392,6 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     } finally {
       if (isSameForm()) setSavingRev(false);
     }
-  };
-
-  const toggleApprover = (uid: string) => {
-    setApproverIds((prev) => {
-      if (prev.includes(uid)) return prev.filter((id) => id !== uid);
-      if (prev.length >= 3) return prev;
-      return [...prev, uid];
-    });
   };
 
   const handleSubmitRevision = async (e: React.FormEvent) => {

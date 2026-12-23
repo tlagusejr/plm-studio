@@ -138,6 +138,10 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     const reqEpoch = epochRef.current;
     const reqProjectId = project.id;
     const seq = ++loadSeqRef.current;
+    const isCurrent = () =>
+      loadSeqRef.current === seq &&
+      epochRef.current === reqEpoch &&
+      projectIdRef.current === reqProjectId;
     const baseCtx = getRequestContext();
     const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
     const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -146,37 +150,18 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setError(null);
     try {
       const res = await plmApi.listTickets(reqProjectId, activeFilter, ctx);
-      if (
-        loadSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
       setTickets(res.items);
       setTicketsVersion(res.projectVersion);
       if (res.projectVersion > project.projectVersion && onRemoteVersionDetected) {
         onRemoteVersionDetected(res.projectVersion);
       }
     } catch (err) {
-      if (
-        isAbortError(err) ||
-        loadSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err instanceof ApiError ? err : String(err));
     } finally {
       cleanup();
-      if (
-        loadSeqRef.current === seq &&
-        epochRef.current === reqEpoch &&
-        projectIdRef.current === reqProjectId
-      ) {
-        setLoading(false);
-      }
+      if (isCurrent()) setLoading(false);
     }
   }, [project.id, project.projectVersion, activeFilter, getRequestContext, onRemoteVersionDetected]);
 

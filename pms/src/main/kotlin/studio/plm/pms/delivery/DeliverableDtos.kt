@@ -2,10 +2,11 @@ package studio.plm.pms.delivery
 
 import com.fasterxml.jackson.databind.JsonNode
 import studio.plm.core.common.PlmException
-import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.RevisionView
 import studio.plm.pms.api.DeliverableStatus
+import studio.plm.pms.api.PatchFields
+import studio.plm.pms.api.emptyPatch
 import java.time.Instant
 
 /** GET/POST/PATCH 산출물 개정 응답. docs/openapi.yaml의 Revision과 필드가 같다. */
@@ -100,35 +101,19 @@ data class DeliverablePatch(
 
     companion object {
         fun parse(node: JsonNode): DeliverablePatch {
-            if (!node.isObject) {
-                throw PlmException.invalidInput(
-                    "입력값을 확인하세요.",
-                    Violation(ViolationCode.INVALID_FORMAT, "요청 본문은 JSON 객체여야 합니다."),
-                )
-            }
-            var patch = DeliverablePatch()
-            if (node.has("title")) patch = patch.copy(title = requiredText(node.get("title"), "title"), titleSet = true)
-            if (node.has("ownerId")) patch = patch.copy(ownerId = requiredText(node.get("ownerId"), "ownerId"), ownerIdSet = true)
-            if (node.has("required")) patch = patch.copy(required = requiredBoolean(node.get("required"), "required"), requiredSet = true)
-            if (!patch.hasAny) {
-                throw PlmException.invalidInput(ViolationCode.REQUIRED, "body", "변경할 필드를 하나 이상 보내야 합니다.")
-            }
+            val fields = PatchFields(node, ::missing)
+            val patch = DeliverablePatch(
+                title = fields.text("title"),
+                titleSet = fields.has("title"),
+                ownerId = fields.text("ownerId"),
+                ownerIdSet = fields.has("ownerId"),
+                required = fields.boolean("required"),
+                requiredSet = fields.has("required"),
+            )
+            if (!patch.hasAny) throw emptyPatch()
             return patch
         }
 
-        private fun requiredText(node: JsonNode?, field: String): String {
-            if (node == null || node.isNull) throw PlmException.invalidInput(ViolationCode.REQUIRED, field, "필수 값입니다.")
-            if (!node.isTextual) throw format(field)
-            return node.asText()
-        }
-
-        private fun requiredBoolean(node: JsonNode?, field: String): Boolean {
-            if (node == null || node.isNull) throw PlmException.invalidInput(ViolationCode.REQUIRED, field, "필수 값입니다.")
-            if (!node.isBoolean) throw format(field)
-            return node.asBoolean()
-        }
-
-        private fun format(field: String) =
-            PlmException.invalidInput("입력값을 확인하세요.", Violation(ViolationCode.INVALID_FORMAT, "값의 형식이 올바르지 않습니다.", field))
+        private fun missing(field: String) = PlmException.invalidInput(ViolationCode.REQUIRED, field, "필수 값입니다.")
     }
 }
