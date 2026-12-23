@@ -326,6 +326,11 @@ const LinkForm: React.FC<{
   }, [version, documentsVersion, reloadDocuments, reloadVersions]);
 
   const attachedIds = new Set(attached.map((item) => item.documentId));
+  // 고른 문서가 그사이 첨부돼 후보에서 빠지면 선택도 비운다. 남겨 두면 화면은 비어 보이는데 버튼이 켜진다.
+  if (attachedIds.has(documentId)) {
+    setDocumentId('');
+    setDocumentRevisionId('');
+  }
   const candidates = (documentsQuery.data?.items ?? []).filter((doc) => !attachedIds.has(doc.id));
   const versions = (versionsQuery.data?.items ?? []).filter((item) => item.file?.fileName.toLowerCase().endsWith('.pdf'));
   const selected = versions.find((item) => item.revision.revisionId === documentRevisionId) ?? null;

@@ -259,4 +259,47 @@ describe('품목 PDF 첨부', () => {
     expect(created).toEqual([]);
     expect(screen.queryByTestId('pdm-part-attachment-preview-frame')).not.toBeInTheDocument();
   });
+
+  it('PDF-14 중복 409 뒤 사라진 문서 선택은 비우고 화면에 보이는 선택과 연결 버튼 상태를 맞춘다', async () => {
+    const server = install((req, state) => {
+      if (req.pathname === ATTACHMENTS && req.method === 'POST') {
+        // 그사이 다른 화면이 같은 문서를 연결했다.
+        state.version = 8;
+        state.items = [...state.items, { ...ATTACHMENT, id: 'att-2', documentId: 'doc-2', documentNumber: 'DOC-002' }];
+        return apiErrorResponse(409, 'DUPLICATE', '이미 첨부한 문서입니다.');
+      }
+      if (req.pathname === `${ATTACHMENTS}/att-2` && req.method === 'DELETE') {
+        state.version += 1;
+        state.items = state.items.filter((item) => item.id !== 'att-2');
+        return jsonResponse({ scopeId: 'scope-1', scopeVersion: state.version, result: { id: 'att-2' } });
+      }
+      return undefined;
+    });
+    const user = await openSection();
+    const form = screen.getByTestId('pdm-part-attachment-link-form');
+    const submit = within(form).getByTestId('pdm-part-attachment-link-btn');
+    const documentSelect = within(form).getByTestId('pdm-part-attachment-document');
+    const revisionSelect = within(form).getByTestId('pdm-part-attachment-revision');
+
+    await within(form).findByRole('option', { name: /DOC-002/ });
+    await user.selectOptions(documentSelect, 'doc-2');
+    await within(form).findByRole('option', { name: /A\.1/ });
+    await user.selectOptions(revisionSelect, 'doc2-rev-1');
+    await user.click(submit);
+
+    await screen.findByTestId('pdm-part-attachment-att-2');
+    expect(within(form).getByText(/이미 첨부한 문서입니다/)).toBeInTheDocument();
+    expect(documentSelect).toHaveValue('');
+    expect(revisionSelect).toHaveValue('');
+    expect(revisionSelect).toBeDisabled();
+    expect(submit).toBeDisabled();
+    expect(sent(server, 'POST', ATTACHMENTS)).toHaveLength(1);
+
+    // 해제해 후보로 돌아와도 버린 선택이 되살아나지 않는다.
+    await waitFor(() => expect(screen.getByTestId('pdm-part-attachment-unlink-att-2')).toBeEnabled());
+    await user.click(screen.getByTestId('pdm-part-attachment-unlink-att-2'));
+    await within(form).findByRole('option', { name: /DOC-002/ });
+    expect(documentSelect).toHaveValue('');
+    expect(submit).toBeDisabled();
+  });
 });
