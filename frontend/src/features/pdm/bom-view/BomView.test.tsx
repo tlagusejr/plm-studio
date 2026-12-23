@@ -370,6 +370,9 @@ describe('BomView (Wave 2 D)', () => {
       );
 
       expect(screen.getByTestId('bom-readonly-banner')).toHaveTextContent(expectedText);
+      expect(screen.getByTestId('bom-detail-readonly').querySelector('dl')).toHaveTextContent(
+        /^수량1단위EA순번10비고좌측 기준$/,
+      );
       expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
       expect(screen.queryByTestId('bom-save-btn')).not.toBeInTheDocument();
       expect(screen.queryByTestId('bom-add-line-btn')).not.toBeInTheDocument();
@@ -415,6 +418,9 @@ describe('BomView (Wave 2 D)', () => {
       />,
     );
     expect(screen.getByTestId('bom-detail-subbom-readonly')).toHaveTextContent(/하위 BOM/);
+    expect(screen.getByTestId('bom-detail-subbom-readonly').querySelector('dl')).toHaveTextContent(
+      /^수량4단위EA순번10비고좌측 체결$/,
+    );
     expect(screen.queryByLabelText('수량')).not.toBeInTheDocument();
     expect(screen.queryByTestId('bom-replace-component-btn')).not.toBeInTheDocument();
     expect(screen.queryByTestId('bom-remove-line-btn')).not.toBeInTheDocument();
