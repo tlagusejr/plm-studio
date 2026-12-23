@@ -1,0 +1,111 @@
+package studio.plm.pdm.change
+
+import org.springframework.stereotype.Component
+import studio.plm.core.approval.ApprovalDecision
+import studio.plm.core.approval.ApprovalRequestRepository
+import studio.plm.core.approval.ApprovalStatus
+import studio.plm.core.approval.ApprovalTransitionContext
+import studio.plm.core.audit.AuditLogService
+import studio.plm.core.common.ExternalArtifactRef
+import studio.plm.core.common.ModuleCodes
+import studio.plm.core.common.PlmException
+import studio.plm.core.common.Violation
+import studio.plm.core.common.ViolationCode
+import studio.plm.pdm.api.EcrStatus
+import studio.plm.pdm.api.LockedPdmScope
+import studio.plm.pdm.api.PdmApprovalSubject
+import studio.plm.pdm.api.PdmMembershipGuard
+import studio.plm.pdm.api.PdmReference
+import studio.plm.pdm.api.PdmReferenceReader
+import studio.plm.pdm.api.PdmRefs
+
+/**
+ * ECR 결재 대상. ECR 상태만 바꾼다. 품목·BOM·문서 개정을 동결·발행하지 않고 ECN도 만들지 않는다.
+ *
+ * 잠금 순서는 범위 루트 → ECR 행 → 결재 요청·단계다.
+ */
+@Component
+class EcrApprovalSubject(
+    private val ecrs: PdmEcrRepository,
+    private val requests: ApprovalRequestRepository,
+    private val audit: AuditLogService,
+) : PdmApprovalSubject {
+    override val entityType: String = PdmRefs.ECR
+
+    override fun lockForDecision(scope: LockedPdmScope, approvalId: String, subject: ExternalArtifactRef, decision: ApprovalDecision) {
+        if (subject.module != ModuleCodes.PDM || subject.entityType != PdmRefs.ECR) {
+            throw PlmException.notFound("ECR 결재 대상이 아닙니다.")
+        }
+        val ecr = ecrs.findByIdAndScopeIdForUpdate(subject.entityId, scope.scopeId)
+            ?: throw PlmException.notFound("ECR을 찾을 수 없습니다.")
+        val request = requests.findById(approvalId).orElse(null)
+        val active = request != null &&
+            request.status == ApprovalStatus.PENDING &&
+            request.scopeRef == PdmRefs.scope(scope.scopeId) &&
+            request.subjectRef.withoutRevision() == PdmRefs.ref(PdmRefs.ECR, ecr.id) &&
+            ecr.status == EcrStatus.IN_REVIEW &&
+            ecr.lastApprovalId == approvalId
+        if (!active) throw PlmException.invalidTransition("현재 활성 결재가 아닙니다.")
+    }
+
+    override fun onSubmitted(context: ApprovalTransitionContext) {
+        val ecr = ecr(context)
+        if (ecr.status != EcrStatus.DRAFT) throw PlmException.invalidTransition("초안 ECR만 상신할 수 있습니다.")
+        ecr.status = EcrStatus.IN_REVIEW
+        ecr.lastApprovalId = context.approvalId
+        record(context, ecr, "PDM_ECR_SUBMITTED", EcrStatus.DRAFT.name, EcrStatus.IN_REVIEW.name)
+    }
+
+    override fun onApproved(context: ApprovalTransitionContext) {
+        val ecr = requireInReview(context)
+        ecr.status = EcrStatus.APPROVED
+        record(context, ecr, "PDM_ECR_APPROVED", EcrStatus.IN_REVIEW.name, EcrStatus.APPROVED.name)
+    }
+
+    override fun onRejected(context: ApprovalTransitionContext) = returnToDraft(context, "PDM_ECR_REJECTED")
+
+    override fun onWithdrawn(context: ApprovalTransitionContext) = returnToDraft(context, "PDM_ECR_WITHDRAWN")
+
+    private fun returnToDraft(context: ApprovalTransitionContext, action: String) {
+        val ecr = requireInReview(context)
+        val before = ecr.draftRevision
+        ecr.status = EcrStatus.DRAFT
+        ecr.draftRevision = before + 1
+        record(context, ecr, action, "${EcrStatus.IN_REVIEW} draftRevision=$before", "${EcrStatus.DRAFT} draftRevision=${before + 1}")
+    }
+
+    private fun requireInReview(context: ApprovalTransitionContext): PdmEcr {
+        val ecr = ecr(context)
+        if (ecr.status != EcrStatus.IN_REVIEW || ecr.lastApprovalId != context.approvalId) {
+            throw PlmException.invalidTransition("진행 중인 ECR 결재가 아닙니다.")
+        }
+        return ecr
+    }
+
+    private fun ecr(context: ApprovalTransitionContext): PdmEcr =
+        ecrs.findByIdAndScopeId(context.subject.entityId, context.scope.id)
+            ?: throw PlmException.notFound("ECR을 찾을 수 없습니다.")
+
+    private fun record(context: ApprovalTransitionContext, ecr: PdmEcr, action: String, before: String, after: String) =
+        audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECR, ecr.id), action, before, after)
+}
+
+/** 개정이 없는 ECR 참조. */
+@Component
+class EcrReferenceReader(private val ecrs: PdmEcrRepository) : PdmReferenceReader {
+    override val entityType: String = PdmRefs.ECR
+
+    override fun find(entityId: String, revisionId: String?): PdmReference? =
+        ecrs.findById(entityId).orElse(null)?.let { PdmReference(it.scopeId, "${it.number} ${it.title}", null) }
+}
+
+/** 결재 중인 ECR의 상신자는 회수할 편집 권한이 남아야 한다. 버려진 DRAFT는 막지 않는다. */
+@Component
+class EcrMembershipGuard(private val ecrs: PdmEcrRepository) : PdmMembershipGuard {
+    override fun blockers(scopeId: String, userId: String): List<Violation> =
+        if (ecrs.existsByScopeIdAndOwnerIdAndStatus(scopeId, userId, EcrStatus.IN_REVIEW)) {
+            listOf(Violation(ViolationCode.MEMBER_HAS_DRAFTS, "결재 중인 ECR이 남아 있습니다.", "userId", userId))
+        } else {
+            emptyList()
+        }
+}

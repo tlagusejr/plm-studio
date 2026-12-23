@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, isAbortError, plmApi, type RequestContext } from '../api/client';
+import { ApiError, isAbortError, plmApi, toApiError, type RequestContext } from '../api/client';
 import type { Project, User } from '../api/types';
 
 const STORAGE_KEY = 'plm_studio_demo_user';
@@ -125,11 +125,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       .catch((err) => {
         if (isAbortError(err) || epochRef.current !== epoch) return;
         setCurrentUser(null);
-        setMeError(
-          err instanceof ApiError
-            ? err
-            : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
-        );
+        setMeError(toApiError(err));
       })
       .finally(() => {
         if (epochRef.current === epoch) {

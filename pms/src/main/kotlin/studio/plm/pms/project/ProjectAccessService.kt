@@ -75,7 +75,7 @@ class ProjectAccessService(
     private val users: UserService,
 ) : ProjectAccess {
     fun project(id: String): Project =
-        id.takeIf(EntityIds::isCanonical)?.let { em.find(Project::class.java, it) } ?: throw PlmException.notFound()
+        EntityIds.findCanonical(id) { em.find(Project::class.java, it) } ?: throw PlmException.notFound()
 
     override fun requireRead(projectId: String, actor: Actor): ProjectReadScope {
         val project = project(projectId)
@@ -131,7 +131,7 @@ class ProjectAccessService(
     }
 
     override fun requireMember(projectId: String, userId: String): ProjectMemberView {
-        val member = userId.takeIf(EntityIds::isCanonical)?.let { members.findByProjectIdAndUserId(projectId, it) }
+        val member = EntityIds.findCanonical(userId) { members.findByProjectIdAndUserId(projectId, it) }
         if (member == null || userId !in users.findActiveIds(listOf(userId))) {
             throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, "userId", "활성 멤버가 아닙니다.")
         }

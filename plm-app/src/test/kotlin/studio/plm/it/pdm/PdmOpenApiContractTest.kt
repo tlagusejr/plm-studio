@@ -34,13 +34,17 @@ class PdmOpenApiContractTest {
             "get S/parts", "post S/parts", "get S/parts/{partId}", "put S/parts/{partId}", "get S/parts/{partId}/revisions",
             "post S/parts/{partId}/revisions", "get S/parts/{partId}/where-used",
             "get S/boms", "post S/boms", "get S/boms/{bomId}", "put S/boms/{bomId}", "get S/boms/{bomId}/revisions",
-            "post S/boms/{bomId}/revisions", "get S/boms/{bomId}/tree", "get S/boms/{bomId}/diff",
+            "post S/boms/{bomId}/revisions", "get S/boms/{bomId}/tree", "get S/boms/{bomId}/diff", "get S/boms/{bomId}/export",
             "get S/documents", "post S/documents", "get S/documents/{documentId}", "put S/documents/{documentId}",
             "post S/documents/{documentId}/checkout", "post S/documents/{documentId}/checkin", "post S/documents/{documentId}/cancel-checkout",
             "get S/documents/{documentId}/revisions", "post S/documents/{documentId}/revisions",
             "get S/documents/{documentId}/revisions/{revisionId}/content",
             "get S/ecos", "post S/ecos", "get S/ecos/{ecoId}", "put S/ecos/{ecoId}", "post S/ecos/{ecoId}/submit",
             "get S/ecns", "get S/ecns/{ecnId}",
+            "get S/ecrs", "post S/ecrs", "get S/ecrs/{ecrId}", "put S/ecrs/{ecrId}", "post S/ecrs/{ecrId}/submit", "post S/ecrs/{ecrId}/eco",
+            "get S/parts/{partId}/revisions/{revisionId}/attachments", "post S/parts/{partId}/revisions/{revisionId}/attachments",
+            "delete S/parts/{partId}/revisions/{revisionId}/attachments/{attachmentId}",
+            "get S/parts/{partId}/revisions/{revisionId}/attachments/{attachmentId}/content",
         )
     }
 
@@ -77,7 +81,7 @@ class PdmOpenApiContractTest {
         mapOf(
             "ErrorCode" to ErrorCode.entries, "ViolationCode" to ViolationCode.entries, "PdmRole" to PdmRole.entries, "BomUsage" to BomUsage.entries,
             "EcoStatus" to EcoStatus.entries, "BomDiffKind" to BomDiffKind.entries, "LifecycleState" to LifecycleState.entries,
-            "RevisionChange" to RevisionChange.entries,
+            "RevisionChange" to RevisionChange.entries, "EcrStatus" to EcrStatus.entries,
         ).forEach { (name, entries) -> assertThat(schemas.getValue(name)["enum"]).describedAs(name).isEqualTo(entries.map { it.name }) }
     }
 
@@ -90,6 +94,8 @@ class PdmOpenApiContractTest {
             BomTreeNode::class, BomTree::class, WhereUsedStep::class, WhereUsedPath::class, BomDiffEntry::class, BomDiff::class,
             DocumentFileView::class, DocumentCheckoutView::class, DocumentView::class, DocumentCreate::class, DocumentPut::class, DocumentVersionView::class,
             EcoItemInput::class, EcoRevisionRef::class, EcoItemView::class, EcoView::class, EcoCreate::class, EcoPut::class, EcoSubmit::class, EcnView::class,
+            PartAttachmentLink::class, PartAttachmentView::class,
+            EcrItemInput::class, EcrItemView::class, EcrView::class, EcrCreate::class, EcrPut::class, EcrSubmit::class, EcrEcoCreate::class,
         )
         (dtos.map { it.simpleName!! to it } + listOf("Audit" to AuditView::class, "ArtifactRef" to ExternalArtifactRef::class)).forEach { (name, type) ->
             val parameters = type.primaryConstructor!!.parameters

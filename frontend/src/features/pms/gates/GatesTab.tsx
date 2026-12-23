@@ -11,6 +11,7 @@ import {
 import type { Gate, GateCheck, Member, Project, Violation } from '../../../api/types';
 import { Button, ErrorBanner, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useApproverSelection } from '../common/useApproverSelection';
 
 interface GatesTabProps {
   project: Project;
@@ -54,7 +55,12 @@ export const GatesTab: React.FC<GatesTabProps> = ({
   const [checkingGateId, setCheckingGateId] = useState<string | null>(null);
   const [submitGate, setSubmitGate] = useState<Gate | null>(null);
   const [submitBaseVersion, setSubmitBaseVersion] = useState<number>(gatesVersion);
-  const [selectedApprovers, setSelectedApprovers] = useState<string[]>([]);
+  const {
+    approverIds: selectedApprovers,
+    setApproverIds: setSelectedApprovers,
+    eligibleApprovers,
+    toggleApprover,
+  } = useApproverSelection(members, currentUser?.id);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | string | null>(null);
   // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
@@ -66,11 +72,6 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     setCheckResults({});
     setError(null);
   }, [sessionEpoch]);
-
-  const eligibleApprovers = useMemo(
-    () => members.filter((m) => m.role === 'APPROVER' && m.userId !== currentUser?.id),
-    [members, currentUser],
-  );
 
   const handleCheckGate = async (gate: Gate) => {
     setError(null);
@@ -88,16 +89,6 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     } finally {
       setCheckingGateId(null);
     }
-  };
-
-  const toggleApprover = (userId: string) => {
-    setSelectedApprovers((prev) => {
-      if (prev.includes(userId)) {
-        return prev.filter((id) => id !== userId);
-      }
-      if (prev.length >= 3) return prev;
-      return [...prev, userId];
-    });
   };
 
   const handleSubmitGate = async (e: React.FormEvent) => {

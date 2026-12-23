@@ -48,70 +48,43 @@ class DeliverableApprovalHandler(
         revisions.transition(revisionId, LifecycleState.IN_REVIEW, context.scope, context.actor)
         deliverable.activeRequestId = context.approvalId
         deliverables.flush()
-        audit.record(
-            actorId = context.actor.userId,
-            scope = context.scope,
-            subject = PmsRefs.deliverable(deliverable.id),
-            action = "DELIVERABLE_SUBMITTED",
-            beforeState = LifecycleState.IN_WORK.name,
-            afterState = LifecycleState.IN_REVIEW.name,
-        )
+        record(context, deliverable, "DELIVERABLE_SUBMITTED", LifecycleState.IN_WORK, LifecycleState.IN_REVIEW)
     }
 
-    override fun onApproved(context: ApprovalTransitionContext) {
+    override fun onApproved(context: ApprovalTransitionContext) =
+        close(context, LifecycleState.RELEASED, "DELIVERABLE_RELEASED", "승인 대기 중인 결재와 산출물이 일치하지 않습니다.")
+
+    override fun onRejected(context: ApprovalTransitionContext) =
+        close(context, LifecycleState.REJECTED, "DELIVERABLE_REJECTED", "반려 대기 중인 결재와 산출물이 일치하지 않습니다.")
+
+    override fun onWithdrawn(context: ApprovalTransitionContext) =
+        close(context, LifecycleState.IN_WORK, "DELIVERABLE_WITHDRAWN", "회수 대기 중인 결재와 산출물이 일치하지 않습니다.")
+
+    /** 대기 결재를 끝낸다. 리비전을 [target]으로 전이하고 activeRequestId를 끊는다. */
+    private fun close(context: ApprovalTransitionContext, target: LifecycleState, action: String, mismatch: String) {
         val deliverable = findDeliverable(context)
         val revisionId = revisionIdOf(context, deliverable)
-        if (deliverable.activeRequestId != context.approvalId) {
-            throw PlmException.invalidTransition("승인 대기 중인 결재와 산출물이 일치하지 않습니다.")
-        }
-        revisions.transition(revisionId, LifecycleState.RELEASED, context.scope, context.actor)
+        if (deliverable.activeRequestId != context.approvalId) throw PlmException.invalidTransition(mismatch)
+        revisions.transition(revisionId, target, context.scope, context.actor)
         deliverable.activeRequestId = null
         deliverables.flush()
-        audit.record(
-            actorId = context.actor.userId,
-            scope = context.scope,
-            subject = PmsRefs.deliverable(deliverable.id),
-            action = "DELIVERABLE_RELEASED",
-            beforeState = LifecycleState.IN_REVIEW.name,
-            afterState = LifecycleState.RELEASED.name,
-        )
+        record(context, deliverable, action, LifecycleState.IN_REVIEW, target)
     }
 
-    override fun onRejected(context: ApprovalTransitionContext) {
-        val deliverable = findDeliverable(context)
-        val revisionId = revisionIdOf(context, deliverable)
-        if (deliverable.activeRequestId != context.approvalId) {
-            throw PlmException.invalidTransition("반려 대기 중인 결재와 산출물이 일치하지 않습니다.")
-        }
-        revisions.transition(revisionId, LifecycleState.REJECTED, context.scope, context.actor)
-        deliverable.activeRequestId = null
-        deliverables.flush()
+    private fun record(
+        context: ApprovalTransitionContext,
+        deliverable: Deliverable,
+        action: String,
+        before: LifecycleState,
+        after: LifecycleState,
+    ) {
         audit.record(
             actorId = context.actor.userId,
             scope = context.scope,
             subject = PmsRefs.deliverable(deliverable.id),
-            action = "DELIVERABLE_REJECTED",
-            beforeState = LifecycleState.IN_REVIEW.name,
-            afterState = LifecycleState.REJECTED.name,
-        )
-    }
-
-    override fun onWithdrawn(context: ApprovalTransitionContext) {
-        val deliverable = findDeliverable(context)
-        val revisionId = revisionIdOf(context, deliverable)
-        if (deliverable.activeRequestId != context.approvalId) {
-            throw PlmException.invalidTransition("회수 대기 중인 결재와 산출물이 일치하지 않습니다.")
-        }
-        revisions.transition(revisionId, LifecycleState.IN_WORK, context.scope, context.actor)
-        deliverable.activeRequestId = null
-        deliverables.flush()
-        audit.record(
-            actorId = context.actor.userId,
-            scope = context.scope,
-            subject = PmsRefs.deliverable(deliverable.id),
-            action = "DELIVERABLE_WITHDRAWN",
-            beforeState = LifecycleState.IN_REVIEW.name,
-            afterState = LifecycleState.IN_WORK.name,
+            action = action,
+            beforeState = before.name,
+            afterState = after.name,
         )
     }
 

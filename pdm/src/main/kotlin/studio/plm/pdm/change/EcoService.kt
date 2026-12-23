@@ -22,13 +22,13 @@ import studio.plm.pdm.api.EcoView
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmItemResponse
 import studio.plm.pdm.api.PdmItemsResponse
-import studio.plm.pdm.api.PdmNumbers
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.requireEditor
 import studio.plm.pdm.shared.PdmReleaseCoordinator
+import studio.plm.pdm.shared.revisionIds
 
 /** ECO 초안·상신·조회와 ECN 읽기. 상신·결재는 범위 루트 → ECO → 대상 마스터·개정 순으로 잠근다. */
 @Service
@@ -62,12 +62,10 @@ class EcoService(
     @Transactional
     fun create(scopeId: String, actor: Actor, expected: Long, input: EcoCreate): PdmWriteResponse<EcoView> {
         access.lockForWrite(scopeId, actor, expected) { it.requireEditor() }
-        val number = requireNumber(input.number)
+        val number = requireEcoNumber(input.number)
         val title = requireTitle(input.title)
         val reason = requireReason(input.reason)
-        if (ecos.existsByScopeIdAndNumber(scopeId, number)) throw PlmException.duplicate("이미 사용 중인 ECO 번호입니다.")
-        val eco = ecos.saveAndFlush(PdmEco(scopeId, number, title, reason, actor.userId))
-        audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.ECO, eco.id), "PDM_ECO_CREATED", afterState = number)
+        val eco = ecos.insertDraft(audit, scopeId, number, title, reason, actor)
         val version = access.finishWrite(scopeId)
         return PdmWriteResponse(scopeId, version, views.ecoView(eco, emptyList()))
     }
@@ -139,25 +137,26 @@ class EcoService(
         val scope = access.requireRead(scopeId, actor)
         return PdmItemsResponse(
             scope.version,
-            ecns.findAllByScopeIdOrderByNumberAsc(scopeId).map { ecn ->
-                val eco = ecos.findById(ecn.ecoId).orElseThrow { PlmException.notFound("ECO를 찾을 수 없습니다.") }
-                views.ecnView(ecn, eco, itemsOf(eco.id))
-            },
+            ecns.findAllByScopeIdOrderByNumberAsc(scopeId).map { ecnView(it) },
         )
     }
 
     @Transactional(readOnly = true)
     fun getEcn(scopeId: String, ecnId: String, actor: Actor): PdmItemResponse<EcnView> {
         val scope = access.requireRead(scopeId, actor)
-        val ecn = ecnId.takeIf(EntityIds::isCanonical)?.let { ecns.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECN을 찾을 수 없습니다.")
+        val ecn = EntityIds.findCanonical(ecnId) { ecns.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECN을 찾을 수 없습니다.")
+        return PdmItemResponse(scope.version, ecnView(ecn))
+    }
+
+    private fun ecnView(ecn: PdmEcn): EcnView {
         val eco = ecos.findById(ecn.ecoId).orElseThrow { PlmException.notFound("ECO를 찾을 수 없습니다.") }
-        return PdmItemResponse(scope.version, views.ecnView(ecn, eco, itemsOf(eco.id)))
+        return views.ecnView(ecn, eco, itemsOf(eco.id))
     }
 
     internal fun itemsOf(ecoId: String): List<PdmEcoItem> = items.findAllByEcoIdOrderBySortNoAscIdAsc(ecoId)
 
     private fun findEco(scopeId: String, ecoId: String): PdmEco =
-        ecoId.takeIf(EntityIds::isCanonical)?.let { ecos.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
+        EntityIds.findCanonical(ecoId) { ecos.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
 
     private fun lockEco(scopeId: String, ecoId: String): PdmEco =
         ecos.findByIdAndScopeIdForUpdate(ecoId, scopeId) ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
@@ -174,11 +173,11 @@ class EcoService(
 
     /** 대상과 고정 개정이 없거나 다른 부모·다른 범위 소속이면 구분 없이 같은 404다. 잠그지 않고 유형별로 한 번에 읽는다. */
     private fun requireTargetsInScope(scopeId: String, releaseItems: List<ReleaseItem>) {
-        val ids = releaseItems.flatMap { listOfNotNull(it.entityId, it.toRevisionId, it.fromRevisionId) }
+        val ids = releaseItems.flatMap { it.revisionIds + it.entityId }
         if (!ids.all(EntityIds::isCanonical)) throw targetNotFound()
         val described = coordinator.describe(scopeId, releaseItems)
         releaseItems.forEach { item ->
-            listOfNotNull(item.toRevisionId, item.fromRevisionId).forEach { revisionId ->
+            item.revisionIds.forEach { revisionId ->
                 val info = described[revisionId]
                 if (info?.entityType != item.entityType || info.entityId != item.entityId) throw targetNotFound()
             }
@@ -197,10 +196,10 @@ class EcoService(
 
     /** 대상을 잠근 뒤의 최종 재검사. 앞선 소속 확인과 같은 404로 판정한다. */
     private fun requireOwnedRevisions(releaseItems: List<ReleaseItem>) {
-        val found = revisions.findAll(releaseItems.flatMap { listOfNotNull(it.fromRevisionId, it.toRevisionId) })
+        val found = revisions.findAll(releaseItems.flatMap { it.revisionIds })
         releaseItems.forEach { item ->
             val owner = PdmRefs.ref(item.entityType, item.entityId)
-            listOfNotNull(item.toRevisionId, item.fromRevisionId).forEach { revisionId ->
+            item.revisionIds.forEach { revisionId ->
                 val revision = found[revisionId]
                 if (revision == null || revision.ownerRef.withoutRevision() != owner) throw targetNotFound()
             }
@@ -208,14 +207,6 @@ class EcoService(
     }
 
     private fun targetNotFound() = PlmException.notFound("ECO 대상을 찾을 수 없습니다.")
-
-    private fun requireNumber(raw: String): String {
-        val value = PdmNumbers.normalize(raw, "number")
-        if (value.length > MAX_ECO_NUMBER_LENGTH) {
-            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "number", "ECO 번호는 ${MAX_ECO_NUMBER_LENGTH}자 이하입니다.")
-        }
-        return value
-    }
 
     private fun requireTitle(raw: String): String {
         val value = raw.trim()
@@ -233,7 +224,6 @@ class EcoService(
     }
 
     private companion object {
-        const val MAX_ECO_NUMBER_LENGTH = 60
         const val MAX_TITLE_LENGTH = 255
         const val MAX_REASON_LENGTH = 1000
     }

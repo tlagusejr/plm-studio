@@ -11,4 +11,7 @@ object EntityIds {
     private val CANONICAL_UUID = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
     fun isCanonical(id: String): Boolean = CANONICAL_UUID.matches(id)
+
+    /** 표준 표기일 때만 [find]를 부른다. 아니면 조회하지 않고 null이며, 404 문구는 호출자가 정한다. */
+    inline fun <T : Any> findCanonical(id: String, find: (String) -> T?): T? = if (isCanonical(id)) find(id) else null
 }

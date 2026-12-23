@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import { createLinkedAbortController } from '../../../api/dateUtils';
 import type { Gate, Member, Project, TicketFilter, TicketKind, TicketStatus } from '../../../api/types';
 import { EmptyState, ErrorBanner, LoadingState, RemoteUpdateBanner } from '../../../components/CarbonUI';
@@ -42,6 +42,10 @@ export const TicketsPage: React.FC = () => {
     const reqEpoch = epochRef.current;
     const reqProjectId = selectedProjectId;
     const seq = ++loadSeqRef.current;
+    const isCurrent = () =>
+      loadSeqRef.current === seq &&
+      epochRef.current === reqEpoch &&
+      projectIdRef.current === reqProjectId;
     const baseCtx = getRequestContext();
     const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
     const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -58,32 +62,15 @@ export const TicketsPage: React.FC = () => {
         plmApi.listGates(reqProjectId, ctx),
         plmApi.listMembers(reqProjectId, ctx),
       ]);
-      if (
-        loadSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
       setProject(p);
       setGates(g.items);
       setMembers(m.items);
       const maxOther = Math.max(g.projectVersion, m.projectVersion);
       setRemoteDetectedVersion(maxOther > p.projectVersion ? maxOther : null);
     } catch (err) {
-      if (
-        isAbortError(err) ||
-        loadSeqRef.current !== seq ||
-        epochRef.current !== reqEpoch ||
-        projectIdRef.current !== reqProjectId
-      ) {
-        return;
-      }
-      setError(
-        err instanceof ApiError
-          ? err
-          : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
-      );
+      if (isAbortError(err) || !isCurrent()) return;
+      setError(toApiError(err));
       setProject(null);
       setGates([]);
       setMembers([]);

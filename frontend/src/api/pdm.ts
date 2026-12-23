@@ -22,7 +22,14 @@ import type {
   EcoPut,
   EcoSubmit,
   Ecn,
+  Ecr,
+  EcrCreate,
+  EcrEcoCreate,
+  EcrPut,
+  EcrSubmit,
   Part,
+  PartAttachment,
+  PartAttachmentLink,
   PartCreate,
   PartPut,
   PdmDeletedResult,
@@ -40,6 +47,11 @@ import type {
   WhereUsedPath,
 } from './types';
 
+export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** 형식이 정해진 파일 요청의 Accept. 오류 본문은 JSON이라 함께 넣는다. */
+const fileAccept = (type: string) => `${type}, application/json`;
+
 function scopePath(scopeId: string): string {
   return `/pdm/scopes/${encodeURIComponent(scopeId)}`;
 }
@@ -53,8 +65,12 @@ function withQuery(path: string, params: Record<string, string | null | undefine
   return qs ? `${path}?${qs}` : path;
 }
 
+function attachmentsPath(scopeId: string, partId: string, revisionId: string): string {
+  return `${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}/revisions/${encodeURIComponent(revisionId)}/attachments`;
+}
+
 /**
- * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 39개 작업).
+ * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 44개 작업).
  *
  * - 기존 범위의 모든 쓰기는 If-Match: "<scopeVersion>"을 보낸다(POST /pdm/scopes만 예외).
  * - 고정 개정을 지정한 조회는 revisionId를 그대로 보낸다. 없으면 404이며 최신본으로 대체하지 않는다.
@@ -173,6 +189,57 @@ export const pdmApi = {
     );
   },
 
+  // Part PDF attachments (4)
+  listPartAttachments(
+    scopeId: string,
+    partId: string,
+    revisionId: string,
+    ctx: RequestContext,
+  ): Promise<PdmItemsResponse<PartAttachment>> {
+    return requestJson<PdmItemsResponse<PartAttachment>>(attachmentsPath(scopeId, partId, revisionId), { ctx });
+  },
+  linkPartAttachment(
+    scopeId: string,
+    partId: string,
+    revisionId: string,
+    payload: PartAttachmentLink,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PartAttachment>> {
+    return requestJson<PdmWriteResponse<PartAttachment>>(attachmentsPath(scopeId, partId, revisionId), {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  unlinkPartAttachment(
+    scopeId: string,
+    partId: string,
+    revisionId: string,
+    attachmentId: string,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDeletedResult>> {
+    return requestJson<PdmWriteResponse<PdmDeletedResult>>(
+      `${attachmentsPath(scopeId, partId, revisionId)}/${encodeURIComponent(attachmentId)}`,
+      { method: 'DELETE', ifMatchVersion: version, ctx },
+    );
+  },
+  getPartAttachmentContent(
+    scopeId: string,
+    partId: string,
+    revisionId: string,
+    attachmentId: string,
+    disposition: 'inline' | 'attachment',
+    ctx: RequestContext,
+  ): Promise<DocumentDownload> {
+    return requestBlob(
+      withQuery(`${attachmentsPath(scopeId, partId, revisionId)}/${encodeURIComponent(attachmentId)}/content`, { disposition }),
+      { ctx, accept: fileAccept('application/pdf') },
+    );
+  },
+
   // BOMs (8)
   listBoms(scopeId: string, partId: string | null | undefined, ctx: RequestContext): Promise<PdmItemsResponse<BomSummary>> {
     return requestJson<PdmItemsResponse<BomSummary>>(withQuery(`${scopePath(scopeId)}/boms`, { partId }), { ctx });
@@ -243,6 +310,13 @@ export const pdmApi = {
       withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/tree`, { revisionId }),
       { ctx },
     );
+  },
+  /** 지정한 BOM 개정의 다단계 전개를 XLSX로 받는다. */
+  exportBom(scopeId: string, bomId: string, revisionId: string, ctx: RequestContext): Promise<DocumentDownload> {
+    return requestBlob(withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/export`, { revisionId }), {
+      ctx,
+      accept: fileAccept(XLSX_TYPE),
+    });
   },
   getBomDiff(
     scopeId: string,
@@ -418,5 +492,45 @@ export const pdmApi = {
   },
   getEcn(scopeId: string, ecnId: string, ctx: RequestContext): Promise<PdmItemResponse<Ecn>> {
     return requestJson<PdmItemResponse<Ecn>>(`${scopePath(scopeId)}/ecns/${encodeURIComponent(ecnId)}`, { ctx });
+  },
+
+  // ECRs (6)
+  listEcrs(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Ecr>> {
+    return requestJson<PdmItemsResponse<Ecr>>(`${scopePath(scopeId)}/ecrs`, { ctx });
+  },
+  createEcr(scopeId: string, payload: EcrCreate, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Ecr>> {
+    return requestJson<PdmWriteResponse<Ecr>>(`${scopePath(scopeId)}/ecrs`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  getEcr(scopeId: string, ecrId: string, ctx: RequestContext): Promise<PdmItemResponse<Ecr>> {
+    return requestJson<PdmItemResponse<Ecr>>(`${scopePath(scopeId)}/ecrs/${encodeURIComponent(ecrId)}`, { ctx });
+  },
+  putEcr(scopeId: string, ecrId: string, payload: EcrPut, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Ecr>> {
+    return requestJson<PdmWriteResponse<Ecr>>(`${scopePath(scopeId)}/ecrs/${encodeURIComponent(ecrId)}`, {
+      method: 'PUT',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  submitEcr(scopeId: string, ecrId: string, payload: EcrSubmit, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Ecr>> {
+    return requestJson<PdmWriteResponse<Ecr>>(`${scopePath(scopeId)}/ecrs/${encodeURIComponent(ecrId)}/submit`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  createEcoFromEcr(scopeId: string, ecrId: string, payload: EcrEcoCreate, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Eco>> {
+    return requestJson<PdmWriteResponse<Eco>>(`${scopePath(scopeId)}/ecrs/${encodeURIComponent(ecrId)}/eco`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
   },
 };

@@ -21,11 +21,13 @@ import type {
   RevisionChange,
   WhereUsedPath,
 } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
+import { draftConflict, revisionLockedReason } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
+import { lifecycleTone, PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
 import {
   formatPdmRevisionLabel,
@@ -35,21 +37,7 @@ import {
 } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
-
-function lifecycleTone(state: PdmRevisionView['state']): BadgeTone {
-  switch (state) {
-    case 'IN_WORK':
-      return 'info';
-    case 'IN_REVIEW':
-      return 'warning';
-    case 'RELEASED':
-      return 'success';
-    case 'REJECTED':
-      return 'error';
-    case 'OBSOLETE':
-      return 'neutral';
-  }
-}
+import { PartAttachmentsSection } from './PartAttachmentsSection';
 
 interface PartFormValue {
   name: string;
@@ -205,10 +193,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{part.number}</span>
-                      <StatusBadge
-                        tone={lifecycleTone(part.revision.state)}
-                        label={`${formatPdmRevisionLabel(part.revision.revisionLabel, part.revision.iteration)} · ${LIFECYCLE_LABELS[part.revision.state]}`}
-                      />
+                      <PdmRevisionBadge revision={part.revision} />
                     </div>
                     <p className="text-xs text-[#161616]">{part.name}</p>
                     <p className="text-[11px] text-[#525252]">
@@ -450,19 +435,7 @@ const PartDetailPanel: React.FC<{
 
   const item = detailQuery.data?.item ?? null;
   const isLatest = item ? item.revision.revisionId === item.latestRevisionId : false;
-  const lockedReason = !permissions.canEdit
-    ? 'ROLE'
-    : item && !permissions.isOwner(item.ownerId)
-      ? 'NOT_OWNER'
-      : item && !isLatest
-        ? 'NOT_LATEST'
-        : item && item.revision.state !== 'IN_WORK'
-          ? item.revision.state === 'IN_REVIEW'
-            ? 'IN_REVIEW'
-            : item.revision.state === 'RELEASED'
-              ? 'RELEASED'
-              : 'NOT_LATEST'
-          : null;
+  const lockedReason = revisionLockedReason(permissions, item);
   const editable = lockedReason === null;
 
   const snapshot =
@@ -492,11 +465,7 @@ const PartDetailPanel: React.FC<{
   });
 
   const stale = isStaleVersion(save.error);
-  const conflict = stale
-    ? ({ kind: 'save-rejected', remoteVersion: draft.remote?.version ?? null } as const)
-    : draft.remote
-      ? ({ kind: 'remote-changed', remoteVersion: draft.remote.version } as const)
-      : null;
+  const conflict = draftConflict(stale, draft.remote);
   const validationSummary = validationError ?? (save.error && !stale ? toDisplayError(save.error) : null);
 
   const showRevision = (revisionId: string | null) => {
@@ -562,10 +531,7 @@ const PartDetailPanel: React.FC<{
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{item.number}</span>
-                <StatusBadge
-                  tone={lifecycleTone(item.revision.state)}
-                  label={`${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)} · ${LIFECYCLE_LABELS[item.revision.state]}`}
-                />
+                <PdmRevisionBadge revision={item.revision} />
                 {!isLatest && <StatusBadge tone="neutral" label="과거 개정" />}
               </div>
               <h2 className="text-lg font-semibold text-[#161616] mt-1">{item.name}</h2>
@@ -743,6 +709,25 @@ const PartDetailPanel: React.FC<{
               </div>
             </form>
           )}
+
+          <PartAttachmentsSection
+            scopeId={scoped.id}
+            partId={partId}
+            revisionId={item.revision.revisionId}
+            parentVersion={detailQuery.data.scopeVersion}
+            writable={editable}
+            blockedReason={
+              draft.dirty || conflict
+                ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.'
+                : save.pending || revisionMutation.pending
+                  ? '다른 저장이 끝난 뒤 다시 시도하세요.'
+                  : null
+            }
+            onChanged={async () => {
+              await detailQuery.reload();
+              await listQuery.reload();
+            }}
+          />
 
           <section className="space-y-2" aria-label="개정 이력">
             <div className="flex flex-wrap items-center justify-between gap-2">

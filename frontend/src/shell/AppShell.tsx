@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Box,
   CheckSquare,
+  ClipboardList,
   FileText,
   FolderKanban,
   GitBranch,
@@ -21,6 +22,7 @@ const PDM_NAV = [
   { to: '/pdm/parts', label: '품목', icon: Box },
   { to: '/pdm/bom', label: 'BOM', icon: Layers },
   { to: '/pdm/documents', label: '문서', icon: FileText },
+  { to: '/pdm/ecr', label: 'ECR', icon: ClipboardList },
   { to: '/pdm/eco', label: 'ECO', icon: GitBranch },
   { to: '/pdm/ecn', label: 'ECN', icon: CheckSquare },
 ];

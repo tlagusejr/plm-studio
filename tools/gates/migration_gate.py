@@ -52,13 +52,26 @@ def tree_files(repo, commit):
     return files
 
 
+def is_junction(path):
+    """Windows junction인지. 3.12 전에는 os.path.isjunction이 없어 같은 판정(lstat의 reparse 태그)을 직접 한다."""
+    native = getattr(os.path, "isjunction", None)
+    if native:
+        return native(path)
+    try:
+        info = os.lstat(path)
+    except (OSError, ValueError):
+        return False
+    # st_reparse_tag는 Windows에만 있다. 0xA0000003은 IO_REPARSE_TAG_MOUNT_POINT다.
+    return getattr(info, "st_reparse_tag", 0) == 0xA0000003
+
+
 def walk(repo):
     for folder, dirs, names in os.walk(repo):
         for name in list(dirs):
             full = Path(folder, name)
             if name in SKIP_DIRS:
                 dirs.remove(name)
-            elif full.is_symlink() or full.is_junction():
+            elif full.is_symlink() or is_junction(full):
                 dirs.remove(name)
                 yield full, True
         for name in names:
@@ -83,7 +96,10 @@ def work_files(repo, code_problems):
     if regular:
         # 저장소 속성(eol)을 적용한 blob이라 체크아웃 줄바꿈 차이는 변경으로 보지 않는다.
         blobs = git(repo, "hash-object", "--stdin-paths", stdin="".join(f"{p}\n" for p in regular).encode()).stdout.decode().split()
-        files.update((path, (None, blob)) for path, blob in zip(regular, blobs, strict=True))
+        # zip(strict=True)는 3.10부터라 개수를 직접 확인한다.
+        if len(blobs) != len(regular):
+            raise GateError("git hash-object 결과 수가 파일 수와 다릅니다.")
+        files.update((path, (None, blob)) for path, blob in zip(regular, blobs))
     return files
 
 

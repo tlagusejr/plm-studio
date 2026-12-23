@@ -554,6 +554,24 @@ export interface PartPut {
   unit: string;
 }
 
+export interface PartAttachmentLink {
+  documentId: string;
+  documentRevisionId: string;
+}
+
+/** 품목 개정의 PDF 첨부. 문서 개정·파일·SHA-256은 연결할 때의 값으로 고정된다. */
+export interface PartAttachment {
+  id: string;
+  partRevisionId: string;
+  documentId: string;
+  documentNumber: string;
+  documentTitle: string;
+  documentRevision: PdmRevisionView;
+  file: DocumentFile;
+  linkedBy: string;
+  linkedAt: string;
+}
+
 export interface BomSummary {
   id: string;
   usage: BomUsage;
@@ -746,6 +764,59 @@ export interface Eco {
   items: EcoItem[];
   lastApprovalId: string | null;
   ecnId: string | null;
+  /** 이 ECO를 만든 ECR. 직접 만든 ECO는 null이다. */
+  ecrId?: string | null;
+}
+
+export type EcrStatus = 'DRAFT' | 'IN_REVIEW' | 'APPROVED';
+
+export interface EcrItemInput {
+  entityType: string;
+  entityId: string;
+  revisionId: string;
+}
+
+export interface EcrItem {
+  entityType: string;
+  entityId: string;
+  number: string;
+  name: string;
+  revision: EcoRevisionRef;
+}
+
+export interface Ecr {
+  id: string;
+  number: string;
+  title: string;
+  reason: string;
+  ownerId: string;
+  status: EcrStatus;
+  draftRevision: number;
+  items: EcrItem[];
+  lastApprovalId: string | null;
+  ecoId: string | null;
+  ecoNumber: string | null;
+  ecoStatus: EcoStatus | null;
+}
+
+export interface EcrCreate {
+  number: string;
+  title: string;
+  reason: string;
+}
+
+export interface EcrPut {
+  title: string;
+  reason: string;
+  items: EcrItemInput[];
+}
+
+export interface EcrSubmit {
+  approverIds: string[];
+}
+
+export interface EcrEcoCreate {
+  number: string;
 }
 
 export interface EcoCreate {

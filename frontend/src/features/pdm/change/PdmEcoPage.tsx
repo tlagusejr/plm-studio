@@ -24,6 +24,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
+import { draftConflict } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
@@ -394,11 +395,7 @@ const EcoDetailPanel: React.FC<{
   });
 
   const stale = isStaleVersion(save.error);
-  const conflict = stale
-    ? ({ kind: 'save-rejected', remoteVersion: draft.remote?.version ?? null } as const)
-    : draft.remote
-      ? ({ kind: 'remote-changed', remoteVersion: draft.remote.version } as const)
-      : null;
+  const conflict = draftConflict(stale, draft.remote);
   const validationSummary = validationError ?? (save.error && !stale ? toDisplayError(save.error) : null);
 
   const submitSave = async () => {
@@ -483,6 +480,16 @@ const EcoDetailPanel: React.FC<{
                 {item.reason ? ` · 사유: ${item.reason}` : ''}
               </p>
               <div className="flex flex-wrap items-center gap-3 mt-2 text-xs">
+                {item.ecrId && (
+                  <Link
+                    to={`/pdm/ecr?scope=${encodeURIComponent(scoped.id)}&ecr=${encodeURIComponent(item.ecrId)}`}
+                    className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                    data-testid="pdm-eco-ecr-link"
+                  >
+                    원본 ECR 보기
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                  </Link>
+                )}
                 {item.lastApprovalId && (
                   <Link
                     to={`/approvals?box=sent&id=${encodeURIComponent(item.lastApprovalId)}`}

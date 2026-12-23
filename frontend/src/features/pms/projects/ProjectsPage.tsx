@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, Trash2 } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { ApiError, isAbortError, plmApi, toApiError } from '../../../api/client';
 import { formatPercent, PROJECT_STATUS_LABELS, ROLE_LABELS, STAGE_SHORT } from '../../../api/labels';
 import type { Project, ProjectMemberInput, ProjectRole, ProjectStatus } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
@@ -63,11 +63,7 @@ export const ProjectsPage: React.FC = () => {
       setProjects(res.items);
     } catch (err) {
       if (isAbortError(err) || epochRef.current !== requestEpoch) return;
-      setError(
-        err instanceof ApiError
-          ? err
-          : new ApiError(500, { code: 'INTERNAL_ERROR', message: String(err), traceId: '', violations: [] }),
-      );
+      setError(toApiError(err));
     } finally {
       if (epochRef.current === requestEpoch) {
         setLoading(false);

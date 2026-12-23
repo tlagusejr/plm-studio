@@ -41,7 +41,7 @@ class ApprovalQueryService(
     /** scope를 읽을 수 있고, 결재 참여자이거나 scope 관리자(PM/ADMIN)여야 한다. */
     @Transactional(readOnly = true)
     fun get(approvalId: String, actor: Actor): ScopedApproval {
-        val request = approvalId.takeIf(EntityIds::isCanonical)?.let { requests.findById(it).orElse(null) }
+        val request = EntityIds.findCanonical(approvalId) { requests.findById(it).orElse(null) }
             ?: throw PlmException.notFound("결재 요청을 찾을 수 없습니다.")
         val reader = readerFor(request.scopeModule) ?: throw PlmException.notFound("결재 요청을 찾을 수 없습니다.")
         val access = reader.readable(setOf(request.scopeId), actor)[request.scopeId]

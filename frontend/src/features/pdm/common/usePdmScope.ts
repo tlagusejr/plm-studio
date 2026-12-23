@@ -13,6 +13,7 @@ export const PDM_ENTITY_PARAMS = [
   'docRev',
   'eco',
   'ecn',
+  'ecr',
   'q',
 ] as const;
 

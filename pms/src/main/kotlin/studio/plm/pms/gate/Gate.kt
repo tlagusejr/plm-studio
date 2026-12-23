@@ -53,7 +53,7 @@ interface EvidenceRepository : JpaRepository<GateEvidence, String> {
 @Service
 class GateAccessService(private val gates: GateRepository) : GateAccess {
     fun get(projectId: String, id: String) =
-        id.takeIf(EntityIds::isCanonical)?.let { gates.findById(it).orElse(null) }?.takeIf { it.projectId == projectId } ?: throw PlmException.notFound()
+        EntityIds.findCanonical(id) { gates.findById(it).orElse(null) }?.takeIf { it.projectId == projectId } ?: throw PlmException.notFound()
 
     override fun requireGate(projectId: String, gateId: String) = get(projectId, gateId).run {
         GateView(id, projectId, seq, stage, status, dueDate, activeRequestId)
