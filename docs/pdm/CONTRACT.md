@@ -172,6 +172,8 @@ coordinator.release(scopeId, items, actor)                   // 전체 RELEASED,
 
 ECO 행은 항상 `coordinator.lock`보다 먼저 잠근다. 수정·상신·결재 모두 `pdm_scope → pdm_eco → coordinator.lock` 순서다.
 
+ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisionId`를 멤버 확인 뒤, 소유자·버전 확인 전에 `coordinator.describe`로 잠그지 않고 확인한다. 하나라도 없거나 다른 부모·다른 범위 소속이면 이유를 구분하지 않는 같은 404 `NOT_FOUND`이며 위반 목록은 비어 있다. 이때 범위 루트 외에는 잠그지 않고 아무것도 바꾸지 않는다. 형식 오류와 중복 대상은 400이다.
+
 결재 권한은 `PdmApprovalDecisionHandler`가 버전보다 먼저 확인한다. 지정된 결재자라도 자기 차례가 아니면 버전과 관계없이 403이다. 이미 끝난 결재는 409다.
 
 **릴리스 대상(A)**: `lockAll`은 마스터만 받은 ID 순서대로 잠그고 다른 범위면 404다. 개정은 코디네이터가 잠근다. `validate`는 데이터를 바꾸지 않고 유형 고유 위반만 돌려준다. BOM은 루트 개정·자품목 개정·하위 BOM 개정이 각각 RELEASED이거나 `plannedRevisionIds`에 있어야 하며 아니면 `COMPONENT_NOT_RELEASED`다. 최신 여부와 상태는 코디네이터가 검사한다.

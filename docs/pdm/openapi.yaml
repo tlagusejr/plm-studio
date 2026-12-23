@@ -749,7 +749,7 @@ paths:
       tags: [changes]
       operationId: putEco
       summary: ECO 초안과 대상 전체 저장
-      description: '소유자만, DRAFT에서만.'
+      description: '소유자만, DRAFT에서만. 대상(entityId)이나 고정 개정(fromRevisionId·toRevisionId)이 없거나 다른 부모·다른 범위 소속이면 소유자·버전보다 먼저 이유를 구분하지 않는 같은 404 NOT_FOUND(violations 없음)다. 형식 오류와 중복 대상은 400 INVALID_INPUT이다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:

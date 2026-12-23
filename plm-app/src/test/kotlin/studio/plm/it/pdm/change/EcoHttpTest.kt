@@ -270,7 +270,13 @@ class EcoHttpTest : PdmFixture() {
         call("POST", "${scope.path}/ecos", scope.editor, scope.version, mapOf("number" to "ECO-BLANK", "title" to "  ")).expect(400, "INVALID_INPUT")
         call("PUT", "${scope.path}/ecos/$ecoId", scope.editor, scope.version, mapOf("title" to "유형", "items" to listOf(mapOf("entityType" to "PARTX", "entityId" to "x", "toRevisionId" to "r")))).expect(400, "INVALID_INPUT")
         call("PUT", "${scope.path}/ecos/$ecoId", scope.editor, scope.version, mapOf("title" to "중복 대상", "items" to listOf(item[0], item[0]))).expect(400, "INVALID_INPUT")
-        call("PUT", "${scope.path}/ecos/$ecoId", scope.editor, scope.version, mapOf("title" to "없는 개정", "items" to listOf(mapOf("entityType" to "DOCUMENT", "entityId" to doc["id"].asText(), "toRevisionId" to "missing")))).expect(400, "INVALID_INPUT")
+        val beforeMissing = get(scope, "/ecos/$ecoId")
+        val auditsBeforeMissing = get(scope, "/audit")["items"].size()
+        val missingRevision =
+            call("PUT", "${scope.path}/ecos/$ecoId", scope.editor, scope.version, mapOf("title" to "없는 개정", "items" to listOf(mapOf("entityType" to "DOCUMENT", "entityId" to doc["id"].asText(), "toRevisionId" to "missing")))).expect(404, "NOT_FOUND")
+        assertThat(missingRevision["violations"]).isEmpty()
+        assertThat(get(scope, "/ecos/$ecoId")).isEqualTo(beforeMissing)
+        assertThat(get(scope, "/audit")["items"].size()).isEqualTo(auditsBeforeMissing)
         val other = newScope()
         val foreignEcoId = createEco(other, "ECO-FOREIGN")["id"].asText()
         call(

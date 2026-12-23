@@ -1,6 +1,5 @@
 package studio.plm.pdm.change
 
-import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.approval.ApprovalEngine
@@ -23,14 +22,12 @@ import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmItemResponse
 import studio.plm.pdm.api.PdmItemsResponse
 import studio.plm.pdm.api.PdmNumbers
-import studio.plm.pdm.api.PdmReferenceReader
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.requireEditor
 import studio.plm.pdm.shared.PdmReleaseCoordinator
-import studio.plm.pdm.shared.singleFor
 
 /** ECO 초안·상신·조회와 ECN 읽기. 상신·결재는 범위 루트 → ECO → 대상 마스터·개정 순으로 잠근다. */
 @Service
@@ -44,7 +41,6 @@ class EcoService(
     private val engine: ApprovalEngine,
     private val audit: AuditLogService,
     private val views: EcoViews,
-    private val readers: ObjectProvider<PdmReferenceReader>,
 ) {
     @Transactional(readOnly = true)
     fun list(scopeId: String, actor: Actor): PdmItemsResponse<EcoView> {
@@ -175,12 +171,16 @@ class EcoService(
         ReleaseItem(item.entityType, item.entityId, item.fromRevisionId, item.toRevisionId)
     }
 
-    /** 잠그지 않고 대상 마스터의 소속만 본다. 해석기가 없는 유형은 뒤의 `coordinator.lock`이 같은 404로 판정한다. */
-    private fun requireTargetsInScope(scopeId: String, releaseItems: List<ReleaseItem>) =
-        releaseItems.distinctBy { it.entityType to it.entityId }.forEach { item ->
-            val reader = readers.singleFor(item.entityType, "PdmReferenceReader") { it.entityType } ?: return@forEach
-            if (reader.find(item.entityId, null)?.scopeId != scopeId) throw PlmException.notFound("ECO 대상을 찾을 수 없습니다.")
+    /** 대상과 고정 개정이 없거나 다른 부모·다른 범위 소속이면 구분 없이 같은 404다. 잠그지 않고 유형별로 한 번에 읽는다. */
+    private fun requireTargetsInScope(scopeId: String, releaseItems: List<ReleaseItem>) {
+        val described = coordinator.describe(scopeId, releaseItems)
+        releaseItems.forEach { item ->
+            listOfNotNull(item.toRevisionId, item.fromRevisionId).forEach { revisionId ->
+                val info = described[revisionId]
+                if (info?.entityType != item.entityType || info.entityId != item.entityId) throw targetNotFound()
+            }
         }
+    }
 
     private fun requireDistinctTargets(releaseItems: List<ReleaseItem>) {
         val seen = mutableSetOf<Pair<String, String>>()
@@ -192,21 +192,19 @@ class EcoService(
         }
     }
 
+    /** 대상을 잠근 뒤의 최종 재검사. 앞선 소속 확인과 같은 404로 판정한다. */
     private fun requireOwnedRevisions(releaseItems: List<ReleaseItem>) {
         val found = revisions.findAll(releaseItems.flatMap { listOfNotNull(it.fromRevisionId, it.toRevisionId) })
         releaseItems.forEach { item ->
             val owner = PdmRefs.ref(item.entityType, item.entityId)
             listOfNotNull(item.toRevisionId, item.fromRevisionId).forEach { revisionId ->
                 val revision = found[revisionId]
-                if (revision == null || revision.ownerRef.withoutRevision() != owner) {
-                    throw PlmException.invalidInput(
-                        "ECO 대상을 확인하세요.",
-                        Violation(ViolationCode.REFERENCE_NOT_FOUND, "대상의 개정을 찾을 수 없습니다.", "items", item.entityId),
-                    )
-                }
+                if (revision == null || revision.ownerRef.withoutRevision() != owner) throw targetNotFound()
             }
         }
     }
+
+    private fun targetNotFound() = PlmException.notFound("ECO 대상을 찾을 수 없습니다.")
 
     private fun requireNumber(raw: String): String {
         val value = PdmNumbers.normalize(raw, "number")

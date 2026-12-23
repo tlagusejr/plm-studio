@@ -350,9 +350,16 @@ class EcoServiceTest(
             service.put(scope.id, eco.id, scope.editor, scope.version, EcoPut("다른 범위", null, listOf(input(foreign))))
         }
         val missingRev = EcoItemInput(PdmRefs.PART, part.entityId, null, UUID.randomUUID().toString())
-        assertViolation(ErrorCode.INVALID_INPUT, ViolationCode.REFERENCE_NOT_FOUND) {
+        val beforeMissing = service.get(scope.id, eco.id, scope.viewer)
+        val auditsBeforeMissing = audit.list(PdmRefs.scope(scope.id)).size
+        assertThatThrownBy {
             service.put(scope.id, eco.id, scope.editor, scope.version, EcoPut("없는 개정", null, listOf(missingRev)))
+        }.isInstanceOfSatisfying(PlmException::class.java) { error ->
+            assertThat(error.code).isEqualTo(ErrorCode.NOT_FOUND)
+            assertThat(error.violations).isEmpty()
         }
+        assertThat(service.get(scope.id, eco.id, scope.viewer)).isEqualTo(beforeMissing)
+        assertThat(audit.list(PdmRefs.scope(scope.id))).hasSize(auditsBeforeMissing)
         assertThat(guard.blockers(scope.id, scope.editor.userId).map { it.code }).contains(ViolationCode.MEMBER_HAS_DRAFTS)
     }
 
