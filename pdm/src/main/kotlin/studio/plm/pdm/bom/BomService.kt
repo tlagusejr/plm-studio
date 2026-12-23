@@ -244,30 +244,43 @@ class BomService(
         val nodes = mutableListOf<BomTreeNode>()
         val cache = mutableMapOf<String, List<BomLineView>>()
 
-        fun walk(bomRevisionId: String, path: List<String>, parentQuantity: BigDecimal, depth: Int, visiting: Set<String>) {
-            cache.getOrPut(bomRevisionId) { lineViewsOf(bomRevisionId) }.forEach { line ->
-                if (maxDepth != null && depth > maxDepth) {
-                    throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 레벨은 ${maxDepth}을 넘을 수 없습니다.")
-                }
-                val childPath = path + line.lineKey
-                val total = parentQuantity.multiply(PdmQuantity.parse(line.quantity, "quantity"))
-                nodes += BomTreeNode(
-                    path = childPath,
-                    depth = depth,
-                    line = line,
-                    totalQuantity = PdmQuantity.format(total),
-                )
-                if (nodes.size > MAX_BOM_NODES) {
-                    throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 트리 노드는 ${MAX_BOM_NODES}개를 넘을 수 없습니다.")
-                }
-                val childBomRevisionId = line.childBomRevisionId
-                if (childBomRevisionId != null && childBomRevisionId !in visiting) {
-                    walk(childBomRevisionId, childPath, total, depth + 1, visiting + childBomRevisionId)
-                }
-            }
+        // 깊은 BOM에서 호출 스택이 넘치지 않도록 반복문 DFS로 전개한다. 쌓인 프레임이 현재 경로다.
+        class Frame(val bomRevisionId: String, val path: List<String>, val quantity: BigDecimal, val lines: Iterator<BomLineView>)
+        val stack = ArrayDeque<Frame>()
+        val visiting = mutableSetOf<String>()
+
+        fun enter(bomRevisionId: String, path: List<String>, quantity: BigDecimal) {
+            visiting += bomRevisionId
+            stack.addLast(Frame(bomRevisionId, path, quantity, cache.getOrPut(bomRevisionId) { lineViewsOf(bomRevisionId) }.iterator()))
         }
 
-        walk(row.id, emptyList(), BigDecimal.ONE, 1, setOf(row.id))
+        enter(row.id, emptyList(), BigDecimal.ONE)
+        while (stack.isNotEmpty()) {
+            val frame = stack.last()
+            if (!frame.lines.hasNext()) {
+                stack.removeLast()
+                visiting -= frame.bomRevisionId
+                continue
+            }
+            val line = frame.lines.next()
+            val depth = stack.size
+            if (maxDepth != null && depth > maxDepth) {
+                throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 레벨은 ${maxDepth}을 넘을 수 없습니다.")
+            }
+            val childPath = frame.path + line.lineKey
+            val total = frame.quantity.multiply(PdmQuantity.parse(line.quantity, "quantity"))
+            nodes += BomTreeNode(
+                path = childPath,
+                depth = depth,
+                line = line,
+                totalQuantity = PdmQuantity.format(total),
+            )
+            if (nodes.size > MAX_BOM_NODES) {
+                throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 트리 노드는 ${MAX_BOM_NODES}개를 넘을 수 없습니다.")
+            }
+            val childBomRevisionId = line.childBomRevisionId
+            if (childBomRevisionId != null && childBomRevisionId !in visiting) enter(childBomRevisionId, childPath, total)
+        }
         return PdmItemResponse(
             scope.version,
             BomTree(
