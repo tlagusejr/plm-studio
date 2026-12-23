@@ -423,9 +423,13 @@ describe('BomView (Wave 2 D)', () => {
   it('VIEW-05 저장 중·저장 오류·충돌(remoteVersion 유/무) 표시와 각 콜백을 정확히 호출한다', async () => {
     const user = userEvent.setup();
     const k1 = bomPathKey(['k1']);
+    const k1Bolt = bomPathKey(['k1', 'bolt']);
+    const k2 = bomPathKey(['k2']);
+    const k3 = bomPathKey(['k3']);
 
     // 1. 수정됨(dirty=true) -> 저장·버리기·편집·교체·삭제·추가 콜백
     const callbacks = {
+      onSelect: vi.fn(),
       onSave: vi.fn(),
       onDiscard: vi.fn(),
       onRebase: vi.fn(),
@@ -499,6 +503,29 @@ describe('BomView (Wave 2 D)', () => {
     expect(callbacks.onEditLine).toHaveBeenCalledWith('k1', { sortNo: '105' });
     await user.type(noteInput, '!');
     expect(callbacks.onEditLine).toHaveBeenCalledWith('k1', { note: '좌측 기준!' });
+
+    // 저장 중에도 행 선택(클릭·키보드 Enter)과 트리 펼침/접힘(클릭·방향키)은 그대로 유지
+    await user.click(screen.getByTestId(`bom-row-${k2}`));
+    expect(callbacks.onSelect).toHaveBeenCalledWith(k2);
+    await user.keyboard('{End}{Enter}');
+    expect(callbacks.onSelect).toHaveBeenCalledWith(k3);
+
+    await user.click(screen.getByTestId(`bom-toggle-${k1}`));
+    expect(screen.getByTestId(`bom-row-${k1}`)).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId(`bom-row-${k1Bolt}`)).not.toBeInTheDocument();
+    await user.click(screen.getByTestId(`bom-toggle-${k1}`));
+    expect(screen.getByTestId(`bom-row-${k1}`)).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId(`bom-row-${k1Bolt}`)).toBeInTheDocument();
+
+    act(() => {
+      screen.getByTestId(`bom-row-${k1}`).focus();
+    });
+    await user.keyboard('{ArrowLeft}');
+    expect(screen.getByTestId(`bom-row-${k1}`)).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId(`bom-row-${k1Bolt}`)).not.toBeInTheDocument();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByTestId(`bom-row-${k1}`)).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId(`bom-row-${k1Bolt}`)).toBeInTheDocument();
 
     // 저장 완료 후(saving=false) 5개 버튼 정상 복귀 및 콜백 재동작 확인
     rerender(
@@ -603,6 +630,82 @@ describe('BomView (Wave 2 D)', () => {
     );
     expect(screen.getByTestId('bom-save-btn')).toBeDisabled();
     expect(screen.getByTestId('bom-discard-btn')).toBeDisabled();
+
+    // 8. 저장 중 빈 BOM 추가 비활성 및 응답 후 복귀 (ui-contract.md 저장 응답 대기)
+    const addCallsBeforeEmptySaving = callbacks.onAddLine.mock.calls.length;
+    rerender(
+      <BomView
+        {...makeProps({
+          rows: [],
+          selectedKey: null,
+          draft: makeDraft({ dirty: true, saving: true }),
+          ...callbacks,
+        })}
+      />,
+    );
+    const emptyAddBtn = screen.getByTestId('bom-empty-add-line');
+    expect(emptyAddBtn).toBeDisabled();
+    await user.click(emptyAddBtn);
+    expect(callbacks.onAddLine).toHaveBeenCalledTimes(addCallsBeforeEmptySaving);
+
+    rerender(
+      <BomView
+        {...makeProps({
+          rows: [],
+          selectedKey: null,
+          draft: makeDraft({ dirty: true, saving: false }),
+          ...callbacks,
+        })}
+      />,
+    );
+    expect(screen.getByTestId('bom-empty-add-line')).toBeEnabled();
+    await user.click(screen.getByTestId('bom-empty-add-line'));
+    expect(callbacks.onAddLine).toHaveBeenCalledTimes(addCallsBeforeEmptySaving + 1);
+
+    // 9. 저장 중 충돌(remoteVersion 있음)에서 rebase·discard 비활성 및 응답 후 복귀
+    const rebaseCallsBeforeSaving = callbacks.onRebase.mock.calls.length;
+    const discardCallsBeforeSaving = callbacks.onDiscard.mock.calls.length;
+    rerender(
+      <BomView
+        {...makeProps({
+          selectedKey: k1,
+          draft: makeDraft({
+            dirty: true,
+            saving: true,
+            conflict: { kind: 'remote-changed', remoteVersion: 9 },
+          }),
+          ...callbacks,
+        })}
+      />,
+    );
+    const savingRebaseBtn = screen.getByTestId('bom-conflict-rebase-btn');
+    const savingDiscardBtn = screen.getByTestId('bom-conflict-discard-btn');
+    expect(savingRebaseBtn).toBeDisabled();
+    expect(savingDiscardBtn).toBeDisabled();
+    await user.click(savingRebaseBtn);
+    await user.click(savingDiscardBtn);
+    expect(callbacks.onRebase).toHaveBeenCalledTimes(rebaseCallsBeforeSaving);
+    expect(callbacks.onDiscard).toHaveBeenCalledTimes(discardCallsBeforeSaving);
+
+    rerender(
+      <BomView
+        {...makeProps({
+          selectedKey: k1,
+          draft: makeDraft({
+            dirty: true,
+            saving: false,
+            conflict: { kind: 'remote-changed', remoteVersion: 9 },
+          }),
+          ...callbacks,
+        })}
+      />,
+    );
+    expect(screen.getByTestId('bom-conflict-rebase-btn')).toBeEnabled();
+    expect(screen.getByTestId('bom-conflict-discard-btn')).toBeEnabled();
+    await user.click(screen.getByTestId('bom-conflict-rebase-btn'));
+    expect(callbacks.onRebase).toHaveBeenCalledTimes(rebaseCallsBeforeSaving + 1);
+    await user.click(screen.getByTestId('bom-conflict-discard-btn'));
+    expect(callbacks.onDiscard).toHaveBeenCalledTimes(discardCallsBeforeSaving + 1);
   });
 
   it('VIEW-06 로딩·첫 조회 오류·재조회 중 및 재조회 오류에서 초안을 유지하고 빈 상태를 표시한다', async () => {
