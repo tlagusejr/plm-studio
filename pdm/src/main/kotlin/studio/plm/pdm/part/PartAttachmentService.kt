@@ -35,7 +35,7 @@ import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireDraftOwner
 
-class PartAttachmentContent(val fileName: String, val bytes: ByteArray)
+class PartAttachmentContent(val fileName: String, val inline: Boolean, val bytes: ByteArray)
 
 /**
  * 품목 개정의 PDF 첨부. 읽기는 범위 읽기 권한, 쓰기는 품목 초안 소유자의 최신 IN_WORK 개정이다.
@@ -139,14 +139,28 @@ class PartAttachmentService(
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), PdmDeletedResult(row.id))
     }
 
+    /** [disposition] 형식은 읽기 권한과 소속을 확인한 뒤에 본다(404 → 403 → 400). */
     @Transactional(readOnly = true)
-    fun content(scopeId: String, partId: String, revisionId: String, attachmentId: String, actor: Actor): PartAttachmentContent {
+    fun content(
+        scopeId: String,
+        partId: String,
+        revisionId: String,
+        attachmentId: String,
+        actor: Actor,
+        disposition: String? = null,
+    ): PartAttachmentContent {
         access.requireRead(scopeId, actor)
         val part = parts.requirePart(scopeId, partId)
         val row = requireAttachment(parts.requireRevision(part, revisionId), attachmentId)
+        pdfs.requireAvailable()
+        val inline = when (disposition) {
+            null, "attachment" -> false
+            "inline" -> true
+            else -> throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "disposition", "inline 또는 attachment만 받습니다.")
+        }
         val pdf = pdfs.readPdf(scopeId, row.documentId, row.documentRevisionId)
         check(pdf.source.fileId == row.fileId && pdf.source.file.sha256 == row.sha256) { "첨부가 고정한 파일과 다릅니다: ${row.id}" }
-        return PartAttachmentContent(pdf.source.file.fileName, pdf.bytes)
+        return PartAttachmentContent(pdf.source.file.fileName, inline, pdf.bytes)
     }
 
     private fun requireAttachment(revision: RevisionView, attachmentId: String): PdmPartAttachment =
@@ -214,12 +228,8 @@ class PartAttachmentController(private val service: PartAttachmentService) {
         @RequestParam(required = false) disposition: String?,
         actor: Actor,
     ): ResponseEntity<ByteArray> {
-        val builder = when (disposition) {
-            null, "attachment" -> ContentDisposition.attachment()
-            "inline" -> ContentDisposition.inline()
-            else -> throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "disposition", "inline 또는 attachment만 받습니다.")
-        }
-        val content = service.content(scopeId, partId, revisionId, attachmentId, actor)
+        val content = service.content(scopeId, partId, revisionId, attachmentId, actor, disposition)
+        val builder = if (content.inline) ContentDisposition.inline() else ContentDisposition.attachment()
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, builder.filename(content.fileName, Charsets.UTF_8).build().toString())
             .header("X-Content-Type-Options", "nosniff")

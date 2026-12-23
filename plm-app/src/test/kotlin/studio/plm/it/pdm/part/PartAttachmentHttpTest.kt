@@ -345,6 +345,25 @@ class PartAttachmentHttpTest : PdmFixture() {
         assertThat(list(part)["items"]).hasSize(3)
     }
 
+    @Test
+    fun `PDF-16 disposition 형식은 범위·소속 404와 권한 403 뒤에 400으로 본다`() {
+        val part = createPart()
+        val attachmentId = link(part, pdfDocument())["id"].asText()
+        val bad = "?disposition=window"
+        val url = "${scope.path}${part.path}/$attachmentId/content$bad"
+        val missing = UUID.randomUUID().toString()
+
+        call("GET", url, null).expect(401, "UNAUTHENTICATED")
+        call("GET", "/pdm/scopes/$missing${part.path}/$attachmentId/content$bad", scope.viewer).expect(404, "NOT_FOUND")
+        call("GET", url, scope.outsider).expect(403, "FORBIDDEN")
+        call("GET", "${scope.path}${part.path}/$missing/content$bad", scope.outsider).expect(403, "FORBIDDEN")
+        call("GET", "${scope.path}${part.path}/$missing/content$bad", scope.viewer).expect(404, "NOT_FOUND")
+        call("GET", "${scope.path}/parts/$missing/revisions/${part.revisionId}/attachments/$attachmentId/content$bad", scope.viewer)
+            .expect(404, "NOT_FOUND")
+        val error = call("GET", url, scope.viewer).expect(400, "INVALID_INPUT")
+        assertThat(error["violations"].single()["field"].asText()).isEqualTo("disposition")
+    }
+
     private fun createPart(): Part {
         val number = "P-${UUID.randomUUID().toString().take(8)}"
         val created = write(scope, "POST", "/parts", mapOf("number" to number, "name" to "부품", "unit" to "EA"), scope.editor, 201)

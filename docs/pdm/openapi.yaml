@@ -355,7 +355,7 @@ paths:
       tags: [parts]
       operationId: getPartAttachmentContent
       summary: 첨부 PDF 본문
-      description: '연결 당시의 파일을 그대로 돌려준다. Content-Disposition은 disposition 값(기본 attachment)과 UTF-8 파일명이며 X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다. 저장소 비활성은 404, 형식 조건을 만족하지 않으면 400이다.'
+      description: '연결 당시의 파일을 그대로 돌려준다. Content-Disposition은 disposition 값(기본 attachment)과 UTF-8 파일명이며 X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다. 저장소 비활성은 404, 형식 조건을 만족하지 않으면 400이다. disposition 값은 404·403 확인 뒤에 검사한다.'
       parameters:
         - {name: disposition, in: query, required: false, schema: {type: string, enum: [inline, attachment]}}
       responses:
