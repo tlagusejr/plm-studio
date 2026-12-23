@@ -5,6 +5,7 @@ import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.approval.ApprovalEngine
 import studio.plm.core.approval.SubmitApprovalCommand
 import studio.plm.core.audit.AuditLogService
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
@@ -246,11 +247,11 @@ class DeliverableWriteService(
     }
 
     private fun findDeliverable(projectId: String, deliverableId: String): Deliverable =
-        deliverables.findByIdAndProjectId(deliverableId, projectId)
+        deliverableId.takeIf(EntityIds::isCanonical)?.let { deliverables.findByIdAndProjectId(it, projectId) }
             ?: throw PlmException.notFound("산출물을 찾을 수 없습니다.")
 
     private fun findRevisionOf(projectId: String, deliverable: Deliverable, revisionId: String): RevisionView {
-        val revision = revisions.find(revisionId) ?: throw PlmException.notFound("리비전을 찾을 수 없습니다.")
+        val revision = revisionId.takeIf(EntityIds::isCanonical)?.let { revisions.find(it) } ?: throw PlmException.notFound("리비전을 찾을 수 없습니다.")
         if (revision.ownerRef.withoutRevision() != PmsRefs.deliverable(deliverable.id)) {
             throw PlmException.notFound("산출물의 리비전을 찾을 수 없습니다.")
         }

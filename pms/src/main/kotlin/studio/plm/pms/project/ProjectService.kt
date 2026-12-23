@@ -126,7 +126,7 @@ class ProjectService(
         if (roles.size != input.members.size) throw PlmException.duplicate("중복 멤버입니다.")
         if (roles.getOrDefault(actor.userId, ProjectRole.PM) != ProjectRole.PM)
             throw PlmException.invalidInput(OWNER_ROLE_FIXED, "members", "소유자는 PM입니다.")
-        if (users.findActiveIds(roles.keys) != roles.keys)
+        if (!roles.keys.all(EntityIds::isCanonical) || users.findActiveIds(roles.keys) != roles.keys)
             throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "members", "활성 사용자만 등록할 수 있습니다.")
         val p = projects.saveAndFlush(Project(code, input.name.trim(), actor.userId, input.startDate, input.endDate))
         members.saveAll((roles + (actor.userId to ProjectRole.PM)).map { (id, role) -> ProjectMember(p.id, id, role) })
@@ -183,7 +183,7 @@ class ProjectService(
     fun member(id: String, userId: String, actor: Actor, version: Long, role: ProjectRole?): ProjectWriteResponse<Any> {
         var old: ProjectMember? = null
         val scope = access.lockForWrite(id, actor, version) {
-            old = members.findByProjectIdAndUserId(id, userId)
+            old = userId.takeIf(EntityIds::isCanonical)?.let { user -> members.findByProjectIdAndUserId(id, user) }
             if (old == null && role == null) throw PlmException.notFound()
             it.requirePm()
         }
@@ -191,7 +191,8 @@ class ProjectService(
         val before = old?.memberRole
         if (before != null && before != role) {
             val reason = when {
-                userId == scope.ownerId -> OWNER_ROLE_FIXED
+                // Compare the stored ID: MySQL's collation can match a request ID that differs in case.
+                old?.userId == scope.ownerId -> OWNER_ROLE_FIXED
                 approvals.hasUndecidedStep(PmsRefs.scope(id), userId) -> MEMBER_PENDING_APPROVER
                 // Withdrawal requires membership, regardless of the requester's current role.
                 role == null && requests.findAllByRequesterIdOrderBySubmittedAtDescIdDesc(userId).any {
@@ -208,7 +209,7 @@ class ProjectService(
             members.delete(checkNotNull(old))
             DeletedResult(userId)
         } else {
-            if (userId !in users.findActiveIds(listOf(userId)))
+            if (!EntityIds.isCanonical(userId) || userId !in users.findActiveIds(listOf(userId)))
                 throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "userId", "활성 사용자가 아닙니다.")
             val row = old ?: members.save(ProjectMember(id, userId, role))
             row.memberRole = role

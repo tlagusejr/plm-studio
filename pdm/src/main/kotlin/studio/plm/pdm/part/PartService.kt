@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import studio.plm.core.audit.AuditLogService
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ExpectedVersion
 import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
@@ -77,7 +78,7 @@ class PartService(
         val selected = if (revisionId == null) {
             latest
         } else {
-            val row = partRevisions.findByIdAndPartId(revisionId, part.id)
+            val row = revisionId.takeIf(EntityIds::isCanonical)?.let { partRevisions.findByIdAndPartId(it, part.id) }
                 ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
             revisions.find(row.id) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
         }
@@ -197,7 +198,8 @@ class PartService(
 
     /** 릴리스 대상과 참조 해석도 이 조회 창구를 쓴다. 범위 확인은 호출자가 먼저 한다. */
     internal fun requirePart(scopeId: String, partId: String): PdmPart =
-        parts.findByIdAndScopeId(partId, scopeId) ?: throw PlmException.notFound("품목을 찾을 수 없습니다.")
+        partId.takeIf(EntityIds::isCanonical)?.let { parts.findByIdAndScopeId(it, scopeId) }
+            ?: throw PlmException.notFound("품목을 찾을 수 없습니다.")
 
     internal fun requireLatest(part: PdmPart): RevisionView =
         revisions.findLatest(PdmRefs.ref(PdmRefs.PART, part.id)) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")

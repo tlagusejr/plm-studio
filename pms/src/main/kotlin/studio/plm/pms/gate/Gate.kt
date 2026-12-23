@@ -5,6 +5,7 @@ import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.stereotype.Service
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
 import studio.plm.core.persistence.ImmutableEntity
 import studio.plm.core.persistence.VersionedEntity
@@ -52,7 +53,7 @@ interface EvidenceRepository : JpaRepository<GateEvidence, String> {
 @Service
 class GateAccessService(private val gates: GateRepository) : GateAccess {
     fun get(projectId: String, id: String) =
-        gates.findById(id).orElse(null)?.takeIf { it.projectId == projectId } ?: throw PlmException.notFound()
+        id.takeIf(EntityIds::isCanonical)?.let { gates.findById(it).orElse(null) }?.takeIf { it.projectId == projectId } ?: throw PlmException.notFound()
 
     override fun requireGate(projectId: String, gateId: String) = get(projectId, gateId).run {
         GateView(id, projectId, seq, stage, status, dueDate, activeRequestId)

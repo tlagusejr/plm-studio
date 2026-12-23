@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
@@ -90,6 +91,7 @@ class PdmAccessService(
     private val users: UserService,
 ) : PdmAccess {
     override fun requireRead(scopeId: String, actor: Actor): PdmReadScope {
+        if (!EntityIds.isCanonical(scopeId)) throw notFound()
         val scope = scopes.findById(scopeId).orElseThrow { notFound() }
         val role = members.findByScopeIdAndUserId(scopeId, actor.userId)?.role
         if ((role == null && !actor.isAdmin) || !isActive(actor)) throw PlmException.forbidden("이 PDM 범위를 볼 권한이 없습니다.")
@@ -109,6 +111,7 @@ class PdmAccessService(
         expectedVersion: Long,
         authorize: (LockedPdmScope) -> Unit,
     ): LockedPdmScope {
+        if (!EntityIds.isCanonical(scopeId)) throw notFound()
         val scope = em.find(PdmScope::class.java, scopeId, LockModeType.PESSIMISTIC_WRITE, mapOf("jakarta.persistence.lock.timeout" to 5000))
             ?: throw notFound()
         val role = members.findByScopeIdAndUserId(scopeId, actor.userId)?.role
@@ -140,7 +143,7 @@ class PdmAccessService(
 
     override fun requireApprovers(scopeId: String, approverIds: List<String>) {
         val eligible = members.findAllByScopeId(scopeId).filter { it.role == PdmRole.APPROVER }.map { it.userId }.toSet() intersect
-            users.findActiveIds(approverIds)
+            users.findActiveIds(approverIds.filter(EntityIds::isCanonical))
         val violations = approverIds.distinct().filterNot { it in eligible }.map {
             Violation(ViolationCode.APPROVER_NOT_ELIGIBLE, "이 범위의 활성 결재자가 아닙니다.", "approverIds", it)
         }

@@ -182,7 +182,8 @@ class WbsService(
     fun unlink(id: String, edgeId: String, actor: Actor, version: Long): ProjectWriteResponse<DeletedResult> {
         lateinit var edge: Dependency
         access.lockForWrite(id, actor, version) { scope ->
-            edge = dependencies.findById(edgeId).orElse(null)?.takeIf { it.projectId == id } ?: throw PlmException.notFound()
+            edge = edgeId.takeIf(EntityIds::isCanonical)?.let { dependencies.findById(it).orElse(null) }
+                ?.takeIf { it.projectId == id } ?: throw PlmException.notFound()
             scope.requirePm()
         }.requireActive()
         em.remove(edge)

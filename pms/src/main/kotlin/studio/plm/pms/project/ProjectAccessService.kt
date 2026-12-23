@@ -74,7 +74,8 @@ class ProjectAccessService(
     private val gates: GateRepository,
     private val users: UserService,
 ) : ProjectAccess {
-    fun project(id: String): Project = em.find(Project::class.java, id) ?: throw PlmException.notFound()
+    fun project(id: String): Project =
+        id.takeIf(EntityIds::isCanonical)?.let { em.find(Project::class.java, it) } ?: throw PlmException.notFound()
 
     override fun requireRead(projectId: String, actor: Actor): ProjectReadScope {
         val project = project(projectId)
@@ -103,6 +104,7 @@ class ProjectAccessService(
 
     @Transactional(propagation = Propagation.MANDATORY)
     fun lockForWrite(projectId: String, actor: Actor, expectedVersion: Long, authorize: (LockedProjectScope) -> Unit): LockedProjectScope {
+        if (!EntityIds.isCanonical(projectId)) throw PlmException.notFound()
         val p = em.find(Project::class.java, projectId, LockModeType.PESSIMISTIC_WRITE,
             mapOf("jakarta.persistence.lock.timeout" to 5000)) ?: throw PlmException.notFound()
         val role = members.findByProjectIdAndUserId(projectId, actor.userId)?.memberRole ?: throw PlmException.forbidden()
@@ -129,7 +131,7 @@ class ProjectAccessService(
     }
 
     override fun requireMember(projectId: String, userId: String): ProjectMemberView {
-        val member = members.findByProjectIdAndUserId(projectId, userId)
+        val member = userId.takeIf(EntityIds::isCanonical)?.let { members.findByProjectIdAndUserId(projectId, it) }
         if (member == null || userId !in users.findActiveIds(listOf(userId))) {
             throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, "userId", "활성 멤버가 아닙니다.")
         }

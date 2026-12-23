@@ -6,6 +6,7 @@ import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.multipart.MultipartFile
 import studio.plm.core.audit.AuditLogService
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
@@ -266,7 +267,8 @@ class DocumentService(
     }
 
     private fun findDocument(scopeId: String, documentId: String): PdmDocument =
-        documents.findByIdAndScopeId(documentId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
+        documentId.takeIf(EntityIds::isCanonical)?.let { documents.findByIdAndScopeId(it, scopeId) }
+            ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
 
     private fun lockDocument(scopeId: String, documentId: String): PdmDocument =
         documents.findByIdAndScopeIdForUpdate(documentId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
@@ -275,7 +277,7 @@ class DocumentService(
         revisions.findLatest(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id)) ?: throw PlmException.notFound("문서 개정을 찾을 수 없습니다.")
 
     private fun pinnedRevision(doc: PdmDocument, revisionId: String): RevisionView =
-        revisions.find(revisionId)
+        revisionId.takeIf(EntityIds::isCanonical)?.let { revisions.find(it) }
             ?.takeIf { it.ownerRef.withoutRevision() == PdmRefs.ref(PdmRefs.DOCUMENT, doc.id) }
             ?: throw PlmException.notFound("문서 개정을 찾을 수 없습니다.")
 

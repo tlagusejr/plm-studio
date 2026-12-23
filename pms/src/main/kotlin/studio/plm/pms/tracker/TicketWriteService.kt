@@ -3,6 +3,7 @@ package studio.plm.pms.tracker
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.audit.AuditLogService
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
@@ -91,7 +92,7 @@ class TicketWriteService(
         var requestedGate: GateView? = null
         val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
             // ① 하위 소속 (404): 티켓과 PATCH의 비-null gateId가 이 프로젝트 게이트인지
-            val ticket = tickets.findByIdAndProjectId(ticketId, projectId)
+            val ticket = ticketId.takeIf(EntityIds::isCanonical)?.let { tickets.findByIdAndProjectId(it, projectId) }
                 ?: throw PlmException.notFound("티켓을 찾을 수 없습니다.")
             found = ticket
             val patchGateId = patch.gateId

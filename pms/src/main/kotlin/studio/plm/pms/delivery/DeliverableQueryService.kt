@@ -2,6 +2,7 @@ package studio.plm.pms.delivery
 
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
 import studio.plm.core.revision.RevisionService
 import studio.plm.core.user.Actor
@@ -34,7 +35,7 @@ class DeliverableQueryService(
     @Transactional(readOnly = true)
     fun revisions(projectId: String, deliverableId: String, actor: Actor): ProjectItemsResponse<RevisionResponse> {
         val scope = projects.requireRead(projectId, actor)
-        val deliverable = deliverables.findByIdAndProjectId(deliverableId, projectId)
+        val deliverable = deliverableId.takeIf(EntityIds::isCanonical)?.let { deliverables.findByIdAndProjectId(it, projectId) }
             ?: throw PlmException.notFound("산출물을 찾을 수 없습니다.")
         val history = revisions.history(PmsRefs.deliverable(deliverable.id))
         return ProjectItemsResponse(scope.version, history.map { it.toResponse() })

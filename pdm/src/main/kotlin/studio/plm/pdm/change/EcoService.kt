@@ -5,6 +5,7 @@ import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.approval.ApprovalEngine
 import studio.plm.core.approval.SubmitApprovalCommand
 import studio.plm.core.audit.AuditLogService
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
@@ -148,7 +149,7 @@ class EcoService(
     @Transactional(readOnly = true)
     fun getEcn(scopeId: String, ecnId: String, actor: Actor): PdmItemResponse<EcnView> {
         val scope = access.requireRead(scopeId, actor)
-        val ecn = ecns.findByIdAndScopeId(ecnId, scopeId) ?: throw PlmException.notFound("ECN을 찾을 수 없습니다.")
+        val ecn = ecnId.takeIf(EntityIds::isCanonical)?.let { ecns.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECN을 찾을 수 없습니다.")
         val eco = ecos.findById(ecn.ecoId).orElseThrow { PlmException.notFound("ECO를 찾을 수 없습니다.") }
         return PdmItemResponse(scope.version, views.ecnView(ecn, eco, itemsOf(eco.id)))
     }
@@ -156,7 +157,7 @@ class EcoService(
     internal fun itemsOf(ecoId: String): List<PdmEcoItem> = items.findAllByEcoIdOrderBySortNoAscIdAsc(ecoId)
 
     private fun findEco(scopeId: String, ecoId: String): PdmEco =
-        ecos.findByIdAndScopeId(ecoId, scopeId) ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
+        ecoId.takeIf(EntityIds::isCanonical)?.let { ecos.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
 
     private fun lockEco(scopeId: String, ecoId: String): PdmEco =
         ecos.findByIdAndScopeIdForUpdate(ecoId, scopeId) ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
@@ -173,6 +174,8 @@ class EcoService(
 
     /** 대상과 고정 개정이 없거나 다른 부모·다른 범위 소속이면 구분 없이 같은 404다. 잠그지 않고 유형별로 한 번에 읽는다. */
     private fun requireTargetsInScope(scopeId: String, releaseItems: List<ReleaseItem>) {
+        val ids = releaseItems.flatMap { listOfNotNull(it.entityId, it.toRevisionId, it.fromRevisionId) }
+        if (!ids.all(EntityIds::isCanonical)) throw targetNotFound()
         val described = coordinator.describe(scopeId, releaseItems)
         releaseItems.forEach { item ->
             listOfNotNull(item.toRevisionId, item.fromRevisionId).forEach { revisionId ->

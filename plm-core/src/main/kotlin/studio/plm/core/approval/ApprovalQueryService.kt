@@ -3,6 +3,7 @@ package studio.plm.core.approval
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ScopeRef
 import studio.plm.core.user.Actor
@@ -40,7 +41,8 @@ class ApprovalQueryService(
     /** scope를 읽을 수 있고, 결재 참여자이거나 scope 관리자(PM/ADMIN)여야 한다. */
     @Transactional(readOnly = true)
     fun get(approvalId: String, actor: Actor): ScopedApproval {
-        val request = requests.findById(approvalId).orElseThrow { PlmException.notFound("결재 요청을 찾을 수 없습니다.") }
+        val request = approvalId.takeIf(EntityIds::isCanonical)?.let { requests.findById(it).orElse(null) }
+            ?: throw PlmException.notFound("결재 요청을 찾을 수 없습니다.")
         val reader = readerFor(request.scopeModule) ?: throw PlmException.notFound("결재 요청을 찾을 수 없습니다.")
         val access = reader.readable(setOf(request.scopeId), actor)[request.scopeId]
             ?: throw PlmException.forbidden("이 결재를 볼 권한이 없습니다.")

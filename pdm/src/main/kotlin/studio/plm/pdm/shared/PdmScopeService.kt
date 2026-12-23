@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController
 import studio.plm.core.approval.ApprovalQueryService
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.audit.AuditView
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.ExpectedVersion
 import studio.plm.core.common.PlmException
@@ -90,13 +91,13 @@ class PdmScopeService(
     @Transactional
     fun putMember(scopeId: String, userId: String, role: PdmRole, actor: Actor, expected: Long): PdmWriteResponse<PdmMemberView> {
         val scope = access.lockForWrite(scopeId, actor, expected) { if (it.role != PdmRole.MANAGER) throw PlmException.forbidden() }
-        if (userId !in users.findActiveIds(listOf(userId))) {
+        if (!EntityIds.isCanonical(userId) || userId !in users.findActiveIds(listOf(userId))) {
             throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, "userId", "활성 사용자가 아닙니다.")
         }
         val existing = members.findByScopeIdAndUserId(scopeId, userId)
         val before = existing?.role
         if (before != role) {
-            if (existing != null) requireReleasable(scopeId, scope.ownerId, userId, keepsEditing = role.canEdit)
+            if (existing != null) requireReleasable(scope.ownerId, existing, keepsEditing = role.canEdit)
             if (existing == null) members.saveAndFlush(PdmScopeMember(scopeId, userId, role)) else existing.role = role
         }
         audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.MEMBER, userId), "PDM_MEMBER_PUT", before?.name, role.name)
@@ -106,22 +107,26 @@ class PdmScopeService(
 
     @Transactional
     fun deleteMember(scopeId: String, userId: String, actor: Actor, expected: Long): PdmWriteResponse<PdmDeletedResult> {
+        lateinit var member: PdmScopeMember
         val scope = access.lockForWrite(scopeId, actor, expected) {
-            if (members.findByScopeIdAndUserId(scopeId, userId) == null) throw PlmException.notFound("멤버를 찾을 수 없습니다.")
+            member = userId.takeIf(EntityIds::isCanonical)?.let { id -> members.findByScopeIdAndUserId(scopeId, id) }
+                ?: throw PlmException.notFound("멤버를 찾을 수 없습니다.")
             if (it.role != PdmRole.MANAGER) throw PlmException.forbidden()
         }
-        requireReleasable(scopeId, scope.ownerId, userId, keepsEditing = false)
-        val member = checkNotNull(members.findByScopeIdAndUserId(scopeId, userId))
+        requireReleasable(scope.ownerId, member, keepsEditing = false)
         members.delete(member)
-        audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.MEMBER, userId), "PDM_MEMBER_REMOVED", member.role.name)
-        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), PdmDeletedResult(userId))
+        audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.MEMBER, member.userId), "PDM_MEMBER_REMOVED", member.role.name)
+        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), PdmDeletedResult(member.userId))
     }
 
     @Transactional(readOnly = true)
     fun audit(scopeId: String, actor: Actor): PdmItemsResponse<AuditView> =
         PdmItemsResponse(access.requireRead(scopeId, actor).version, audit.list(PdmRefs.scope(scopeId)))
 
-    private fun requireReleasable(scopeId: String, ownerId: String, userId: String, keepsEditing: Boolean) {
+    /** 요청 문자열이 아니라 DB에서 읽은 멤버의 ID로 비교한다. 대소문자를 구분하지 않는 DB에서도 소유자 보호가 풀리지 않는다. */
+    private fun requireReleasable(ownerId: String, member: PdmScopeMember, keepsEditing: Boolean) {
+        val scopeId = member.scopeId
+        val userId = member.userId
         val violations = buildList {
             if (userId == ownerId) add(Violation(ViolationCode.OWNER_ROLE_FIXED, "범위 소유자는 항상 MANAGER입니다.", "userId", userId))
             if (approvals.hasUndecidedStep(PdmRefs.scope(scopeId), userId)) {
