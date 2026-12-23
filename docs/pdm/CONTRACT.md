@@ -30,7 +30,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 
 ## 2. HTTP 규칙
 
-경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 39개 작업은 openapi.yaml에 있다.
+경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 43개 작업은 openapi.yaml에 있다.
 
 | 종류 | 응답 |
 |---|---|
@@ -152,6 +152,7 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 | `PdmReferenceReader` | A: PART, BOM · B: DOCUMENT, ECO, ECN | `PdmObjectRefResolver` |
 | `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃 | `PdmScopeService` |
 | `PdmDemoContributor` | Wave 1 `@Order(10)`, A `@Order(20)`, B `@Order(30)` | `DemoSeed` |
+| `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF 첨부 |
 
 - 유형별 포트는 `entityType` 하나에 빈 하나다. 중복 등록은 오류다. 미등록이면 릴리스 대상은 404, 참조는 없음으로 처리하고 결재 대상은 조립 오류다. 기능이 하나도 없어도 앱은 기동한다.
 - core의 `ApprovalDecisionHandler`, `ApprovalTargetHandler`(PDM), `RevisionScheme`(PDM), `ObjectRefResolver`(PDM)를 따로 등록하지 않는다. 이미 공통 구현이 있거나 `PdmApprovalSubject`가 겸한다.
@@ -196,6 +197,14 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
 - 저장소는 `PdmVaultProperties`만 쓴다. local·test에서만 켤 수 있다. 꺼져 있으면 문서 쓰기와 다운로드는 404다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다.
 - ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
+
+**품목 PDF 첨부(3-A)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
+
+- 읽기는 범위 읽기 권한(멤버·ADMIN)이다. 연결·해제는 품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에서만 하고, `If-Match`가 필수이며 감사 `PART_ATTACHMENT_LINKED`·`PART_ATTACHMENT_UNLINKED`를 남긴다. 중복 연결은 409 `DUPLICATE`, 낡은 버전은 `STALE_VERSION`, 그 밖의 개정은 `INVALID_TRANSITION`이다.
+- 새 품목 반복·개정은 직전 개정의 연결을 같은 고정 값으로 복사한다. 해제는 연결 행만 지우고 문서와 파일은 남긴다.
+- `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`), `%PDF-` 시작, 20MB 상한을 연결과 본문 읽기 때 확인한다. 위반은 400이다. **악성 코드 검사가 아니다.**
+- 저장소가 꺼져 있으면 연결과 본문은 404이고 목록과 해제는 된다.
+- 문서 개정의 발행 여부는 표시만 한다. ECO 대상과 품목 발행 조건은 바꾸지 않는다.
 
 **MBOM 확장**: 이번에 구현하지 않는다. `usage_code`가 MBOM을 이미 허용하고 `(bom_revision_id, line_key)`가 유일하므로, 기존 테이블과 발행본을 바꾸지 않고 원본 EBOM 개정·행 대응 테이블만 더하면 된다. `bom-mbom-extension.sql`이 그 예시이며 계약 테스트가 H2에서 실행한다.
 

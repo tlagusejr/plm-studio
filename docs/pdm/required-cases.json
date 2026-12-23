@@ -51,6 +51,20 @@
     {"id": "E2E-02", "owner": "C", "layer": "e2e", "case": "동시 체크아웃 거절 → 취소 → 재체크인 → 과거 버전 확인"},
     {"id": "E2E-03", "owner": "C", "layer": "e2e", "case": "ECO 반려·회수·재상신 → 단계 승인 → ECN 단건·발행본 불변"},
     {"id": "E2E-04", "owner": "C", "layer": "e2e", "case": "사용자 전환과 충돌 복구"},
-    {"id": "E2E-05", "owner": "C", "layer": "e2e", "case": "빈 화면·오류·정상·좁은 화면 캡처"}
+    {"id": "E2E-05", "owner": "C", "layer": "e2e", "case": "빈 화면·오류·정상·좁은 화면 캡처"},
+    {"id": "PDF-01", "owner": "A", "layer": "junit", "case": "첨부는 문서 개정·SHA-256을 고정하고 문서 개정 뒤에도 유지, 새 품목 개정이 참조를 복사"},
+    {"id": "PDF-02", "owner": "A", "layer": "junit", "case": "본문 응답의 PDF 형식·Content-Disposition·nosniff·private no-store"},
+    {"id": "PDF-03", "owner": "A", "layer": "junit", "case": "멤버·ADMIN 읽기, 품목 초안 소유자만 연결·해제"},
+    {"id": "PDF-04", "owner": "A", "layer": "junit", "case": "비표준 ID·다른 부모·다른 범위·파일 없는 개정은 404"},
+    {"id": "PDF-05", "owner": "A", "layer": "junit", "case": "확장자·MIME·%PDF- 위반 400이며 상태·감사·버전 불변"},
+    {"id": "PDF-06", "owner": "A", "layer": "junit", "case": "중복·낡은 버전·작성 중이 아닌 개정 409, 문서 미발행이 품목 발행을 막지 않음"},
+    {"id": "PDF-07", "owner": "A", "layer": "junit", "case": "해제는 연결만 지우고 문서·파일 보존, 연결·해제 감사"},
+    {"id": "PDF-08", "owner": "A", "layer": "junit", "case": "동시 연결은 한 건만 성공, 실패한 트랜잭션은 전체 롤백"},
+    {"id": "PDF-09", "owner": "A", "layer": "junit", "case": "저장소 비활성 시 연결·본문 404, 목록·해제 가능"},
+    {"id": "PDF-10", "owner": "C", "layer": "vitest", "case": "인증 Blob 미리보기·다운로드, 닫으면 URL 해제, 조회자 변경 불가"},
+    {"id": "PDF-11", "owner": "C", "layer": "vitest", "case": "사용자 전환 시 미리보기 해제, 늦은 본문 버림"},
+    {"id": "PDF-12", "owner": "C", "layer": "vitest", "case": "PDF 개정 연결·해제의 If-Match, 버전 충돌은 자동 재전송 없음"},
+    {"id": "PDF-13", "owner": "C", "layer": "vitest", "case": "저장 전 초안이 있으면 첨부 변경 차단, PDF 아닌 응답은 열지 않음"},
+    {"id": "E2E-06", "owner": "C", "layer": "e2e", "case": "Vault PDF 연결 → 미리보기·다운로드 → 고정 확인 → 새 반복 복사 → 해제"}
   ]
 }

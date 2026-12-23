@@ -554,6 +554,24 @@ export interface PartPut {
   unit: string;
 }
 
+export interface PartAttachmentLink {
+  documentId: string;
+  documentRevisionId: string;
+}
+
+/** 품목 개정의 PDF 첨부. 문서 개정·파일·SHA-256은 연결할 때의 값으로 고정된다. */
+export interface PartAttachment {
+  id: string;
+  partRevisionId: string;
+  documentId: string;
+  documentNumber: string;
+  documentTitle: string;
+  documentRevision: PdmRevisionView;
+  file: DocumentFile;
+  linkedBy: string;
+  linkedAt: string;
+}
+
 export interface BomSummary {
   id: string;
   usage: BomUsage;

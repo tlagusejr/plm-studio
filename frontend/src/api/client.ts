@@ -188,13 +188,13 @@ export async function requestForm<T>(
   return parseJsonOrThrow<T>(res);
 }
 
-/** application/octet-stream 응답. 오류는 다른 요청과 같은 ApiError로 던진다. */
+/** 파일 본문 응답(기본 application/octet-stream). 오류는 다른 요청과 같은 ApiError로 던진다. */
 export async function requestBlob(
   path: string,
-  options: { ctx?: RequestContext; ifMatchVersion?: number } = {},
+  options: { ctx?: RequestContext; ifMatchVersion?: number; accept?: string } = {},
 ): Promise<DocumentDownload> {
-  const { ctx, ifMatchVersion } = options;
-  const headers = buildHeaders(ctx, { ifMatchVersion, accept: 'application/octet-stream' });
+  const { ctx, ifMatchVersion, accept = 'application/octet-stream' } = options;
+  const headers = buildHeaders(ctx, { ifMatchVersion, accept });
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'GET',
     headers,

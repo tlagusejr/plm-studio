@@ -37,6 +37,7 @@ import {
 } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { PartAttachmentsSection } from './PartAttachmentsSection';
 
 interface PartFormValue {
   name: string;
@@ -708,6 +709,25 @@ const PartDetailPanel: React.FC<{
               </div>
             </form>
           )}
+
+          <PartAttachmentsSection
+            scopeId={scoped.id}
+            partId={partId}
+            revisionId={item.revision.revisionId}
+            parentVersion={detailQuery.data.scopeVersion}
+            writable={editable}
+            blockedReason={
+              draft.dirty || conflict
+                ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.'
+                : save.pending || revisionMutation.pending
+                  ? '다른 저장이 끝난 뒤 다시 시도하세요.'
+                  : null
+            }
+            onChanged={async () => {
+              await detailQuery.reload();
+              await listQuery.reload();
+            }}
+          />
 
           <section className="space-y-2" aria-label="개정 이력">
             <div className="flex flex-wrap items-center justify-between gap-2">

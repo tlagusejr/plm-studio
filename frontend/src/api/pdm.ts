@@ -23,6 +23,8 @@ import type {
   EcoSubmit,
   Ecn,
   Part,
+  PartAttachment,
+  PartAttachmentLink,
   PartCreate,
   PartPut,
   PdmDeletedResult,
@@ -53,8 +55,12 @@ function withQuery(path: string, params: Record<string, string | null | undefine
   return qs ? `${path}?${qs}` : path;
 }
 
+function attachmentsPath(scopeId: string, partId: string, revisionId: string): string {
+  return `${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}/revisions/${encodeURIComponent(revisionId)}/attachments`;
+}
+
 /**
- * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 39개 작업).
+ * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 43개 작업).
  *
  * - 기존 범위의 모든 쓰기는 If-Match: "<scopeVersion>"을 보낸다(POST /pdm/scopes만 예외).
  * - 고정 개정을 지정한 조회는 revisionId를 그대로 보낸다. 없으면 404이며 최신본으로 대체하지 않는다.
@@ -170,6 +176,57 @@ export const pdmApi = {
     return requestJson<PdmItemsResponse<WhereUsedPath>>(
       withQuery(`${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}/where-used`, { revisionId }),
       { ctx },
+    );
+  },
+
+  // Part PDF attachments (4)
+  listPartAttachments(
+    scopeId: string,
+    partId: string,
+    revisionId: string,
+    ctx: RequestContext,
+  ): Promise<PdmItemsResponse<PartAttachment>> {
+    return requestJson<PdmItemsResponse<PartAttachment>>(attachmentsPath(scopeId, partId, revisionId), { ctx });
+  },
+  linkPartAttachment(
+    scopeId: string,
+    partId: string,
+    revisionId: string,
+    payload: PartAttachmentLink,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PartAttachment>> {
+    return requestJson<PdmWriteResponse<PartAttachment>>(attachmentsPath(scopeId, partId, revisionId), {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  unlinkPartAttachment(
+    scopeId: string,
+    partId: string,
+    revisionId: string,
+    attachmentId: string,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDeletedResult>> {
+    return requestJson<PdmWriteResponse<PdmDeletedResult>>(
+      `${attachmentsPath(scopeId, partId, revisionId)}/${encodeURIComponent(attachmentId)}`,
+      { method: 'DELETE', ifMatchVersion: version, ctx },
+    );
+  },
+  getPartAttachmentContent(
+    scopeId: string,
+    partId: string,
+    revisionId: string,
+    attachmentId: string,
+    disposition: 'inline' | 'attachment',
+    ctx: RequestContext,
+  ): Promise<DocumentDownload> {
+    return requestBlob(
+      withQuery(`${attachmentsPath(scopeId, partId, revisionId)}/${encodeURIComponent(attachmentId)}/content`, { disposition }),
+      { ctx, accept: 'application/pdf' },
     );
   },
 

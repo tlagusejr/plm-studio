@@ -48,6 +48,7 @@ class PartService(
     private val access: PdmAccess,
     private val parts: PdmPartRepository,
     private val partRevisions: PdmPartRevisionRepository,
+    private val attachments: PdmPartAttachmentRepository,
     private val revisions: RevisionService,
     private val audit: AuditLogService,
 ) {
@@ -162,6 +163,8 @@ class PartService(
         val attributes = partRevisions.saveAndFlush(
             PdmPartRevision(created.id, partId, previous.name, previous.description, previous.unit),
         )
+        // PDF 첨부는 직전 개정의 연결을 그대로 가져온다. 문서가 더 개정됐어도 고정 개정은 바꾸지 않는다.
+        attachments.saveAllAndFlush(attachments.findAllByPartRevisionId(latest.id).map { it.copyTo(created.id, actor.userId) })
         audit.record(
             actor.userId,
             PdmRefs.scope(scopeId),
@@ -181,7 +184,7 @@ class PartService(
     internal fun requireLatest(part: PdmPart): RevisionView =
         revisions.findLatest(PdmRefs.ref(PdmRefs.PART, part.id)) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
 
-    private fun requireRevision(part: PdmPart, revisionId: String): RevisionView =
+    internal fun requireRevision(part: PdmPart, revisionId: String): RevisionView =
         EntityIds.findCanonical(revisionId) { partRevisions.findByIdAndPartId(it, part.id) }
             ?.let { revisions.find(it.id) }
             ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
@@ -190,7 +193,7 @@ class PartService(
         partRevisions.findByIdAndPartId(revision.id, part.id) ?: throw PlmException.notFound("품목 개정을 찾을 수 없습니다.")
 
     /** 품목 마스터 → 최신 개정 순으로 잠근다. 범위 루트를 잠근 뒤에만 부른다. */
-    private fun lockLatest(part: PdmPart): RevisionView {
+    internal fun lockLatest(part: PdmPart): RevisionView {
         parts.findForUpdate(part.id, part.scopeId) ?: throw PlmException.notFound("품목을 찾을 수 없습니다.")
         return requireLatest(part).also { revisions.lockAll(listOf(it.id)) }
     }
