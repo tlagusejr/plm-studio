@@ -281,6 +281,22 @@ class BomExportHttpTest(@Autowired private val jdbc: JdbcTemplate) : PdmFixture(
         assertThat(rows.drop(1).map { it[0] to it[3] }).containsExactly("0" to "C-100", "1" to "C-110", "2" to "C-100")
     }
 
+    @Test
+    fun `BOM-18 Accept가 XLSX뿐이어도 오류 본문은 JSON이다`() {
+        val rootBom = bom(part("J-100"))
+        fun only(bomId: String, login: String?, query: String = ""): MockHttpServletResponse {
+            val request = httpGet("/api/v1/pdm/scopes/${scope.id}/boms/$bomId/export$query").header("Accept", XLSX)
+            login?.let { request.header("X-Demo-User", it) }
+            return mvc.perform(request).andReturn().response
+        }
+
+        assertThat(only(rootBom.id, scope.viewer).contentType).isEqualTo(XLSX)
+        only(rootBom.id, null).expectError(401, "UNAUTHENTICATED")
+        only(rootBom.id, scope.outsider).expectError(403, "FORBIDDEN")
+        only(UUID.randomUUID().toString(), scope.viewer).expectError(404, "NOT_FOUND")
+        only(rootBom.id, scope.viewer, "?revisionId=${UUID.randomUUID()}").expectError(404, "NOT_FOUND")
+    }
+
     private companion object {
         const val XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     }

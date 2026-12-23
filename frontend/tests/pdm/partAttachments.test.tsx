@@ -302,4 +302,15 @@ describe('품목 PDF 첨부', () => {
     expect(documentSelect).toHaveValue('');
     expect(submit).toBeDisabled();
   });
+
+  it('PDF-18 첨부 본문 요청도 파일 형식과 JSON 오류를 함께 Accept로 보낸다', async () => {
+    const server = install();
+    const user = await openSection();
+    await user.click(screen.getByTestId('pdm-part-attachment-preview-att-1'));
+    await screen.findByTestId('pdm-part-attachment-preview-frame');
+    expect(sent(server, 'GET', `${ATTACHMENTS}/att-1/content`)[0].headers.get('Accept')).toBe('application/pdf, application/json');
+    // 미리보기 URL 해제까지 끝낸 뒤 테스트를 마친다.
+    await user.click(screen.getByRole('button', { name: '모달 닫기' }));
+    await waitFor(() => expect(revoked).toEqual(['blob:preview-1']));
+  });
 });

@@ -49,6 +49,9 @@ import type {
 
 export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+/** 형식이 정해진 파일 요청의 Accept. 오류 본문은 JSON이라 함께 넣는다. */
+const fileAccept = (type: string) => `${type}, application/json`;
+
 function scopePath(scopeId: string): string {
   return `/pdm/scopes/${encodeURIComponent(scopeId)}`;
 }
@@ -233,7 +236,7 @@ export const pdmApi = {
   ): Promise<DocumentDownload> {
     return requestBlob(
       withQuery(`${attachmentsPath(scopeId, partId, revisionId)}/${encodeURIComponent(attachmentId)}/content`, { disposition }),
-      { ctx, accept: 'application/pdf' },
+      { ctx, accept: fileAccept('application/pdf') },
     );
   },
 
@@ -308,11 +311,11 @@ export const pdmApi = {
       { ctx },
     );
   },
-  /** 지정한 BOM 개정의 다단계 전개를 XLSX로 받는다. 오류 본문은 JSON이라 Accept에 함께 넣는다. */
+  /** 지정한 BOM 개정의 다단계 전개를 XLSX로 받는다. */
   exportBom(scopeId: string, bomId: string, revisionId: string, ctx: RequestContext): Promise<DocumentDownload> {
     return requestBlob(withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/export`, { revisionId }), {
       ctx,
-      accept: `${XLSX_TYPE}, application/json`,
+      accept: fileAccept(XLSX_TYPE),
     });
   },
   getBomDiff(
