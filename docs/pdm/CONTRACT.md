@@ -212,7 +212,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 읽기는 범위 읽기 권한(멤버·ADMIN)이다. 연결·해제는 품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에서만 하고, `If-Match`가 필수이며 감사 `PART_ATTACHMENT_LINKED`·`PART_ATTACHMENT_UNLINKED`를 남긴다. 중복 연결은 409 `DUPLICATE`, 낡은 버전은 `STALE_VERSION`, 그 밖의 개정은 `INVALID_TRANSITION`이다.
 - 새 품목 반복·개정은 직전 개정의 연결을 같은 고정 값으로 복사한다. 해제는 연결 행만 지우고 문서와 파일은 남긴다.
-- `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`. `;` 뒤 파라미터는 무시), `%PDF-` 시작, 20MB 상한을 연결과 본문 읽기 때 확인한다. 위반은 400이다. **악성 코드 검사가 아니다.**
+- 저장 파일은 크기를 먼저 확인한 뒤 스트림으로 읽어 해시와 형식을 검사하고 본문 응답도 스트림으로 보낸다. `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`. `;` 뒤 파라미터는 무시), `%PDF-` 시작, 20MB 상한을 연결과 본문 읽기 때 확인한다. 위반은 400이다. **악성 코드 검사가 아니다.**
 - 저장소가 꺼져 있으면 연결과 본문은 404이고 목록과 해제는 된다.
 - 본문의 `disposition` 값은 범위·소속(404)과 읽기 권한(403)을 확인한 뒤에 검사한다(400).
 - 문서 개정의 발행 여부는 표시만 한다. ECO 대상과 품목 발행 조건은 바꾸지 않는다.

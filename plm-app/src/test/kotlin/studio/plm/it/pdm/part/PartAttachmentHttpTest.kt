@@ -12,6 +12,8 @@ import org.springframework.mock.web.MockMultipartFile
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import studio.plm.core.common.PlmException
+import studio.plm.core.common.ViolationCode
 import studio.plm.core.user.SystemRole
 import studio.plm.it.pdm.PdmFixture
 import studio.plm.it.pdm.PdmIntegrationTest
@@ -19,6 +21,8 @@ import studio.plm.it.pdm.PdmReply
 import studio.plm.pdm.api.PartAttachmentLink
 import studio.plm.pdm.part.PartAttachmentService
 import studio.plm.pdm.shared.PdmVaultProperties
+import java.io.RandomAccessFile
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -364,6 +368,48 @@ class PartAttachmentHttpTest : PdmFixture() {
         assertThat(error["violations"].single()["field"].asText()).isEqualTo("disposition")
     }
 
+    @Test
+    fun `PDF-17 연결과 본문 확인은 저장 파일을 통째로 메모리에 올리지 않는다`() {
+        val actor = users.findActiveActor(scope.editor)!!
+        fun link(part: Part, doc: Doc): String {
+            val result = attachments.link(scope.id, part.id, part.revisionId, actor, scope.version, PartAttachmentLink(doc.id, doc.revisionId))
+            scope.version = result.scopeVersion
+            return result.result.id
+        }
+        fun open(part: Part, id: String) = attachments.content(scope.id, part.id, part.revisionId, id, actor)
+        // 첫 호출의 클래스 적재·질의 준비 비용은 재지 않는다.
+        val warm = createPart()
+        open(warm, link(warm, pdfDocument()))
+
+        val part = createPart()
+        val doc = pdfDocument(ByteArray(20 * 1024 * 1024).also { pdfBytes("limit").copyInto(it) })
+        lateinit var attachmentId: String
+        assertThat(allocatedBytes { attachmentId = link(part, doc) }).isLessThan(ALLOCATION_LIMIT)
+        assertThat(allocatedBytes { open(part, attachmentId) }).isLessThan(ALLOCATION_LIMIT)
+
+        // 기록보다 커진 저장 파일은 읽기 전에 크기로 거절한다.
+        val before = storedNames()
+        val grown = pdfDocument()
+        val stored = Path.of(vaultProperties.root).resolve((storedNames() - before).single())
+        RandomAccessFile(stored.toFile(), "rw").use { it.setLength(64L * 1024 * 1024) }
+        val other = createPart()
+        assertThat(
+            allocatedBytes {
+                assertThatThrownBy { link(other, grown) }.isInstanceOfSatisfying(PlmException::class.java) {
+                    assertThat(it.violations.single().code).isEqualTo(ViolationCode.FILE_TOO_LARGE)
+                }
+            },
+        ).isLessThan(ALLOCATION_LIMIT)
+    }
+
+    /** 이 스레드가 [block]을 실행하며 할당한 힙 바이트. */
+    private fun allocatedBytes(block: () -> Unit): Long {
+        val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        val before = threads.getThreadAllocatedBytes(Thread.currentThread().threadId())
+        block()
+        return threads.getThreadAllocatedBytes(Thread.currentThread().threadId()) - before
+    }
+
     private fun createPart(): Part {
         val number = "P-${UUID.randomUUID().toString().take(8)}"
         val created = write(scope, "POST", "/parts", mapOf("number" to number, "name" to "부품", "unit" to "EA"), scope.editor, 201)
@@ -421,4 +467,8 @@ class PartAttachmentHttpTest : PdmFixture() {
     private fun pdfBytes(label: String): ByteArray = "%PDF-1.7\n% $label\n%%EOF\n".toByteArray()
 
     private fun sha256(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+    private companion object {
+        /** 20MB 파일을 다루는 호출의 할당 상한. 파일을 통째로 읽으면 넘는다. */
+        const val ALLOCATION_LIMIT = 8L * 1024 * 1024
+    }
 }

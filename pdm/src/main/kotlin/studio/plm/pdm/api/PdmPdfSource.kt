@@ -1,5 +1,7 @@
 package studio.plm.pdm.api
 
+import java.io.InputStream
+
 /** Vault 문서의 고정 개정 하나와 그 파일. 저장 키와 경로는 담지 않는다. */
 data class PdmDocumentFile(
     val documentId: String,
@@ -11,8 +13,8 @@ data class PdmDocumentFile(
     val file: DocumentFileView,
 )
 
-/** 검사를 통과한 PDF 본문. */
-class PdmPdfContent(val source: PdmDocumentFile, val bytes: ByteArray)
+/** 검사를 통과한 PDF 본문. 메모리에 올리지 않고 [open]으로 스트림을 열어 읽는다. 연 쪽이 닫는다. */
+class PdmPdfContent(val source: PdmDocumentFile, val size: Long, val open: () -> InputStream)
 
 /**
  * 품목(A)이 Vault(B) 문서를 PDF 첨부로 읽는 포트. 구현은 `pdm.vault`다.

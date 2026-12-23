@@ -1,5 +1,6 @@
 package studio.plm.pdm.part
 
+import org.springframework.core.io.InputStreamResource
 import org.springframework.http.ContentDisposition
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -34,8 +35,9 @@ import studio.plm.pdm.api.PdmPdfSource
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireDraftOwner
+import java.io.InputStream
 
-class PartAttachmentContent(val fileName: String, val inline: Boolean, val bytes: ByteArray)
+class PartAttachmentContent(val fileName: String, val inline: Boolean, val size: Long, val open: () -> InputStream)
 
 /**
  * 품목 개정의 PDF 첨부. 읽기는 범위 읽기 권한, 쓰기는 품목 초안 소유자의 최신 IN_WORK 개정이다.
@@ -160,7 +162,7 @@ class PartAttachmentService(
         }
         val pdf = pdfs.readPdf(scopeId, row.documentId, row.documentRevisionId)
         check(pdf.source.fileId == row.fileId && pdf.source.file.sha256 == row.sha256) { "첨부가 고정한 파일과 다릅니다: ${row.id}" }
-        return PartAttachmentContent(pdf.source.file.fileName, inline, pdf.bytes)
+        return PartAttachmentContent(pdf.source.file.fileName, inline, pdf.size, pdf.open)
     }
 
     private fun requireAttachment(revision: RevisionView, attachmentId: String): PdmPartAttachment =
@@ -227,7 +229,7 @@ class PartAttachmentController(private val service: PartAttachmentService) {
         @PathVariable attachmentId: String,
         @RequestParam(required = false) disposition: String?,
         actor: Actor,
-    ): ResponseEntity<ByteArray> {
+    ): ResponseEntity<InputStreamResource> {
         val content = service.content(scopeId, partId, revisionId, attachmentId, actor, disposition)
         val builder = if (content.inline) ContentDisposition.inline() else ContentDisposition.attachment()
         return ResponseEntity.ok()
@@ -235,7 +237,7 @@ class PartAttachmentController(private val service: PartAttachmentService) {
             .header("X-Content-Type-Options", "nosniff")
             .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
             .contentType(MediaType.APPLICATION_PDF)
-            .contentLength(content.bytes.size.toLong())
-            .body(content.bytes)
+            .contentLength(content.size)
+            .body(InputStreamResource(content.open()))
     }
 }

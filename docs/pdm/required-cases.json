@@ -91,6 +91,7 @@
     {"id": "BOM-17", "owner": "A", "layer": "junit", "case": "깊은 BOM 트리를 호출 스택에 의존하지 않고 같은 순서·누계·순환 처리로 전개"},
     {"id": "PDF-14", "owner": "C", "layer": "vitest", "case": "중복 409 뒤 후보에서 빠진 문서 선택을 비워 보이는 선택과 연결 버튼 상태를 일치"},
     {"id": "PDF-15", "owner": "A", "layer": "junit", "case": "파라미터가 붙은 PDF MIME은 허용하고 PDF가 아닌 형식은 400"},
-    {"id": "PDF-16", "owner": "A", "layer": "junit", "case": "본문 disposition 검증은 404·403 확인 뒤 400"}
+    {"id": "PDF-16", "owner": "A", "layer": "junit", "case": "본문 disposition 검증은 404·403 확인 뒤 400"},
+    {"id": "PDF-17", "owner": "A", "layer": "junit", "case": "연결·본문 확인은 크기를 먼저 보고 스트림으로 검사해 파일 전체를 메모리에 올리지 않음"}
   ]
 }
