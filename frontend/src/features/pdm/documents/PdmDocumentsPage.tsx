@@ -54,7 +54,7 @@ function lifecycleTone(state: DocumentVersion['revision']['state']): BadgeTone {
   }
 }
 
-const DOC_SELECTION_KEYS = ['doc', 'docRev'] as const;
+const DOC_SELECTION_KEYS = ['doc', 'docRev', 'q'] as const;
 
 export const PdmDocumentsPage: React.FC = () => {
   const scopeState = usePdmScope();

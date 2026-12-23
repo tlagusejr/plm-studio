@@ -658,7 +658,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                             <p className="text-[11px] text-[#525252] mb-0.5">이전</p>
                             {entry.before ? (
                               <p className="text-[#161616] font-mono-num break-all">
-                                {entry.before.childPartNumber} {entry.before.childPartName} · {entry.before.quantity} {entry.before.unit} · {entry.before.childPartRevisionLabel}
+                                {entry.before.childPartNumber} {entry.before.childPartName} · {entry.before.quantity} {entry.before.unit} · {formatPdmRevisionLabel(entry.before.childPartRevisionLabel, entry.before.childPartIteration)}
                               </p>
                             ) : (
                               <p className="text-[#525252]">없음</p>
@@ -668,7 +668,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                             <p className="text-[11px] text-[#525252] mb-0.5">이후</p>
                             {entry.after ? (
                               <p className="text-[#161616] font-mono-num break-all">
-                                {entry.after.childPartNumber} {entry.after.childPartName} · {entry.after.quantity} {entry.after.unit} · {entry.after.childPartRevisionLabel}
+                                {entry.after.childPartNumber} {entry.after.childPartName} · {entry.after.quantity} {entry.after.unit} · {formatPdmRevisionLabel(entry.after.childPartRevisionLabel, entry.after.childPartIteration)}
                               </p>
                             ) : (
                               <p className="text-[#525252]">없음</p>

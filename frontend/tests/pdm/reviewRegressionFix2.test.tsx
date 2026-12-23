@@ -1,0 +1,314 @@
+import React from 'react';
+import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useSession } from '../../src/context/SessionContext';
+import { PdmBomBrowser } from '../../src/features/pdm/bom/PdmBomBrowser';
+import { PdmDocumentsPage } from '../../src/features/pdm/documents/PdmDocumentsPage';
+import { PdmPartsPage } from '../../src/features/pdm/parts/PdmPartsPage';
+import type { BomDiffEntry, PdmMember } from '../../src/api/types';
+import {
+  apiErrorResponse,
+  installMockFetch,
+  jsonResponse,
+  makeBomDetail,
+  makeBomTree,
+  makeLine,
+  makePart,
+  makeRevision,
+  makeScope,
+  renderWithProviders,
+  TestBomView,
+  type MockRequest,
+} from './testUtils';
+
+const BASE = '/api/v1/pdm/scopes/scope-1';
+
+/** 멤버 API의 서버 상태. If-Match가 현재 버전과 다르면 실제 서버처럼 409 STALE_VERSION으로 거절한다. */
+function setupMembers() {
+  const server = {
+    version: 5,
+    members: [
+      { userId: 'u-pm', displayName: '박피엠', role: 'MANAGER' },
+      { userId: 'u-engineer', displayName: '김설계', role: 'EDITOR' },
+      { userId: 'u-qa', displayName: '이품질', role: 'VIEWER' },
+    ] as PdmMember[],
+    listFails: false,
+    blockDelete: false,
+    blockPut: false,
+  };
+  const writes: Array<{ method: string; userId: string; ifMatch: string | null }> = [];
+  const counts = { list: 0 };
+  installMockFetch((req: MockRequest) => {
+    if (req.pathname === '/api/v1/pdm/scopes') {
+      return jsonResponse({ items: [makeScope({ scopeVersion: server.version })] });
+    }
+    if (req.pathname === `${BASE}/parts`) return jsonResponse({ scopeVersion: server.version, items: [] });
+    if (req.pathname === `${BASE}/members`) {
+      counts.list += 1;
+      if (server.listFails) return apiErrorResponse(503, 'UNAVAILABLE', '멤버 재조회 실패');
+      return jsonResponse({ scopeVersion: server.version, items: server.members });
+    }
+    const match = req.pathname.match(/\/members\/([^/]+)$/);
+    if (match) {
+      const userId = match[1];
+      const ifMatch = req.headers.get('If-Match');
+      writes.push({ method: req.method, userId, ifMatch });
+      if (ifMatch !== `"${server.version}"`) return apiErrorResponse(409, 'STALE_VERSION', '다른 사용자가 먼저 변경');
+      if (req.method === 'DELETE') {
+        if (server.blockDelete) return apiErrorResponse(409, 'MEMBER_IN_USE', '남은 초안이 있어 해제 불가');
+        server.members = server.members.filter((m) => m.userId !== userId);
+        server.version += 1;
+        return jsonResponse({ scopeId: 'scope-1', scopeVersion: server.version, result: { id: userId } });
+      }
+      if (server.blockPut) return apiErrorResponse(409, 'MEMBER_IN_USE', '남은 초안이 있어 변경 불가');
+      server.members = server.members.map((m) => (m.userId === userId ? { ...m, role: req.body.role } : m));
+      server.version += 1;
+      return jsonResponse({
+        scopeId: 'scope-1',
+        scopeVersion: server.version,
+        result: server.members.find((m) => m.userId === userId),
+      });
+    }
+    return undefined;
+  });
+  return { server, writes, counts };
+}
+
+async function openMembers() {
+  renderWithProviders(<PdmPartsPage />, { entries: ['/pdm/parts?scope=scope-1'], login: 'pm' });
+  const user = userEvent.setup();
+  await user.click(await screen.findByTestId('pdm-open-manage-scope-btn'));
+  await screen.findByTestId('pdm-member-list');
+  await waitFor(() => expect(screen.getByTestId('pdm-member-role-u-qa')).toBeEnabled());
+  return { user, modal: screen.getByTestId('pdm-scope-manage-modal') };
+}
+
+/** 다른 관리자가 먼저 이품질을 승인자로 바꾼 상황. */
+function changeElsewhere(server: ReturnType<typeof setupMembers>['server']) {
+  server.members = server.members.map((m) => (m.userId === 'u-qa' ? { ...m, role: 'APPROVER' } : m));
+  server.version = 9;
+}
+
+describe('F-02 멤버 모달 409 복구', () => {
+  it('역할 변경이 409 STALE_VERSION이면 목록·버전만 갱신하고, 다음 해제는 새 If-Match로 보내며 오류를 지운다', async () => {
+    const { server, writes, counts } = setupMembers();
+    const { user, modal } = await openMembers();
+    changeElsewhere(server);
+
+    await user.selectOptions(screen.getByTestId('pdm-member-role-u-engineer'), 'VIEWER');
+    const banner = await within(modal).findByTestId('stale-version-banner');
+    expect(within(banner).getByRole('button', { name: /다시|최신/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('pdm-member-role-u-qa')).toHaveValue('APPROVER'));
+    expect(screen.getByTestId('pdm-member-role-u-engineer')).toHaveValue('EDITOR');
+    expect(within(modal).getByTestId('stale-version-banner')).toBeInTheDocument();
+    expect(counts.list).toBe(2);
+    // 거절된 변경을 자동으로 다시 보내지 않는다.
+    expect(writes).toEqual([{ method: 'PUT', userId: 'u-engineer', ifMatch: '"5"' }]);
+
+    await waitFor(() => expect(screen.getByTestId('pdm-member-remove-u-qa')).toBeEnabled());
+    await user.click(screen.getByTestId('pdm-member-remove-u-qa'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-member-role-u-qa')).not.toBeInTheDocument());
+    expect(writes[1]).toEqual({ method: 'DELETE', userId: 'u-qa', ifMatch: '"9"' });
+    expect(writes).toHaveLength(2);
+    expect(within(modal).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('해제가 409 STALE_VERSION이고 자동 재조회도 실패하면 조작을 막고, 재조회 버튼으로 복구한 새 버전만 보낸다', async () => {
+    const { server, writes } = setupMembers();
+    const { user, modal } = await openMembers();
+    changeElsewhere(server);
+    server.listFails = true;
+
+    await user.click(screen.getByTestId('pdm-member-remove-u-qa'));
+    await waitFor(() => expect(modal).toHaveTextContent('멤버 재조회 실패'));
+    expect(screen.getByTestId('pdm-member-role-u-engineer')).toBeDisabled();
+    expect(screen.getByTestId('pdm-member-remove-u-qa')).toBeDisabled();
+
+    server.listFails = false;
+    await user.click(within(modal).getByRole('button', { name: /다시|최신/ }));
+    await waitFor(() => expect(screen.getByTestId('pdm-member-role-u-qa')).toHaveValue('APPROVER'));
+    await waitFor(() => expect(within(modal).queryByRole('alert')).not.toBeInTheDocument());
+
+    await user.selectOptions(screen.getByTestId('pdm-member-role-u-engineer'), 'VIEWER');
+    await waitFor(() => expect(screen.getByTestId('pdm-member-role-u-engineer')).toHaveValue('VIEWER'));
+    expect(writes.map((w) => [w.method, w.ifMatch])).toEqual([
+      ['DELETE', '"5"'],
+      ['PUT', '"9"'],
+    ]);
+  });
+
+  it('충돌 안내는 닫을 수 있고, 창을 다시 열어도 남지 않는다', async () => {
+    const { server } = setupMembers();
+    const { user, modal } = await openMembers();
+    changeElsewhere(server);
+    await user.selectOptions(screen.getByTestId('pdm-member-role-u-engineer'), 'VIEWER');
+    const banner = await within(modal).findByTestId('stale-version-banner');
+    await user.click(within(banner).getByRole('button', { name: /닫기/ }));
+    expect(within(modal).queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+
+    server.version = 12;
+    await user.selectOptions(screen.getByTestId('pdm-member-role-u-engineer'), 'VIEWER');
+    await within(modal).findByTestId('stale-version-banner');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('pdm-scope-manage-modal')).not.toBeInTheDocument());
+    await user.click(screen.getByTestId('pdm-open-manage-scope-btn'));
+    await screen.findByTestId('pdm-member-list');
+    expect(within(screen.getByTestId('pdm-scope-manage-modal')).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['해제', '역할 변경'],
+    ['역할 변경', '해제'],
+  ])('%s 실패 오류는 %s 성공 뒤 남지 않는다', async (failed) => {
+    const { server } = setupMembers();
+    const { user, modal } = await openMembers();
+    if (failed === '해제') {
+      server.blockDelete = true;
+      await user.click(screen.getByTestId('pdm-member-remove-u-qa'));
+      expect(await within(modal).findByRole('alert')).toHaveTextContent('해제 불가');
+      await user.selectOptions(screen.getByTestId('pdm-member-role-u-engineer'), 'VIEWER');
+      await waitFor(() => expect(screen.getByTestId('pdm-member-role-u-engineer')).toHaveValue('VIEWER'));
+    } else {
+      server.blockPut = true;
+      await user.selectOptions(screen.getByTestId('pdm-member-role-u-engineer'), 'VIEWER');
+      expect(await within(modal).findByRole('alert')).toHaveTextContent('변경 불가');
+      await user.click(screen.getByTestId('pdm-member-remove-u-qa'));
+      await waitFor(() => expect(screen.queryByTestId('pdm-member-role-u-qa')).not.toBeInTheDocument());
+    }
+    expect(within(modal).queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+const Probe: React.FC = () => {
+  const { switchUser } = useSession();
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <div>
+      <output data-testid="location-search">{location.search}</output>
+      <button type="button" data-testid="switch-qa" onClick={() => switchUser('qa')}>
+        QA
+      </button>
+      <button type="button" data-testid="go-back" onClick={() => navigate(-1)}>
+        뒤로
+      </button>
+    </div>
+  );
+};
+
+describe.each([
+  { name: '품목', Page: PdmPartsPage, path: 'parts', input: 'pdm-part-search-input', button: 'pdm-part-search-btn' },
+  { name: '문서', Page: PdmDocumentsPage, path: 'documents', input: 'pdm-doc-search-input', button: 'pdm-doc-search-btn' },
+])('F-03 $name 검색어와 사용자 전환', ({ Page, path, input, button }) => {
+  function setup() {
+    const lists: Array<{ login: string | null; q: string | null }> = [];
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope()] });
+      if (req.pathname === `${BASE}/${path}`) {
+        lists.push({ login: req.demoUser, q: req.params.get('q') });
+        return jsonResponse({ scopeVersion: 5, items: [] });
+      }
+      return undefined;
+    });
+    renderWithProviders(
+      <>
+        <Page />
+        <Probe />
+      </>,
+      { entries: [`/pdm/${path}?scope=scope-1&q=bolt`], login: 'pm' },
+    );
+    return lists;
+  }
+
+  it('전환 직후 첫 목록 요청부터 이전 사용자의 q가 URL·입력창·요청에 없다', async () => {
+    const lists = setup();
+    await waitFor(() => expect(lists).toEqual([{ login: 'pm', q: 'bolt' }]));
+    expect(await screen.findByTestId(input)).toHaveValue('bolt');
+
+    fireEvent.click(screen.getByTestId('switch-qa'));
+    await waitFor(() => expect(lists.some((r) => r.login === 'qa')).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    const qaRequests = lists.filter((r) => r.login === 'qa');
+    expect(qaRequests[0].q || null).toBeNull();
+    expect(qaRequests.filter((r) => r.q)).toEqual([]);
+    expect(await screen.findByTestId(input)).toHaveValue('');
+    const params = new URLSearchParams(screen.getByTestId('location-search').textContent ?? '');
+    expect(params.has('q')).toBe(false);
+    expect(params.get('scope')).toBe('scope-1');
+  });
+
+  it('같은 사용자의 새로고침(q가 있는 첫 진입)·새 검색·뒤로가기는 q를 유지한다', async () => {
+    const lists = setup();
+    const user = userEvent.setup();
+    await waitFor(() => expect(lists.at(-1)).toEqual({ login: 'pm', q: 'bolt' }));
+    const box = await screen.findByTestId(input);
+    expect(box).toHaveValue('bolt');
+    await user.clear(box);
+    await user.type(box, 'nut');
+    await user.click(screen.getByTestId(button));
+    await waitFor(() => expect(lists.at(-1)).toEqual({ login: 'pm', q: 'nut' }));
+    await user.click(screen.getByTestId('go-back'));
+    await waitFor(() => expect(lists.at(-1)).toEqual({ login: 'pm', q: 'bolt' }));
+    expect(screen.getByTestId(input)).toHaveValue('bolt');
+    expect(screen.getByTestId('location-search')).toHaveTextContent('q=bolt');
+  });
+});
+
+describe('F-04 BOM 비교의 고정 개정 표시', () => {
+  it('하위 품목 A.1 → A.2와 추가·제거 행을 응답의 개정·반복 번호 그대로 구분해 표시한다', async () => {
+    const root = makePart({ id: 'part-root', revision: makeRevision({ revisionId: 'rev-root-a1', revisionLabel: 'A' }) });
+    const revA1 = makeRevision({ revisionId: 'brev-1', revisionLabel: 'A', iteration: 1 });
+    const revA2 = makeRevision({ revisionId: 'brev-2', revisionLabel: 'A', iteration: 2, sequenceNo: 2 });
+    const line = makeLine({
+      childPartNumber: 'P-LEAF',
+      childPartName: '리프',
+      childPartRevisionId: 'rev-leaf-1',
+      childPartRevisionLabel: 'A',
+      childPartIteration: 1,
+      quantity: '2',
+    });
+    const detail = makeBomDetail({ rootPartId: root.id, revision: revA2, latestRevisionId: 'brev-2', lines: [line] });
+    const entries: BomDiffEntry[] = [
+      {
+        lineKey: 'k1',
+        kinds: ['REVISION_CHANGED'],
+        before: line,
+        after: { ...line, childPartRevisionId: 'rev-leaf-2', childPartIteration: 2 },
+      },
+      { lineKey: 'k2', kinds: ['ADDED'], before: null, after: { ...line, lineKey: 'k2', childPartRevisionLabel: 'B', childPartIteration: 11 } },
+      { lineKey: 'k3', kinds: ['REMOVED'], before: { ...line, lineKey: 'k3', childPartIteration: 3 }, after: null },
+    ];
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope()] });
+      if (req.pathname === `${BASE}/parts/part-root`) return jsonResponse({ scopeVersion: 5, item: root });
+      if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: 5, items: [detail] });
+      if (req.pathname === `${BASE}/boms/bom-1/revisions`) return jsonResponse({ scopeVersion: 5, items: [revA2, revA1] });
+      if (req.pathname === `${BASE}/boms/bom-1/tree`) return jsonResponse({ scopeVersion: 5, item: makeBomTree({ nodes: [] }) });
+      if (req.pathname === `${BASE}/boms/bom-1/diff`) {
+        return jsonResponse({
+          scopeVersion: 5,
+          item: { bomId: 'bom-1', fromRevisionId: 'brev-1', toRevisionId: 'brev-2', entries },
+        });
+      }
+      if (req.pathname === `${BASE}/boms/bom-1`) return jsonResponse({ scopeVersion: 5, item: detail });
+      return undefined;
+    });
+    renderWithProviders(<PdmBomBrowser View={TestBomView} />, { entries: ['/pdm/bom?scope=scope-1&bom=bom-1'] });
+    const user = userEvent.setup();
+    const compare = await screen.findByTestId('pdm-bom-diff-btn');
+    await waitFor(() => expect(compare).toBeEnabled());
+    await user.click(compare);
+
+    const changed = await screen.findByTestId('pdm-bom-diff-entry-k1-0');
+    expect(within(changed).getByText('P-LEAF 리프 · 2 EA · A.1')).toBeInTheDocument();
+    expect(within(changed).getByText('P-LEAF 리프 · 2 EA · A.2')).toBeInTheDocument();
+    const added = screen.getByTestId('pdm-bom-diff-entry-k2-1');
+    expect(within(added).getByText('P-LEAF 리프 · 2 EA · B.11')).toBeInTheDocument();
+    const removed = screen.getByTestId('pdm-bom-diff-entry-k3-2');
+    expect(within(removed).getByText('P-LEAF 리프 · 2 EA · A.3')).toBeInTheDocument();
+  });
+});
