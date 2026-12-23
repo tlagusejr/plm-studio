@@ -57,7 +57,7 @@ interface PartFormValue {
   unit: string;
 }
 
-const PART_SELECTION_KEYS = ['part', 'revision'] as const;
+const PART_SELECTION_KEYS = ['part', 'revision', 'q'] as const;
 
 export const PdmPartsPage: React.FC = () => {
   const scopeState = usePdmScope();

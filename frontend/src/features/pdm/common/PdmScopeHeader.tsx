@@ -14,7 +14,7 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
-import { toDisplayError, validateRequiredText } from './pdmHelpers';
+import { isStaleVersion, toDisplayError, validateRequiredText } from './pdmHelpers';
 import type { PdmScopeState } from './usePdmScope';
 
 const ROLE_OPTIONS: PdmRole[] = ['MANAGER', 'EDITOR', 'APPROVER', 'VIEWER'];
@@ -265,8 +265,25 @@ const ScopeMembersModal: React.FC<{
     [demoUsers, members],
   );
 
-  const saveMember = async (userId: string, role: PdmRole) => {
+  const clearMemberErrors = () => {
     setFormError(null);
+    putMember.clearError();
+    deleteMember.clearError();
+  };
+  const reloadMembers = () => {
+    clearMemberErrors();
+    void membersQuery.reload();
+    onChanged();
+  };
+  /** 버전 충돌이면 목록과 버전만 새로 받는다. 거절된 변경은 다시 보내지 않고 안내를 남긴다. */
+  const refreshIfStale = async (error: unknown) => {
+    if (!isStaleVersion(error)) return;
+    onChanged();
+    await membersQuery.reload();
+  };
+
+  const saveMember = async (userId: string, role: PdmRole) => {
+    clearMemberErrors();
     const version = membersQuery.data?.scopeVersion;
     if (version === undefined) return;
     const outcome = await putMember.run({ userId, payload: { role } }, version);
@@ -274,11 +291,13 @@ const ScopeMembersModal: React.FC<{
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
       onChanged();
+    } else if (outcome.kind === 'failed') {
+      await refreshIfStale(outcome.error);
     }
   };
 
   const removeMember = async (userId: string) => {
-    setFormError(null);
+    clearMemberErrors();
     const version = membersQuery.data?.scopeVersion;
     if (version === undefined) return;
     const outcome = await deleteMember.run(userId, version);
@@ -286,6 +305,8 @@ const ScopeMembersModal: React.FC<{
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
       onChanged();
+    } else if (outcome.kind === 'failed') {
+      await refreshIfStale(outcome.error);
     }
   };
 
@@ -303,7 +324,10 @@ const ScopeMembersModal: React.FC<{
       open={open}
       title={`범위 멤버·감사 — ${scope.code}`}
       subtitle={scope.name}
-      onClose={onClose}
+      onClose={() => {
+        clearMemberErrors();
+        onClose();
+      }}
       maxWidthClass="max-w-3xl"
       testId="pdm-scope-manage-modal"
     >
@@ -334,7 +358,18 @@ const ScopeMembersModal: React.FC<{
 
       {tab === 'members' ? (
         <div className="space-y-4">
-          <ErrorBanner error={toDisplayError(membersQuery.error || putMember.error || deleteMember.error)} />
+          <ErrorBanner error={toDisplayError(membersQuery.error)} />
+          {membersQuery.error !== null && !isStaleVersion(putMember.error || deleteMember.error) && (
+            <Button variant="tertiary" size="sm" data-testid="pdm-member-reload-btn" onClick={reloadMembers}>
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              멤버 다시 조회
+            </Button>
+          )}
+          <ErrorBanner
+            error={toDisplayError(putMember.error || deleteMember.error)}
+            onReload={reloadMembers}
+            onDismiss={clearMemberErrors}
+          />
           {formError && (
             <p role="alert" className="text-xs text-[#da1e28]">
               {formError}
@@ -444,7 +479,7 @@ const ScopeMembersModal: React.FC<{
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={putMember.pending || !newUserId || membersQuery.status !== 'ready'}
+                  disabled={putMember.pending || deleteMember.pending || !newUserId || membersQuery.status !== 'ready'}
                   data-testid="pdm-add-member-submit"
                   onClick={() => void addMember()}
                 >
