@@ -4,7 +4,6 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.EntityIds
-import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
@@ -17,6 +16,11 @@ import studio.plm.pms.api.PmsRefs
 import studio.plm.pms.api.ProjectAccess
 import studio.plm.pms.api.ProjectRole
 import studio.plm.pms.api.ProjectWriteResponse
+import studio.plm.pms.api.emptyPatch
+import studio.plm.pms.api.findMember
+import studio.plm.pms.api.requireTitle
+import studio.plm.pms.api.requireWritable
+import java.time.LocalDate
 
 /**
  * 이슈·리스크 티켓 쓰기. 각 메서드는 별도 프록시의 @Transactional 경계이며, 첫 업무 호출은
@@ -41,12 +45,12 @@ class TicketWriteService(
         var checkedGate: GateView? = null
         val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
             // ① 하위 자원 소속 (404)
-            checkedGate = request.gateId?.let { locklessGate(projectId, it) }
+            checkedGate = request.gateId?.let { gates.requireGate(projectId, it) }
             // ② 행위 권한 (403)
             checkCreatePermission(locked, request, actor)
         }
-        requireWritable(scope)
-        val title = requireTitle(request.title)
+        scope.requireWritable()
+        val title = requireTitle(request.title, TITLE_SUBJECT)
         val description = normalizeDescription(request.description)
         requireMemberOwner(projectId, request.ownerId)
         val gateId = checkedGate?.also { requireAttachableGate(it, currentGateId = null) }?.id
@@ -68,16 +72,7 @@ class TicketWriteService(
                 status = TicketStatus.OPEN,
             ),
         )
-        audit.record(
-            actorId = actor.userId,
-            scope = PmsRefs.scope(projectId),
-            subject = PmsRefs.ticket(ticket.id),
-            action = "TICKET_CREATED",
-            beforeState = null,
-            afterState = describe(ticket),
-        )
-        val version = projects.finishWrite(projectId)
-        return ProjectWriteResponse(projectId, version, ticket.toResponse())
+        return finish(ticket, "TICKET_CREATED", null, actor)
     }
 
     @Transactional
@@ -92,86 +87,105 @@ class TicketWriteService(
         var requestedGate: GateView? = null
         val scope = projects.lockForWriteAuthorized(projectId, actor, expectedVersion) { locked ->
             // ① 하위 소속 (404): 티켓과 PATCH의 비-null gateId가 이 프로젝트 게이트인지
-            val ticket = ticketId.takeIf(EntityIds::isCanonical)?.let { tickets.findByIdAndProjectId(it, projectId) }
-                ?: throw PlmException.notFound("티켓을 찾을 수 없습니다.")
+            val ticket = findTicket(projectId, ticketId)
             found = ticket
-            val patchGateId = patch.gateId
-            if (patch.gateIdSet && patchGateId != null) {
-                requestedGate = locklessGate(projectId, patchGateId)
-            }
+            if (patch.gateIdSet) requestedGate = patch.gateId?.let { gates.requireGate(projectId, it) }
             // ② 행위 권한 (403)
             checkUpdatePermission(locked, ticket, patch, actor)
         }
-        requireWritable(scope)
+        scope.requireWritable()
         val ticket = checkNotNull(found)
-        if (!patch.hasAny) {
-            throw PlmException.invalidInput(ViolationCode.REQUIRED, "body", "변경할 필드를 하나 이상 보내야 합니다.")
-        }
+        if (!patch.hasAny) throw emptyPatch()
 
-        val newTitle = if (patch.titleSet) requireTitle(patch.title!!) else ticket.title
-        val newDescription = if (patch.descriptionSet) normalizeDescription(patch.description) else ticket.description
-        val newOwnerId = if (patch.ownerIdSet) {
-            requireMemberOwner(projectId, patch.ownerId!!)
-            patch.ownerId!!
-        } else {
-            ticket.ownerId
-        }
-        var checkedNewGate: GateView? = null
-        val newGateId = if (patch.gateIdSet) {
-            patch.gateId?.let { id ->
-                // authorize에서 소속을 확인한 게이트를 재사용한다. PASSED 전이 검사는 버전 비교 뒤 여기서 한다.
-                val gate = checkNotNull(requestedGate) { "게이트 소속 확인 결과가 없습니다." }
-                requireAttachableGate(gate, currentGateId = ticket.gateId)
-                checkedNewGate = gate
-                id
-            }
-        } else {
-            ticket.gateId
-        }
-        val newSeverity = if (patch.severitySet) patch.severity!! else ticket.severity
-        val newBlocking = if (patch.blockingSet) patch.blocking!! else ticket.blocking
-        val newDueDate = if (patch.dueDateSet) patch.dueDate else ticket.dueDate
-        val newProbability = if (patch.probabilitySet) patch.probability else ticket.probability
-        val newImpact = if (patch.impactSet) patch.impact else ticket.impact
-        val newStatus = if (patch.statusSet) patch.status!! else ticket.status
-        validateQuantifiers(ticket.kind, newProbability, newImpact)
-        if (newStatus != ticket.status && !ticket.status.canMoveTo(newStatus)) {
-            throw PlmException.invalidTransition("${ticket.status.name} 상태의 티켓은 ${newStatus.name} 상태로 바꿀 수 없습니다.")
-        }
-        // RESOLVED에서 미해결 상태로 재오픈할 때 최종 담당자 멤버십과 연결 게이트 통과 여부를 다시 검증한다.
-        if (ticket.status == TicketStatus.RESOLVED && newStatus in TicketStatus.UNRESOLVED) {
-            requireMemberOwner(projectId, newOwnerId)
-            if (newGateId != null) {
-                val gate = checkedNewGate ?: locklessGate(projectId, newGateId)
-                if (gate.status == GateStatus.PASSED) {
-                    throw PlmException.invalidTransition("통과한 게이트의 티켓은 다시 열 수 없습니다.")
-                }
-            }
+        val change = resolve(projectId, ticket, patch, requestedGate)
+        validateQuantifiers(ticket.kind, change.probability, change.impact)
+        ticket.status.requireMoveTo(change.status)
+        if (ticket.status == TicketStatus.RESOLVED && change.status in TicketStatus.UNRESOLVED) {
+            requireReopenable(projectId, change, requestedGate)
         }
 
         val before = describe(ticket)
-        ticket.title = newTitle
-        ticket.description = newDescription
-        ticket.ownerId = newOwnerId
-        ticket.gateId = newGateId
-        ticket.severity = newSeverity
-        ticket.blocking = newBlocking
-        ticket.dueDate = newDueDate
-        ticket.probability = newProbability
-        ticket.impact = newImpact
-        ticket.status = newStatus
+        change.applyTo(ticket)
         tickets.flush()
+        return finish(ticket, "TICKET_UPDATED", before, actor)
+    }
+
+    /** PATCH를 현재 값과 합친 결과. 보내지 않은 필드는 티켓의 값을 그대로 갖는다. */
+    private class TicketChange(
+        val title: String,
+        val description: String?,
+        val ownerId: String,
+        val gateId: String?,
+        val severity: TicketSeverity,
+        val blocking: Boolean,
+        val dueDate: LocalDate?,
+        val probability: Int?,
+        val impact: Int?,
+        val status: TicketStatus,
+    ) {
+        fun applyTo(ticket: Ticket) {
+            ticket.title = title
+            ticket.description = description
+            ticket.ownerId = ownerId
+            ticket.gateId = gateId
+            ticket.severity = severity
+            ticket.blocking = blocking
+            ticket.dueDate = dueDate
+            ticket.probability = probability
+            ticket.impact = impact
+            ticket.status = status
+        }
+    }
+
+    /**
+     * 보낸 필드를 제목 → 설명 → 담당자 → 게이트 순으로 검사해 합친다. 여러 필드가 틀리면 이 순서의 첫 오류가 나간다.
+     *
+     * [requestedGate]는 authorize에서 소속을 확인한 게이트다. PASSED 전이 검사는 버전 비교 뒤 여기서 한다.
+     */
+    private fun resolve(projectId: String, ticket: Ticket, patch: TicketPatch, requestedGate: GateView?) = TicketChange(
+        title = if (patch.titleSet) requireTitle(patch.title!!, TITLE_SUBJECT) else ticket.title,
+        description = if (patch.descriptionSet) normalizeDescription(patch.description) else ticket.description,
+        ownerId = if (patch.ownerIdSet) patch.ownerId!!.also { requireMemberOwner(projectId, it) } else ticket.ownerId,
+        gateId = if (patch.gateIdSet) {
+            requestedGate?.let { requireAttachableGate(it, currentGateId = ticket.gateId) }
+            patch.gateId
+        } else {
+            ticket.gateId
+        },
+        severity = if (patch.severitySet) patch.severity!! else ticket.severity,
+        blocking = if (patch.blockingSet) patch.blocking!! else ticket.blocking,
+        dueDate = if (patch.dueDateSet) patch.dueDate else ticket.dueDate,
+        probability = if (patch.probabilitySet) patch.probability else ticket.probability,
+        impact = if (patch.impactSet) patch.impact else ticket.impact,
+        status = if (patch.statusSet) patch.status!! else ticket.status,
+    )
+
+    /** RESOLVED에서 미해결 상태로 재오픈할 때 최종 담당자 멤버십과 연결 게이트 통과 여부를 다시 검증한다. */
+    private fun requireReopenable(projectId: String, change: TicketChange, requestedGate: GateView?) {
+        requireMemberOwner(projectId, change.ownerId)
+        val gate = requestedGate ?: change.gateId?.let { gates.requireGate(projectId, it) }
+        if (gate?.status == GateStatus.PASSED) {
+            throw PlmException.invalidTransition("통과한 게이트의 티켓은 다시 열 수 없습니다.")
+        }
+    }
+
+    /** 감사 기록을 남기고 프로젝트 버전을 올린 뒤 응답을 만든다. */
+    private fun finish(ticket: Ticket, action: String, before: String?, actor: Actor): ProjectWriteResponse<TicketResponse> {
         audit.record(
             actorId = actor.userId,
-            scope = PmsRefs.scope(projectId),
+            scope = PmsRefs.scope(ticket.projectId),
             subject = PmsRefs.ticket(ticket.id),
-            action = "TICKET_UPDATED",
+            action = action,
             beforeState = before,
             afterState = describe(ticket),
         )
-        val version = projects.finishWrite(projectId)
-        return ProjectWriteResponse(projectId, version, ticket.toResponse())
+        val version = projects.finishWrite(ticket.projectId)
+        return ProjectWriteResponse(ticket.projectId, version, ticket.toResponse())
     }
+
+    private fun findTicket(projectId: String, ticketId: String): Ticket =
+        ticketId.takeIf(EntityIds::isCanonical)?.let { tickets.findByIdAndProjectId(it, projectId) }
+            ?: throw PlmException.notFound("티켓을 찾을 수 없습니다.")
 
     /** PM과 MEMBER가 등록하되 MEMBER는 자신 담당·blocking=false로만 등록한다. */
     private fun checkCreatePermission(scope: LockedProjectScope, request: TicketCreateRequest, actor: Actor) {
@@ -209,23 +223,6 @@ class TicketWriteService(
         }
     }
 
-    private fun locklessGate(projectId: String, gateId: String): GateView = gates.requireGate(projectId, gateId)
-
-    private fun requireWritable(scope: LockedProjectScope) {
-        if (!scope.status.writable) throw PlmException.invalidTransition("종료된 프로젝트는 변경할 수 없습니다.")
-    }
-
-    private fun requireTitle(raw: String): String {
-        val title = raw.trim()
-        if (title.isEmpty()) {
-            throw PlmException.invalidInput(ViolationCode.REQUIRED, "title", "티켓 제목을 입력하세요.")
-        }
-        if (title.length > MAX_TITLE) {
-            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "title", "티켓 제목은 ${MAX_TITLE}자 이하입니다.")
-        }
-        return title
-    }
-
     private fun normalizeDescription(raw: String?): String? {
         val description = raw?.trim()?.takeIf { it.isNotEmpty() }
         if ((description?.length ?: 0) > MAX_DESCRIPTION) {
@@ -235,15 +232,10 @@ class TicketWriteService(
     }
 
     private fun requireMemberOwner(projectId: String, ownerId: String) {
-        try {
-            projects.requireMember(projectId, ownerId)
-        } catch (e: PlmException) {
-            if (e.code != ErrorCode.INVALID_INPUT) throw e
-            throw PlmException.invalidInput(
-                "담당자를 확인하세요.",
-                Violation(ViolationCode.REFERENCE_NOT_FOUND, "담당자는 활성 프로젝트 멤버여야 합니다.", "ownerId", ownerId),
-            )
-        }
+        projects.findMember(projectId, ownerId) ?: throw PlmException.invalidInput(
+            "담당자를 확인하세요.",
+            Violation(ViolationCode.REFERENCE_NOT_FOUND, "담당자는 활성 프로젝트 멤버여야 합니다.", "ownerId", ownerId),
+        )
     }
 
     /** 통과한 게이트에는 티켓을 새로 연결하거나 옮길 수 없다. 같은 게이트를 유지하는 것은 허용한다. */
@@ -254,28 +246,20 @@ class TicketWriteService(
     }
 
     private fun validateQuantifiers(kind: TicketKind, probability: Int?, impact: Int?) {
-        val violations = buildList {
-            if (kind == TicketKind.RISK) {
-                if (probability == null) {
-                    add(Violation(ViolationCode.REQUIRED, "리스크 발생확률은 1~5 사이여야 합니다.", "probability"))
-                } else if (probability !in 1..5) {
-                    add(Violation(ViolationCode.OUT_OF_RANGE, "리스크 발생확률은 1~5 사이여야 합니다.", "probability"))
-                }
-                if (impact == null) {
-                    add(Violation(ViolationCode.REQUIRED, "리스크 영향도는 1~5 사이여야 합니다.", "impact"))
-                } else if (impact !in 1..5) {
-                    add(Violation(ViolationCode.OUT_OF_RANGE, "리스크 영향도는 1~5 사이여야 합니다.", "impact"))
-                }
-            } else {
-                if (probability != null) {
-                    add(Violation(ViolationCode.INVALID_FORMAT, "ISSUE에는 probability를 지정할 수 없습니다.", "probability"))
-                }
-                if (impact != null) {
-                    add(Violation(ViolationCode.INVALID_FORMAT, "ISSUE에는 impact를 지정할 수 없습니다.", "impact"))
-                }
-            }
-        }
+        val violations = listOfNotNull(
+            quantifierViolation(kind, "probability", "발생확률은", probability),
+            quantifierViolation(kind, "impact", "영향도는", impact),
+        )
         if (violations.isNotEmpty()) throw PlmException.invalidInput("티켓 입력값을 확인하세요.", *violations.toTypedArray())
+    }
+
+    /** RISK는 1~5가 필수이고 ISSUE는 값을 가질 수 없다. */
+    private fun quantifierViolation(kind: TicketKind, field: String, label: String, value: Int?): Violation? = when {
+        kind != TicketKind.RISK ->
+            value?.let { Violation(ViolationCode.INVALID_FORMAT, "ISSUE에는 ${field}를 지정할 수 없습니다.", field) }
+        value == null -> Violation(ViolationCode.REQUIRED, "리스크 $label 1~5 사이여야 합니다.", field)
+        value !in 1..5 -> Violation(ViolationCode.OUT_OF_RANGE, "리스크 $label 1~5 사이여야 합니다.", field)
+        else -> null
     }
 
     private fun describe(ticket: Ticket): String =
@@ -284,7 +268,7 @@ class TicketWriteService(
             "due=${ticket.dueDate ?: "-"}"
 
     private companion object {
-        const val MAX_TITLE = 200
+        const val TITLE_SUBJECT = "티켓"
         const val MAX_DESCRIPTION = 2000
     }
 }

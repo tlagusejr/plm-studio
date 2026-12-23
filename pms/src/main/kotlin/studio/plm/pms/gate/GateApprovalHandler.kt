@@ -26,28 +26,44 @@ class PmsDecisionHandler(
             request = requests.findById(approvalId).orElse(null)?.takeIf {
                 it.scopeRef == scope && it.subjectModule == ModuleCodes.PMS
             } ?: throw PlmException.notFound()
-            if (decision == ApprovalDecision.WITHDRAW) {
-                if (actor.userId != request.requesterId) throw PlmException.forbidden()
-            } else {
-                if (project.role != ProjectRole.APPROVER) throw PlmException.forbidden()
-                val line = steps.findAllByRequestIdInOrderByRequestIdAscSeqAsc(listOf(approvalId))
-                // The current step can advance while waiting for the lock. The engine checks it after the version.
-                if (line.none { it.approverId == actor.userId }) throw PlmException.forbidden()
-            }
+            requireDecider(command, request, project)
         }
         locked.requireActive()
-        if (request.subjectType == PmsRefs.GATE) {
-            val gate = gateAccess.get(scope.id, request.subjectId)
-            if (gate.id != locked.currentGateId || gate.status != GateStatus.IN_REVIEW || gate.activeRequestId != request.id)
-                throw PlmException.invalidTransition("현재 게이트의 대기 요청이 아닙니다.")
-        } else if (request.subjectType == PmsRefs.DELIVERABLE) {
-            val gateId = locked.currentGateId ?: throw PlmException.invalidTransition("진행 중인 게이트가 없습니다.")
-            if (quality.pendingDeliverables(scope.id, gateId).none {
-                    it.approvalId == request.id && it.deliverableId == request.subjectId
-                }) throw PlmException.invalidTransition("현재 산출물의 대기 요청이 아닙니다.")
-        } else throw PlmException.notFound()
+        requireCurrentSubject(request, locked)
         val view = engine.decide(approvalId, scope, decision, actor, comment)
         ApprovalDecisionResult(scope, projects.finishWrite(scope.id), view)
+    }
+
+    /** 회수는 상신자만, 승인·반려는 결재선에 있는 APPROVER만 할 수 있다. */
+    private fun requireDecider(command: ApprovalDecisionCommand, request: ApprovalRequest, project: LockedProjectScope) {
+        val userId = command.actor.userId
+        if (command.decision == ApprovalDecision.WITHDRAW) {
+            if (userId != request.requesterId) throw PlmException.forbidden()
+            return
+        }
+        if (project.role != ProjectRole.APPROVER) throw PlmException.forbidden()
+        val line = steps.findAllByRequestIdInOrderByRequestIdAscSeqAsc(listOf(command.approvalId))
+        // The current step can advance while waiting for the lock. The engine checks it after the version.
+        if (line.none { it.approverId == userId }) throw PlmException.forbidden()
+    }
+
+    /** 결재 대상이 현재 게이트이거나 현재 게이트에서 결재 중인 산출물이어야 한다. */
+    private fun requireCurrentSubject(request: ApprovalRequest, project: LockedProjectScope) {
+        val projectId = project.projectId
+        when (request.subjectType) {
+            PmsRefs.GATE -> {
+                val gate = gateAccess.get(projectId, request.subjectId)
+                if (gate.id != project.currentGateId || gate.status != GateStatus.IN_REVIEW || gate.activeRequestId != request.id)
+                    throw PlmException.invalidTransition("현재 게이트의 대기 요청이 아닙니다.")
+            }
+            PmsRefs.DELIVERABLE -> {
+                val gateId = project.currentGateId ?: throw PlmException.invalidTransition("진행 중인 게이트가 없습니다.")
+                val pending = quality.pendingDeliverables(projectId, gateId)
+                if (pending.none { it.approvalId == request.id && it.deliverableId == request.subjectId })
+                    throw PlmException.invalidTransition("현재 산출물의 대기 요청이 아닙니다.")
+            }
+            else -> throw PlmException.notFound()
+        }
     }
 }
 

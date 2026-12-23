@@ -26,7 +26,13 @@ class Task(
     var weight: BigDecimal,
     /** Hundredths of one percent, null on groups. */
     var progress: Int?,
-) : VersionedEntity()
+) : VersionedEntity() {
+    val completed: Boolean get() = progress == COMPLETE_PROGRESS
+
+    private companion object {
+        const val COMPLETE_PROGRESS = 10_000
+    }
+}
 
 @Entity
 @Table(name = "pms_task_fs")
@@ -154,7 +160,7 @@ class Wbs(rows: Collection<Task>, edges: Collection<Dependency> = emptyList()) {
             val b = task(edge.successorId)
             if (a.endDate >= b.startDate) conflict(ErrorCode.FS_CONFLICT, DEPENDENCY_DATE_CONFLICT, b.id,
                 "선행 종료일 다음 날부터 시작할 수 있습니다.")
-            if (a.progress != 10000 && b.progress!! > 0) conflict(ErrorCode.FS_CONFLICT, PREDECESSOR_INCOMPLETE, a.id,
+            if (!a.completed && b.progress!! > 0) conflict(ErrorCode.FS_CONFLICT, PREDECESSOR_INCOMPLETE, a.id,
                 "선행 작업을 먼저 완료하세요.")
         }
     }

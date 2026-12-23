@@ -4,6 +4,8 @@ import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.Table
 import org.springframework.data.jpa.repository.JpaRepository
+import studio.plm.core.common.EntityIds
+import studio.plm.core.common.PlmException
 import studio.plm.core.persistence.VersionedEntity
 
 /**
@@ -41,3 +43,8 @@ interface DeliverableRepository : JpaRepository<Deliverable, String> {
 
     fun existsByProjectIdAndOwnerId(projectId: String, ownerId: String): Boolean
 }
+
+/** 요청으로 받은 ID의 산출물. 정규 형식이 아니거나 다른 프로젝트의 산출물이면 404다. */
+internal fun DeliverableRepository.requireInProject(projectId: String, deliverableId: String): Deliverable =
+    deliverableId.takeIf(EntityIds::isCanonical)?.let { findByIdAndProjectId(it, projectId) }
+        ?: throw PlmException.notFound("산출물을 찾을 수 없습니다.")

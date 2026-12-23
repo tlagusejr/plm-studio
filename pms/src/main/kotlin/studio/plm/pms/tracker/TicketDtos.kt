@@ -4,8 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
+import studio.plm.pms.api.PatchFields
+import studio.plm.pms.api.emptyPatch
 import java.time.LocalDate
-import java.time.format.DateTimeParseException
 
 /** GET/POST/PATCH 티켓 응답. docs/openapi.yaml의 Ticket과 필드가 같다. */
 data class TicketResponse(
@@ -87,74 +88,34 @@ data class TicketPatch(
 
     companion object {
         fun parse(node: JsonNode): TicketPatch {
-            if (!node.isObject) throw invalidBody()
-            var patch = TicketPatch()
-            if (node.has("title")) patch = patch.copy(title = requiredText(node.get("title"), "title"), titleSet = true)
-            if (node.has("description")) patch = patch.copy(description = nullableText(node.get("description"), "description"), descriptionSet = true)
-            if (node.has("ownerId")) patch = patch.copy(ownerId = requiredText(node.get("ownerId"), "ownerId"), ownerIdSet = true)
-            if (node.has("gateId")) patch = patch.copy(gateId = nullableText(node.get("gateId"), "gateId"), gateIdSet = true)
-            if (node.has("severity")) patch = patch.copy(severity = requiredEnum(node.get("severity"), "severity", TicketSeverity.entries), severitySet = true)
-            if (node.has("blocking")) patch = patch.copy(blocking = requiredBoolean(node.get("blocking"), "blocking"), blockingSet = true)
-            if (node.has("dueDate")) patch = patch.copy(dueDate = nullableDate(node.get("dueDate"), "dueDate"), dueDateSet = true)
-            if (node.has("probability")) patch = patch.copy(probability = nullableInt(node.get("probability"), "probability"), probabilitySet = true)
-            if (node.has("impact")) patch = patch.copy(impact = nullableInt(node.get("impact"), "impact"), impactSet = true)
-            if (node.has("status")) patch = patch.copy(status = requiredEnum(node.get("status"), "status", TicketStatus.entries), statusSet = true)
-            if (!patch.hasAny) {
-                throw PlmException.invalidInput(ViolationCode.REQUIRED, "body", "변경할 필드를 하나 이상 보내야 합니다.")
-            }
+            val fields = PatchFields(node, ::missing)
+            val patch = TicketPatch(
+                title = fields.text("title"),
+                titleSet = fields.has("title"),
+                description = fields.text("description", nullable = true),
+                descriptionSet = fields.has("description"),
+                ownerId = fields.text("ownerId"),
+                ownerIdSet = fields.has("ownerId"),
+                gateId = fields.text("gateId", nullable = true),
+                gateIdSet = fields.has("gateId"),
+                severity = fields.enum("severity", TicketSeverity.entries),
+                severitySet = fields.has("severity"),
+                blocking = fields.boolean("blocking"),
+                blockingSet = fields.has("blocking"),
+                dueDate = fields.nullableDate("dueDate"),
+                dueDateSet = fields.has("dueDate"),
+                probability = fields.nullableInt("probability"),
+                probabilitySet = fields.has("probability"),
+                impact = fields.nullableInt("impact"),
+                impactSet = fields.has("impact"),
+                status = fields.enum("status", TicketStatus.entries),
+                statusSet = fields.has("status"),
+            )
+            if (!patch.hasAny) throw emptyPatch()
             return patch
         }
 
-        private fun invalidBody() = PlmException.invalidInput(
-            "입력값을 확인하세요.",
-            Violation(ViolationCode.INVALID_FORMAT, "요청 본문은 JSON 객체여야 합니다."),
-        )
-
-        private fun format(field: String) =
-            PlmException.invalidInput("입력값을 확인하세요.", Violation(ViolationCode.INVALID_FORMAT, "값의 형식이 올바르지 않습니다.", field))
-
-        private fun required(node: JsonNode?, field: String): Violation =
-            Violation(ViolationCode.REQUIRED, "필수 값입니다.", field)
-
-        private fun requiredText(node: JsonNode?, field: String): String {
-            if (node == null || node.isNull) throw PlmException.invalidInput("입력값을 확인하세요.", required(node, field))
-            if (!node.isTextual) throw format(field)
-            return node.asText()
-        }
-
-        private fun nullableText(node: JsonNode?, field: String): String? {
-            if (node == null || node.isNull) return null
-            if (!node.isTextual) throw format(field)
-            return node.asText()
-        }
-
-        private fun requiredBoolean(node: JsonNode?, field: String): Boolean {
-            if (node == null || node.isNull) throw PlmException.invalidInput("입력값을 확인하세요.", required(node, field))
-            if (!node.isBoolean) throw format(field)
-            return node.asBoolean()
-        }
-
-        private fun nullableInt(node: JsonNode?, field: String): Int? {
-            if (node == null || node.isNull) return null
-            if (!node.isIntegralNumber || !node.canConvertToInt()) throw format(field)
-            return node.asInt()
-        }
-
-        private fun nullableDate(node: JsonNode?, field: String): LocalDate? {
-            if (node == null || node.isNull) return null
-            if (!node.isTextual) throw format(field)
-            return try {
-                LocalDate.parse(node.asText())
-            } catch (e: DateTimeParseException) {
-                throw format(field)
-            }
-        }
-
-        private fun <E : Enum<E>> requiredEnum(node: JsonNode?, field: String, entries: List<E>): E {
-            if (node == null || node.isNull) throw PlmException.invalidInput("입력값을 확인하세요.", required(node, field))
-            if (!node.isTextual) throw format(field)
-            val text = node.asText()
-            return entries.firstOrNull { it.name == text } ?: throw format(field)
-        }
+        private fun missing(field: String) =
+            PlmException.invalidInput("입력값을 확인하세요.", Violation(ViolationCode.REQUIRED, "필수 값입니다.", field))
     }
 }

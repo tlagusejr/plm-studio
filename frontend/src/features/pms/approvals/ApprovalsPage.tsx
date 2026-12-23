@@ -92,6 +92,7 @@ export const ApprovalsPage: React.FC = () => {
       const preserveSelection = options?.preserveSelection ?? false;
       const reqEpoch = epochRef.current;
       const seq = ++listSeqRef.current;
+      const isCurrent = () => listSeqRef.current === seq && epochRef.current === reqEpoch;
       const baseCtx = getRequestContext();
       const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
       const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -102,7 +103,7 @@ export const ApprovalsPage: React.FC = () => {
       }
       try {
         const res = await plmApi.listApprovals(box, ctx);
-        if (listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
+        if (!isCurrent()) return;
         setListError(null);
         setItems(res.items);
         if (preserveSelection) {
@@ -132,11 +133,11 @@ export const ApprovalsPage: React.FC = () => {
           setDetailError(null);
         }
       } catch (err) {
-        if (isAbortError(err) || listSeqRef.current !== seq || epochRef.current !== reqEpoch) return;
+        if (isAbortError(err) || !isCurrent()) return;
         setListError(err instanceof ApiError ? err : String(err));
       } finally {
         cleanup();
-        if (listSeqRef.current === seq && epochRef.current === reqEpoch) setLoadingList(false);
+        if (isCurrent()) setLoadingList(false);
       }
     },
     [box, getRequestContext, paramId],
@@ -148,6 +149,10 @@ export const ApprovalsPage: React.FC = () => {
 
       const reqEpoch = epochRef.current;
       const seq = ++detailSeqRef.current;
+      const isCurrent = () =>
+        detailSeqRef.current === seq &&
+        epochRef.current === reqEpoch &&
+        selectedIdRef.current === id;
       const baseCtx = getRequestContext();
       const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
       const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
@@ -162,34 +167,15 @@ export const ApprovalsPage: React.FC = () => {
       setLoadingDetail(true);
       try {
         const res = await plmApi.getApproval(id, ctx);
-        if (
-          detailSeqRef.current !== seq ||
-          epochRef.current !== reqEpoch ||
-          selectedIdRef.current !== id
-        ) {
-          return;
-        }
+        if (!isCurrent()) return;
         setDetail(res);
       } catch (err) {
-        if (
-          isAbortError(err) ||
-          detailSeqRef.current !== seq ||
-          epochRef.current !== reqEpoch ||
-          selectedIdRef.current !== id
-        ) {
-          return;
-        }
+        if (isAbortError(err) || !isCurrent()) return;
         setDetail(null);
         setDetailError(err instanceof ApiError ? err : String(err));
       } finally {
         cleanup();
-        if (
-          detailSeqRef.current === seq &&
-          epochRef.current === reqEpoch &&
-          selectedIdRef.current === id
-        ) {
-          setLoadingDetail(false);
-        }
+        if (isCurrent()) setLoadingDetail(false);
       }
     },
     [getRequestContext],

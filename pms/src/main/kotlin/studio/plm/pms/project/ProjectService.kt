@@ -99,7 +99,7 @@ class ProjectService(
         val counts = if (ids.isEmpty()) emptyMap() else quality.blockingCount(ids)
         val items = visible.map { (project, rows) ->
             val overdue = if (project.id !in ids) 0 else rows.count {
-                it.progress != null && BusinessCalendar.isOverdue(it.endDate, it.progress == 10000, today)
+                it.progress != null && BusinessCalendar.isOverdue(it.endDate, it.completed, today)
             }
             DashboardProject(project, overdue, counts[project.id] ?: 0)
         }
@@ -115,6 +115,26 @@ class ProjectService(
         if (name.isBlank() || name.length > 200) throw PlmException.invalidInput(OUT_OF_RANGE, "name", "이름은 1~200자입니다.")
     }
 
+    /** 요청한 멤버에 소유자를 PM으로 더한 역할 목록. */
+    private fun initialRoles(actor: Actor, inputs: List<MemberInput>): Map<String, ProjectRole> {
+        val roles = inputs.associate { it.userId to it.role }
+        if (roles.size != inputs.size) throw PlmException.duplicate("중복 멤버입니다.")
+        if (roles.getOrDefault(actor.userId, ProjectRole.PM) != ProjectRole.PM)
+            throw PlmException.invalidInput(OWNER_ROLE_FIXED, "members", "소유자는 PM입니다.")
+        if (!roles.keys.all(EntityIds::isCanonical) || users.findActiveIds(roles.keys) != roles.keys)
+            throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "members", "활성 사용자만 등록할 수 있습니다.")
+        return roles + (actor.userId to ProjectRole.PM)
+    }
+
+    /** 네 단계의 기한을 프로젝트 기간에 고르게 나눈다. */
+    private fun initialGates(p: Project): List<Gate> {
+        val days = ChronoUnit.DAYS.between(p.startDate, p.endDate) + 1
+        return GateStage.entries.mapIndexed { index, stage ->
+            val seq = index + 1
+            Gate(p.id, seq, stage, p.startDate.plusDays((days * seq - 1) / 4))
+        }
+    }
+
     @Transactional
     fun create(actor: Actor, input: ProjectCreate): ProjectView {
         if (!input.code.matches(Regex("[A-Za-z0-9-]{2,32}"))) throw PlmException.invalidInput(INVALID_FORMAT, "code", "프로젝트 코드를 확인하세요.")
@@ -122,19 +142,10 @@ class ProjectService(
         validateName(input.name)
         validatePeriod(input.startDate, input.endDate, emptyList(), emptyList())
         if (projects.existsByCode(code)) throw PlmException.duplicate("이미 사용 중인 프로젝트 코드입니다.")
-        val roles = input.members.associate { it.userId to it.role }
-        if (roles.size != input.members.size) throw PlmException.duplicate("중복 멤버입니다.")
-        if (roles.getOrDefault(actor.userId, ProjectRole.PM) != ProjectRole.PM)
-            throw PlmException.invalidInput(OWNER_ROLE_FIXED, "members", "소유자는 PM입니다.")
-        if (!roles.keys.all(EntityIds::isCanonical) || users.findActiveIds(roles.keys) != roles.keys)
-            throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "members", "활성 사용자만 등록할 수 있습니다.")
+        val roles = initialRoles(actor, input.members)
         val p = projects.saveAndFlush(Project(code, input.name.trim(), actor.userId, input.startDate, input.endDate))
-        members.saveAll((roles + (actor.userId to ProjectRole.PM)).map { (id, role) -> ProjectMember(p.id, id, role) })
-        val days = ChronoUnit.DAYS.between(p.startDate, p.endDate) + 1
-        gates.saveAll(GateStage.entries.mapIndexed { index, stage ->
-            val seq = index + 1
-            Gate(p.id, seq, stage, p.startDate.plusDays((days * seq - 1) / 4))
-        })
+        members.saveAll(roles.map { (id, role) -> ProjectMember(p.id, id, role) })
+        gates.saveAll(initialGates(p))
         audit.record(actor.userId, PmsRefs.scope(p.id), PmsRefs.project(p.id), "PROJECT_CREATED", afterState = p.status.name)
         return p.view(ProjectRole.PM, emptyList())
     }
@@ -189,22 +200,7 @@ class ProjectService(
         }
         scope.requireActive()
         val before = old?.memberRole
-        if (before != null && before != role) {
-            val reason = when {
-                // Compare the stored ID: MySQL's collation can match a request ID that differs in case.
-                old?.userId == scope.ownerId -> OWNER_ROLE_FIXED
-                approvals.hasUndecidedStep(PmsRefs.scope(id), userId) -> MEMBER_PENDING_APPROVER
-                // Withdrawal requires membership, regardless of the requester's current role.
-                role == null && requests.findAllByRequesterIdOrderBySubmittedAtDescIdDesc(userId).any {
-                    it.scopeRef == PmsRefs.scope(id) && it.status == ApprovalStatus.PENDING
-                } -> throw PlmException(ErrorCode.REFERENCE_IN_USE, "진행 중인 결재의 상신자는 해제할 수 없습니다.")
-                tasks.existsByProjectIdAndAssigneeId(id, userId) -> MEMBER_HAS_TASKS
-                // The quality port only exposes a combined assignment flag.
-                quality.hasAssignments(id, userId) -> throw PlmException(ErrorCode.REFERENCE_IN_USE, "담당 산출물 또는 미해결 티켓이 있습니다.")
-                else -> null
-            }
-            if (reason != null) conflict(ErrorCode.REFERENCE_IN_USE, reason, userId, "멤버에게 연결된 역할이나 담당 업무가 있습니다.")
-        }
+        if (before != null && before != role) requireReleasable(scope, checkNotNull(old), userId, removing = role == null)
         val result = if (role == null) {
             members.delete(checkNotNull(old))
             DeletedResult(userId)
@@ -219,6 +215,30 @@ class ProjectService(
             if (role == null) "MEMBER_REMOVED" else "MEMBER_SAVED", before?.name, role?.name)
         return ProjectWriteResponse(id, access.finishWrite(id), result)
     }
+
+    /** 기존 멤버의 역할을 바꾸거나 해제하기 전에, 그 역할에 묶인 소유권·결재·담당 업무가 없는지 확인한다. */
+    private fun requireReleasable(scope: LockedProjectScope, member: ProjectMember, userId: String, removing: Boolean) {
+        val id = scope.projectId
+        val reason = when {
+            // Compare the stored ID: MySQL's collation can match a request ID that differs in case.
+            member.userId == scope.ownerId -> OWNER_ROLE_FIXED
+            approvals.hasUndecidedStep(PmsRefs.scope(id), userId) -> MEMBER_PENDING_APPROVER
+            // Withdrawal requires membership, regardless of the requester's current role.
+            removing && hasPendingRequest(id, userId) ->
+                throw PlmException(ErrorCode.REFERENCE_IN_USE, "진행 중인 결재의 상신자는 해제할 수 없습니다.")
+            tasks.existsByProjectIdAndAssigneeId(id, userId) -> MEMBER_HAS_TASKS
+            // The quality port only exposes a combined assignment flag.
+            quality.hasAssignments(id, userId) ->
+                throw PlmException(ErrorCode.REFERENCE_IN_USE, "담당 산출물 또는 미해결 티켓이 있습니다.")
+            else -> return
+        }
+        conflict(ErrorCode.REFERENCE_IN_USE, reason, userId, "멤버에게 연결된 역할이나 담당 업무가 있습니다.")
+    }
+
+    private fun hasPendingRequest(projectId: String, userId: String) =
+        requests.findAllByRequesterIdOrderBySubmittedAtDescIdDesc(userId).any {
+            it.scopeRef == PmsRefs.scope(projectId) && it.status == ApprovalStatus.PENDING
+        }
 
     fun audit(id: String, actor: Actor) = ProjectItemsResponse(access.requireRead(id, actor).version, audit.list(PmsRefs.scope(id)))
 
