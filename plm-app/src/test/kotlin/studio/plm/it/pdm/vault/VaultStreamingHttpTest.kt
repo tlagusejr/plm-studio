@@ -20,6 +20,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.mock.web.MockMultipartFile
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import studio.plm.it.pdm.PdmFixture
 import studio.plm.it.pdm.PdmIntegrationTest
 import studio.plm.pdm.api.PdmFileBody
@@ -28,7 +29,6 @@ import studio.plm.pdm.shared.PdmVaultProperties
 import studio.plm.pdm.vault.DocumentService
 import studio.plm.pdm.vault.PdmVaultStorage
 import java.io.IOException
-import java.io.OutputStream
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,6 +38,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 문서와 PDF 첨부의 본문을 한 번 연 파일로 확인하고 보내는지, 연 파일이 남지 않는지 확인한다. */
 @PdmIntegrationTest
@@ -144,8 +145,9 @@ class VaultStreamingHttpTest : PdmFixture() {
         assertAllClosed()
 
         stored.urls.forEach { url ->
-            val request = get("/api/v1$url").header("X-Demo-User", scope.viewer).header(ABORT_HEADER, "1000")
-            runCatching { mvc.perform(request) }
+            CUTS.set(0)
+            mvc.perform(discarding(url, limit = 1000))
+            assertThat(CUTS.get()).describedAs("본문을 쓰다가 끊겨야 한다").isPositive()
         }
         assertThat(vault.opened).hasSize(4)
         assertAllClosed()
@@ -174,18 +176,18 @@ class VaultStreamingHttpTest : PdmFixture() {
     fun `큰 파일을 동시에 받아도 내용을 메모리에 쌓지 않는다`() {
         val stored = Stored(ByteArray(20 * 1024 * 1024).also { pdf("big").copyInto(it) })
         // 첫 호출의 클래스 적재·질의 준비 비용은 재지 않는다.
-        stored.opens.forEach { drain(it()) }
+        stored.urls.forEach { mvc.perform(discarding(it)) }
 
         val threads = 4
         val barrier = CyclicBarrier(threads)
         val pool = Executors.newFixedThreadPool(threads)
         try {
-            stored.opens.forEach { open ->
+            stored.urls.forEach { url ->
                 val allocated = (1..threads).map {
                     pool.submit(
                         Callable {
                             barrier.await(10, TimeUnit.SECONDS)
-                            allocatedBytes { drain(open()) }
+                            allocatedBytes { mvc.perform(discarding(url)).andExpect(status().isOk) }
                         },
                     )
                 }.map { it.get(60, TimeUnit.SECONDS) }
@@ -197,7 +199,9 @@ class VaultStreamingHttpTest : PdmFixture() {
         assertAllClosed()
     }
 
-    private fun drain(body: PdmFileBody) = body.stream.use { it.transferTo(OutputStream.nullOutputStream()) }
+    /** 응답 본문을 버리는 요청. [limit]바이트를 넘기면 연결이 끊긴 것처럼 실패한다. */
+    private fun discarding(url: String, limit: Int = Int.MAX_VALUE) =
+        get("/api/v1$url").header("X-Demo-User", scope.viewer).header(LIMIT_HEADER, "$limit")
 
     /** 이 스레드가 [block]을 실행하며 할당한 힙 바이트. */
     private fun allocatedBytes(block: () -> Unit): Long {
@@ -249,20 +253,23 @@ class VaultStreamingHttpTest : PdmFixture() {
         @Primary
         fun trackingVault(properties: PdmVaultProperties) = TrackingVault(properties)
 
-        /** [ABORT_HEADER]가 있으면 그만큼만 쓰고 연결이 끊긴 것처럼 실패한다. */
+        /** [LIMIT_HEADER]가 있으면 본문을 버리고, 그 바이트를 넘기면 연결이 끊긴 것처럼 실패한다. */
         @Bean
-        fun abortingFilter() = Filter { request, response, chain ->
-            val limit = (request as HttpServletRequest).getHeader(ABORT_HEADER)?.toInt()
-            chain.doFilter(request, if (limit == null) response else AbortingResponse(response as HttpServletResponse, limit))
+        fun discardingFilter() = Filter { request, response, chain ->
+            val limit = (request as HttpServletRequest).getHeader(LIMIT_HEADER)?.toInt()
+            chain.doFilter(request, if (limit == null) response else DiscardingResponse(response as HttpServletResponse, limit))
         }
     }
 
-    private class AbortingResponse(response: HttpServletResponse, private val limit: Int) : HttpServletResponseWrapper(response) {
+    private class DiscardingResponse(response: HttpServletResponse, private val limit: Int) : HttpServletResponseWrapper(response) {
         private val stream = object : ServletOutputStream() {
             private var written = 0
 
             override fun write(b: Int) {
-                if (++written > limit) throw IOException("연결이 끊겼습니다.")
+                if (++written > limit) {
+                    CUTS.incrementAndGet()
+                    throw IOException("연결이 끊겼습니다.")
+                }
             }
 
             override fun isReady() = true
@@ -274,6 +281,9 @@ class VaultStreamingHttpTest : PdmFixture() {
     }
 
     private companion object {
-        const val ABORT_HEADER = "X-Test-Abort"
+        const val LIMIT_HEADER = "X-Test-Body-Limit"
+
+        /** [DiscardingResponse]가 끊은 횟수. */
+        val CUTS = AtomicInteger()
     }
 }
