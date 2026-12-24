@@ -106,10 +106,10 @@ class DocumentServiceTest(
         checkin(scope.editor, "new.txt", newBytes)
 
         assertThat(first.file?.sha256).isEqualTo(sha256(oldBytes))
-        assertThat(service.download(scope.id, doc.id, first.latestRevisionId, scope.viewer).bytes).isEqualTo(oldBytes)
+        assertThat(service.download(scope.id, doc.id, first.latestRevisionId, scope.viewer).readAll()).isEqualTo(oldBytes)
         assertThat(service.download(scope.id, doc.id, first.latestRevisionId, scope.viewer).fileName).isEqualTo("old.txt")
         val latestId = service.get(scope.id, doc.id, null, scope.viewer).item.latestRevisionId
-        assertThat(service.download(scope.id, doc.id, latestId, scope.viewer).bytes).isEqualTo(newBytes)
+        assertThat(service.download(scope.id, doc.id, latestId, scope.viewer).readAll()).isEqualTo(newBytes)
         assertThatThrownBy { service.download(scope.id, doc.id, "missing", scope.viewer) }
             .isInstanceOfSatisfying(PlmException::class.java) { assertThat(it.code).isEqualTo(ErrorCode.NOT_FOUND) }
     }
@@ -142,7 +142,7 @@ class DocumentServiceTest(
         assertThat(ok.toString()).doesNotContain(vaultProperties.root)
         assertThat(DocumentView::class.primaryConstructor!!.parameters.map { it.name })
             .doesNotContain("storageKey")
-        assertThatThrownBy { vault.load("../ok.txt") }
+        assertThatThrownBy { vault.open("../ok.txt") }
             .isInstanceOfSatisfying(PlmException::class.java) { assertThat(it.code).isEqualTo(ErrorCode.NOT_FOUND) }
     }
 
@@ -257,6 +257,8 @@ class DocumentServiceTest(
         if (!Files.isDirectory(root)) return
         Files.list(root).use { stream -> stream.forEach { Files.deleteIfExists(it) } }
     }
+
+    private fun DocumentContent.readAll(): ByteArray = open().stream.use { it.readAllBytes() }
 
     private fun sha256(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 

@@ -13,8 +13,11 @@ data class PdmDocumentFile(
     val file: DocumentFileView,
 )
 
-/** 검사를 통과한 PDF 본문. 메모리에 올리지 않고 [open]으로 스트림을 열어 읽는다. 연 쪽이 닫는다. */
-class PdmPdfContent(val source: PdmDocumentFile, val size: Long, val open: () -> InputStream)
+/** 확인을 마친 파일 본문. 메모리에 올리지 않고 [stream]에서 [size]바이트를 읽는다. 받은 쪽이 [stream]을 닫는다. */
+class PdmFileBody(val size: Long, val stream: InputStream)
+
+/** PDF 본문. [open]이 파일을 한 번 열어 형식과 해시를 확인하고 그 파일을 그대로 돌려준다. */
+class PdmPdfContent(val source: PdmDocumentFile, val open: () -> PdmFileBody)
 
 /**
  * 품목(A)이 Vault(B) 문서를 PDF 첨부로 읽는 포트. 구현은 `pdm.vault`다.
@@ -32,8 +35,11 @@ interface PdmPdfSource {
     fun requireAvailable()
 
     /**
-     * 고정 개정의 본문을 읽는다. 저장소가 꺼져 있거나, 그 범위·문서의 개정이 아니거나, 파일이 없으면 404다.
-     * `.pdf` 이름, 허용한 MIME, 크기 상한, `%PDF-` 시작을 만족하지 않으면 400이다. 악성 코드 검사는 하지 않는다.
+     * 고정 개정의 본문을 읽는다. 저장소가 꺼져 있거나, 그 범위·문서의 개정이 아니면 404다.
+     * `.pdf` 이름, 허용한 MIME, 기록한 크기 상한을 만족하지 않으면 400이다.
+     *
+     * 저장 파일은 [PdmPdfContent.open]이 확인한다. 파일이 없으면 404, 크기 상한이나 `%PDF-` 시작을 만족하지 않으면 400,
+     * 기록한 해시와 다르면 내부 오류다. 악성 코드 검사는 하지 않는다.
      */
     fun readPdf(scopeId: String, documentId: String, documentRevisionId: String): PdmPdfContent
 }

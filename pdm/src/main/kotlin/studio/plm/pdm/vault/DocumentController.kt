@@ -1,5 +1,6 @@
 package studio.plm.pdm.vault
 
+import org.springframework.core.io.InputStreamResource
 import org.springframework.http.ContentDisposition
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -100,12 +101,13 @@ class DocumentController(private val service: DocumentService) {
         @PathVariable documentId: String,
         @PathVariable revisionId: String,
         actor: Actor,
-    ): ResponseEntity<ByteArray> {
+    ): ResponseEntity<InputStreamResource> {
         val content = service.download(scopeId, documentId, revisionId, actor)
+        val body = content.open()
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(content.fileName, Charsets.UTF_8).build().toString())
             .contentType(MediaType.APPLICATION_OCTET_STREAM)
-            .contentLength(content.bytes.size.toLong())
-            .body(content.bytes)
+            .contentLength(body.size)
+            .body(InputStreamResource(body.stream))
     }
 }

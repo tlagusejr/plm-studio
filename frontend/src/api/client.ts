@@ -15,6 +15,7 @@ import type {
   DependencyCreate,
   DependencyWriteResult,
   DocumentDownload,
+  GateBaseline,
   GateCheck,
   GateList,
   LinkList,
@@ -304,13 +305,19 @@ export const plmApi = {
     );
   },
 
-  // Gates (3)
+  // Gates (4)
   listGates(projectId: string, ctx: RequestContext): Promise<GateList> {
     return requestJson<GateList>(`/projects/${encodeURIComponent(projectId)}/gates`, { ctx });
   },
   checkGate(projectId: string, gateId: string, ctx: RequestContext): Promise<GateCheck> {
     return requestJson<GateCheck>(
       `/projects/${encodeURIComponent(projectId)}/gates/${encodeURIComponent(gateId)}/check`,
+      { ctx },
+    );
+  },
+  getGateBaseline(projectId: string, gateId: string, ctx: RequestContext): Promise<GateBaseline> {
+    return requestJson<GateBaseline>(
+      `/projects/${encodeURIComponent(projectId)}/gates/${encodeURIComponent(gateId)}/baseline`,
       { ctx },
     );
   },
