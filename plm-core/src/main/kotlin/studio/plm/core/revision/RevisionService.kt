@@ -159,6 +159,15 @@ class RevisionService(
             withFiles(revisions.findLatest(module, entityType, ownerIds.toSet())).associateBy { it.ownerRef.entityId }
         }
 
+    /** 소유 객체 ID → 가장 나중에 릴리스된 리비전. 릴리스된 적이 없는 객체는 결과에서 빠진다. */
+    @Transactional(readOnly = true)
+    fun findLatestReleased(module: String, entityType: String, ownerIds: Collection<String>): Map<String, RevisionView> =
+        if (ownerIds.isEmpty()) {
+            emptyMap()
+        } else {
+            withFiles(revisions.findLatestReleased(module, entityType, ownerIds.toSet())).associateBy { it.ownerRef.entityId }
+        }
+
     /** 최신순 전체 이력. */
     @Transactional(readOnly = true)
     fun history(owner: ExternalArtifactRef): List<RevisionView> = withFiles(

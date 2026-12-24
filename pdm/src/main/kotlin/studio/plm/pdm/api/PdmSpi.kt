@@ -12,7 +12,7 @@ import studio.plm.core.revision.LifecycleState
 data class ReleaseItem(
     val entityType: String,
     val entityId: String,
-    /** 변경 전 RELEASED 개정. 첫 릴리스이면 null이다. */
+    /** 변경 전 개정. 가장 최근에 릴리스된 개정이며 첫 릴리스일 때만 null이다. */
     val fromRevisionId: String?,
     /** 이번에 릴리스할 개정(core_revision.id). */
     val toRevisionId: String,

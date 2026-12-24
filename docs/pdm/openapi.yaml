@@ -893,7 +893,7 @@ paths:
       tags: [changes]
       operationId: submitEco
       summary: 결재 상신
-      description: '소유자만. 대상을 동결하고 공통 결재를 만든다. 부적격 결재자는 400, 조건 미충족은 409 RELEASE_BLOCKED. 활성 체크아웃이 있는 문서가 대상이면 409 RELEASE_BLOCKED + MEMBER_HAS_CHECKOUTS(field=items, entityId=문서 ID)이며 최종 승인 때도 같다. 체크아웃 본인이 정리할 때까지 상신과 발행이 보류된다. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
+      description: '소유자만. 대상을 동결하고 공통 결재를 만든다. 부적격 결재자는 400, 조건 미충족은 409 RELEASE_BLOCKED. 활성 체크아웃이 있는 문서가 대상이면 409 RELEASE_BLOCKED + MEMBER_HAS_CHECKOUTS(field=items, entityId=문서 ID)이며 최종 승인 때도 같다. 체크아웃 본인이 정리할 때까지 상신과 발행이 보류된다. 발행된 적이 있는 대상의 fromRevisionId는 가장 최근에 발행된 개정이어야 한다. 비면 REQUIRED, 더 오래된 발행 개정이면 REVISION_NOT_LATEST다. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:

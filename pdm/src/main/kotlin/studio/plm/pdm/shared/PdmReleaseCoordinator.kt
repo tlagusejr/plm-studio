@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.common.ErrorCode
+import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
@@ -77,6 +78,9 @@ class PdmReleaseCoordinator(
     private fun violations(scopeId: String, items: List<ReleaseItem>, expected: LifecycleState): List<Violation> {
         if (items.isEmpty()) return listOf(Violation(ViolationCode.REQUIRED, "변경 대상이 하나 이상 필요합니다.", "items"))
         val found = revisions.findAll(items.flatMap { it.revisionIds })
+        val released = items.groupBy { it.entityType }.mapValues { (type, group) ->
+            revisions.findLatestReleased(ModuleCodes.PDM, type, group.map { it.entityId })
+        }
         val planned = items.mapTo(mutableSetOf()) { it.toRevisionId }
         return buildList {
             items.groupBy { it.entityType to it.entityId }.filterValues { it.size > 1 }.keys.forEach { (_, id) ->
@@ -90,11 +94,17 @@ class PdmReleaseCoordinator(
                     revisions.findLatest(owner)?.id != to.id -> add(item.violation(ViolationCode.REVISION_NOT_LATEST, "최신 개정만 릴리스할 수 있습니다."))
                     to.lifecycleState != expected -> add(item.violation(ViolationCode.REVISION_NOT_EDITABLE, "대상 개정의 상태가 $expected 가 아닙니다."))
                 }
-                if (item.fromRevisionId != null) {
-                    val from = found[item.fromRevisionId]?.takeIf { it.belongsTo(item) }
-                    if (from == null || from.lifecycleState != LifecycleState.RELEASED) {
+                val from = item.fromRevisionId?.let { id -> found[id]?.takeIf { it.belongsTo(item) } }
+                val previous = released.getValue(item.entityType)[item.entityId]
+                when {
+                    item.fromRevisionId == null ->
+                        if (previous != null) {
+                            add(item.violation(ViolationCode.REQUIRED, "이미 릴리스된 개정이 있어 변경 전 개정을 지정해야 합니다."))
+                        }
+                    from == null || from.lifecycleState != LifecycleState.RELEASED ->
                         add(item.violation(ViolationCode.REFERENCE_NOT_FOUND, "변경 전 개정은 같은 대상의 릴리스된 개정이어야 합니다."))
-                    }
+                    from.id != previous?.id ->
+                        add(item.violation(ViolationCode.REVISION_NOT_LATEST, "변경 전 개정은 가장 최근에 릴리스된 개정이어야 합니다."))
                 }
             }
             items.groupBy { it.entityType }.toSortedMap().forEach { (type, group) ->
