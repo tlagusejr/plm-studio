@@ -45,6 +45,14 @@ function ecoTone(status: Eco['status']): BadgeTone {
 
 const ECO_SELECTION_KEYS = ['eco'] as const;
 
+/** 서버와 같은 길이 제한. */
+const TITLE_MAX = 255;
+const REASON_MAX = 1000;
+
+function validateReason(raw: string): string | null {
+  return raw.trim().length > REASON_MAX ? `변경 사유는 ${REASON_MAX}자 이하여야 합니다.` : null;
+}
+
 export const PdmEcoPage: React.FC = () => {
   const scopeState = usePdmScope();
   useResetSelectionOnUserSwitch(ECO_SELECTION_KEYS);
@@ -218,9 +226,10 @@ const CreateEcoModal: React.FC<{
       return;
     }
     const numberError = validateRequiredText(number, 'ECO 번호', 60);
-    const titleError = validateRequiredText(title, '제목', 200);
-    if (numberError || titleError) {
-      setFormError(numberError ?? titleError);
+    const titleError = validateRequiredText(title, '제목', TITLE_MAX);
+    const error = numberError ?? titleError ?? validateReason(reason);
+    if (error) {
+      setFormError(error);
       return;
     }
     const outcome = await create.run(
@@ -402,13 +411,9 @@ const EcoDetailPanel: React.FC<{
   const submitSave = async () => {
     setValidationError(null);
     if (!draft.value) return;
-    const titleError = validateRequiredText(draft.value.title, '제목', 200);
-    if (titleError) {
-      setValidationError(titleError);
-      return;
-    }
-    if (draft.value.reason.length > 2000) {
-      setValidationError('변경 사유는 2000자 이하여야 합니다.');
+    const error = validateRequiredText(draft.value.title, '제목', TITLE_MAX) ?? validateReason(draft.value.reason);
+    if (error) {
+      setValidationError(error);
       return;
     }
     const submitted = draft.submission();

@@ -4,6 +4,8 @@
     ... 테스트 실행 ...
     python tools/gates/verify_results.py verify --run .local/gates/run --stage wave1|integration [--e2e]
 
+`--layers`는 CI가 작업을 나눌 때 그 작업이 만든 결과만 판정한다. 나눈 작업의 층을 합치면 전체여야 한다.
+
 결과 위치: <module>/build/test-results/test, <run>/vitest.json, <run>/e2e.json.
 기준: docs/pdm/results-baseline.json(하한), frozen-tests.json(계속 성공해야 하는 이름), required-cases.json(신규 필수 사례).
 종료 코드: 0 통과, 1 위반. MySQL 8.0 실런타임은 검증하지 않는다.
@@ -150,7 +152,7 @@ def load(repo, name):
     return json.loads((repo / "docs/pdm" / name).read_text(encoding="utf-8"))
 
 
-def verify(repo, run, stage, e2e):
+def verify(repo, run, stage, e2e, layers=None):
     repo, run = Path(repo), Path(run)
     marker = run / "started.json"
     if not marker.is_file():
@@ -161,11 +163,15 @@ def verify(repo, run, stage, e2e):
         problems.append("실행을 시작한 뒤 HEAD가 바뀌었습니다. 다시 실행하세요.")
     baseline = load(repo, "results-baseline.json")["stages"][stage]
     started = start["startedAt"]
-    e2e = e2e or baseline["e2eRequired"]
+    if layers is None:
+        layers = [layer for layer in LAYERS if layer != "e2e" or e2e or baseline["e2eRequired"]]
 
-    reports = {f"junit:{module}": read_junit(repo / module / "build/test-results/test", started) for module in baseline["junit"]}
-    reports["vitest"] = read_vitest(run / "vitest.json", started)
-    if e2e:
+    reports = {}
+    if "junit" in layers:
+        reports = {f"junit:{module}": read_junit(repo / module / "build/test-results/test", started) for module in baseline["junit"]}
+    if "vitest" in layers:
+        reports["vitest"] = read_vitest(run / "vitest.json", started)
+    if "e2e" in layers:
         reports["e2e"] = read_playwright(run / "e2e.json", started)
 
     passed = {layer: [] for layer in LAYERS}
@@ -179,18 +185,21 @@ def verify(repo, run, stage, e2e):
         if len(report.passed) < floor:
             problems.append(f"[{name}] 성공 {len(report.passed)} < 하한 {floor}")
 
-    active = [layer for layer in LAYERS if layer != "e2e" or e2e]
+    active = [layer for layer in LAYERS if layer in layers]
     for group in load(repo, "frozen-tests.json")["groups"]:
         for layer in active:
             missing = sorted(set(group.get(layer, [])) - set(passed[layer]))
             problems += [f"[{group['name']}/{layer}] 고정된 테스트가 성공하지 않았습니다: {case}" for case in missing]
     if baseline["requiredCases"]:
         for case in load(repo, "required-cases.json")["cases"]:
+            if case["layer"] not in active and case["layer"] in LAYERS:
+                continue
             pattern = re.compile(rf"(?<![A-Z0-9-]){re.escape(case['id'])}(?![0-9A-Z-])")
             if not any(pattern.search(name) for name in passed[case["layer"]]):
                 problems.append(f"[필수/{case['owner']}/{case['layer']}] {case['id']} 성공 결과 없음: {case['case']}")
     counts = {name: report.counts for name, report in reports.items()}
-    counts["backend"] = {key: sum(c[key] for n, c in counts.items() if n.startswith("junit:")) for key in ("run", "passed", "failed", "skipped")}
+    if "junit" in layers:
+        counts["backend"] = {key: sum(c[key] for n, c in counts.items() if n.startswith("junit:")) for key in ("run", "passed", "failed", "skipped")}
     return counts, problems
 
 
@@ -209,14 +218,17 @@ def main(argv=None):
     parser.add_argument("--run", type=Path, required=True, help="이번 실행의 결과 디렉터리")
     parser.add_argument("--stage", choices=("wave1", "integration"), default="integration")
     parser.add_argument("--e2e", action="store_true", help="wave1 단계에서도 E2E 결과를 요구한다")
+    parser.add_argument("--layers", nargs="+", choices=LAYERS, help="이 층의 결과만 판정한다(CI의 나눈 작업용)")
     args = parser.parse_args(argv)
     if args.command == "start":
         start(args.repo, args.run)
         return 0
-    counts, problems = verify(args.repo, args.run, args.stage, args.e2e)
+    counts, problems = verify(args.repo, args.run, args.stage, args.e2e, args.layers)
     for name, count in counts.items():
         print(f"[results] {name}: 실행 {count['run']} · 성공 {count['passed']} · 실패 {count['failed']} · 스킵 {count['skipped']}")
-    if "e2e" not in counts:
+    if args.layers:
+        print(f"[results] 이 작업의 판정 대상: {', '.join(args.layers)} (나머지는 다른 작업에서 판정)")
+    elif "e2e" not in counts:
         print("[results] e2e: 이 단계에서 실행하지 않음(미검증)")
     for problem in problems:
         print(f"  ! {problem}")
