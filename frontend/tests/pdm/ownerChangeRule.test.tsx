@@ -30,6 +30,11 @@ function open({ login = 'pm', myRole = 'MANAGER', rule = 'MANAGER_AND_OWNER', ..
     scopeLoads: 0,
     puts: [] as unknown[],
     conflict: null as Rule | null,
+    /** 저장이 끝난 직후 다른 관리자가 되돌린 규칙. */
+    revertAfterSave: null as Rule | null,
+    auditLoads: 0,
+    memberPuts: [] as unknown[],
+    failMemberPut: false,
   };
   const url = rest.url ?? '/pdm/parts?scope=scope-1';
   installMockFetch((req) => {
@@ -43,6 +48,7 @@ function open({ login = 'pm', myRole = 'MANAGER', rule = 'MANAGER_AND_OWNER', ..
     // 멤버 응답의 버전은 일부러 범위와 다르게 둔다.
     if (req.pathname === `${BASE}/members`) return jsonResponse({ scopeVersion: 9, items: MEMBERS });
     if (req.pathname === `${BASE}/audit`) {
+      state.auditLoads += 1;
       const items = state.puts.length === 0 ? [] : [{
         id: 'audit-1', actorId: 'u-pm', action: 'PDM_OWNER_CHANGE_RULE_CHANGED',
         subjectRef: { module: 'PDM', entityType: 'SCOPE', entityId: 'scope-1', revisionId: null },
@@ -63,7 +69,16 @@ function open({ login = 'pm', myRole = 'MANAGER', rule = 'MANAGER_AND_OWNER', ..
       state.rule = req.body.rule;
       state.version += 1;
       const result = { ...makeScope({ id: 'scope-1', myRole, scopeVersion: state.version }), ownerChangeRule: state.rule };
-      return jsonResponse({ scopeId: 'scope-1', scopeVersion: state.version, result });
+      if (state.revertAfterSave) {
+        state.rule = state.revertAfterSave;
+        state.version += 1;
+      }
+      return jsonResponse({ scopeId: 'scope-1', scopeVersion: result.scopeVersion, result });
+    }
+    if (req.pathname.startsWith(`${BASE}/members/`) && req.method === 'PUT') {
+      if (state.failMemberPut) return apiErrorResponse(409, 'REFERENCE_IN_USE', '남은 업무가 있습니다.');
+      state.memberPuts.push(req.body);
+      return jsonResponse({ scopeId: 'scope-1', scopeVersion: 10, result: { ...MEMBERS[1], ...(req.body as object) } });
     }
     return undefined;
   });
@@ -103,9 +118,15 @@ describe('소유자 변경 규칙', () => {
     const user = userEvent.setup();
     const { state } = open();
     const modal = await openManage(user);
-    const select = await within(modal).findByLabelText('소유자 변경 권한');
-    const save = within(modal).getByTestId('pdm-owner-change-rule-save');
+    let select = await within(modal).findByLabelText('소유자 변경 권한');
     await waitFor(() => expect(select).toBeEnabled());
+    // 저장 전에 읽은 감사 목록은 비어 있다.
+    await user.click(within(modal).getByTestId('pdm-scope-tab-audit'));
+    expect(await within(modal).findByText('감사 기록이 없습니다.')).toBeInTheDocument();
+    const auditLoads = state.auditLoads;
+    await user.click(within(modal).getByTestId('pdm-scope-tab-members'));
+    select = await within(modal).findByLabelText('소유자 변경 권한');
+    const save = within(modal).getByTestId('pdm-owner-change-rule-save');
     expect(select).toHaveValue('MANAGER_AND_OWNER');
     expect(select).toHaveAccessibleDescription(/편집자는 자기가 소유한/);
     expect(save).toBeDisabled();
@@ -123,6 +144,51 @@ describe('소유자 변경 규칙', () => {
     expect(save).toBeDisabled();
     await user.click(within(modal).getByTestId('pdm-scope-tab-audit'));
     expect(await within(modal).findByTestId('pdm-audit-list')).toHaveTextContent('PDM_OWNER_CHANGE_RULE_CHANGED');
+    expect(state.auditLoads).toBe(auditLoads + 1);
+  });
+
+  it('저장 직후 다른 관리자가 규칙을 되돌리면 다시 조회한 서버 값을 보여 준다', async () => {
+    const user = userEvent.setup();
+    const { state } = open();
+    const modal = await openManage(user);
+    const select = await within(modal).findByLabelText('소유자 변경 권한');
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, 'MANAGER_ONLY');
+    state.revertAfterSave = 'MANAGER_AND_OWNER';
+    await user.click(within(modal).getByTestId('pdm-owner-change-rule-save'));
+
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-summary')).toHaveTextContent('v7'));
+    await waitFor(() => expect(select).toHaveValue('MANAGER_AND_OWNER'));
+    expect(select).toBeEnabled();
+    expect(within(modal).getByTestId('pdm-owner-change-rule-save')).toBeDisabled();
+    expect(state.puts).toHaveLength(1);
+  });
+
+  it('키보드로 규칙과 역할을 저장한 뒤에도 초점이 창 안의 그 입력에 남는다', async () => {
+    const user = userEvent.setup();
+    const { state } = open();
+    const modal = await openManage(user);
+    const select = await within(modal).findByLabelText('소유자 변경 권한');
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, 'MANAGER_ONLY');
+    within(modal).getByTestId('pdm-owner-change-rule-save').focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(state.puts).toHaveLength(1));
+    await waitFor(() => expect(select).toHaveFocus());
+    expect(select).toBeEnabled();
+
+    const role = within(modal).getByLabelText('김설계 역할');
+    role.focus();
+    await user.selectOptions(role, 'VIEWER');
+    await waitFor(() => expect(state.memberPuts).toEqual([{ role: 'VIEWER' }]));
+    await waitFor(() => expect(role).toBeEnabled());
+    await waitFor(() => expect(role).toHaveFocus());
+
+    // 거절돼도 같다.
+    state.failMemberPut = true;
+    await user.selectOptions(role, 'APPROVER');
+    expect(await within(modal).findByText(/남은 업무가 있습니다/)).toBeInTheDocument();
+    await waitFor(() => expect(role).toHaveFocus());
   });
 
   it('UI-11 규칙 저장이 409면 다시 보내지 않고 새 규칙과 안내를 보여 준다', async () => {
