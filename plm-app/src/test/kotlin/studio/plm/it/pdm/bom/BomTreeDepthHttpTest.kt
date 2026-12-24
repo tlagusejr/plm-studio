@@ -192,6 +192,8 @@ class BomTreeDepthSmallHttpTest(@Autowired private val jdbc: JdbcTemplate) : Bom
         // 11단 고리: 같은 데이터에서 되돌아가는 자리만 한 단 위로 옮긴다.
         closeCycle(from = chain.ofDepth(1), to = chain.ofDepth(11))
         assertTooDeep("/boms/${chain.ofDepth(11).id}/tree")
+        // 방금까지 열리던 같은 BOM이므로 옮긴 자리 말고는 거절될 이유가 없다.
+        assertTooDeep("/boms/${root.id}/tree")
     }
 
     /** API가 막는 순환을 DB에 직접 만든다. [from]의 라인이 [to]의 루트 품목과 BOM 개정을 가리키게 한다. */
