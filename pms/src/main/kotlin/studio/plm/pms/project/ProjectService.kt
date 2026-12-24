@@ -204,7 +204,8 @@ class ProjectService(
     fun changeOwner(id: String, actor: Actor, version: Long, ownerId: String): ProjectWriteResponse<ProjectView> {
         val scope = access.lockForWrite(id, actor, version) { it.requireOwnerChange() }
         scope.requireActive()
-        val role = access.requireMember(id, ownerId).role
+        val role = access.findMember(id, ownerId)?.role
+            ?: throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "ownerId", "활성 멤버가 아닙니다.")
         if (role != ProjectRole.PM) throw PlmException.invalidInput(OWNER_ROLE_FIXED, "ownerId", "소유자는 PM이어야 합니다.")
         val p = access.project(id)
         val cancelOwner = cancelOwner(p)

@@ -191,7 +191,7 @@ paths:
       tags: [projects]
       operationId: putProjectOwner
       summary: 프로젝트 소유자 변경
-      description: ACTIVE 프로젝트의 PM이 다른 활성 PM에게 넘긴다. 새 소유자가 PM이 아니면 400 OWNER_ROLE_FIXED다. 이전 소유자는 PM으로 남고 감사 PROJECT_OWNER_CHANGED에 이전·새 소유자를 남긴다. 취소 권한은 그 권한을 가진 사람이 넘길 때만 함께 옮겨 가고, 다른 PM이 바꾸면 원래 사람에게 남아 Project.cancelOwnerId로 나온다. 권한을 가진 사람은 현재 소유자를 다시 지정해 취소 권한만 넘길 수 있다.
+      description: ACTIVE 프로젝트의 PM이 다른 활성 PM에게 넘긴다. 새 소유자가 활성 멤버가 아니면 400 REFERENCE_NOT_FOUND, 활성 멤버지만 PM이 아니면 400 OWNER_ROLE_FIXED다. 두 오류 모두 ownerId 필드를 가리킨다. 이전 소유자는 PM으로 남고 감사 PROJECT_OWNER_CHANGED에 이전·새 소유자를 남긴다. 취소 권한은 그 권한을 가진 사람이 넘길 때만 함께 옮겨 가고, 다른 PM이 바꾸면 원래 사람에게 남아 Project.cancelOwnerId로 나온다. 권한을 가진 사람은 현재 소유자를 다시 지정해 취소 권한만 넘길 수 있다.
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
