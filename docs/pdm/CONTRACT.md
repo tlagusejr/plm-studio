@@ -238,7 +238,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 위치는 `pdm/src/main/resources/db/migration/pdm`, 이름은 `V20261223HHmm__소문자_이름.sql`이다. `R__`, `U__`, 콜백, Kotlin·Java 마이그레이션은 쓰지 않는다.
 - `migration-baselines.json`의 모든 커밋에 있던 SQL은 고치거나 지우거나 옮길 수 없다. 이 목록은 뒤에 추가만 한다.
-- 마지막 등록 커밋 `8f974ba`까지 SQL 19개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 저장소에 있는 가장 높은 버전(지금 `202612230020`)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전(`202612230017`)까지만 스스로 막으므로, 아직 등록하지 않은 구간은 `--base <SHA>`로 검사한다.
+- 마지막 등록 커밋 `8f974ba`까지 SQL 19개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 저장소에 있는 가장 높은 버전(지금 `202612230020`)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전(`202612230017`)까지만 스스로 막으므로, 등록하지 않은 구간을 고정하려면 그 SQL이 든 커밋을 `--base <SHA>`로 준다. CI의 `--base`도 `8f974ba`까지라 `0018`~`0020`의 수정은 아직 자동으로 막지 않는다.
 - Wave 2 구현 중의 담당별 검사: A `--allow-range 202612230001-202612230009`, B `--allow-range 202612230010-202612230019`.
 - `out-of-order=false`다. B 브랜치에서 만든 파일 H2(`.local/`)에 A의 낮은 버전을 나중에 적용할 수 없으므로, 병합 뒤에는 브랜치에서 쓰던 로컬 DB를 재사용하지 않는다.
 
@@ -300,4 +300,4 @@ python tools/gates/integration.py --stage integration --base <동결 SHA>
 - Playwright 브라우저가 없으면 `npx.cmd playwright install chromium`을 먼저 실행하거나 `PLAYWRIGHT_CHANNEL`을 지정한다.
 - `summary.json`의 `dirty`가 비어 있을 때만 그 SHA의 결과로 인정한다.
 - 이 실행기는 `testMysql`, `verifyMysqlTestXml`을 실행하지 않는다. 실제 MySQL 8.0.40은 CI의 `mysql-8.0`이 PR과 `main`마다 빈 스키마에서 `:plm-app:testMysql`로 검증한다. 로컬에서는 [README](../../README.md)의 `verifyMysqlTestXml`을 쓴다.
-- 기존 데이터가 있는 MySQL의 마이그레이션은 테스트가 있는 버전만 확인했다. 실제 운영 DB와 운영 배포는 확인하지 않았다.
+- 기존 데이터가 있는 MySQL에서 확인한 마이그레이션은 `V202612230020`뿐이다(`MysqlFlywayTest`). 실제 운영 DB와 운영 배포는 확인하지 않았다.
