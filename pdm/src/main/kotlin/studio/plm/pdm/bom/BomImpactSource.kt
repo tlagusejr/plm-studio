@@ -66,7 +66,7 @@ class BomImpactSource(
         val used = lines.findAllByBomRevisionIdIn(latest).groupByTo(mutableMapOf()) { it.bomRevisionId }
         val pending = ArrayDeque(used.values.asSequence().flatten().mapNotNull { it.childBomRevisionId }.filter { it !in latest }.toSet())
         if (pending.isEmpty()) return used
-        val inScope = lines.findAllInScope(scopeId).groupBy { it.bomRevisionId }
+        val inScope = lines.findAllInScope(scopeId, BomUsage.EBOM).groupBy { it.bomRevisionId }
         while (pending.isNotEmpty()) {
             val revisionId = pending.removeLast()
             if (revisionId in latest || revisionId in used) continue
