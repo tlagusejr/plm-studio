@@ -976,7 +976,7 @@ paths:
       summary: ECO 대상별 영향
       description: |-
         저장된 대상을 기준으로 조회할 때마다 계산하며 아무것도 바꾸지 않는다. 대상 순서는 ECO와 같다.
-        품목은 변경 전 개정을 쓰는 같은 범위의 EBOM 경로(usedIn)를, BOM은 변경 전과 후의 직속 행 차이(lineChanges, 개정 비교와 같은 규칙)를 돌려준다. 경로는 각 BOM의 가장 나중에 발행된 개정만 따라간다. 상위가 과거에 발행된 하위 BOM을 고정하고 있으면 그 연결로는 나오지 않는다. 문서는 계산하지 않는다.
+        품목은 변경 전 개정을 쓰는 같은 범위의 EBOM 경로(usedIn)를, BOM은 변경 전과 후의 직속 행 차이(lineChanges, 개정 비교와 같은 규칙)를 돌려준다. 경로는 각 BOM의 최신 발행본에서 출발해 그 구조가 실제로 고정한 하위 BOM 개정까지 본다. 맨 위는 언제나 최신 발행본이다. 상위가 아직 고정하고 있는 이전 개정은 supersededBomRevisionIds로 구분하며, 아무도 고정하지 않은 이전 개정은 나오지 않는다. 문서는 계산하지 않는다.
         ECO 전체에서 전개한 단계가 5,000개를 넘거나 경로에 담은 단계의 합이 20,000개를 넘으면 거절하지 않고 200으로 일부만 돌려주며 partial이 true이고 걸린 대상과 그 뒤에 남은 경로가 있는 대상의 status가 PARTIAL이다.
       responses:
         '200':
@@ -1663,15 +1663,16 @@ components:
         ecrId: {nullable: true, type: string}
     EcoImpactStatus:
       type: string
-      description: 'CALCULATED는 모두 계산함(usedIn이 비면 가장 나중에 발행된 BOM 개정만 따라갔을 때 쓰는 곳이 없음), PARTIAL은 상한에 걸려 일부만 계산함, FIRST_RELEASE는 저장된 변경 전 개정이 없음(첫 발행. 발행된 대상을 비워 둔 초안도 같으며 상신할 때 거절됨), NOT_APPLICABLE은 계산하지 않는 유형(문서)이다.'
+      description: 'CALCULATED는 모두 계산함(usedIn이 비면 어떤 BOM의 최신 발행본도 직접이나 하위를 거쳐 쓰지 않음), PARTIAL은 상한에 걸려 일부만 계산함, FIRST_RELEASE는 저장된 변경 전 개정이 없음(첫 발행. 발행된 대상을 비워 둔 초안도 같으며 상신할 때 거절됨), NOT_APPLICABLE은 계산하지 않는 유형(문서)이다.'
       enum: [CALCULATED, PARTIAL, FIRST_RELEASE, NOT_APPLICABLE]
     EcoImpactItem:
       type: object
-      required: [target, status, usedIn, lineChanges]
+      required: [target, status, usedIn, supersededBomRevisionIds, lineChanges]
       properties:
         target: {$ref: '#/components/schemas/EcoItemView'}
         status: {$ref: '#/components/schemas/EcoImpactStatus'}
         usedIn: {nullable: true, type: array, description: '품목 대상이 CALCULATED나 PARTIAL일 때만 있다.', items: {$ref: '#/components/schemas/WhereUsedPath'}}
+        supersededBomRevisionIds: {nullable: true, type: array, description: 'usedIn의 단계에 나오는 BOM 개정(bomRevisionId) 가운데 그 BOM의 최신 발행본이 아닌 것. 그 단계는 이전 개정을 통해 쓰는 중이다. usedIn이 null이면 null이다.', items: {type: string}}
         lineChanges: {nullable: true, type: array, description: 'BOM 대상이 CALCULATED일 때만 있다.', items: {$ref: '#/components/schemas/BomDiffEntry'}}
     EcoImpact:
       type: object

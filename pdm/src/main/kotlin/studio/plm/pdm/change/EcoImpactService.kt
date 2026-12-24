@@ -44,7 +44,7 @@ class EcoImpactService(
                 usage?.partial == true -> EcoImpactStatus.PARTIAL
                 else -> EcoImpactStatus.CALCULATED
             }
-            EcoImpactItem(target, status, usage?.paths, changes[item.toRevisionId])
+            EcoImpactItem(target, status, usage?.paths, usage?.supersededBomRevisionIds, changes[item.toRevisionId])
         }
         return EcoImpact(eco.id, result.any { it.status == EcoImpactStatus.PARTIAL }, result)
     }

@@ -25,26 +25,56 @@ class BomImpactSource(
 ) : PdmBomImpactSource {
     override fun usagesOfReleased(scopeId: String, items: List<ReleaseItem>): Map<String, PartUsagePaths> {
         if (items.isEmpty()) return emptyMap()
-        val whereUsed = releasedWhereUsed(scopeId)
+        val (whereUsed, latest) = releasedWhereUsed(scopeId)
         val budget = WhereUsedBudget(steps = MAX_IMPACT_STEPS)
         return items.associate { item ->
             val revisionId = requireNotNull(item.fromRevisionId)
             val trace = whereUsed.trace(item.entityId, revisionId, budget)
-            revisionId to PartUsagePaths(trace.paths, trace.limitExceeded)
+            val superseded = trace.paths.asSequence().flatMap { it.steps }.map { it.bomRevisionId }.filter { it !in latest }.distinct().toList()
+            revisionId to PartUsagePaths(trace.paths, trace.limitExceeded, superseded)
         }
     }
 
-    /** 각 EBOM의 가장 나중에 발행된 개정만 담은 역조회. 과거 발행 개정을 고정한 상위는 그 자리에서 경로가 끊긴다. */
-    private fun releasedWhereUsed(scopeId: String): BomWhereUsed {
+    /**
+     * 각 EBOM의 최신 발행본과, 거기서부터 실제로 고정한 하위 BOM 개정만 담은 역조회. 최신 발행본의 ID와 함께 돌려준다.
+     *
+     * 과거 발행 개정은 어떤 최신 발행본의 구조 안에 있을 때만 들어가므로 모든 경로의 맨 위는 최신 발행본이다.
+     */
+    private fun releasedWhereUsed(scopeId: String): Pair<BomWhereUsed, Set<String>> {
         val ebom = boms.findAllByScopeId(scopeId).filter { it.usage == BomUsage.EBOM }.associateBy { it.id }
         val released = revisions.findLatestReleased(ModuleCodes.PDM, PdmRefs.BOM, ebom.keys).values.associateBy { it.id }
-        return BomWhereUsed(
-            lines = if (released.isEmpty()) emptyList() else lines.findAllByBomRevisionIdIn(released.keys),
-            bomRevisions = bomRevisions.findAllById(released.keys).associateBy { it.id },
+        val used = usedLines(scopeId, released.keys)
+        val superseded = used.keys - released.keys
+        val whereUsed = BomWhereUsed(
+            lines = used.values.flatten(),
+            bomRevisions = bomRevisions.findAllById(released.keys + superseded).associateBy { it.id },
             boms = ebom,
             parts = parts.findAllByScopeIdOrderByNumber(scopeId).associateBy { it.id },
-            coreRevisions = released,
+            coreRevisions = if (superseded.isEmpty()) released else released + revisions.findAll(superseded),
         )
+        return whereUsed to released.keys
+    }
+
+    /**
+     * [latest]와 거기서 고정한 하위 개정을 끝까지 따라가며 모은 개정 ID → 라인.
+     *
+     * 대부분은 최신 발행본끼리만 이어지므로 [latest]의 라인만 읽는다. 과거 개정을 고정한 라인이 있을 때만 범위의 라인을 한 번 더 읽어
+     * 메모리에서 따라간다. 단마다 읽지 않으므로 질의 수가 깊이에 따라 늘지 않는다.
+     */
+    private fun usedLines(scopeId: String, latest: Set<String>): Map<String, List<PdmBomLine>> {
+        if (latest.isEmpty()) return emptyMap()
+        val used = lines.findAllByBomRevisionIdIn(latest).groupByTo(mutableMapOf()) { it.bomRevisionId }
+        val pending = ArrayDeque(used.values.asSequence().flatten().mapNotNull { it.childBomRevisionId }.filter { it !in latest }.toSet())
+        if (pending.isEmpty()) return used
+        val inScope = lines.findAllInScope(scopeId).groupBy { it.bomRevisionId }
+        while (pending.isNotEmpty()) {
+            val revisionId = pending.removeLast()
+            if (revisionId in latest || revisionId in used) continue
+            val own = inScope[revisionId].orEmpty()
+            used[revisionId] = own.toMutableList()
+            own.mapNotNullTo(pending) { it.childBomRevisionId }
+        }
+        return used
     }
 
     override fun lineChanges(items: List<ReleaseItem>): Map<String, List<BomDiffEntry>> =
