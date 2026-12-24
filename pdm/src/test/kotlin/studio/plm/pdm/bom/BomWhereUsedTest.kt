@@ -63,8 +63,10 @@ class BomWhereUsedTest {
         use("S", root = "Y", pinned = true)
         use("X", root = "Z", pinned = true)
         use("Y", root = "Z", key = "2", pinned = true)
+        use("Z", root = "T", pinned = true)
 
-        assertThat(routes("leaf")).containsExactly("S#1 X#1 Z#1", "S#1 Y#1 Z#2")
+        // 첫 경로가 지나간 Z를 다시 지나야 하므로 방문 기록이 남아 있으면 둘째 경로가 끊긴다.
+        assertThat(routes("leaf")).containsExactly("S#1 X#1 Z#1 T#1", "S#1 Y#1 Z#2 T#1")
     }
 
     @Test
