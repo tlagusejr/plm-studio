@@ -22,6 +22,8 @@ import studio.plm.pms.api.GateStage
 import studio.plm.pms.api.GateStatus
 import studio.plm.pms.api.ProjectRole
 import studio.plm.pms.api.ProjectStatus
+import studio.plm.pms.gate.GateBaselineItem
+import studio.plm.pms.gate.GateBaselineResponse
 import java.io.File
 import kotlin.reflect.KClass
 import kotlin.reflect.full.primaryConstructor
@@ -43,7 +45,8 @@ class OpenApiContractTest {
             "get /demo/users", "get /me", "get /dashboard",
             "get /projects", "post /projects", "get $p", "patch $p", "post $p/cancel", "put $p/owner",
             "get $p/members", "put $p/members/{userId}", "delete $p/members/{userId}",
-            "get $p/gates", "get $p/gates/{gateId}/check", "post $p/gates/{gateId}/submit",
+            "get $p/gates", "get $p/gates/{gateId}/check", "get $p/gates/{gateId}/baseline",
+            "post $p/gates/{gateId}/submit",
             "get $p/wbs", "post $p/tasks", "patch $p/tasks/{taskId}", "delete $p/tasks/{taskId}",
             "post $p/dependencies", "delete $p/dependencies/{dependencyId}",
             "get $p/deliverables", "post $p/deliverables", "patch $p/deliverables/{deliverableId}",
@@ -101,6 +104,8 @@ class OpenApiContractTest {
         assertSameFields("ApprovalStep", ApprovalStepView::class)
         assertSameFields("Audit", AuditView::class)
         assertSameFields("Link", ModuleLinkView::class)
+        assertSameFields("GateBaseline", GateBaselineResponse::class)
+        assertSameFields("GateBaselineItem", GateBaselineItem::class)
         val approval = mapper.writeValueAsString(schemas.getValue("Approval")["example"])
         assertThat(approval).contains("PENDING").contains("WAITING")
     }

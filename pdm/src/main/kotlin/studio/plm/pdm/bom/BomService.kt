@@ -356,7 +356,15 @@ class BomService(
             parts = parts.findAllByScopeIdOrderByNumber(scopeId).associateBy { it.id },
             coreRevisions = revisions.findAll(scopeRevisions.keys),
         )
-        return PdmItemsResponse(scope.version, whereUsed.pathsOf(part.id, targetRevisionId))
+        val trace = whereUsed.trace(part.id, targetRevisionId)
+        if (trace.limitExceeded) {
+            throw PlmException.invalidInput(
+                ViolationCode.OUT_OF_RANGE,
+                "where-used",
+                "BOM 역조회 전개 항목이 ${MAX_BOM_NODES}개를 넘을 수 없습니다.",
+            )
+        }
+        return PdmItemsResponse(scope.version, trace.paths)
     }
 
     /** 고정 개정이 없으면 최신 개정을 쓴다. 다른 품목의 개정은 없는 개정과 같은 404다. */
