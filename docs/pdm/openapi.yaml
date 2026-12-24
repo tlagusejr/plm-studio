@@ -850,7 +850,7 @@ paths:
       tags: [documents]
       operationId: downloadDocument
       summary: 버전별 다운로드
-      description: 'Content-Disposition: attachment. 파일이 없거나 다른 문서의 개정이면 404.'
+      description: 'Content-Disposition: attachment. 파일이 없거나 다른 문서의 개정이면 404. 저장된 파일이 기록한 해시와 다르면 본문을 보내지 않고 500.'
       responses:
         '200':
           description: 성공
