@@ -1,7 +1,7 @@
 import React from 'react';
-import { render } from '@testing-library/react';
+import { cleanup, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { SessionProvider } from '../../src/context/SessionContext';
 import type {
   BomDetail,
@@ -329,3 +329,25 @@ export const TestBomView: React.FC<BomViewProps> = (props) => {
     </div>
   );
 };
+
+/**
+ * 테스트가 넣은 Blob URL 대역(vi.fn)을 지운다.
+ * 내려받기는 1초 뒤 타이머에서 URL을 해제하므로, 바로 지우면 그 타이머가 없는 함수를 불러 실행이 실패한다.
+ * 화면을 내려 미리보기 URL을 해제하고, 만든 URL이 모두 해제된 뒤에 지운다.
+ */
+export async function removeBlobUrlMocks() {
+  const create = vi.mocked(URL.createObjectURL);
+  const revoke = vi.mocked(URL.revokeObjectURL);
+  try {
+    cleanup();
+    await waitFor(
+      () => {
+        for (const { value } of create.mock.results) expect(revoke).toHaveBeenCalledWith(value);
+      },
+      { timeout: 3000 },
+    );
+  } finally {
+    Reflect.deleteProperty(URL, 'createObjectURL');
+    Reflect.deleteProperty(URL, 'revokeObjectURL');
+  }
+}
