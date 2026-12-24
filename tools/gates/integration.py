@@ -4,6 +4,8 @@
     python tools/gates/integration.py --stage integration --base <동결 SHA>   # 통합본. E2E와 신규 필수 사례 포함
 
 H2만 쓴다. DB_*·SPRING_* 환경 변수를 지우고 MySQL·Docker·testMysql은 실행하지 않는다(MySQL 8.0 실런타임 미검증).
+`--part server|e2e`는 CI가 두 작업으로 나눠 동시에 돌릴 때만 쓴다(integration 단계 전용).
+server는 E2E를 뺀 전부, e2e는 bootJar·dist 빌드와 E2E를 실행하고 각자 자기 결과를 판정한다. 생략하면 전체를 실행한다.
 8080·5173 포트를 이미 쓰고 있으면 그 프로세스를 건드리지 않고 실패한다. 로그와 결과는 .local/gates/<실행 ID>에 남는다.
 """
 import argparse
@@ -26,6 +28,8 @@ FRONTEND = REPO / "frontend"
 WINDOWS = os.name == "nt"
 NPM = shutil.which("npm.cmd" if WINDOWS else "npm")
 NODE = shutil.which("node")
+# --part별로 판정할 결과 층. 합치면 verify_results.LAYERS 전체여야 한다.
+PART_LAYERS = {"server": ("junit", "vitest"), "e2e": ("e2e",)}
 
 
 def clean_env(**extra):
@@ -111,7 +115,10 @@ def main():
     parser.add_argument("--stage", choices=("wave1", "integration"), required=True)
     parser.add_argument("--base", action="append", default=[], help="마이그레이션 게이트에 추가할 동결 SHA")
     parser.add_argument("--e2e", action="store_true", help="wave1 단계에서도 E2E를 실행한다")
+    parser.add_argument("--part", choices=tuple(PART_LAYERS), help="CI에서 나눠 실행할 때만 쓴다")
     args = parser.parse_args()
+    if args.part and (args.stage != "integration" or args.e2e):
+        parser.error("--part는 --stage integration에서만 쓰고 --e2e와 함께 쓰지 않습니다.")
     if not NPM or not NODE:
         parser.error("PATH에 node와 npm이 필요합니다.")
 
@@ -126,26 +133,38 @@ def main():
         # 앞 단계가 실패하면 뒤 단계의 결과는 의미가 없다.
         return (
             runner.step("npm-ci", [NPM, "ci"], FRONTEND)
-            and runner.step("vitest", [NPM, "run", "test:run", "--", "--reporter=default", "--reporter=json", f"--outputFile.json={run / 'vitest.json'}"], FRONTEND)
+            and (args.part == "e2e" or runner.step("vitest", [NPM, "run", "test:run", "--", "--reporter=default", "--reporter=json", f"--outputFile.json={run / 'vitest.json'}"], FRONTEND))
             and runner.step("frontend-build", [NPM, "run", "build"], FRONTEND)
         )
 
-    ok = runner.step("migration-gate", [*python, "tools/gates/migration_gate.py", *bases])
-    with ThreadPoolExecutor() as pool:
-        jobs = [
-            *(pool.submit(runner.step, f"fixtures-{name}", [*python, f"tools/gates/tests/test_{name}.py", "-v"]) for name in ("migration_gate", "verify_results")),
-            pool.submit(runner.step, "gradle", [*gradle, "clean", "check", ":plm-app:bootJar", "--warning-mode", "all"]),
-            pool.submit(frontend),
-        ]
-        ok = all([job.result() for job in jobs]) and ok
-    e2e = args.e2e or args.stage == "integration"
+    def gradle_step(*tasks):
+        return runner.step("gradle", [*gradle, *tasks, "--warning-mode", "all"])
+
+    if args.part == "e2e":
+        # E2E가 띄울 bootJar와 dist만 만든다. 테스트와 마이그레이션 게이트는 server 쪽이 실행한다.
+        with ThreadPoolExecutor() as pool:
+            jobs = [pool.submit(gradle_step, "clean", ":plm-app:bootJar"), pool.submit(frontend)]
+            ok = all([job.result() for job in jobs])
+    else:
+        ok = runner.step("migration-gate", [*python, "tools/gates/migration_gate.py", *bases])
+        with ThreadPoolExecutor() as pool:
+            jobs = [
+                *(pool.submit(runner.step, f"fixtures-{name}", [*python, f"tools/gates/tests/test_{name}.py", "-v"]) for name in ("migration_gate", "verify_results")),
+                pool.submit(gradle_step, "clean", "check", ":plm-app:bootJar"),
+                pool.submit(frontend),
+            ]
+            ok = all([job.result() for job in jobs]) and ok
+    e2e = args.part != "server" and (args.e2e or args.stage == "integration")
     if e2e:
         ok = ok and end_to_end(runner)
-    ok = runner.step("results-gate", [*python, "tools/gates/verify_results.py", "verify", "--run", run, "--stage", args.stage, *(["--e2e"] if e2e else [])]) and ok
+    ok = runner.step("results-gate", [*python, "tools/gates/verify_results.py", "verify", "--run", run, "--stage", args.stage,
+                      *(["--layers", *PART_LAYERS[args.part]] if args.part else ["--e2e"] if e2e else [])]) and ok
     print((run / "results-gate.log").read_text(encoding="utf-8"))
     head = verify_results.head_of(REPO)
     dirty = subprocess.run(["git", "-C", str(REPO), "status", "--porcelain"], capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()
     summary = {"stage": args.stage, "head": head, "dirty": dirty, "ok": ok, "e2e": e2e, "mysql": "MySQL 8.0 실런타임 미검증", "steps": runner.steps}
+    if args.part:
+        summary["part"] = args.part
     (run / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     if dirty:
         print(f"주의: 커밋하지 않은 변경 {len(dirty)}건이 있어 {head[:12]}의 결과로 인정할 수 없습니다.")
