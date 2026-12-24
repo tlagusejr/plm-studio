@@ -44,6 +44,8 @@ jobs:
           npm ci
           npx --no-install playwright install --with-deps chromium
       - name: Run integration gate
+        # job 제한(30분)에 걸리면 job이 취소돼 아래 로그 단계가 돌지 않는다. 단계 제한이 먼저 걸리게 job보다 짧게 둔다.
+        timeout-minutes: 25
         run: >-
           python tools/gates/integration.py --stage integration
           --base a62b1291a1de1f081bf6b52a0f4458b26f96220b
@@ -64,7 +66,8 @@ jobs:
     timeout-minutes: 20
     services:
       mysql:
-        image: mysql:8.0.40
+        # 태그가 다른 이미지로 바뀌어도 같은 내용으로 검증하도록 digest까지 고정한다. 버전을 올릴 때 둘을 함께 바꾼다.
+        image: mysql:8.0.40@sha256:d58ac93387f644e4e040c636b8f50494e78e5afc27ca0a87348b2f577da2b7ff
         env:
           MYSQL_DATABASE: plm_test
           MYSQL_USER: plm

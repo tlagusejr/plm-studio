@@ -48,7 +48,7 @@ $env:PLM_DEMO='true'; $env:PLM_SEED='true'
 # 통합 커밋: 전체 테스트와 docs/test-baseline.json 기준선
 .\gradlew.bat clean check :plm-app:bootJar --warning-mode all
 
-# 2차 게이트 전체: SQL 불변, 결과 건수, 프런트 테스트·빌드 (통합 단계는 E2E 포함)
+# 2차 게이트 전체: SQL 불변, 결과 건수, 프런트 테스트·빌드 (통합 단계는 E2E 포함). Python 3.12 이상이 필요하다
 python tools/gates/integration.py --stage wave1
 
 # 실제 MySQL 8.0의 전용 스키마 plm_test (첫 테스트가 이 스키마를 비운다)

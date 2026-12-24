@@ -9,6 +9,7 @@ import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
 import studio.plm.core.gate.*
 import studio.plm.core.link.ModuleLinkService
+import studio.plm.core.revision.RevisionService
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
 import studio.plm.pms.api.*
@@ -26,6 +27,16 @@ data class GateResponse(
     val activeRequestId: String?, val passedAt: Instant?, val baselineId: String?, val violations: List<GateViolation>,
 )
 data class GateCheck(val projectVersion: Long, val eligible: Boolean, val violations: List<GateViolation>)
+
+/** 통과한 게이트의 기준선. 통과할 때 고정한 개정만 담고 최신 개정은 보지 않는다. */
+data class GateBaselineResponse(
+    val projectVersion: Long, val baselineId: String, val gateId: String, val createdBy: String, val createdAt: Instant,
+    val items: List<GateBaselineItem>,
+)
+
+/** 아는 유형(PMS 산출물)만 이름과 개정 표시를 채운다. 모르는 유형은 [ref]만 담고 나머지는 null이다. */
+data class GateBaselineItem(val ref: ExternalArtifactRef, val name: String?, val revisionLabel: String?)
+
 data class GateSubmit(val approverIds: List<String>)
 data class Verification(val refs: List<ExternalArtifactRef>, val violations: List<Violation>) {
     fun requireEligible(): List<ExternalArtifactRef> {
@@ -93,6 +104,9 @@ class GateService(
     private val rules: GateRules,
     private val engine: ApprovalEngine,
     private val evidence: EvidenceRepository,
+    private val baselines: BaselineQueryService,
+    private val quality: QualityRead,
+    private val revisions: RevisionService,
 ) {
     fun list(id: String, actor: Actor): ProjectItemsResponse<GateResponse> {
         val scope = projects.requireRead(id, actor)
@@ -107,6 +121,21 @@ class GateService(
         val scope = projects.requireRead(id, actor)
         val issues = rules.verify(access.get(id, gateId), actor).response()
         return GateCheck(scope.version, issues.isEmpty(), issues)
+    }
+
+    fun baseline(id: String, gateId: String, actor: Actor): GateBaselineResponse {
+        val scope = projects.requireRead(id, actor)
+        val gate = access.get(id, gateId)
+        val baselineId = gate.baselineId ?: throw PlmException.notFound("아직 통과하지 않은 게이트입니다.")
+        val baseline = checkNotNull(baselines.find(baselineId)) { "게이트가 가리키는 기준선이 없습니다: $baselineId" }
+        val pinned = baseline.items.filter { it.module == ModuleCodes.PMS && it.entityType == PmsRefs.DELIVERABLE }
+        val titles = quality.deliverableTitles(id, pinned.map { it.entityId }.toSet())
+        val pinnedRevisions = revisions.findAll(pinned.mapNotNull { it.revisionId })
+        val items = baseline.items.map { ref ->
+            if (ref in pinned) GateBaselineItem(ref, titles[ref.entityId], pinnedRevisions[ref.revisionId]?.revisionLabel)
+            else GateBaselineItem(ref, null, null)
+        }
+        return GateBaselineResponse(scope.version, baseline.id, gate.id, baseline.createdBy, baseline.createdAt, items)
     }
 
     @Transactional
@@ -151,6 +180,9 @@ class GateController(private val service: GateService) {
 
     @GetMapping("/{gateId}/check")
     fun check(@PathVariable id: String, @PathVariable gateId: String, actor: Actor) = service.check(id, gateId, actor)
+
+    @GetMapping("/{gateId}/baseline")
+    fun baseline(@PathVariable id: String, @PathVariable gateId: String, actor: Actor) = service.baseline(id, gateId, actor)
 
     @PostMapping("/{gateId}/submit")
     fun submit(@PathVariable id: String, @PathVariable gateId: String, actor: Actor, expected: ExpectedVersion,
