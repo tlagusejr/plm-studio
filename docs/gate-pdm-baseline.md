@@ -1,6 +1,6 @@
 # 게이트 PDM 기준선 설계 (#19)
 
-> 결정된 설계 (2026-12-25, 오너). 코드 기준은 `main` `cdd0739`다. 기준선 조회(#18, PR #57)는 이미 `main`에 있다. 제품 코드, SQL, 검증 기준선은 변경하지 않는다. #20~#22가 아래 조건을 구현한다.
+> 결정된 설계 (2026-12-25, 오너). 코드 기준은 `main` `cdd0739`다. 기준선 조회(#18, PR #57)는 이미 `main`에 있다. #20이 지정·상신·감사 조회를 구현했고(SQL `V202612230021`), 최종 승인의 검증과 기준선 저장은 #21, 화면은 #22가 구현한다.
 
 ## 1. 결정 요약
 
@@ -33,7 +33,7 @@
 - plm-core/src/main/kotlin/studio/plm/core/gate/GateSpi.kt: GateVerificationHook은 읽기만, GatePassParticipant는 쓰기 트랜잭션에서 확정 개정을 추가한다. GateServices.kt의 마지막 BaselineGatePassParticipant만 기준선 저장, RELEASED·ownerRef 일치·객체 중복 검사. 이미 통과한 기준선에는 항목을 추가하지 않는다.
 - plm-app/src/test/kotlin/studio/plm/ArchitectureRulesTest.kt 및 PdmArchitectureRulesTest.kt: PMS/PDM 직접 의존 금지, 앱은 PDM api만 사용. 범용 계약 DTO/포트는 core, PMS는 전용 테이블 및 gate 생명주기, PDM은 scope/마스터/개정 조회·검증·잠금을 구현한다. 구현 어댑터는 PDM 내부 shared(유형별 포트를 통해) 또는 앱 조립 계층에 둔다. core에 PDM 구현 의존이나 분기 추가 금지.
 - `GateService.baseline`은 지금 모르는 유형의 ref를 그대로 준다(이름과 개정 표시만 null). #21은 PDM 항목을 저장하기 전에 이 응답을 바꾼다.
-- `ProjectService.audit`은 프로젝트 읽기 권한만 확인하고 `subjectRef`를 가리지 않는다. #20이 함께 바꾼다.
+- `ProjectService.audit`은 프로젝트 읽기 권한만 확인하고 `subjectRef`를 가리지 않았다. #20이 함께 바꿨다.
 
 ### 논리 저장 계약 (DDL 아님)
 
@@ -45,7 +45,7 @@
 
 대상과 스냅샷에 서로 다른 scopeId/ownerRef가 주입되지 않도록 서버가 실제 소속으로 결정한다. body의 scope가 있더라도 비교할 뿐 신뢰하지 않는다. 게이트가 없는 프로젝트/다른 프로젝트 gateId 및 대상 존재 여부 검사는 권한 안내를 지켜 처리. 상신 완료 뒤 활성 request의 스냅샷은 변경 없이 유지되며 OPEN으로 돌아온 후에만 대상을 바꾸고 재상신한다. 기존 게이트에 대상이 없으면 빈 목록이며 원래 필수 산출물 규칙, 응답, baseline이 그대로 적용된다.
 
-API (#20): GET .../projects/{projectId}/gates/{gateId}/pdm-targets (ProjectItemsResponse; 읽을 수 없는 대상은 항목과 `targetId`를 주지 않고 접근 제한 표시 하나만 둔다); POST 동일 경로(정확 entityType, entityId, revisionId, If-Match); DELETE 동일 경로/{targetId}(If-Match, 204 대신 기존 ProjectWriteResponse로 새 projectVersion 포함). 공식 URL prefix는 /api/v1. 삭제 대상 역시 권한 검사, 허용되는 현재 OPEN 단계만. 지정/해제 audit는 프로젝트 범위에서 사용자·gate·실제 PDM 참조를 기록한다. 프로젝트 감사 조회는 #20에서 함께 바꾼다. PDM 참조가 있는 기록은 그 범위를 읽을 수 있는 사람에게만 주고, 나머지에게는 행별로 가리지 않고 접근 제한 표시 하나만 준다(행 수로 개수가 드러나지 않게). 임의 ID 목록 기반 사용자 비권한 조회 API를 만들지 않는다.
+API (#20): GET .../projects/{projectId}/gates/{gateId}/pdm-targets (전용 형식 `projectVersion`, `items`, `hasRestrictedItems`; 읽을 수 없는 대상은 항목과 `targetId`를 주지 않고 접근 제한 표시 하나만 둔다. 읽을 수 있는 BOM에는 `usage`를 준다); POST 동일 경로(정확 entityType, entityId, revisionId, If-Match); DELETE 동일 경로/{targetId}(If-Match, 204 대신 기존 ProjectWriteResponse로 새 projectVersion 포함). 공식 URL prefix는 /api/v1. 삭제 대상 역시 권한 검사, 허용되는 현재 OPEN 단계만. 지정/해제 audit는 프로젝트 범위에서 사용자·gate·실제 PDM 참조를 기록한다. 프로젝트 감사 조회도 #20에서 같은 전용 형식으로 바꿨다(기존 필드와 여러 API가 쓰는 `ProjectItemsResponse`는 그대로다). PDM 참조가 있는 기록은 그 범위를 읽을 수 있는 사람에게만 주고, 나머지에게는 행별로 가리지 않고 접근 제한 표시 하나만 준다(행 수로 개수가 드러나지 않게). 임의 ID 목록 기반 사용자 비권한 조회 API를 만들지 않는다.
 
 지정 요청은 PDM을 잠그지 않아도 된다. 최신성은 상신 때 다시 확인한다. PDM 읽기 검사(404)는 중복 검사(409)보다 먼저 해서 이미 지정된 대상이 드러나지 않게 한다.
 
@@ -54,7 +54,7 @@ API (#20): GET .../projects/{projectId}/gates/{gateId}/pdm-targets (ProjectItems
 | 행위자 | 지정/해제 | 상신 | 최종 승인/반려 | 대상/통과 기준선 조회 |
 |---|---|---|---|---|
 | 현재 프로젝트 PM + 해당 PDM 범위 멤버 | 현재 OPEN만 | 모든 지정 대상 재검증 후 가능 | 기존 결재선 규칙상 불가(자기 결재 불가) | 해당 권한 범위의 상세 |
-| PM이나 해당 PDM 범위 멤버 아님(ADMIN 포함) | 거절 | 지정된 대상이라도 읽기 불가하면 거절, 대상 없음은 기존대로 | 불가 | 마스킹 |
+| PM이나 해당 PDM 범위 멤버 아님(ADMIN 포함) | 404 | 지정된 대상이 있으면 버전 확인보다 먼저 403(위반 목록은 비움), 대상 없음은 기존대로 | 불가 | 마스킹. ADMIN은 조회 가능 |
 | 프로젝트 APPROVER + 해당 PDM 읽기 | 불가 | 불가 | 현재 순번이면 가능, 스냅샷 전체 검증 | 권한 있는 대상 상세 |
 | 프로젝트 APPROVER, PDM 읽기 없음 | 불가 | 불가 | 현재 순번이면 가능, 스냅샷 전체 검증 | 마스킹, 실패도 일반 메시지 |
 | 프로젝트 MEMBER/VIEWER | 불가 | 불가 | 불가 | 프로젝트 읽기와 PDM 읽기 교집합; 아니면 마스킹 |
@@ -95,7 +95,7 @@ PDM 소스의 shared/PdmScopeService.kt와 api/PdmTypes.kt는 PMS 연결 없는 
 |---|---|---|
 | 인증 없음 / 프로젝트 권한 없음 | 401 UNAUTHENTICATED / 403 FORBIDDEN | 대상 세부 정보 미제공 |
 | gateId가 없거나 다른 프로젝트 | 404 NOT_FOUND | 기존 GateAccessService |
-| 지정 대상/개정 없음, 다른 객체 또는 scope 불일치, PDM 읽기 불가 | 동일 404 NOT_FOUND | 존재 여부를 구분하지 않음. 상세 미표시 |
+| 지정 대상/개정 없음, 다른 객체 또는 scope 불일치, PDM 멤버 아님 | 지정·해제는 동일 404 NOT_FOUND, 상신은 403 FORBIDDEN | 존재 여부를 구분하지 않음. 상세 미표시. 상신의 403은 위반 목록이 비어 있음 |
 | 읽을 수 있지만 미발행 / 최신 발행 개정 아님 | 400 INVALID_INPUT + COMPONENT_NOT_RELEASED / REVISION_NOT_LATEST | 대상·개정 정확히 식별된 이후. PIN_REVISION_REQUIRED는 revisionId 생략 |
 | 같은 객체(동일/다른 개정) 중복 지정 | 409 DUPLICATE | 새 개정 지정은 OPEN에서 명시적 제거 후 추가 |
 | IN_REVIEW/PASSED/비현재 대상 수정 | 409 INVALID_TRANSITION (결재 중은 APPROVAL_PENDING 허용하지 않고 계약 통일) | 기존 상태로 실패 |
@@ -105,7 +105,7 @@ PDM 소스의 shared/PdmScopeService.kt와 api/PdmTypes.kt는 PMS 연결 없는 
 
 근거: plm-core/.../common/ErrorCodes.kt, PlmException.gateBlocked, plm-app/.../web/PersistenceExceptionClassifier.kt. 새로운 enum이나 OpenAPI 변경은 본 조사에서 하지 않는다. 기존 hook의 위반 값은 표시 권한과 검증 전체를 구분하고, 비가시 항목 수·정확한 원인을 유출하지 않는다. 스냅샷을 볼 수 있는 PM의 실패 상세는 해당 대상 권한을 다시 확인한 후만 제공.
 
-`GET /gates`와 `/check`의 결과는 잠금 없는 참고 값이며 PDM 대상의 최신성도 확인한다. 권한 없는 조회자에게는 `entityId` 없는 일반 위반 하나만 준다.
+`GET /gates`와 `/check`의 결과는 잠금 없는 참고 값이며 PDM 대상의 최신성도 확인한다. 읽을 수 있는 사람에게 주는 PDM 위반에는 `field: "pdmTargets"`를 넣어 산출물 위반과 구분하고, 권한 없는 조회자에게는 `entityId` 없는 일반 위반 `HOOK_VIOLATION` 하나만 준다. #21 전까지는 PDM 대상이 있는 결재 중인 게이트에도 최종 승인할 수 없다는 같은 형식의 위반 하나를 준다.
 
 ## 5. 합성 시나리오와 후속 수락 조건
 

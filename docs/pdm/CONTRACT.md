@@ -156,6 +156,7 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 | `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃, 결재 중인 ECR | `PdmScopeService` |
 | `PdmDemoContributor` | Wave 1 `@Order(10)`, A `@Order(20)`, B `@Order(30)` | `DemoSeed` |
 | `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF 첨부 |
+| core `GateTargetSource` | Wave 1 `PdmGateTargetSource` | PMS 게이트의 PDM 대상 지정·상신 |
 
 - 유형별 포트는 `entityType` 하나에 빈 하나다. 중복 등록은 오류다. 미등록이면 릴리스 대상은 404, 참조는 없음으로 처리하고 결재 대상은 조립 오류다. 기능이 하나도 없어도 앱은 기동한다.
 - core의 `ApprovalDecisionHandler`, `ApprovalTargetHandler`(PDM), `RevisionScheme`(PDM), `ObjectRefResolver`(PDM)를 따로 등록하지 않는다. 이미 공통 구현이 있거나 `PdmApprovalSubject`가 겸한다.

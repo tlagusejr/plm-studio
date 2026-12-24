@@ -55,6 +55,7 @@ class BomReleaseTarget(
         val coreRevisions = revisions.findAll(rows.map { it.id })
         val partsById = parts.findAllById(rows.map { it.rootPartId }.toSet()).associateBy { it.id }
         val attributes = partRevisions.findAllById(rows.map { it.rootPartRevisionId }.toSet()).associateBy { it.id }
+        val usages = boms.findAllById(rows.map { it.bomId }.toSet()).associate { it.id to it.usage }
         return rows.mapNotNull { row ->
             val core = coreRevisions[row.id] ?: return@mapNotNull null
             val part = partsById[row.rootPartId] ?: return@mapNotNull null
@@ -67,6 +68,7 @@ class BomReleaseTarget(
                 revisionLabel = core.revisionLabel,
                 iteration = core.iteration,
                 state = core.lifecycleState,
+                usage = usages[row.bomId],
             )
         }.toMap()
     }
@@ -134,6 +136,8 @@ class BomReferenceReader(
             revisionId = selected.id,
         )
     }
+
+    override fun findScopeIds(entityIds: Set<String>): Map<String, String> = boms.findAllById(entityIds).associate { it.id to it.scopeId }
 }
 
 /** A의 남은 초안(품목·BOM 최신 IN_WORK 개정)이 있는 멤버의 해제·편집 권한 없는 역할 변경을 막는다. */
