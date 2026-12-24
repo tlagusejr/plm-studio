@@ -300,6 +300,26 @@ paths:
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/gates/{gateId}/baseline:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/GateId'}
+    get:
+      tags: [gates]
+      operationId: getGateBaseline
+      summary: 통과한 게이트의 기준선
+      description: |
+        게이트를 통과할 때 고정한 개정 목록이다. 이후 산출물에 새 개정이 생겨도 값이 바뀌지 않는다.
+        프로젝트를 읽을 수 있으면 볼 수 있다. 아직 통과하지 않은 게이트는 404다.
+      responses:
+        '200':
+          description: 기준선과 고정된 항목
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GateBaseline'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /projects/{projectId}/gates/{gateId}/submit:
     parameters:
       - {$ref: '#/components/parameters/ProjectId'}
@@ -1266,6 +1286,34 @@ components:
         eligible: {type: boolean}
         violations: {type: array, items: {$ref: '#/components/schemas/Violation'}}
       example: {projectVersion: 12, eligible: true, violations: []}
+    GateBaseline:
+      type: object
+      required: [projectVersion, baselineId, gateId, createdBy, createdAt, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        baselineId: {type: string, format: uuid}
+        gateId: {type: string, format: uuid}
+        createdBy: {type: string, format: uuid, description: 최종 승인한 사용자}
+        createdAt: {type: string, format: date-time}
+        items: {type: array, description: 'ref의 module, entityType, entityId 순', items: {$ref: '#/components/schemas/GateBaselineItem'}}
+      example:
+        projectVersion: 21
+        baselineId: 5c1e7f20-3333-4c53-9a39-2c1d7f3a4001
+        gateId: 3a9d5b1e-1111-4c53-9a39-2c1d7f3a2001
+        createdBy: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d05
+        createdAt: '2027-01-20T05:00:00Z'
+        items:
+          - ref: {module: PMS, entityType: DELIVERABLE, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f01, revisionId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f02}
+            name: 요구사항서
+            revisionLabel: v2
+    GateBaselineItem:
+      type: object
+      description: 이름과 개정 표시는 PMS 산출물에만 채운다. 그 밖의 유형은 ref만 담고 나머지는 null이다.
+      required: [ref, name, revisionLabel]
+      properties:
+        ref: {$ref: '#/components/schemas/ArtifactRef'}
+        name: {type: string, nullable: true}
+        revisionLabel: {type: string, nullable: true, description: 고정된 개정, example: v2}
     SubmitRequest:
       type: object
       required: [approverIds]
