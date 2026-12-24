@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useNavigate } from 'react-router-dom';
 import { AppRoutes } from '../../src/App';
 import type { Approval, Eco } from '../../src/api/types';
-import { DEMO_USERS, apiErrorResponse, installMockFetch, jsonResponse, makeScope, renderWithProviders } from './testUtils';
+import {
+  DEMO_USERS,
+  apiErrorResponse,
+  installMockFetch,
+  jsonResponse,
+  makeScope,
+  renderWithProviders,
+  type MockRequest,
+} from './testUtils';
 
 const SCOPE = '/api/v1/pdm/scopes/scope-1';
 const MANAGER = 'u-pm';
@@ -31,8 +40,10 @@ function approval(id: string, requesterId: string, approvers: string[], override
 }
 
 /** 서버와 같은 규칙으로 답하는 결재함: 목록은 본인 것만, 단건은 상신자·결재자·MANAGER만 본다. */
-function setup(approvals: Approval[], eco?: Eco) {
-  installMockFetch((req) => {
+function setup(approvals: Approval[], eco?: Eco, intercept?: (req: MockRequest) => Response | undefined | Promise<Response | undefined>) {
+  installMockFetch(async (req) => {
+    const intercepted = await intercept?.(req);
+    if (intercepted) return intercepted;
     const user = DEMO_USERS.find((u) => u.login === req.demoUser)!;
     if (req.pathname === '/api/v1/approvals') {
       const mine = (a: Approval) =>
@@ -55,6 +66,16 @@ function setup(approvals: Approval[], eco?: Eco) {
 }
 
 const LINK = '/approvals?box=sent&id=target';
+
+function BackButton() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      뒤로 가기
+    </button>
+  );
+}
+
 const open = (login: string, entry = LINK) => renderWithProviders(<AppRoutes />, { entries: [entry], login });
 const detail = () => screen.getByTestId('approval-detail');
 const showsApproval = (id: string) =>
@@ -122,7 +143,84 @@ describe('결재 링크로 연 결재함', () => {
     expect(screen.getByTestId('approval-item-target')).toBeInTheDocument();
   });
 
-  it('LINK-06 반려 뒤 소유자가 바뀐 ECO에서 새 소유자가 이전 결재를 열면 이유를 알린다', async () => {
+  it('LINK-06 다른 탭의 목록이 오기 전에 뒤로 와도 링크의 결재를 연다', async () => {
+    let release = () => {};
+    const slowMine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setup([...decoys(), target()], undefined, async (req) => {
+      if (req.params.get('box') === 'mine') await slowMine;
+      return undefined;
+    });
+    renderWithProviders(
+      <>
+        <BackButton />
+        <AppRoutes />
+      </>,
+      { entries: [LINK], login: 'qa' },
+    );
+    const user = userEvent.setup();
+    await showsApproval('target');
+
+    await user.click(screen.getByTestId('approvals-tab-mine'));
+    await user.click(screen.getByRole('button', { name: '뒤로 가기' }));
+    await screen.findByTestId('approval-item-own-qa');
+    await showsApproval('target');
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await showsApproval('target');
+  });
+
+  it('LINK-07 오류 안내를 닫아도 불러오는 중으로 바뀌지 않는다', async () => {
+    setup([...decoys(), target()]);
+    open('viewer');
+    const user = userEvent.setup();
+    await screen.findByText('이 결재를 볼 권한이 없습니다.');
+
+    await user.click(within(detail()).getByRole('button', { name: '오류 닫기' }));
+
+    expect(screen.queryByText('이 결재를 볼 권한이 없습니다.')).not.toBeInTheDocument();
+    expect(screen.queryByText('결재 상세 정보를 불러오는 중입니다...')).not.toBeInTheDocument();
+    expect(detail()).toHaveTextContent('상신자, 결재자, 관리자만 볼 수 있습니다.');
+  });
+
+  it('LINK-08 일시적인 오류는 새로고침으로 다시 불러온다', async () => {
+    let failures = 1;
+    setup([...decoys(), target()], undefined, (req) => {
+      if (!req.pathname.endsWith('/target') || failures === 0) return undefined;
+      failures -= 1;
+      return apiErrorResponse(500, 'INTERNAL_ERROR', '서버 오류');
+    });
+    open('qa');
+    const user = userEvent.setup();
+    await screen.findByText('서버 오류');
+
+    await user.click(screen.getByRole('button', { name: '새로고침' }));
+
+    await showsApproval('target');
+    expect(screen.queryByText('서버 오류')).not.toBeInTheDocument();
+  });
+
+  it('LINK-09 목록에 있던 링크의 결재를 처리하고 새로고침하면 지금처럼 남은 첫 결재를 고른다', async () => {
+    const approvals = [approval('next', 'u-engineer', ['u-qa']), target()];
+    setup(approvals, undefined, (req) => {
+      if (!req.pathname.endsWith('/target/approve')) return undefined;
+      const decided = { ...target(), status: 'APPROVED' as const };
+      approvals[1] = decided;
+      return jsonResponse({ projectId: 'scope-1', projectVersion: 8, result: decided });
+    });
+    open('qa', '/approvals?box=mine&id=target');
+    const user = userEvent.setup();
+    await showsApproval('target');
+
+    await user.click(screen.getByTestId('approve-approval-btn'));
+    await waitFor(() => expect(screen.queryByTestId('approval-item-target')).not.toBeInTheDocument());
+    await showsApproval('target');
+    await user.click(screen.getByRole('button', { name: '새로고침' }));
+    await showsApproval('next');
+  });
+
+  it('LINK-10 반려 뒤 소유자가 바뀐 ECO에서 새 소유자가 이전 결재를 열면 이유를 알린다', async () => {
     const rejected = approval('target', 'u-pm', ['u-qa'], { status: 'REJECTED' });
     const own = approval('own-engineer', 'u-engineer', ['u-qa']);
     setup([own, rejected], {
