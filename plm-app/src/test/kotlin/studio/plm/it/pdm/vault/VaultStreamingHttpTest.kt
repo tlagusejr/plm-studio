@@ -119,6 +119,7 @@ class VaultStreamingHttpTest : PdmFixture() {
             val reply = call("GET", url, scope.viewer)
             val error = reply.expect(500, "INTERNAL_ERROR")
             assertThat(error.toString()).doesNotContain("swapped!")
+            assertThat(error["message"].asText()).contains("다시 시도해도 같으니", "담당자에게 문의하세요")
             assertHidden(stored, error.toString() + reply.raw.headerNames.map(reply.raw::getHeaders))
         }
         assertThat(output.all).contains("기록한 해시와 다릅니다")

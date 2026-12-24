@@ -937,7 +937,7 @@ const DocumentDetailPanel: React.FC<{
                                   const name = outcome.result.fileName ?? version.file?.fileName ?? 'document.bin';
                                   triggerBrowserDownload(outcome.result.blob, name);
                                   setDownloadMessage(
-                                    `${formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} 이전 버전 다운로드를 시작했습니다: ${name}`,
+                                    `${formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} ${isLatestRev ? '최신' : '이전'} 버전 다운로드를 시작했습니다: ${name}`,
                                   );
                                 }
                               }}
