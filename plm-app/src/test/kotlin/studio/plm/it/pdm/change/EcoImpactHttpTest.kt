@@ -73,18 +73,88 @@ class EcoImpactHttpTest : BomTreeDepthFixture() {
         release(listOf("PART" to f, "BOM" to emptied), mapOf(emptied.id to shared.bomC))
         assertThat(paths()).containsExactly(listOf("B", "D"))
 
-        // B의 새 개정이 발행되면, 과거 발행된 B를 고정한 D로는 이어지지 않는다.
+        // B의 새 개정이 발행되면, D로 가는 경로는 D가 아직 고정한 과거 발행된 B를 지난다. 새 B는 아직 아무도 쓰지 않는다.
         val secondB = revise("BOM", shared.bomB, root = shared.b)
         release(listOf("BOM" to secondB), mapOf(shared.bomB.id to shared.bomB))
-        assertThat(paths()).containsExactly(listOf("B"))
+        assertThat(paths()).containsExactlyInAnyOrder(listOf("B"), listOf("B", "D"))
 
-        // B의 그다음 개정이 A를 빼면, D가 과거 발행된 B로 아직 A를 쓰고 있어도 경로가 없다.
+        // B의 그다음 개정이 A를 빼도, D는 과거 발행된 B로 아직 A를 쓰고 있다. 아무도 고정하지 않은 두 번째 B는 나오지 않는다.
         val thirdB = revise("BOM", secondB, root = shared.b)
         write(scope, "PUT", "/boms/${thirdB.id}", mapOf("rootPartRevisionId" to shared.b.revisionId, "lines" to listOf(line(f))), scope.editor)
         release(listOf("BOM" to thirdB), mapOf(secondB.id to secondB))
         val item = impact(shared.eco)["items"].single()
         assertThat(item["status"].asText()).isEqualTo("CALCULATED")
-        assertThat(item["usedIn"]).isEmpty()
+        assertThat(paths(item)).containsExactly(listOf("B", "D"))
+        assertThat(item["usedIn"].single()["steps"].map { it["bomRevisionId"].asText() }).containsExactly(shared.bomB.revisionId, shared.bomD.revisionId)
+        assertThat(superseded(item)).containsExactly(shared.bomB.revisionId)
+    }
+
+    @Test
+    fun `이전 개정을 고정한 상위는 그 개정을 거쳐 나오고 최신이 아닌 단계를 구분한다`() {
+        val shared = Shared()
+        fun current() = impact(shared.eco)["items"].single()
+        assertThat(superseded(current())).isEmpty()
+
+        // B의 2번 개정이 발행되고 C만 2번으로 갱신한다. D는 1번을 고정한 채 남고, E는 그 D를 거쳐 쓴다.
+        val e = part("E")
+        val bomE = bom(e, line(shared.d, shared.bomD))
+        release(listOf("PART" to e, "BOM" to bomE))
+        val secondB = revise("BOM", shared.bomB, root = shared.b)
+        release(listOf("BOM" to secondB), mapOf(shared.bomB.id to shared.bomB))
+        val secondC = repin(shared.bomC, shared.c, line(shared.b, secondB))
+
+        val item = current()
+        assertThat(item["status"].asText()).isEqualTo("CALCULATED")
+        assertThat(revisionPaths(item)).containsExactlyInAnyOrder(
+            listOf(secondB, secondC).map { it.revisionId },
+            listOf(shared.bomB, shared.bomD, bomE).map { it.revisionId },
+        )
+        assertThat(superseded(item)).containsExactly(shared.bomB.revisionId)
+        // 맨 위는 언제나 최신 발행본이다. C의 과거 발행 개정은 1번을 고정했어도 나오지 않는다.
+        assertThat(revisionPaths(item).map { it.last() }).doesNotContain(shared.bomC.revisionId).doesNotContainAnyElementsOf(superseded(item))
+
+        // D를 2번으로 갱신해도 E가 D의 이전 개정을 고정하는 동안은 두 단계 모두 이전 개정으로 남는다.
+        val secondD = repin(shared.bomD, shared.d, line(shared.b, secondB))
+        assertThat(revisionPaths(current())).containsExactlyInAnyOrder(
+            listOf(secondB, secondC).map { it.revisionId },
+            listOf(secondB, secondD).map { it.revisionId },
+            listOf(shared.bomB, shared.bomD, bomE).map { it.revisionId },
+        )
+        assertThat(superseded(current())).containsExactlyInAnyOrder(shared.bomB.revisionId, shared.bomD.revisionId)
+
+        // E까지 갱신하면 이전 개정을 거치는 경로가 사라진다.
+        val secondE = repin(bomE, e, line(shared.d, secondD))
+        assertThat(revisionPaths(current())).containsExactlyInAnyOrder(
+            listOf(secondB, secondC).map { it.revisionId },
+            listOf(secondB, secondD, secondE).map { it.revisionId },
+        )
+        assertThat(superseded(current())).isEmpty()
+    }
+
+    @Test
+    fun `이전 개정을 거치는 단과 상위가 늘어도 질의 수가 늘지 않는다`() {
+        fun queriesAt(depth: Int, parents: Int): Int {
+            scope = newScope()
+            val leaf = part("L")
+            val roots = List(depth) { part("T-${10 + it}") }
+            val boms = mutableListOf<JsonNode>()
+            roots.forEach { root -> boms.add(bom(root, line(if (boms.isEmpty()) leaf else roots[boms.size - 1], boms.lastOrNull()))) }
+            val tops = List(parents) { part("U-${10 + it}") }
+            val topBoms = tops.map { bom(it, line(roots.last(), boms.last())) }
+            release((roots + tops + listOf(leaf)).map { "PART" to it } + (boms + topBoms).map { "BOM" to it })
+            // 아래 단의 새 개정이 모두 비어 있어, 맨 위의 상위들이 고정한 이전 개정만 L로 이어진다.
+            boms.forEachIndexed { index, bom -> repin(bom, roots[index]) }
+            val eco = eco(item("PART", revise("PART", leaf), from = leaf))
+
+            lateinit var item: JsonNode
+            val captured = sql.capture { item = impact(eco)["items"].single() }
+            val older = boms.map { it.revisionId }
+            assertThat(revisionPaths(item)).containsExactlyInAnyOrderElementsOf(topBoms.map { older + it.revisionId })
+            assertThat(superseded(item)).isEqualTo(older)
+            return captured.statements.size
+        }
+
+        assertThat(setOf(queriesAt(depth = 2, parents = 1), queriesAt(depth = 12, parents = 1), queriesAt(depth = 2, parents = 10))).hasSize(1)
     }
 
     @Test
@@ -144,8 +214,10 @@ class EcoImpactHttpTest : BomTreeDepthFixture() {
         val items = impact(eco)["items"].toList()
         assertThat(items.map { it["status"].asText() }).containsExactly("CALCULATED", "FIRST_RELEASE", "FIRST_RELEASE", "NOT_APPLICABLE")
         assertThat(items.first()["usedIn"]).isEmpty()
+        assertThat(superseded(items.first())).isEmpty()
         items.drop(1).forEach {
             assertThat(it["usedIn"].isNull).isTrue()
+            assertThat(it["supersededBomRevisionIds"].isNull).isTrue()
             assertThat(it["lineChanges"].isNull).isTrue()
         }
         assertThat(impact(eco())["items"]).isEmpty()
@@ -268,6 +340,18 @@ class EcoImpactHttpTest : BomTreeDepthFixture() {
 
     /** 경로마다 상위 품번. 앞이 직속이다. */
     private fun paths(item: JsonNode): List<List<String>> = item["usedIn"].map { path -> path["steps"].map { it["rootPartNumber"].asText() } }
+
+    private fun revisionPaths(item: JsonNode): List<List<String>> = item["usedIn"].map { path -> path["steps"].map { it["bomRevisionId"].asText() } }
+
+    private fun superseded(item: JsonNode): List<String> = item["supersededBomRevisionIds"].map { it.asText() }
+
+    /** BOM의 새 개정을 [lines]로 바꿔 발행한다. */
+    private fun repin(released: JsonNode, root: JsonNode, vararg lines: Map<String, Any?>): JsonNode {
+        val draft = revise("BOM", released, root = root)
+        val saved = write(scope, "PUT", "/boms/${draft.id}", mapOf("rootPartRevisionId" to root.revisionId, "lines" to lines.toList()), scope.editor)
+        release(listOf("BOM" to saved), mapOf(released.id to released))
+        return saved
+    }
 
     private fun item(type: String, target: JsonNode, from: JsonNode? = null) =
         mapOf("entityType" to type, "entityId" to target.id, "fromRevisionId" to from?.revisionId, "toRevisionId" to target.revisionId)

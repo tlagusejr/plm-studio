@@ -2,10 +2,7 @@ package studio.plm.pdm.api
 
 /** ECO 대상 하나의 영향 계산 결과. */
 enum class EcoImpactStatus {
-    /**
-     * 모두 계산했다. 경로가 비면 가장 나중에 발행된 BOM 개정만 따라갔을 때 쓰는 곳이 없다는 뜻이다.
-     * 과거에 발행된 하위 BOM을 아직 고정한 연결은 따라가지 않는다.
-     */
+    /** 모두 계산했다. 경로가 비면 어떤 BOM의 최신 발행본도 직접이나 하위를 거쳐 쓰지 않는다는 뜻이다. */
     CALCULATED,
 
     /** 전개 상한에 걸려 일부 경로만 담았다. 비어 있어도 영향이 없다는 뜻이 아니다. */
@@ -24,6 +21,8 @@ data class EcoImpactItem(
     val status: EcoImpactStatus,
     /** 품목 대상만. 변경 전 개정을 쓰는 상위 조립품의 경로다. */
     val usedIn: List<WhereUsedPath>?,
+    /** 품목 대상만. [usedIn]에 나오는 BOM 개정 가운데 그 BOM의 최신 발행본이 아닌 것. 상위가 아직 이전 개정을 고정하고 있다. */
+    val supersededBomRevisionIds: List<String>?,
     /** BOM 대상만. 변경 전과 후의 직속 행 차이다. */
     val lineChanges: List<BomDiffEntry>?,
 )
@@ -36,8 +35,12 @@ data class EcoImpact(
     val items: List<EcoImpactItem>,
 )
 
-/** 품목 개정 하나를 쓰는 경로. [partial]이면 상한에 걸리기 전에 최상위까지 닿은 경로만 담은 일부다. */
-data class PartUsagePaths(val paths: List<WhereUsedPath>, val partial: Boolean)
+/**
+ * 품목 개정 하나를 쓰는 경로. [partial]이면 상한에 걸리기 전에 최상위까지 닿은 경로만 담은 일부다.
+ *
+ * @property supersededBomRevisionIds [paths]에 나오는 BOM 개정 가운데 그 BOM의 최신 발행본이 아닌 것
+ */
+data class PartUsagePaths(val paths: List<WhereUsedPath>, val partial: Boolean, val supersededBomRevisionIds: List<String>)
 
 /**
  * ECO 영향 계산에 필요한 BOM 자료. A(bom)가 구현하고 B(change)가 쓴다.
@@ -46,7 +49,9 @@ data class PartUsagePaths(val paths: List<WhereUsedPath>, val partial: Boolean)
  */
 interface PdmBomImpactSource {
     /**
-     * 품목 대상이 고정한 변경 전 개정을 쓰는 같은 범위의 EBOM 경로. 각 BOM의 가장 나중에 발행된 개정만 본다.
+     * 품목 대상이 고정한 변경 전 개정을 쓰는 같은 범위의 EBOM 경로.
+     *
+     * 각 BOM의 최신 발행본에서 출발해 그 구조가 실제로 고정한 하위 개정까지 본다. 맨 위는 언제나 최신 발행본이다.
      *
      * 전개와 결과 크기의 상한은 [items] 전체에 한 번 적용한다. 앞에서부터 계산하므로 상한에 걸리면 뒤의 대상은 빈 일부가 될 수 있다.
      *
