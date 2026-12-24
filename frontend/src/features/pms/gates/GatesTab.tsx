@@ -12,6 +12,7 @@ import type { Gate, GateCheck, Member, Project, Violation } from '../../../api/t
 import { Button, ErrorBanner, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useApproverSelection } from '../common/useApproverSelection';
+import { GateBaselinePanel } from './GateBaselinePanel';
 
 interface GatesTabProps {
   project: Project;
@@ -205,6 +206,13 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                     <p className="font-mono-num text-[#161616] break-all">
                       baselineId: {gate.baselineId}
                     </p>
+                    <GateBaselinePanel
+                      projectId={project.id}
+                      gateId={gate.id}
+                      gateLabel={STAGE_LABELS[gate.stage]}
+                      knownVersion={gatesVersion}
+                      onRemoteVersionDetected={onRemoteVersionDetected}
+                    />
                   </div>
                 )}
 

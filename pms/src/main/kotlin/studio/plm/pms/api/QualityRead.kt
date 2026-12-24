@@ -23,6 +23,9 @@ interface QualityRead {
     /** 해당 게이트의 필수(required=true) 슬롯 전체. 비어 있으면 필수 산출물이 하나도 없다는 뜻이다. */
     fun evidence(projectId: String, gateId: String): List<EvidenceItem>
 
+    /** 산출물 ID → 제목. 다른 프로젝트의 산출물이거나 없는 ID는 빠진다. */
+    fun deliverableTitles(projectId: String, deliverableIds: Set<String>): Map<String, String>
+
     /** 필수 여부와 관계없이 해당 게이트에서 결재 중인 산출물. */
     fun pendingDeliverables(projectId: String, gateId: String): List<PendingDeliverable>
 

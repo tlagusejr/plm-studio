@@ -141,6 +141,8 @@ class FakeQualityRead : QualityRead {
     }
 
     override fun evidence(projectId: String, gateId: String) = evidence[gateId].orEmpty()
+    override fun deliverableTitles(projectId: String, deliverableIds: Set<String>) =
+        evidence.values.flatten().filter { it.deliverableId in deliverableIds }.associate { it.deliverableId to it.title }
     override fun pendingDeliverables(projectId: String, gateId: String) = pending[gateId].orEmpty()
 
     /** 프로젝트 공통 티켓은 projectId 키로, 게이트 티켓은 gateId 키로 넣는다. */
