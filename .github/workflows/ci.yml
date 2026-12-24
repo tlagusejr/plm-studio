@@ -60,6 +60,7 @@ jobs:
           --base a62b1291a1de1f081bf6b52a0f4458b26f96220b
           --base 8f974bace9ad2842f960da4d4008bbf75dd177e3
           --base f8c51047dc7374521215f53371a5be7149b39264
+          --base 9a5c7523247e689b9d4e5b8f86a08e984727e43a
       - name: Show gate log tails
         if: failure()
         run: |

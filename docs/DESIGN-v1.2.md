@@ -156,7 +156,7 @@ Kotlin JVM·spring·jpa·allopen 플러그인 적용. allOpen 대상으로 jakar
 **MySQL 필수 게이트 이전 및 실행**
 
 - 오너의 기동 보류가 해제되면 PM은 로컬 검증을 마친 깨끗한 통합 커밋의 전체 SHA-1을 기록한다. 해당 커밋을 `git bundle`로 `oracle-orca` 전용 검증 디렉터리에 이전한다. 원격 push·PR 없이 번들을 검증하고 별도 체크아웃에서 `git rev-parse HEAD`의 전체 SHA-1을 로컬 값과 대조한다. 불일치나 미커밋 변경이 있으면 실행 결과를 인정하지 않는다.
-- `oracle-orca`의 Docker `mysql:8.0.40` 전용 빈 스키마 `plm_test`만 사용한다. DB_URL/DB_USER/DB_PASSWORD는 환경에서 주입한다. 같은 커밋에서 `./gradlew :plm-app:testMysql`로 아래 5건을 실행하고 커밋·DB 버전·JUnit XML을 함께 기록한다. 머지·릴리스 전 전부 통과해야 한다.
+- `oracle-orca`의 Docker `mysql:8.0.40` 전용 빈 스키마 `plm_test`만 사용한다. DB_URL/DB_USER/DB_PASSWORD는 환경에서 주입한다. 같은 커밋에서 `./gradlew :plm-app:testMysql`로 아래 필수 5건을 포함한 전체를 실행하고 커밋·DB 버전·JUnit XML을 함께 기록한다. 머지·릴리스 전 전부 통과해야 한다.
 - W1이 Flyway MySQL 지원과 JDBC 드라이버를 포함한다. 기본 check는 `@Tag("mysql")`을 제외한다. testMysql은 실제 빈으로 실행하며 연결 부재·다른 DB·테스트 미발견은 실패다. 경합은 InnoDB REPEATABLE READ, 별도 커넥션과 제어 가능한 장벽을 사용한다. 새 트랜잭션에서 최종 상태를 확인한다.
 
 | 담당·테스트 경로 | 고정 메서드명 | 합격 기준 |
