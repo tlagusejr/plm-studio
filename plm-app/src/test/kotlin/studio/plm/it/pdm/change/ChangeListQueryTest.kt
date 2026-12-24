@@ -84,7 +84,28 @@ class ChangeListQueryTest : PdmFixture() {
     }
 
     @Test
-    fun `LIST-03 권한이 없으면 목록 데이터를 읽기 전에 거절한다`() {
+    fun `LIST-03 같은 대상을 담은 여러 건이 저마다 변경 전후 개정을 보여 준다`() {
+        val scope = newScope()
+        val first = document(scope, "DOC-SHARED")
+        releasedEco(scope, "ECO-1", listOf(first))
+        val revised = write(scope, "POST", "/documents/${first.id}/revisions", mapOf("change" to "NEW_REVISION"), status = 201)
+        val second = revised["latestRevisionId"].asText()
+        val ecoId = createEco(scope, "ECO-2", emptyList())
+        val change = mapOf("entityType" to "DOCUMENT", "entityId" to first.id, "fromRevisionId" to first.revisionId, "toRevisionId" to second)
+        write(scope, "PUT", "/ecos/$ecoId", mapOf("title" to "변경", "items" to listOf(change)))
+        listOf("ECR-1", "ECR-2").forEach { createEcr(scope, it, listOf(first)) }
+
+        fun revision(node: JsonNode) = if (node.isNull) null else node["revisionId"].asText() to node["state"].asText()
+        val released = first.revisionId to "RELEASED"
+        assertThat(get(scope, "/ecos")["items"].map { eco -> eco["items"].single().let { revision(it["from"]) to revision(it["to"]) } })
+            .containsExactly(null to released, released to (second to "IN_WORK"))
+        assertThat(get(scope, "/ecns")["items"].map { ecn -> ecn["items"].single().let { revision(it["from"]) to revision(it["to"]) } })
+            .containsExactly(null to released)
+        assertThat(get(scope, "/ecrs")["items"].map { revision(it["items"].single()["revision"]) }).containsExactly(released, released)
+    }
+
+    @Test
+    fun `LIST-04 권한이 없으면 목록 데이터를 읽기 전에 거절한다`() {
         val scope = newScope()
         releasedEco(scope, "ECO-SECRET", listOf(document(scope, "DOC-SECRET")))
 
