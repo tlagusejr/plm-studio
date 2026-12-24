@@ -169,7 +169,7 @@ paths:
       tags: [projects]
       operationId: cancelProject
       summary: 프로젝트 취소
-      description: 소유 PM만 ACTIVE 프로젝트를 취소할 수 있다. 대기 결재가 있으면 409 APPROVAL_PENDING이다. 취소 후에는 읽기 전용이다.
+      description: 취소 권한을 가진 PM만 ACTIVE 프로젝트를 취소할 수 있다. 소유자이며, 다른 PM이 소유자를 바꿨다면 원래 권한을 가진 사람(Project.cancelOwnerId)이다. 대기 결재가 있으면 409 APPROVAL_PENDING이다. 취소 후에는 읽기 전용이다.
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -177,6 +177,28 @@ paths:
         content:
           application/json:
             schema: {$ref: '#/components/schemas/ProjectCancel'}
+      responses:
+        '200': {$ref: '#/components/responses/ProjectWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/owner:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    put:
+      tags: [projects]
+      operationId: putProjectOwner
+      summary: 프로젝트 소유자 변경
+      description: ACTIVE 프로젝트의 PM이 다른 활성 PM에게 넘긴다. 새 소유자가 PM이 아니면 400 OWNER_ROLE_FIXED다. 이전 소유자는 PM으로 남고 감사 PROJECT_OWNER_CHANGED에 이전·새 소유자를 남긴다. 취소 권한은 그 권한을 가진 사람이 넘길 때만 함께 옮겨 가고, 다른 PM이 바꾸면 원래 사람에게 남아 Project.cancelOwnerId로 나온다. 권한을 가진 사람은 현재 소유자를 다시 지정해 취소 권한만 넘길 수 있다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectOwnerPut'}
       responses:
         '200': {$ref: '#/components/responses/ProjectWritten'}
         '400': {$ref: '#/components/responses/InvalidInput'}
@@ -1102,6 +1124,7 @@ components:
           description: 멤버가 아닌 ADMIN은 null이다.
           allOf: [{$ref: '#/components/schemas/ProjectRole'}]
         projectVersion: {type: integer, format: int64}
+        cancelOwnerId: {type: string, format: uuid, nullable: true, description: 취소할 수 있는 PM이 소유자와 다를 때만 값이 있다.}
       example:
         id: 2f1c7c2e-7b1b-4c53-9a39-2c1d7f3a1001
         code: NPD-001
@@ -1154,6 +1177,11 @@ components:
         startDate: {type: string, format: date}
         endDate: {type: string, format: date}
       example: {endDate: '2027-07-31'}
+    ProjectOwnerPut:
+      type: object
+      required: [ownerId]
+      properties:
+        ownerId: {type: string}
     ProjectCancel:
       type: object
       required: [reason]

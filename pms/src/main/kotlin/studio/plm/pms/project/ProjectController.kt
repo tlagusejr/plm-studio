@@ -29,6 +29,10 @@ class ProjectController(private val service: ProjectService) {
     fun cancel(@PathVariable id: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: ProjectCancel) =
         service.cancel(id, actor, expected.value, input.reason)
 
+    @PutMapping("/projects/{id}/owner")
+    fun owner(@PathVariable id: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: ProjectOwnerPut) =
+        service.changeOwner(id, actor, expected.value, input.ownerId)
+
     @GetMapping("/projects/{id}/members")
     fun members(@PathVariable id: String, actor: Actor) = service.members(id, actor)
 

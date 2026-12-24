@@ -5,6 +5,7 @@ import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.RevisionService
+import studio.plm.pdm.api.PdmOwnedTarget
 import studio.plm.pdm.api.PdmReference
 import studio.plm.pdm.api.PdmReferenceReader
 import studio.plm.pdm.api.PdmRefs
@@ -76,5 +77,18 @@ class PartReferenceReader(
             displayName = "${part.number} ${selected.displayLabel}",
             revisionId = selected.id,
         )
+    }
+}
+
+/** 품목 소유자 변경. 개정 상태와 관계없이 바꿀 수 있다. */
+@Component
+class PdmPartOwnedTarget(private val parts: PdmPartRepository) : PdmOwnedTarget {
+    override val entityType = PdmRefs.PART
+
+    override fun findOwner(scopeId: String, entityId: String): String? = parts.findByIdAndScopeId(entityId, scopeId)?.ownerId
+
+    override fun changeOwner(scopeId: String, entityId: String, ownerId: String) {
+        val target = parts.findForUpdate(entityId, scopeId) ?: throw PlmException.notFound("품목을 찾을 수 없습니다.")
+        target.ownerId = ownerId
     }
 }

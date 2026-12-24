@@ -41,7 +41,7 @@ class OpenApiContractTest {
         val p = "/projects/{projectId}"
         val expected = setOf(
             "get /demo/users", "get /me", "get /dashboard",
-            "get /projects", "post /projects", "get $p", "patch $p", "post $p/cancel",
+            "get /projects", "post /projects", "get $p", "patch $p", "post $p/cancel", "put $p/owner",
             "get $p/members", "put $p/members/{userId}", "delete $p/members/{userId}",
             "get $p/gates", "get $p/gates/{gateId}/check", "post $p/gates/{gateId}/submit",
             "get $p/wbs", "post $p/tasks", "patch $p/tasks/{taskId}", "delete $p/tasks/{taskId}",

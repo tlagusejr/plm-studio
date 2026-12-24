@@ -76,6 +76,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 | VIEWER | O | X | X | X |
 
 - 초안은 소유자만 고친다. MANAGER와 ADMIN도 예외가 아니다(`requireDraftOwner`). 문서 체크아웃은 편집 역할이면 누구나 할 수 있다.
+- 소유자는 MANAGER와 편집 역할인 현재 소유자가 `PUT …/owners/{entityType}/{entityId}`로 바꾼다(`requireOwnerChange`). 대상은 범위·품목·BOM·문서·ECO·ECR이다. 새 소유자는 활성 MANAGER·EDITOR여야 하고 범위는 MANAGER여야 한다. ECO·ECR은 DRAFT일 때만 바꾼다. 문서 체크아웃과 결재 상신자는 바뀌지 않는다. 감사 `PDM_OWNER_CHANGED`에 이전 소유자와 새 소유자를 남긴다. 유형별 구현은 `PdmOwnedTarget`이다.
 - ADMIN은 멤버가 아니어도 읽는다. 쓰기는 ADMIN도 멤버 역할을 따른다.
 - 결재는 지정된 APPROVER만, 회수는 편집 역할(MANAGER·EDITOR)을 유지한 상신자만 한다. 상신 뒤 강등된 상신자의 회수는 버전과 관계없이 403이다. 자기결재는 할 수 없다.
 - 진행 중인 업무가 남은 멤버는 해제하거나 편집 권한 없는 역할로 바꿀 수 없다(`PdmMembershipGuard`). 409 `REFERENCE_IN_USE`이며 위반 코드는 아래와 같다. EDITOR와 MANAGER 사이의 변경은 막지 않는다.
@@ -176,6 +177,8 @@ ECO 행은 항상 `coordinator.lock`보다 먼저 잠근다. 수정·상신·결
 
 ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisionId`를 멤버 확인 뒤, 소유자·버전 확인 전에 `coordinator.describe`로 잠그지 않고 확인한다. 하나라도 없거나 다른 부모·다른 범위 소속이면 이유를 구분하지 않는 같은 404 `NOT_FOUND`이며 위반 목록은 비어 있다. 이때 범위 루트 외에는 잠그지 않고 아무것도 바꾸지 않는다. 형식 오류와 중복 대상은 400이다.
 
+상신과 최종 승인에서 `fromRevisionId`는 그 대상의 **가장 최근에 발행된 개정**이어야 한다. 발행된 적이 있는데 비어 있으면 `REQUIRED`, 더 오래된 발행 개정이면 `REVISION_NOT_LATEST`, 미발행 개정이거나 다른 부모의 개정이면 `REFERENCE_NOT_FOUND`이며 모두 409 `RELEASE_BLOCKED`다. 한 번도 발행되지 않은 대상만 비워 둔다. 초안 저장은 이 조건으로 막지 않는다.
+
 결재 권한은 `PdmApprovalDecisionHandler`가 버전보다 먼저 확인한다. 지정된 결재자라도 자기 차례가 아니면 버전과 관계없이 403이다. 이미 끝난 결재는 409다.
 
 **릴리스 대상(A)**: `lockAll`은 마스터만 받은 ID 순서대로 잠그고 다른 범위면 404다. 개정은 코디네이터가 잠근다. `validate`는 데이터를 바꾸지 않고 유형 고유 위반만 돌려준다. BOM은 루트 개정·자품목 개정·하위 BOM 개정이 각각 RELEASED이거나 `plannedRevisionIds`에 있어야 하며 아니면 `COMPONENT_NOT_RELEASED`다. 최신 여부와 상태는 코디네이터가 검사한다.
@@ -188,7 +191,8 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 라인의 `line_key`는 개정을 넘어 유지되는 계보 키다. 새 개정은 라인을 복사하며 키를 유지한다. PUT은 `line_key`로 대조해 UPDATE하고, 없는 키는 INSERT, 빠진 키는 DELETE한다. 요청에 없던 키가 오면 400이다.
 - 하위 BOM의 루트 개정과 자품목 개정이 다르면 `COMPONENT_MISMATCH`다. DB의 복합 FK도 막는다.
-- 순환은 개정이 아니라 **품목** 기준으로 막는다. 라인의 하위 트리에 루트 품목이 있거나, 루트 품목의 모든 상위 품목(역조회) 안에 자품목이 있으면 `BOM_CYCLE`이다. 공유 하위 조립품은 허용한다.
+- 순환은 개정이 아니라 **품목** 기준으로 막는다. 라인의 하위 트리에 루트 품목이 있거나, 루트 품목의 모든 상위 품목(역조회) 안에 자품목이 있으면 `BOM_CYCLE`이다. 공유 하위 조립품은 허용한다. 각 BOM의 최신 개정과 발행된 개정, 그리고 이들이나 저장하려는 라인이 하위 BOM으로 고정한 개정의 라인만 본다. 고정되지 않은 채 대체된 미발행 개정은 보지 않는다.
+- `BOM_UPDATED` 감사의 전후 값은 라인 수와 바뀐 라인의 바뀐 값이다. 감사 열은 1,000자이므로 다 담지 못하면 ` 외 N건`으로 남은 라인 수를 적는다.
 - 다른 BOM이 하위로 고정한 개정의 루트 개정을 바꾸면 409 `REFERENCE_IN_USE`다. FK 오류가 500으로 새지 않게 먼저 검사한다.
 - 다른 범위의 자품목은 쓸 수 없다. `usage=MBOM` 요청은 400이다.
 - 전개는 요청당 5,000개까지다. 넘으면 일부만 돌려주지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`로 거절한다. 트리는 노드 수를 세고 `field=tree`다. 역조회는 전개하며 방문한 단계 수를 세고 `field=where-used`다. 여러 경로가 공유하는 하위 쪽 단계는 한 번만 세므로 응답의 경로 수나 `steps` 총합과는 다르다.
@@ -198,6 +202,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
 - 저장소는 `PdmVaultProperties`만 쓴다. local·test에서만 켤 수 있다. 꺼져 있으면 문서 쓰기와 다운로드는 404다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다.
+- ECO 대상의 번호와 이름은 최종 승인 때 `pdm_eco_item.released_number`·`released_name`(`V202612230018`)에 고정한다. 발행된 ECO와 ECN은 이 값을 보여 주므로, 문서 제목을 새 개정에서 바꿔도 그대로다. 초안과 결재 중에는 지금 값을 보여 준다.
 - ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
 
 **ECR/ECO 분리(3-A)**: ECR은 "왜 바꾸는가", ECO는 "어떻게 바꾸고 발행하는가"다. `pdm_ecr`(`V202612230016`, UNIQUE `scope_id, number`와 `eco_id`)과 `pdm_ecr_item`(`V202612230017`, UNIQUE `ecr_id, entity_type, entity_id`)이 저장한다. `pdm_ecr_item`은 `core_revision`만 FK로 참조한다.

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Import
+import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
@@ -48,6 +49,7 @@ class BomServiceTest(
     @Autowired private val reader: BomReferenceReader,
     @Autowired private val coordinator: PdmReleaseCoordinator,
     @Autowired private val guard: PdmPartBomMembershipGuard,
+    @Autowired private val audit: AuditLogService,
 ) {
     private lateinit var scope: TestScope
 
@@ -77,6 +79,93 @@ class BomServiceTest(
         }
         assertThat(scope.version).isEqualTo(before)
         assertThat(bomB.id).isNotEqualTo(bomA.id)
+    }
+
+    @Test
+    fun `대체된 미발행 반복에만 남은 연결은 새 구조를 막지 않는다`() {
+        val x = createPart("C-100")
+        val y = createPart("C-110")
+        val bomX = createBom(x, listOf(line(y)))
+        val bomY = createBom(y, emptyList())
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(line(x))) }
+
+        nextBomRevision(bomX, x, RevisionChange.NEW_ITERATION)
+        putLines(bomX, x, emptyList())
+
+        assertThat(putLines(bomY, y, listOf(line(x))).lines.single().childPartId).isEqualTo(x.id)
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomX, x, listOf(line(y))) }
+    }
+
+    @Test
+    fun `대체된 반복이라도 하위 BOM으로 고정하면 순환으로 막는다`() {
+        val x = createPart("C-200")
+        val y = createPart("C-210")
+        val z = createPart("C-220")
+        val oldX = createBom(x, listOf(line(y)))
+        val bomY = createBom(y, emptyList())
+        nextBomRevision(oldX, x, RevisionChange.NEW_ITERATION)
+        putLines(oldX, x, emptyList())
+        val pinned = line(x, childBomRevisionId = oldX.revision.revisionId)
+
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(pinned)) }
+
+        // 다른 BOM이 고정한 경우에도 그 BOM을 거쳐 이어지는 순환을 찾는다.
+        createBom(z, listOf(pinned))
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(line(z))) }
+    }
+
+    @Test
+    fun `발행된 개정의 연결은 다음 개정에서 빠져도 순환 검사에 남는다`() {
+        val x = createPart("C-300")
+        val y = createPart("C-310")
+        val bomX = createBom(x, listOf(line(y)))
+        val bomY = createBom(y, emptyList())
+        data.release(scope, bomX.revision.revisionId)
+        nextBomRevision(bomX, x, RevisionChange.NEW_REVISION)
+        putLines(bomX, x, emptyList())
+
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(line(x))) }
+    }
+
+    @Test
+    fun `BOM 저장 감사는 바뀐 라인의 전후 값을 남긴다`() {
+        val root = createPart("U-100")
+        val kept = createPart("U-110")
+        val changed = createPart("U-120")
+        val removed = createPart("U-130")
+        val added = createPart("U-140")
+        val bom = createBom(root, listOf(line(kept, sortNo = 1), line(changed, "2", sortNo = 2), line(removed, "3", sortNo = 3)))
+        val keys = bom.lines.associate { it.childPartNumber to it.lineKey }
+
+        putLines(
+            bom, root,
+            listOf(
+                line(kept, lineKey = keys.getValue("U-110"), sortNo = 1),
+                line(changed, "20", lineKey = keys.getValue("U-120"), sortNo = 2),
+                line(added, "4", sortNo = 4),
+            ),
+        )
+
+        val record = audit.list(PdmRefs.scope(scope.id)).single { it.action == "BOM_UPDATED" && it.beforeState!!.startsWith("lines=3") }
+        assertThat(record.beforeState).isEqualTo(
+            "lines=3; U-120#2(quantity=2); U-130#3(part=U-130,revision=A.1,quantity=3,unit=EA,sortNo=3)",
+        )
+        assertThat(record.afterState).isEqualTo(
+            "lines=3; U-120#2(quantity=20); U-140#4(part=U-140,revision=A.1,quantity=4,unit=EA,sortNo=4)",
+        )
+    }
+
+    @Test
+    fun `BOM 저장 감사가 길면 남은 라인 수를 적고 열 길이를 넘지 않는다`() {
+        val root = createPart("U-200")
+        val child = createPart("U-210")
+        createBom(root, (1..100).map { line(child, sortNo = it) })
+
+        val record = audit.list(PdmRefs.scope(scope.id)).single { it.action == "BOM_UPDATED" }
+        val written = Regex("U-210#").findAll(record.afterState!!).count()
+        assertThat(record.afterState).startsWith("lines=100; ").endsWith(" 외 ${100 - written}건").hasSizeLessThanOrEqualTo(1000)
+        assertThat(record.beforeState).isEqualTo("lines=0 외 ${100 - written}건")
+        assertThat(written).isPositive()
     }
 
     @Test
@@ -405,6 +494,20 @@ class BomServiceTest(
         val saved = boms.put(scope.id, created.result.id, scope.editor, scope.version, BomPut(root.revision.revisionId, lines))
         scope.version = saved.scopeVersion
         return saved.result
+    }
+
+    private fun putLines(bom: BomDetail, root: PartView, lines: List<BomLineInput>): BomDetail {
+        val saved = boms.put(scope.id, bom.id, scope.editor, scope.version, BomPut(root.revision.revisionId, lines))
+        scope.version = saved.scopeVersion
+        return saved.result
+    }
+
+    private fun nextBomRevision(bom: BomDetail, root: PartView, change: RevisionChange): BomDetail {
+        val created = boms.createRevision(
+            scope.id, bom.id, scope.editor, scope.version, BomRevisionCreate(change, root.revision.revisionId),
+        )
+        scope.version = created.scopeVersion
+        return created.result
     }
 
     private fun assertCode(code: ErrorCode, block: () -> Unit) {

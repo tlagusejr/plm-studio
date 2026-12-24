@@ -36,6 +36,7 @@ import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { PdmOwnerChange } from '../common/PdmOwnerChange';
 
 const TITLE_MAX = 200;
 const REASON_MAX = 1000;
@@ -498,6 +499,17 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             다시 조회
           </Button>
+          {item.status === 'DRAFT' && detailQuery.data && (
+            <PdmOwnerChange
+              scoped={scoped}
+              entityType="ECR"
+              entityId={ecrId}
+              ownerId={item.ownerId}
+              version={detailQuery.data.scopeVersion}
+              disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
+              onChanged={reloadBoth}
+            />
+          )}
           {item.status === 'DRAFT' && (
             <Button
               variant="primary"

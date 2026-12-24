@@ -35,10 +35,13 @@ data class ProjectPatch(
     @JsonSetter(nulls = Nulls.FAIL) val endDate: LocalDate? = null,
 )
 data class ProjectCancel(val reason: String)
+data class ProjectOwnerPut(val ownerId: String)
 data class ProjectView(
     val id: String, val code: String, val name: String, val ownerId: String, val status: ProjectStatus,
     val currentStage: GateStage?, val progress: BigDecimal, val startDate: LocalDate, val endDate: LocalDate,
     val myRole: ProjectRole?, val projectVersion: Long,
+    /** 취소할 수 있는 PM이 소유자와 다를 때만 값이 있다. */
+    val cancelOwnerId: String?,
 )
 data class DashboardProject(@get:JsonUnwrapped val project: ProjectView, val overdueTaskCount: Int, val blockingCount: Int)
 data class Dashboard(
@@ -77,7 +80,15 @@ class ProjectService(
 ) {
     private fun Project.view(role: ProjectRole?, rows: List<Task>) =
         ProjectView(id, code, name, ownerId, status, GateStage.entries.getOrNull(currentSeq - 1),
-            Wbs(rows).view(version!!).progress, startDate, endDate, role, version!!)
+            Wbs(rows).view(version!!).progress, startDate, endDate, role, version!!, cancelOwner(this).takeIf { it != ownerId })
+
+    /**
+     * 프로젝트를 취소할 수 있는 사람. 이 사람이 직접 소유자를 넘길 때만 새 소유자에게 옮겨 간다.
+     *
+     * 그래서 다른 PM이 소유자를 넘겨받아도 취소할 수 없다. 이 사람의 계정이 비활성이면 현재 소유자가 이어받는다.
+     */
+    private fun cancelOwner(p: Project): String =
+        p.cancelOwnerId?.takeIf { it in users.findActiveIds(listOf(it)) } ?: p.ownerId
 
     private fun visible(actor: Actor): List<Pair<ProjectView, List<Task>>> {
         val all = projects.findAllByOrderByCode()
@@ -114,6 +125,8 @@ class ProjectService(
     private fun validateName(name: String) {
         if (name.isBlank() || name.length > 200) throw PlmException.invalidInput(OUT_OF_RANGE, "name", "이름은 1~200자입니다.")
     }
+
+    private fun describe(p: Project) = "name=${p.name},startDate=${p.startDate},endDate=${p.endDate}"
 
     /** 요청한 멤버에 소유자를 PM으로 더한 역할 목록. */
     private fun initialRoles(actor: Actor, inputs: List<MemberInput>): Map<String, ProjectRole> {
@@ -160,10 +173,11 @@ class ProjectService(
         val rows = tasks.findAllByProjectId(id)
         validatePeriod(start, end, rows, gates.findAllByProjectIdOrderBySeq(id))
         input.name?.let { validateName(it) }
+        val before = describe(p)
         p.name = input.name?.trim() ?: p.name
         p.startDate = start
         p.endDate = end
-        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_UPDATED")
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_UPDATED", before, describe(p))
         return ProjectWriteResponse(id, access.finishWrite(id), p.view(ProjectRole.PM, rows))
     }
 
@@ -171,14 +185,45 @@ class ProjectService(
     fun cancel(id: String, actor: Actor, version: Long, reason: String): ProjectWriteResponse<ProjectView> {
         access.lockForWrite(id, actor, version) {
             it.requirePm()
-            if (actor.userId != it.ownerId) throw PlmException.forbidden()
+            if (actor.userId != cancelOwner(access.project(id))) throw PlmException.forbidden("취소 권한을 가진 PM만 프로젝트를 취소할 수 있습니다.")
         }.requireActive()
         if (reason.isBlank() || reason.length > 1000) throw PlmException.invalidInput(OUT_OF_RANGE, "reason", "취소 사유는 1~1000자입니다.")
         if (approvals.hasPending(PmsRefs.scope(id))) throw PlmException(ErrorCode.APPROVAL_PENDING, "진행 중인 결재가 있습니다.")
         val p = access.project(id)
         p.status = ProjectStatus.CANCELLED
-        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_CANCELLED", "ACTIVE", "CANCELLED")
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_CANCELLED", "ACTIVE", "CANCELLED: ${reason.trim()}")
         return ProjectWriteResponse(id, access.finishWrite(id), p.view(ProjectRole.PM, tasks.findAllByProjectId(id)))
+    }
+
+    /**
+     * 프로젝트 소유자를 다른 PM에게 넘긴다. 이전 소유자는 PM으로 남는다.
+     *
+     * 취소 권한은 그 권한을 가진 사람이 넘길 때만 함께 옮긴다. 이미 바뀐 소유자에게 권한만 마저 넘길 수도 있다.
+     */
+    @Transactional
+    fun changeOwner(id: String, actor: Actor, version: Long, ownerId: String): ProjectWriteResponse<ProjectView> {
+        val scope = access.lockForWrite(id, actor, version) { it.requireOwnerChange() }
+        scope.requireActive()
+        val role = access.requireMember(id, ownerId).role
+        if (role != ProjectRole.PM) throw PlmException.invalidInput(OWNER_ROLE_FIXED, "ownerId", "소유자는 PM이어야 합니다.")
+        val p = access.project(id)
+        val cancelOwner = cancelOwner(p)
+        val nextCancelOwner = if (actor.userId == cancelOwner) ownerId else cancelOwner
+        if (ownerId == p.ownerId && nextCancelOwner == cancelOwner)
+            throw PlmException.invalidInput(DUPLICATE_VALUE, "ownerId", "이미 이 프로젝트의 소유자입니다.")
+        val before = describeOwner(p)
+        p.ownerId = ownerId
+        p.cancelOwnerId = nextCancelOwner.takeIf { it != ownerId }
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_OWNER_CHANGED", before, describeOwner(p))
+        return ProjectWriteResponse(id, access.finishWrite(id), p.view(scope.role, tasks.findAllByProjectId(id)))
+    }
+
+    /** 감사에 남길 소유자. 취소 권한이 다른 사람에게 있으면 함께 적는다. */
+    private fun describeOwner(p: Project): String {
+        val cancelOwner = cancelOwner(p)
+        val people = users.findViews(listOf(p.ownerId, cancelOwner))
+        fun name(id: String) = "${people.getValue(id).displayName}($id)"
+        return "owner=${name(p.ownerId)}" + if (cancelOwner == p.ownerId) "" else ",cancelOwner=${name(cancelOwner)}"
     }
 
     fun members(id: String, actor: Actor): ProjectItemsResponse<ProjectMemberView> {

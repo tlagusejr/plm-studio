@@ -35,9 +35,12 @@ class PdmScope(
     val code: String,
     @Column(name = "name", nullable = false, length = 200)
     val name: String,
-    @Column(name = "owner_id", nullable = false, length = 36, updatable = false)
-    val ownerId: String,
+    ownerId: String,
 ) : VersionedEntity() {
+    @Column(name = "owner_id", nullable = false, length = 36)
+    var ownerId: String = ownerId
+        internal set
+
     @Column(name = "change_seq", nullable = false)
     var changeSeq: Long = 0
         protected set

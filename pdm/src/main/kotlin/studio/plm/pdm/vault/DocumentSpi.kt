@@ -8,6 +8,7 @@ import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionService
 import studio.plm.pdm.api.PdmMembershipGuard
+import studio.plm.pdm.api.PdmOwnedTarget
 import studio.plm.pdm.api.PdmReference
 import studio.plm.pdm.api.PdmReferenceReader
 import studio.plm.pdm.api.PdmRefs
@@ -98,5 +99,19 @@ class DocumentMembershipGuard(
 
     private companion object {
         val ACTIVE_STATES = setOf(LifecycleState.IN_WORK, LifecycleState.IN_REVIEW)
+    }
+}
+
+/** 문서 소유자 변경. 다른 사람이 체크아웃한 상태여도 바꿀 수 있고 체크아웃은 그대로 둔다. */
+@Component
+class PdmDocumentOwnedTarget(private val documents: PdmDocumentRepository, private val vault: PdmVaultStorage) : PdmOwnedTarget {
+    override val entityType = PdmRefs.DOCUMENT
+
+    override fun findOwner(scopeId: String, entityId: String): String? = documents.findByIdAndScopeId(entityId, scopeId)?.ownerId
+
+    override fun changeOwner(scopeId: String, entityId: String, ownerId: String) {
+        vault.requireEnabled()
+        val target = documents.findByIdAndScopeIdForUpdate(entityId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
+        target.ownerId = ownerId
     }
 }

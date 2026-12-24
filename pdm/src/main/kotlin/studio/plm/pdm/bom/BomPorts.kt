@@ -18,6 +18,7 @@ import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmDemoContributor
 import studio.plm.pdm.api.PdmDemoFixtures
 import studio.plm.pdm.api.PdmMembershipGuard
+import studio.plm.pdm.api.PdmOwnedTarget
 import studio.plm.pdm.api.PdmReference
 import studio.plm.pdm.api.PdmReferenceReader
 import studio.plm.pdm.api.PdmRefs
@@ -273,5 +274,18 @@ class PdmPartBomDemoContributor(
             DemoPart(GEAR_NUMBER, "구동 기어", "감속 기어 세트", "EA"),
             DemoPart(BOLT_NUMBER, "고정 볼트", "M4 고정 볼트", "EA"),
         )
+    }
+}
+
+/** BOM 소유자 변경. 루트 품목의 소유자는 바꾸지 않는다. */
+@Component
+class PdmBomOwnedTarget(private val boms: PdmBomViewRepository) : PdmOwnedTarget {
+    override val entityType = PdmRefs.BOM
+
+    override fun findOwner(scopeId: String, entityId: String): String? = boms.findByIdAndScopeId(entityId, scopeId)?.ownerId
+
+    override fun changeOwner(scopeId: String, entityId: String, ownerId: String) {
+        val target = boms.findForUpdate(entityId, scopeId) ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
+        target.ownerId = ownerId
     }
 }

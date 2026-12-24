@@ -97,10 +97,24 @@ class WbsService(
         return result
     }
 
-    private fun <T> finish(id: String, actor: Actor, taskId: String, action: String, result: T): ProjectWriteResponse<T> {
-        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.task(taskId), action)
+    private fun <T> finish(
+        id: String, actor: Actor, taskId: String, action: String, result: T, before: String? = null, after: String? = null,
+    ): ProjectWriteResponse<T> {
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.task(taskId), action, before, after)
         return ProjectWriteResponse(id, access.finishWrite(id), result)
     }
+
+    /** 감사에 남길 작업의 저장 값. 그룹의 진척률은 하위에서 계산하므로 `-`다. */
+    private fun describe(row: Task) = listOf(
+        "title" to row.title,
+        "parent" to row.parentId,
+        "sortNo" to row.sortNo,
+        "assignee" to row.assigneeId,
+        "startDate" to row.startDate,
+        "endDate" to row.endDate,
+        "weight" to row.weight.stripTrailingZeros().toPlainString(),
+        "progress" to row.progress?.let { BigDecimal.valueOf(it.toLong(), 2).stripTrailingZeros().toPlainString() },
+    ).joinToString(",") { (name, value) -> "$name=${value ?: "-"}" }
 
     fun create(id: String, actor: Actor, version: Long, input: TaskCreate): ProjectWriteResponse<TaskView> {
         lateinit var tree: Wbs
@@ -133,6 +147,7 @@ class WbsService(
         if (!input.structural() && input.progress == null) throw PlmException.invalidInput("변경할 필드가 필요합니다.")
         if (row.progress == null && (input.startDate != null || input.endDate != null || input.progress != null))
             throw PlmException.invalidInput(DERIVED_FIELD_READ_ONLY, "progress", "부모 일정과 진척률은 자동 계산됩니다.")
+        val before = describe(row)
         if (input.assign) {
             input.assignee?.let { access.requireMember(id, it) }
             row.assigneeId = input.assignee
@@ -146,7 +161,7 @@ class WbsService(
         input.progress?.let { row.progress = progress(it) }
         validate(row, scope)
         val result = settle(tree, version, taskId)
-        return finish(id, actor, taskId, "TASK_UPDATED", result)
+        return finish(id, actor, taskId, "TASK_UPDATED", result, before, describe(row))
     }
 
     /** MEMBER는 자신이 담당한 리프 작업의 진척률만 바꿀 수 있다. */
