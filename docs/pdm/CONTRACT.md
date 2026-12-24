@@ -213,7 +213,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 결재는 공통 결재 엔진을 그대로 쓴다(`subjectRef.entityType=ECR`). **ECR 승인은 개정의 동결·발행과 ECN 생성을 하지 않는다.** 잠금 순서는 `pdm_scope → pdm_ecr → core_approval_request → core_approval_step`이다.
 - 승인된 ECR에서 `POST …/ecrs/{ecrId}/eco`로 ECO를 **한 건만** 만든다. 편집 역할이면 누구나 만들고 만든 사람이 ECO 소유자다. 제목·사유를 복사한 대상 없는 DRAFT이며 새 개정은 자동으로 만들지 않는다. 생성·연결·두 감사 기록·scopeVersion 1 증가가 한 트랜잭션이다. 낡은 버전은 `STALE_VERSION`, 최신 버전의 재연결은 `INVALID_TRANSITION`, 번호 중복은 `DUPLICATE`이며 전체가 롤백된다.
 - ECO 응답의 `ecrId`는 ECR 없이 만든 ECO에서 null이다. ECO 직접 생성은 그대로이며, ECO의 상태는 ECR의 상태를 바꾸지 않는다. ECR 응답의 `ecoStatus`는 연결 ECO의 현재 상태다.
-- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`).
+- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`). 상신·승인·반려·회수의 전후 값은 `상태 draftRevision=N`이다. 상신 뒤 반려되어 내용을 고치면 처음 상신한 내용은 남지 않는다.
 
 **품목 PDF 첨부(3-A)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
 
