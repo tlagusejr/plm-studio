@@ -4,7 +4,7 @@ package studio.plm.pdm.api
 enum class EcoImpactStatus {
     /**
      * 모두 계산했다. 경로가 비면 가장 나중에 발행된 BOM 개정만 따라갔을 때 쓰는 곳이 없다는 뜻이다.
-     * 과거에 발행된 하위 BOM을 아직 고정한 상위는 세지 않는다.
+     * 과거에 발행된 하위 BOM을 아직 고정한 연결은 따라가지 않는다.
      */
     CALCULATED,
 
