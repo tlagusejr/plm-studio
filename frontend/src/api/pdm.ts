@@ -262,11 +262,12 @@ export const pdmApi = {
     revisionId: string,
     attachmentId: string,
     disposition: 'inline' | 'attachment',
+    contentType: string,
     ctx: RequestContext,
   ): Promise<DocumentDownload> {
     return requestBlob(
       withQuery(`${attachmentsPath(scopeId, partId, revisionId)}/${encodeURIComponent(attachmentId)}/content`, { disposition }),
-      { ctx, accept: fileAccept('application/pdf') },
+      { ctx, accept: fileAccept(contentType) },
     );
   },
 

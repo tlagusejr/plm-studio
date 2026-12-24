@@ -88,10 +88,10 @@ data class PartCreate(val number: String, val name: String, val description: Str
 /** 최신 IN_WORK 개정의 편집 필드 전체를 교체한다. */
 data class PartPut(val name: String, val description: String? = null, val unit: String)
 
-/** Vault 문서의 고정 개정을 품목 개정에 PDF로 붙인다. 파일을 새로 올리지 않는다. */
+/** Vault 문서의 고정 개정을 품목 개정에 붙인다. PDF와 STEP 파일만 받는다. 파일을 새로 올리지 않는다. */
 data class PartAttachmentLink(val documentId: String, val documentRevisionId: String)
 
-/** 품목 개정의 PDF 첨부. 문서가 더 개정돼도 연결할 때의 개정·파일·해시를 그대로 가리킨다. */
+/** 품목 개정의 PDF·STEP 첨부. 형식은 [file] 이름의 확장자로 구분한다. 문서가 더 개정돼도 연결할 때의 개정·파일·해시를 그대로 가리킨다. */
 data class PartAttachmentView(
     val id: String,
     val partRevisionId: String,

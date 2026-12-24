@@ -155,7 +155,7 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 | `PdmReferenceReader` | A: PART, BOM · B: DOCUMENT, ECO, ECN, ECR | `PdmObjectRefResolver` |
 | `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃, 결재 중인 ECR | `PdmScopeService` |
 | `PdmDemoContributor` | Wave 1 `@Order(10)`, A `@Order(20)`, B `@Order(30)` | `DemoSeed` |
-| `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF 첨부 |
+| `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF·STEP 첨부 |
 
 - 유형별 포트는 `entityType` 하나에 빈 하나다. 중복 등록은 오류다. 미등록이면 릴리스 대상은 404, 참조는 없음으로 처리하고 결재 대상은 조립 오류다. 기능이 하나도 없어도 앱은 기동한다.
 - core의 `ApprovalDecisionHandler`, `ApprovalTargetHandler`(PDM), `RevisionScheme`(PDM), `ObjectRefResolver`(PDM)를 따로 등록하지 않는다. 이미 공통 구현이 있거나 `PdmApprovalSubject`가 겸한다.
@@ -216,11 +216,15 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - ECO 응답의 `ecrId`는 ECR 없이 만든 ECO에서 null이다. ECO 직접 생성은 그대로이며, ECO의 상태는 ECR의 상태를 바꾸지 않는다. ECR 응답의 `ecoStatus`는 연결 ECO의 현재 상태다.
 - 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`). 상신·승인·반려·회수의 전후 값은 `상태 draftRevision=N`이다(#40 이전의 상신·승인 기록에는 상태만 있다). 상신 뒤 반려되어 내용을 고치면 처음 상신한 내용은 남지 않는다.
 
-**품목 PDF 첨부(3-A)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
+**품목 PDF·STEP 첨부(3-A, STEP은 #30)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
 
 - 읽기는 범위 읽기 권한(멤버·ADMIN)이다. 연결·해제는 품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에서만 하고, `If-Match`가 필수이며 감사 `PART_ATTACHMENT_LINKED`·`PART_ATTACHMENT_UNLINKED`를 남긴다. 중복 연결은 409 `DUPLICATE`, 낡은 버전은 `STALE_VERSION`, 그 밖의 개정은 `INVALID_TRANSITION`이다.
 - 새 품목 반복·개정은 직전 개정의 연결을 같은 고정 값으로 복사한다. 해제는 연결 행만 지우고 문서와 파일은 남긴다.
-- 저장 파일은 한 번만 열어 크기, 형식, 해시를 차례로 확인하고, 연 파일을 그대로 처음부터 스트림으로 보낸다. 확인한 뒤 같은 경로의 파일을 다른 파일로 바꿔치기해도 확인한 내용이 나간다(파일을 제자리에서 고쳐 쓰는 변경은 막지 않는다). `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`. `;` 뒤 파라미터는 무시), `%PDF-` 시작, 20MB 상한을 연결과 본문 읽기 때 확인한다. 위반은 400이다. **악성 코드 검사가 아니다.**
+- 저장 파일은 한 번만 열어 크기, 형식, 해시를 차례로 확인하고, 연 파일을 그대로 처음부터 스트림으로 보낸다. 확인한 뒤 같은 경로의 파일을 다른 파일로 바꿔치기해도 확인한 내용이 나간다(파일을 제자리에서 고쳐 쓰는 변경은 막지 않는다). 형식은 파일 이름의 확장자로 정하고 아래 조건과 20MB 상한을 연결과 본문 읽기 때 확인한다. MIME은 `;` 뒤 파라미터를 무시한다. 위반은 400이다. **악성 코드 검사가 아니다.** STEP의 내용(모델 구조, 치수)도 검사하지 않는다.
+  - PDF: `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`), `%PDF-` 시작.
+  - STEP: `.step`·`.stp` 이름, MIME(빈 값·`model/step`·`application/step`·`application/x-step`·`application/octet-stream`), `ISO-10303-21;` 시작.
+- PDF 본문은 `application/pdf`이고 `disposition`에 따라 화면에서 열거나 내려받는다. STEP 본문은 `application/octet-stream`이고 `disposition=inline`을 요청해도 `Content-Disposition: attachment`로 보낸다. 두 형식 모두 `nosniff`와 `private, no-store`를 붙인다.
+- 첨부 응답의 필드는 두 형식이 같다. 화면은 `file.fileName`의 확장자로 구분한다.
 - 저장소가 꺼져 있으면 연결과 본문은 404이고 목록과 해제는 된다.
 - 본문의 `disposition` 값은 범위·소속(404)과 읽기 권한(403)을 확인한 뒤에 검사한다(400).
 - 문서 개정의 발행 여부는 표시만 한다. ECO 대상과 품목 발행 조건은 바꾸지 않는다.
