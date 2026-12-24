@@ -296,6 +296,8 @@ python tools/gates/integration.py --stage integration --base <동결 SHA>
 
 실행기는 SQL 게이트, 게이트 fixture, `gradlew clean check :plm-app:bootJar`, `npm ci`, Vitest, 프런트 빌드를 실행하고 종료 코드를 모두 확인한다. 통합 단계는 이어서 bootJar와 `dist`를 메모리 H2로 띄워 Playwright를 실행한다. 마지막에 이번 실행의 XML·JSON만 읽어 건수를 판정한다. 로그와 `summary.json`은 `.local/gates/<실행 ID>/`에 남는다.
 
+CI는 같은 실행기를 `--part server`(E2E를 뺀 전부)와 `--part e2e`(bootJar·`dist` 빌드와 Playwright)로 나눠 `build-test`·`e2e` 작업에서 동시에 돌린다. 각 작업은 자기 결과만 판정하고, 필수 검사 `integration-gate`는 두 작업이 모두 성공해야 통과한다. 옵션 없이 실행하는 로컬 게이트는 전체를 실행한다.
+
 - 8080이나 5173을 다른 프로세스가 쓰면 실패한다. 그 프로세스는 건드리지 않는다.
 - Playwright 브라우저가 없으면 `npx.cmd playwright install chromium`을 먼저 실행하거나 `PLAYWRIGHT_CHANNEL`을 지정한다.
 - `summary.json`의 `dirty`가 비어 있을 때만 그 SHA의 결과로 인정한다.
