@@ -493,22 +493,28 @@ class BomService(
         }
     }
 
+    /**
+     * 품목 순환을 막는다. 비교 대상은 각 BOM의 최신 개정, 발행된 개정, 그리고 이들이 하위로 고정한 개정이다.
+     *
+     * 새 반복으로 대체됐고 아무도 고정하지 않은 미발행 개정은 고칠 수도 지울 수도 없으므로 새 구조를 막지 않는다.
+     */
     private fun requireAcyclic(
         scopeId: String,
         rootPartId: String,
         proposed: List<ValidatedLine>,
         excludeRevisionId: String,
     ) {
-        val scopeRevisions = bomRevisions.findAllInScope(scopeId).associateBy { it.id }
-        val adjacency = mutableMapOf<String, MutableList<String>>()
-        lines.findAllInScope(scopeId)
-            .filter { it.bomRevisionId != excludeRevisionId }
-            .forEach { line ->
-                val root = scopeRevisions[line.bomRevisionId]?.rootPartId ?: return@forEach
-                adjacency.getOrPut(root) { mutableListOf() } += line.childPartId
-            }
-        proposed.forEach { line ->
-            adjacency.getOrPut(rootPartId) { mutableListOf() } += line.childPart.id
+        val adjacency = mutableMapOf<String, MutableSet<String>>()
+        proposed.forEach { line -> adjacency.getOrPut(rootPartId) { mutableSetOf() } += line.childPart.id }
+        val visited = mutableSetOf(excludeRevisionId)
+        var pending = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId)) +
+            proposed.mapNotNull { it.childBomRevisionId }
+        while (true) {
+            pending = pending.filterTo(mutableSetOf()) { visited.add(it) }
+            if (pending.isEmpty()) break
+            val edges = lines.findEdges(pending)
+            edges.forEach { adjacency.getOrPut(it.rootPartId) { mutableSetOf() } += it.childPartId }
+            pending = edges.mapNotNullTo(mutableSetOf()) { it.childBomRevisionId }
         }
 
         fun reachesRoot(childPartId: String): Boolean {

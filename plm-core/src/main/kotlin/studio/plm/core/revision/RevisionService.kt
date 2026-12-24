@@ -168,6 +168,11 @@ class RevisionService(
             withFiles(revisions.findLatestReleased(module, entityType, ownerIds.toSet())).associateBy { it.ownerRef.entityId }
         }
 
+    /** 최신이거나 릴리스된 리비전의 ID. 새 반복으로 대체된 미릴리스 리비전만 빠진다. */
+    @Transactional(readOnly = true)
+    fun findLatestOrReleasedIds(module: String, entityType: String, ownerIds: Collection<String>): Set<String> =
+        if (ownerIds.isEmpty()) emptySet() else revisions.findLatestOrReleasedIds(module, entityType, ownerIds.toSet()).toSet()
+
     /** 최신순 전체 이력. */
     @Transactional(readOnly = true)
     fun history(owner: ExternalArtifactRef): List<RevisionView> = withFiles(

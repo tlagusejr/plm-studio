@@ -80,6 +80,52 @@ class BomServiceTest(
     }
 
     @Test
+    fun `대체된 미발행 반복에만 남은 연결은 새 구조를 막지 않는다`() {
+        val x = createPart("C-100")
+        val y = createPart("C-110")
+        val bomX = createBom(x, listOf(line(y)))
+        val bomY = createBom(y, emptyList())
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(line(x))) }
+
+        nextBomRevision(bomX, x, RevisionChange.NEW_ITERATION)
+        putLines(bomX, x, emptyList())
+
+        assertThat(putLines(bomY, y, listOf(line(x))).lines.single().childPartId).isEqualTo(x.id)
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomX, x, listOf(line(y))) }
+    }
+
+    @Test
+    fun `대체된 반복이라도 하위 BOM으로 고정하면 순환으로 막는다`() {
+        val x = createPart("C-200")
+        val y = createPart("C-210")
+        val z = createPart("C-220")
+        val oldX = createBom(x, listOf(line(y)))
+        val bomY = createBom(y, emptyList())
+        nextBomRevision(oldX, x, RevisionChange.NEW_ITERATION)
+        putLines(oldX, x, emptyList())
+        val pinned = line(x, childBomRevisionId = oldX.revision.revisionId)
+
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(pinned)) }
+
+        // 다른 BOM이 고정한 경우에도 그 BOM을 거쳐 이어지는 순환을 찾는다.
+        createBom(z, listOf(pinned))
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(line(z))) }
+    }
+
+    @Test
+    fun `발행된 개정의 연결은 다음 개정에서 빠져도 순환 검사에 남는다`() {
+        val x = createPart("C-300")
+        val y = createPart("C-310")
+        val bomX = createBom(x, listOf(line(y)))
+        val bomY = createBom(y, emptyList())
+        data.release(scope, bomX.revision.revisionId)
+        nextBomRevision(bomX, x, RevisionChange.NEW_REVISION)
+        putLines(bomX, x, emptyList())
+
+        assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(line(x))) }
+    }
+
+    @Test
     fun `BOM-02 공유 하위 조립품이 경로마다 따로 나오고 누계 수량이 정확하다`() {
         val root = createPart("A-200")
         val shared = createPart("A-210")
@@ -405,6 +451,20 @@ class BomServiceTest(
         val saved = boms.put(scope.id, created.result.id, scope.editor, scope.version, BomPut(root.revision.revisionId, lines))
         scope.version = saved.scopeVersion
         return saved.result
+    }
+
+    private fun putLines(bom: BomDetail, root: PartView, lines: List<BomLineInput>): BomDetail {
+        val saved = boms.put(scope.id, bom.id, scope.editor, scope.version, BomPut(root.revision.revisionId, lines))
+        scope.version = saved.scopeVersion
+        return saved.result
+    }
+
+    private fun nextBomRevision(bom: BomDetail, root: PartView, change: RevisionChange): BomDetail {
+        val created = boms.createRevision(
+            scope.id, bom.id, scope.editor, scope.version, BomRevisionCreate(change, root.revision.revisionId),
+        )
+        scope.version = created.scopeVersion
+        return created.result
     }
 
     private fun assertCode(code: ErrorCode, block: () -> Unit) {
