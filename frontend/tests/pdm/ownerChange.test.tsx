@@ -136,7 +136,7 @@ describe('소유자 변경', () => {
             reloadToken={0}
             explicitReloadToken={0}
             isPm
-            isOwnerPm={false}
+            canCancelProject={false}
             isReadOnly={false}
             onRemoteVersionDetected={() => {}}
             onReloadAll={onReloadAll}
@@ -150,11 +150,61 @@ describe('소유자 변경', () => {
     expect(screen.queryByTestId('member-make-owner-u-engineer')).not.toBeInTheDocument();
     await user.click(await screen.findByTestId('member-make-owner-u-director'));
     const modal = await screen.findByTestId('project-owner-change-modal');
-    expect(modal).toHaveTextContent('정임원');
+    expect(modal).toHaveTextContent(/프로젝트 취소 권한은 박피엠.*에게 남습니다/);
     expect(puts).toEqual([]);
     await user.click(within(modal).getByTestId('project-owner-change-submit'));
     await waitFor(() => expect(onReloadAll).toHaveBeenCalled());
     expect(puts).toEqual([['"7"', { ownerId: 'u-director' }]]);
     await waitFor(() => expect(screen.queryByTestId('project-owner-change-modal')).not.toBeInTheDocument());
+  });
+
+  it('취소 권한이 원래 소유자에게 남으면 그 사람만 취소와 권한 넘기기를 본다', async () => {
+    const puts: unknown[] = [];
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/projects/p-1/owner' && req.method === 'PUT') {
+        puts.push(req.body);
+        return jsonResponse({ projectId: 'p-1', projectVersion: 8, result: {} });
+      }
+      return jsonResponse({ projectVersion: 7, items: [] });
+    });
+    const project: Project = {
+      id: 'p-1', code: 'NPD-1', name: '모듈', ownerId: 'u-director', status: 'ACTIVE', currentStage: 'PLAN', progress: 0,
+      startDate: '2027-01-01', endDate: '2027-06-30', myRole: 'PM', projectVersion: 7, cancelOwnerId: 'u-pm',
+    };
+    const tab = (canCancelProject: boolean, login: string) => (
+      <MemoryRouter key={login}>
+        <SessionProvider initialLogin={login}>
+          <OverviewTab
+            project={project}
+            members={[
+              { userId: 'u-pm', displayName: '박피엠', role: 'PM' },
+              { userId: 'u-director', displayName: '정임원', role: 'PM' },
+            ]}
+            membersVersion={7}
+            reloadToken={0}
+            explicitReloadToken={0}
+            isPm
+            canCancelProject={canCancelProject}
+            isReadOnly={false}
+            onRemoteVersionDetected={() => {}}
+            onReloadAll={async () => {}}
+            onNavigateViolation={() => {}}
+          />
+        </SessionProvider>
+      </MemoryRouter>
+    );
+    const view = render(tab(false, 'director'));
+    await waitFor(() => expect(screen.getByTestId('project-cancel-owner')).toHaveTextContent('취소 권한 박피엠'));
+    expect(screen.queryByTestId('open-cancel-project-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('project-give-cancel-btn')).not.toBeInTheDocument();
+
+    view.rerender(tab(true, 'pm'));
+    expect(await screen.findByTestId('open-cancel-project-btn')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('project-give-cancel-btn'));
+    const modal = await screen.findByTestId('project-owner-change-modal');
+    expect(modal).toHaveTextContent('이제 정임원만 프로젝트를 취소할 수 있습니다.');
+    await user.click(within(modal).getByTestId('project-owner-change-submit'));
+    await waitFor(() => expect(puts).toEqual([{ ownerId: 'u-director' }]));
   });
 });

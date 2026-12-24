@@ -125,6 +125,8 @@ export interface Project {
   endDate: string;
   myRole: ProjectRole | null;
   projectVersion: number;
+  /** 취소할 수 있는 PM이 소유자와 다를 때만 값이 있다. */
+  cancelOwnerId?: string | null;
 }
 
 export interface ProjectList {

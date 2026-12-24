@@ -30,6 +30,9 @@ class Project(
     var currentSeq = 1
     var changeSeq = 0L
 
+    /** 취소 권한을 가진 사람. 소유자와 같으면 null이다. */
+    var cancelOwnerId: String? = null
+
     @Transient
     var lockedVersion: Long? = null
 

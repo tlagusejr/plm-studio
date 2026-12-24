@@ -209,7 +209,7 @@ export const ProjectDetailPage: React.FC = () => {
 
   const isPm = project.myRole === 'PM';
   const isMember = project.myRole === 'MEMBER';
-  const isOwnerPm = isPm && currentUser?.id === project.ownerId;
+  const canCancelProject = isPm && currentUser?.id === (project.cancelOwnerId ?? project.ownerId);
   const isReadOnly = project.status !== 'ACTIVE';
   const scopeKey = `${sessionEpoch}:${project.id}`;
 
@@ -324,7 +324,7 @@ export const ProjectDetailPage: React.FC = () => {
             reloadToken={reloadToken}
             explicitReloadToken={explicitReloadToken}
             isPm={isPm}
-            isOwnerPm={isOwnerPm}
+            canCancelProject={canCancelProject}
             isReadOnly={isReadOnly}
             onRemoteVersionDetected={handleRemoteVersionDetected}
             onReloadAll={reloadAll}

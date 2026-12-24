@@ -15,7 +15,8 @@ interface OverviewTabProps {
   reloadToken: number;
   explicitReloadToken: number;
   isPm: boolean;
-  isOwnerPm: boolean;
+  /** 취소 권한을 가진 PM인지. 소유자를 다른 PM이 바꿨다면 소유자와 다를 수 있다. */
+  canCancelProject: boolean;
   isReadOnly: boolean;
   onRemoteVersionDetected: (version: number) => void;
   onReloadAll: (options?: { explicit?: boolean }) => Promise<void>;
@@ -29,7 +30,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   reloadToken,
   explicitReloadToken,
   isPm,
-  isOwnerPm,
+  canCancelProject,
   isReadOnly,
   onRemoteVersionDetected,
   onReloadAll,
@@ -279,7 +280,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         <section className="border border-[#e0e0e0] bg-white p-5 space-y-4">
           <div className="flex items-center justify-between border-b border-[#e0e0e0] pb-3">
             <h2 className="text-sm font-semibold text-[#161616]">프로젝트 기본 정보 및 기간</h2>
-            {isOwnerPm && !isReadOnly && (
+            {canCancelProject && !isReadOnly && (
               <Button
                 variant="danger"
                 size="sm"
@@ -305,6 +306,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               <div>
                 <span className="text-[#525252] block">소유 PM</span>
                 <span className="font-medium text-[#161616]">{userDisplayName(project.ownerId)}</span>
+                {project.cancelOwnerId && (
+                  <span className="text-[#525252] block" data-testid="project-cancel-owner">
+                    취소 권한 {userDisplayName(project.cancelOwnerId)}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -472,7 +478,18 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                       </td>
                       {isPm && !isReadOnly && (
                         <td className="py-2.5 px-3 text-right">
-                          {isOwner ? (
+                          {isOwner && project.cancelOwnerId && canCancelProject ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={memberBusy}
+                              data-testid="project-give-cancel-btn"
+                              onClick={() => setNextOwner(m)}
+                              aria-label={`${m.displayName}에게 취소 권한 넘기기`}
+                            >
+                              취소 권한 넘기기
+                            </Button>
+                          ) : isOwner ? (
                             <span className="text-[#525252]">고정</span>
                           ) : (
                             <div className="flex justify-end gap-1">
@@ -573,16 +590,21 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       {/* Cancel Project Modal */}
       <Modal
         open={nextOwner !== null}
-        title="소유자 변경"
+        title={nextOwner?.userId === project.ownerId ? '취소 권한 넘기기' : '소유자 변경'}
         onClose={() => setNextOwner(null)}
         testId="project-owner-change-modal"
       >
         <div className="space-y-4">
           <p className="text-sm text-[#161616]">
-            소유자를 {userDisplayName(project.ownerId)}에서 {nextOwner?.displayName}(으)로 바꿉니다.
+            {nextOwner?.userId === project.ownerId
+              ? `소유자 ${nextOwner.displayName}에게 프로젝트 취소 권한을 넘깁니다.`
+              : `소유자를 ${userDisplayName(project.ownerId)}에서 ${nextOwner?.displayName ?? ''}(으)로 바꿉니다.`}
           </p>
           <p className="text-xs text-[#525252]">
-            이전 소유자는 PM으로 남습니다. 프로젝트 취소는 새 소유자만 할 수 있고, 변경은 감사 기록에 남습니다.
+            {canCancelProject || nextOwner?.userId === project.cancelOwnerId
+              ? `이제 ${nextOwner?.displayName ?? ''}만 프로젝트를 취소할 수 있습니다.`
+              : `프로젝트 취소 권한은 ${userDisplayName(project.cancelOwnerId ?? project.ownerId)}에게 남습니다.`}{' '}
+            이전 소유자는 PM으로 남고, 변경은 감사 기록에 남습니다.
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="tertiary" onClick={() => setNextOwner(null)}>
@@ -594,7 +616,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               data-testid="project-owner-change-submit"
               onClick={() => nextOwner && void handleChangeOwner(nextOwner.userId)}
             >
-              {memberBusy ? '바꾸는 중...' : '소유자 변경'}
+              {memberBusy ? '바꾸는 중...' : nextOwner?.userId === project.ownerId ? '취소 권한 넘기기' : '소유자 변경'}
             </Button>
           </div>
         </div>
