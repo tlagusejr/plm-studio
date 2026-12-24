@@ -11,7 +11,7 @@
 
 ## 두 번째 문장만 실패했을 때
 
-SQL은 `owner_change_rule` 열을 더하고, 이어서 값의 범위를 막는 CHECK 제약을 더한다. MySQL은 DDL을 한 문장씩 커밋하므로 두 번째가 실패해도 열은 남는다. 서버는 기동하지 못하고, 원인을 없앤 뒤 다시 띄워도 `Detected failed migration` 때문에 계속 멈춘다. SQL 파일은 고치지 않는다.
+SQL은 `owner_change_rule` 열을 더하고, 이어서 값의 범위를 막는 CHECK 제약을 더한다. MySQL은 DDL을 한 문장씩 커밋하므로 두 번째가 실패해도 열은 남는다. 서버는 기동하지 못하고, 원인을 없앤 뒤 다시 띄워도 `Migrations have failed validation` 오류로 계속 멈춘다. SQL 파일은 고치지 않는다.
 
 1. 서버를 모두 내리고 DB를 백업한다.
 2. 상태를 확인한다. 아래와 같을 때만 다음으로 간다.
