@@ -132,26 +132,29 @@ class EcoImpactHttpTest : BomTreeDepthFixture() {
     }
 
     @Test
-    fun `이전 개정을 거치는 단이 깊어도 질의 수가 늘지 않는다`() {
-        fun queriesAt(depth: Int): Int {
+    fun `이전 개정을 거치는 단과 상위가 늘어도 질의 수가 늘지 않는다`() {
+        fun queriesAt(depth: Int, parents: Int): Int {
             scope = newScope()
             val leaf = part("L")
             val roots = List(depth) { part("T-${10 + it}") }
             val boms = mutableListOf<JsonNode>()
             roots.forEach { root -> boms.add(bom(root, line(if (boms.isEmpty()) leaf else roots[boms.size - 1], boms.lastOrNull()))) }
-            release((roots + listOf(leaf)).map { "PART" to it } + boms.map { "BOM" to it })
-            // 맨 위를 뺀 모든 단의 새 개정이 비어 있어, 맨 위에서 고정한 이전 개정만 L로 이어진다.
-            boms.dropLast(1).forEachIndexed { index, bom -> repin(bom, roots[index]) }
+            val tops = List(parents) { part("U-${10 + it}") }
+            val topBoms = tops.map { bom(it, line(roots.last(), boms.last())) }
+            release((roots + tops + listOf(leaf)).map { "PART" to it } + (boms + topBoms).map { "BOM" to it })
+            // 아래 단의 새 개정이 모두 비어 있어, 맨 위의 상위들이 고정한 이전 개정만 L로 이어진다.
+            boms.forEachIndexed { index, bom -> repin(bom, roots[index]) }
             val eco = eco(item("PART", revise("PART", leaf), from = leaf))
 
             lateinit var item: JsonNode
             val captured = sql.capture { item = impact(eco)["items"].single() }
-            assertThat(revisionPaths(item)).containsExactly(boms.map { it.revisionId })
-            assertThat(superseded(item)).isEqualTo(boms.dropLast(1).map { it.revisionId })
+            val older = boms.map { it.revisionId }
+            assertThat(revisionPaths(item)).containsExactlyInAnyOrderElementsOf(topBoms.map { older + it.revisionId })
+            assertThat(superseded(item)).isEqualTo(older)
             return captured.statements.size
         }
 
-        assertThat(queriesAt(12)).isEqualTo(queriesAt(3))
+        assertThat(setOf(queriesAt(depth = 2, parents = 1), queriesAt(depth = 12, parents = 1), queriesAt(depth = 2, parents = 10))).hasSize(1)
     }
 
     @Test
