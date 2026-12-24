@@ -30,6 +30,14 @@ $env:PLM_DEMO='true'; $env:PLM_SEED='true'
 
 데모 모드에서는 `X-Demo-User: pm`처럼 login을 헤더로 보낸다. 계정은 admin, pm, engineer, qa, director, viewer, outsider다.
 
+**Swagger UI**
+
+위 명령으로 띄운 뒤 <http://127.0.0.1:8080/swagger-ui>를 연다. `docs/openapi.yaml`(PMS)과 `docs/pdm/openapi.yaml`(PDM)을 그대로 보여 주며 위쪽 Select a definition에서 바꿔 고른다.
+
+- 호출하려면 **Authorize**에 데모 계정 login(예: `pm`)을 넣는다.
+- 쓰기의 `If-Match`에는 마지막으로 조회한 `projectVersion`(PDM은 `scopeVersion`)을 큰따옴표까지 넣는다(예: `"12"`).
+- `bootRun`의 `local`·`test` 프로파일에서만 열린다. `bootJar`에는 화면과 명세를 넣지 않는다. 명세를 고치면 다시 띄워야 반영된다.
+
 ## 검증
 
 ```powershell

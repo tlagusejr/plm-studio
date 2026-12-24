@@ -4,6 +4,29 @@ plugins {
     alias(libs.plugins.spring.boot)
 }
 
+val swaggerUi: Configuration by configurations.creating {
+    description = "Swagger UI 배포본. 아래 swaggerUiResources가 풀어서 개발 클래스패스에만 넣는다."
+    isCanBeConsumed = false
+}
+
+// 화면(webjar)과 docs의 계약 파일을 classpath:/swagger-ui/ 한곳에 모은다.
+// webjar를 그대로 의존하면 Spring Boot가 모든 프로파일에서 /webjars/**로 공개하므로 풀어서 쓴다.
+val swaggerUiResources = tasks.register<Sync>("swaggerUiResources") {
+    into(layout.buildDirectory.dir("swagger-ui-resources"))
+    into("swagger-ui") {
+        from({ swaggerUi.map { zipTree(it) } }) {
+            include("META-INF/resources/webjars/swagger-ui/*/**")
+            include("META-INF/LICENSE*", "META-INF/NOTICE*")
+            exclude("**/*.map", "**/swagger-initializer.js", "**/package.json", "**/README.md")
+            eachFile { path = "swagger-ui/$name" }
+            includeEmptyDirs = false
+        }
+        from("src/swagger")
+        from(rootProject.file("docs/openapi.yaml")) { rename { "pms.yaml" } }
+        from(rootProject.file("docs/pdm/openapi.yaml")) { rename { "pdm.yaml" } }
+    }
+}
+
 dependencies {
     implementation(project(":plm-core"))
     implementation(project(":pms"))
@@ -15,6 +38,10 @@ dependencies {
     runtimeOnly(libs.flyway.mysql)
     runtimeOnly(libs.h2)
     runtimeOnly(libs.mysql.connector.j)
+
+    swaggerUi(libs.swagger.ui)
+    // bootRun과 테스트에서만 보인다. bootJar에는 들어가지 않는다.
+    testAndDevelopmentOnly(files(swaggerUiResources))
 
     testImplementation(testFixtures(project(":pms")))
     testImplementation(testFixtures(project(":pdm")))
