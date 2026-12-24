@@ -309,20 +309,24 @@ class BomService(
         val bom = requireBom(scopeId, bomId)
         val (fromRow, _) = requireRevision(bom.id, fromRevisionId)
         val (toRow, _) = requireRevision(bom.id, toRevisionId)
-        val fromLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(fromRow.id).associateBy { it.lineKey }
-        val toLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(toRow.id).associateBy { it.lineKey }
-        val fromViews = toLineViews(fromLines.values.toList())
-        val toViews = toLineViews(toLines.values.toList())
-        val keys = (fromLines.keys + toLines.keys).sorted()
-        val entries = keys.mapNotNull { key ->
-            val beforeRow = fromLines[key]
-            val afterRow = toLines[key]
-            val before = beforeRow?.let { fromViews.getValue(it.id) }
-            val after = afterRow?.let { toViews.getValue(it.id) }
-            val kinds = diffKinds(beforeRow, afterRow)
-            if (kinds.isEmpty()) null else BomDiffEntry(key, kinds, before, after)
-        }
+        val entries = lineChanges(listOf(fromRow.id to toRow.id)).getValue(toRow.id)
         return PdmItemResponse(scope.version, BomDiff(bomId, fromRevisionId, toRevisionId, entries))
+    }
+
+    /** 변경 전·후 개정 ID의 쌍마다 직속 행 차이를 후 개정 ID로 돌려준다. 질의 수는 쌍의 수에 따라 늘지 않는다. 소속은 호출자가 확인한다. */
+    internal fun lineChanges(pairs: List<Pair<String, String>>): Map<String, List<BomDiffEntry>> {
+        if (pairs.isEmpty()) return emptyMap()
+        val rows = lines.findAllByBomRevisionIdIn(pairs.flatMap { it.toList() }.toSet())
+        val views = toLineViews(rows)
+        val byRevision = rows.groupBy { it.bomRevisionId }.mapValues { (_, own) -> own.associateBy { it.lineKey } }
+        return pairs.associate { (fromId, toId) ->
+            val before = byRevision[fromId].orEmpty()
+            val after = byRevision[toId].orEmpty()
+            toId to (before.keys + after.keys).sorted().mapNotNull { key ->
+                val kinds = diffKinds(before[key], after[key])
+                if (kinds.isEmpty()) null else BomDiffEntry(key, kinds, before[key]?.let { views.getValue(it.id) }, after[key]?.let { views.getValue(it.id) })
+            }
+        }
     }
 
     /** 같은 라인 키의 변경 종류. 바뀐 것이 없으면 빈 목록이다. */

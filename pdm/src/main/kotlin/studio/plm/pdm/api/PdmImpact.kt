@@ -1,0 +1,62 @@
+package studio.plm.pdm.api
+
+/** ECO 대상 하나의 영향 계산 결과. */
+enum class EcoImpactStatus {
+    /** 모두 계산했다. 경로나 행 차이가 비어 있으면 영향이 없는 것이다. */
+    CALCULATED,
+
+    /** 전개 상한에 걸려 일부 경로만 담았다. 비어 있어도 영향이 없다는 뜻이 아니다. */
+    PARTIAL,
+
+    /** 첫 발행이라 비교할 변경 전 개정이 없다. */
+    FIRST_RELEASE,
+
+    /** 영향을 계산하지 않는 유형(문서)이다. */
+    NOT_APPLICABLE,
+}
+
+/** 대상 하나의 영향. 계산하지 않은 값은 빈 목록이 아니라 null이다. */
+data class EcoImpactItem(
+    val target: EcoItemView,
+    val status: EcoImpactStatus,
+    /** 품목 대상만. 변경 전 개정을 쓰는 상위 조립품의 경로다. */
+    val usedIn: List<WhereUsedPath>?,
+    /** BOM 대상만. 변경 전과 후의 직속 행 차이다. */
+    val lineChanges: List<BomDiffEntry>?,
+)
+
+/** 저장된 ECO의 대상별 영향. 저장하지 않고 조회할 때마다 계산한다. */
+data class EcoImpact(
+    val ecoId: String,
+    /** 전개 상한에 걸려 [EcoImpactStatus.PARTIAL]인 대상이 있다. */
+    val partial: Boolean,
+    val items: List<EcoImpactItem>,
+)
+
+/** 품목 개정 하나를 쓰는 경로. [partial]이면 상한에 걸리기 전에 최상위까지 닿은 경로만 담은 일부다. */
+data class PartUsagePaths(val paths: List<WhereUsedPath>, val partial: Boolean)
+
+/**
+ * ECO 영향 계산에 필요한 BOM 자료. A(bom)가 구현하고 B(change)가 쓴다.
+ *
+ * 권한과 대상의 소속은 호출자가 확인한다. 잠그지 않고 데이터를 바꾸지 않는다.
+ */
+interface PdmBomImpactSource {
+    /**
+     * 품목 대상이 고정한 변경 전 개정을 쓰는 같은 범위의 EBOM 경로. 각 BOM의 가장 나중에 발행된 개정만 본다.
+     *
+     * 전개와 결과 크기의 상한은 [items] 전체에 한 번 적용한다. 앞에서부터 계산하므로 상한에 걸리면 뒤의 대상은 빈 일부가 될 수 있다.
+     *
+     * @param items fromRevisionId가 있는 품목 대상
+     * @return 변경 전 개정 ID → 경로
+     */
+    fun usagesOfReleased(scopeId: String, items: List<ReleaseItem>): Map<String, PartUsagePaths>
+
+    /**
+     * BOM 대상의 변경 전과 후의 직속 행 차이. BOM 개정 비교 API와 같은 규칙이다.
+     *
+     * @param items fromRevisionId가 있는 BOM 대상
+     * @return 변경 후 개정 ID → 행 차이
+     */
+    fun lineChanges(items: List<ReleaseItem>): Map<String, List<BomDiffEntry>>
+}
