@@ -200,6 +200,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
 - 저장소는 `PdmVaultProperties`만 쓴다. local·test에서만 켤 수 있다. 꺼져 있으면 문서 쓰기와 다운로드는 404다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다.
+- ECO 대상의 번호와 이름은 최종 승인 때 `pdm_eco_item.released_number`·`released_name`(`V202612230018`)에 고정한다. 발행된 ECO와 ECN은 이 값을 보여 주므로, 문서 제목을 새 개정에서 바꿔도 그대로다. 초안과 결재 중에는 지금 값을 보여 준다.
 - ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
 
 **ECR/ECO 분리(3-A)**: ECR은 "왜 바꾸는가", ECO는 "어떻게 바꾸고 발행하는가"다. `pdm_ecr`(`V202612230016`, UNIQUE `scope_id, number`와 `eco_id`)과 `pdm_ecr_item`(`V202612230017`, UNIQUE `ecr_id, entity_type, entity_id`)이 저장한다. `pdm_ecr_item`은 `core_revision`만 FK로 참조한다.

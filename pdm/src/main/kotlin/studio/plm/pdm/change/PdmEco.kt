@@ -63,7 +63,16 @@ class PdmEcoItem(
     val fromRevisionId: String?,
     @Column(name = "to_revision_id", nullable = false, length = 36, updatable = false)
     val toRevisionId: String,
-) : VersionedEntity()
+) : VersionedEntity() {
+    /** 발행 때 고정한 번호와 이름. 발행 전이거나 고정하기 전에 발행된 대상이면 null이다. */
+    @Column(name = "released_number", length = 64)
+    var releasedNumber: String? = null
+        internal set
+
+    @Column(name = "released_name", length = 255)
+    var releasedName: String? = null
+        internal set
+}
 
 /** ECO당 한 건뿐인 ECN 발행 기록. */
 @Entity

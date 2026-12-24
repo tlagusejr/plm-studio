@@ -342,6 +342,38 @@ class EcoHttpTest : PdmFixture() {
     }
 
     @Test
+    fun `발행된 ECO와 ECN의 문서 제목은 다음 개정에서 제목을 바꿔도 그대로다`() {
+        val doc = createDocument(scope, "DOC-RENAME")
+        val docId = doc["id"].asText()
+        val ecoId = createEco(scope, "ECO-RENAME")["id"].asText()
+        putEco(scope, ecoId, listOf(documentItem(scope, doc)))
+        val approvalId = submit(scope, ecoId, listOf(scope.approver))["lastApprovalId"].asText()
+        decide(scope, approvalId, "approve", scope.approver).expect(200)
+        val ecnPath = "/ecns/" + get(scope, "/ecos/$ecoId")["item"]["ecnId"].asText()
+        val issued = get(scope, ecnPath)["item"]
+        assertThat(issued["items"].single()["name"].asText()).isEqualTo("설계 사양서")
+
+        write(scope, "POST", "/documents/$docId/revisions", mapOf("change" to "NEW_REVISION"), scope.editor, 201)
+        write(scope, "PUT", "/documents/$docId", mapOf("title" to "바뀐 제목"))
+
+        assertThat(get(scope, "/documents/$docId")["item"]["title"].asText()).isEqualTo("바뀐 제목")
+        assertThat(get(scope, ecnPath)["item"]).isEqualTo(issued)
+        assertThat(get(scope, "/ecns")["items"].single()).isEqualTo(issued)
+        assertThat(get(scope, "/ecos/$ecoId")["item"]["items"]).isEqualTo(issued["items"])
+
+        // 다음 ECO는 바뀐 제목을 쓰고, 변경 전 개정을 빠뜨리면 상신할 수 없다.
+        val nextId = createEco(scope, "ECO-RENAME-2")["id"].asText()
+        val draft = putEco(scope, nextId, listOf(documentItem(scope, doc)))
+        assertThat(draft["items"].single()["name"].asText()).isEqualTo("바뀐 제목")
+        val submitBody = mapOf("approverIds" to listOf(uid(scope.approver)))
+        val blocked = call("POST", "${scope.path}/ecos/$nextId/submit", scope.editor, scope.version, submitBody).expect(409, "RELEASE_BLOCKED")
+        assertThat(blocked["violations"].map { it["code"].asText() to it["entityId"].asText() }).containsExactly("REQUIRED" to docId)
+        val previous = issued["items"].single()["to"]["revisionId"].asText()
+        putEco(scope, nextId, listOf(documentItem(scope, doc) + ("fromRevisionId" to previous)))
+        submit(scope, nextId, listOf(scope.approver))
+    }
+
+    @Test
     fun `데모 시드는 문서와 ECO를 한 번만 만들고 다음 시드에서 덮어쓰지 않는다`() {
         seeds.seedAll()
         val scopes = call("GET", "/pdm/scopes", "engineer").expect(200)["items"]

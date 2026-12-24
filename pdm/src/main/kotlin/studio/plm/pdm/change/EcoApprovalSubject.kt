@@ -73,8 +73,10 @@ class EcoApprovalSubject(
         val eco = eco(context)
         requireInReview(eco, context)
         if (ecns.existsByEcoId(eco.id)) throw PlmException.duplicate("이미 ECN이 발행된 ECO입니다.")
-        val releaseItems = releaseItems(eco.id)
+        val ecoItems = items.findAllByEcoIdOrderBySortNoAscIdAsc(eco.id)
+        val releaseItems = views.toReleaseItems(ecoItems)
         coordinator.requireValid(context.scope.id, releaseItems, LifecycleState.IN_REVIEW)
+        views.pinLabels(eco.scopeId, ecoItems)
         coordinator.release(context.scope.id, releaseItems, context.actor)
         val ecn = ecns.saveAndFlush(
             PdmEcn(

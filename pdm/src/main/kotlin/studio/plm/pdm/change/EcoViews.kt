@@ -12,7 +12,7 @@ import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.shared.PdmReleaseCoordinator
 import studio.plm.pdm.shared.revisionIds
 
-/** ECO/ECN 응답 조립. 개정 상태는 core_revision의 현재 값이고 번호·이름은 릴리스 대상 SPI에서 얻는다. */
+/** ECO/ECN 응답 조립. 개정 상태는 core_revision의 현재 값이다. 번호·이름은 발행 때 고정한 값, 없으면 릴리스 대상 SPI의 값이다. */
 @Component
 class EcoViews(
     private val revisions: RevisionService,
@@ -35,11 +35,21 @@ class EcoViews(
             EcoItemView(
                 entityType = item.entityType,
                 entityId = item.entityId,
-                number = info?.number ?: item.entityId,
-                name = info?.name ?: item.entityType,
+                number = item.releasedNumber ?: info?.number ?: item.entityId,
+                name = item.releasedName ?: info?.name ?: item.entityType,
                 from = item.fromRevisionId?.let { found[it] }?.toRef(),
                 to = to.toRef(),
             )
+        }
+    }
+
+    /** 발행 시점의 번호와 이름을 대상에 고정한다. 문서 제목처럼 마스터에 있는 값이 나중에 바뀌어도 발행 기록은 그대로다. */
+    fun pinLabels(scopeId: String, items: List<PdmEcoItem>) {
+        val described = coordinator.describe(scopeId, toReleaseItems(items))
+        items.forEach { item ->
+            val info = described[item.toRevisionId] ?: throw PlmException.notFound("ECO 대상 개정을 찾을 수 없습니다.")
+            item.releasedNumber = info.number
+            item.releasedName = info.name
         }
     }
 
