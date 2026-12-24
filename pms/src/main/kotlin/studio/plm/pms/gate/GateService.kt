@@ -20,7 +20,7 @@ import java.time.LocalDate
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class GateViolation(val code: ViolationCode, val message: String, val field: String?, val entityId: String?)
 
-private fun Verification.response() = violations.map { GateViolation(it.code, it.message, it.field, it.entityId) }
+private fun List<Violation>.response() = map { GateViolation(it.code, it.message, it.field, it.entityId) }
 
 data class GateResponse(
     val id: String, val seq: Int, val stage: GateStage, val status: GateStatus, val dueDate: LocalDate,
@@ -107,19 +107,22 @@ class GateService(
     private val baselines: BaselineQueryService,
     private val quality: QualityRead,
     private val revisions: RevisionService,
+    private val pdmTargets: GatePdmTargetService,
 ) {
     fun list(id: String, actor: Actor): ProjectItemsResponse<GateResponse> {
         val scope = projects.requireRead(id, actor)
         return ProjectItemsResponse(scope.version, gates.findAllByProjectIdOrderBySeq(id).map {
             val issues = if (it.status == GateStatus.OPEN || it.status == GateStatus.IN_REVIEW)
-                rules.verify(it, actor).response() else emptyList()
+                (rules.verify(it, actor).violations + pdmTargets.violations(it, actor)).response() else emptyList()
             GateResponse(it.id, it.seq, it.stage, it.status, it.dueDate, it.activeRequestId, it.passedAt, it.baselineId, issues)
         })
     }
 
     fun check(id: String, gateId: String, actor: Actor): GateCheck {
         val scope = projects.requireRead(id, actor)
-        val issues = rules.verify(access.get(id, gateId), actor).response()
+        val gate = access.get(id, gateId)
+        val pdm = if (gate.status == GateStatus.PASSED) emptyList() else pdmTargets.violations(gate, actor)
+        val issues = (rules.verify(gate, actor).violations + pdm).response()
         return GateCheck(scope.version, issues.isEmpty(), issues)
     }
 
@@ -144,14 +147,19 @@ class GateService(
         val scope = projects.lockForWrite(id, actor, version) {
             gate = access.get(id, gateId)
             it.requirePm()
+            pdmTargets.requireSubmitter(gate, actor)
         }
         scope.requireActive()
         validateApprovers(id, actor, ids)
         if (gate.status == GateStatus.IN_REVIEW) throw PlmException(ErrorCode.APPROVAL_PENDING, "결재 중입니다.")
-        val refs = rules.verify(gate, actor).requireEligible()
+        // 링크 검증 훅이 PDM 객체를 읽기 전에 잠근다. 먼저 읽으면 잠금을 기다리는 사이의 변경이 오래된 값으로 보인다.
+        val pdm = pdmTargets.lockForSubmit(gate, actor)
+        val verified = rules.verify(gate, actor)
+        val refs = verified.copy(violations = verified.violations + pdm.violations).requireEligible()
         val approval = engine.submit(SubmitApprovalCommand(PmsRefs.gate(gate.id), PmsRefs.scope(id),
             projects.project(id).name + " · " + gate.stage.name, ids, actor))
         evidence.saveAll(refs.map { GateEvidence(approval.id, it.entityId, it.revisionId!!) })
+        pdmTargets.saveEvidence(approval.id, pdm)
         val next = projects.finishWrite(id)
         return ProjectWriteResponse(id, next, ApprovalResponse.of(approval, next))
     }

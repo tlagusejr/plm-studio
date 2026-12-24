@@ -6,6 +6,7 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 import org.hibernate.annotations.Immutable
 import org.springframework.data.domain.Limit
+import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.Repository
 import studio.plm.core.common.ExternalArtifactRef
 import studio.plm.core.common.ScopeRef
@@ -76,6 +77,25 @@ interface CoreAuditLogRepository : Repository<CoreAuditLog, String> {
         scopeId: String,
         limit: Limit,
     ): List<CoreAuditLog>
+
+    @Query(
+        """
+        select l from CoreAuditLog l
+        where l.scopeModule = :scopeModule and l.scopeId = :scopeId and l.subjectId not in :hidden
+        order by l.occurredAt desc, l.id desc
+        """,
+    )
+    fun findWithoutSubjects(scopeModule: String, scopeId: String, hidden: Collection<String>, limit: Limit): List<CoreAuditLog>
+
+    /** 범위와 다른 모듈의 대상. [module, entityType, entityId] 순이며 개정은 구분하지 않는다. */
+    @Query(
+        """
+        select distinct l.subjectModule, l.subjectType, l.subjectId from CoreAuditLog l
+        where l.scopeModule = :scopeModule and l.scopeId = :scopeId and l.subjectModule <> :scopeModule
+        """,
+    )
+    fun findForeignSubjects(scopeModule: String, scopeId: String): List<Array<Any>>
+
     fun countByScopeModuleAndScopeId(scopeModule: String, scopeId: String): Long
 }
 

@@ -170,6 +170,18 @@ interface CoreRevisionRepository : JpaRepository<CoreRevision, String> {
     )
     fun findLatestReleased(ownerModule: String, ownerType: String, ownerIds: Collection<String>): List<CoreRevision>
 
+    /** 상관 부질의는 잠금 읽기가 아니어서 오래된 스냅샷을 볼 수 있다. 그래서 발행본을 모두 잠가 읽고 호출자가 고른다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query(
+        """
+        select r from CoreRevision r
+        where r.ownerModule = :ownerModule and r.ownerType = :ownerType and r.ownerId in :ownerIds
+          and r.lifecycleState = studio.plm.core.revision.LifecycleState.RELEASED
+        order by r.ownerId, r.sequenceNo
+        """,
+    )
+    fun findReleasedForUpdate(ownerModule: String, ownerType: String, ownerIds: Collection<String>): List<CoreRevision>
+
     @Query(
         """
         select r.id from CoreRevision r

@@ -73,6 +73,7 @@ class GateApprovalHandler(
     private val gates: GateRepository,
     private val projects: ProjectAccessService,
     private val rules: GateRules,
+    private val pdmTargets: GatePdmTargetService,
     private val chain: GatePassChain,
     private val events: GatePassedEventPublisher,
 ) : ApprovalTargetHandler {
@@ -92,6 +93,7 @@ class GateApprovalHandler(
 
     override fun onApproved(context: ApprovalTransitionContext) {
         val gate = pending(context)
+        pdmTargets.requireFinalApprovalSupported(context.approvalId)
         val refs = rules.verify(gate, context.actor).requireEligible()
         val project = projects.project(gate.projectId)
         val next = gates.findByProjectIdAndSeq(project.id, gate.seq + 1)
