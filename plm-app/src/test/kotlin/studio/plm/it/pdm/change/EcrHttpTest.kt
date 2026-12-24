@@ -321,6 +321,32 @@ class EcrHttpTest(@Autowired private val jdbc: JdbcTemplate) : PdmFixture() {
         assertThat(decideSql.statements.none { (it.isUpdate || it.isInsert) && it.touches("core_revision") }).isTrue()
     }
 
+    @Test
+    fun `ECR-10 상신부터 결정까지 같은 초안 버전을 감사 기록에서 이어 볼 수 있다`() {
+        val part = releasedPart("P-ECR-10")
+        val id = createEcr("ECR-10")["id"].asText()
+        fun submitAndDecide(action: String, login: String, comment: String? = null) {
+            putEcr(id, listOf(part), title = "$action 전에 고친 요청")
+            decide(submit(id, scope.approver)["lastApprovalId"].asText(), action, login, comment).expect(200)
+        }
+        submitAndDecide("reject", scope.approver, "근거 부족")
+        submitAndDecide("withdraw", scope.editor)
+        submitAndDecide("approve", scope.approver)
+
+        val transitions = get(scope, "/audit")["items"]
+            .filter { it["subjectRef"]["entityId"].asText() == id }
+            .map { Triple(it["action"].asText().removePrefix("PDM_ECR_"), it["beforeState"].asText(), it["afterState"].asText()) }
+            .filter { it.first in setOf("SUBMITTED", "REJECTED", "WITHDRAWN", "APPROVED") }
+        assertThat(transitions).containsExactlyInAnyOrder(
+            Triple("SUBMITTED", "DRAFT draftRevision=1", "IN_REVIEW draftRevision=1"),
+            Triple("REJECTED", "IN_REVIEW draftRevision=1", "DRAFT draftRevision=2"),
+            Triple("SUBMITTED", "DRAFT draftRevision=2", "IN_REVIEW draftRevision=2"),
+            Triple("WITHDRAWN", "IN_REVIEW draftRevision=2", "DRAFT draftRevision=3"),
+            Triple("SUBMITTED", "DRAFT draftRevision=3", "IN_REVIEW draftRevision=3"),
+            Triple("APPROVED", "IN_REVIEW draftRevision=3", "APPROVED draftRevision=3"),
+        )
+    }
+
     private fun assertLockOrder(captured: SqlCaptureResult, expected: List<String>) {
         val tables = listOf("pdm_scope", "pdm_ecr", "pdm_eco", "pdm_part", "core_revision", "core_approval_request", "core_approval_step")
         val locked = captured.statements.filter { it.isForUpdate }.map { statement -> tables.single { statement.touches(it) } }
