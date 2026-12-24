@@ -30,6 +30,7 @@ import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { PdmOwnerChange } from '../common/PdmOwnerChange';
 
 function ecoTone(status: Eco['status']): BadgeTone {
   switch (status) {
@@ -517,6 +518,20 @@ const EcoDetailPanel: React.FC<{
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                 다시 조회
               </Button>
+              {item.status === 'DRAFT' && (
+                <PdmOwnerChange
+                  scoped={scoped}
+                  entityType="ECO"
+                  entityId={ecoId}
+                  ownerId={item.ownerId}
+                  version={detailQuery.data.scopeVersion}
+                  disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
+                  onChanged={async () => {
+                    await detailQuery.reload();
+                    await listQuery.reload();
+                  }}
+                />
+              )}
               <Button
                 variant="primary"
                 size="sm"

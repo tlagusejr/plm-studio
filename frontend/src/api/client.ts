@@ -23,6 +23,7 @@ import type {
   MemberWriteResult,
   Project,
   ProjectCancel,
+  ProjectOwnerPut,
   ProjectCreate,
   ProjectList,
   ProjectPatch,
@@ -265,6 +266,14 @@ export const plmApi = {
   cancelProject(projectId: string, payload: ProjectCancel, version: number, ctx: RequestContext): Promise<ProjectWriteResult> {
     return requestJson<ProjectWriteResult>(`/projects/${encodeURIComponent(projectId)}/cancel`, {
       method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  putProjectOwner(projectId: string, payload: ProjectOwnerPut, version: number, ctx: RequestContext): Promise<ProjectWriteResult> {
+    return requestJson<ProjectWriteResult>(`/projects/${encodeURIComponent(projectId)}/owner`, {
+      method: 'PUT',
       body: payload,
       ifMatchVersion: version,
       ctx,

@@ -40,6 +40,7 @@ import {
   triggerBrowserDownload,
 } from '../common/pdmHelpers';
 import { pdmPermissions } from '../common/usePdmScope';
+import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import {
   buildBomRows,
   hasFieldErrors,
@@ -477,6 +478,18 @@ export const BomContainer: React.FC<BomContainerProps> = ({
               >
                 루트 품목 상세·역조회
               </Link>
+              <PdmOwnerChange
+                scoped={scoped}
+                entityType="BOM"
+                entityId={bomId}
+                ownerId={detail.ownerId}
+                version={data.detailScopeVersion}
+                disabledReason={revisionCreateDisabledReason}
+                onChanged={async () => {
+                  await dataQuery.reload();
+                  onListChanged();
+                }}
+              />
               {canCreateRevision && latestState === 'IN_WORK' && (
                 <Button
                   variant="tertiary"

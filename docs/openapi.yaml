@@ -184,6 +184,28 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/owner:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+    put:
+      tags: [projects]
+      operationId: putProjectOwner
+      summary: 프로젝트 소유자 변경
+      description: ACTIVE 프로젝트의 PM이 다른 활성 PM에게 넘긴다. 새 소유자가 PM이 아니면 400 OWNER_ROLE_FIXED다. 이전 소유자는 PM으로 남고 감사 PROJECT_OWNER_CHANGED에 이전·새 소유자를 남긴다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectOwnerPut'}
+      responses:
+        '200': {$ref: '#/components/responses/ProjectWritten'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /projects/{projectId}/members:
     parameters:
       - {$ref: '#/components/parameters/ProjectId'}
@@ -1154,6 +1176,11 @@ components:
         startDate: {type: string, format: date}
         endDate: {type: string, format: date}
       example: {endDate: '2027-07-31'}
+    ProjectOwnerPut:
+      type: object
+      required: [ownerId]
+      properties:
+        ownerId: {type: string}
     ProjectCancel:
       type: object
       required: [reason]

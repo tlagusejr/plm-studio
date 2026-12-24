@@ -47,6 +47,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const [addUserId, setAddUserId] = useState('');
   const [addRole, setAddRole] = useState<ProjectRole>('MEMBER');
   const [memberBusy, setMemberBusy] = useState(false);
+  const [nextOwner, setNextOwner] = useState<Member | null>(null);
 
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelBaseVersion, setCancelBaseVersion] = useState<number>(project.projectVersion);
@@ -113,6 +114,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   }, [project, reloadToken, explicitReloadToken, syncFormToProject]);
 
   useEffect(() => {
+    setNextOwner(null);
     setCancelOpen(false);
     setActionError(null);
   }, [sessionEpoch]);
@@ -223,6 +225,21 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       setActionError(err instanceof ApiError ? err : String(err));
     } finally {
       setMemberBusy(false);
+    }
+  };
+
+  const handleChangeOwner = async (userId: string) => {
+    setActionError(null);
+    setMemberBusy(true);
+    try {
+      await plmApi.putProjectOwner(project.id, { ownerId: userId }, membersVersion, getRequestContext());
+      await onReloadAll();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setActionError(err instanceof ApiError ? err : String(err));
+    } finally {
+      setMemberBusy(false);
+      setNextOwner(null);
     }
   };
 
@@ -458,17 +475,31 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                           {isOwner ? (
                             <span className="text-[#525252]">고정</span>
                           ) : (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={memberBusy}
-                              onClick={() => void handleDeleteMember(m.userId)}
-                              aria-label={`${m.displayName} 해제`}
-                              className="text-[#da1e28]"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              해제
-                            </Button>
+                            <div className="flex justify-end gap-1">
+                              {m.role === 'PM' && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={memberBusy}
+                                  data-testid={`member-make-owner-${m.userId}`}
+                                  onClick={() => setNextOwner(m)}
+                                  aria-label={`${m.displayName}에게 소유자 넘기기`}
+                                >
+                                  소유자로 변경
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={memberBusy}
+                                onClick={() => void handleDeleteMember(m.userId)}
+                                aria-label={`${m.displayName} 해제`}
+                                className="text-[#da1e28]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                해제
+                              </Button>
+                            </div>
                           )}
                         </td>
                       )}
@@ -540,6 +571,35 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       </section>
 
       {/* Cancel Project Modal */}
+      <Modal
+        open={nextOwner !== null}
+        title="소유자 변경"
+        onClose={() => setNextOwner(null)}
+        testId="project-owner-change-modal"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[#161616]">
+            소유자를 {userDisplayName(project.ownerId)}에서 {nextOwner?.displayName}(으)로 바꿉니다.
+          </p>
+          <p className="text-xs text-[#525252]">
+            이전 소유자는 PM으로 남습니다. 프로젝트 취소는 새 소유자만 할 수 있고, 변경은 감사 기록에 남습니다.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="tertiary" onClick={() => setNextOwner(null)}>
+              닫기
+            </Button>
+            <Button
+              variant="primary"
+              disabled={memberBusy}
+              data-testid="project-owner-change-submit"
+              onClick={() => nextOwner && void handleChangeOwner(nextOwner.userId)}
+            >
+              {memberBusy ? '바꾸는 중...' : '소유자 변경'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       <Modal
         open={cancelOpen}
         title="프로젝트 취소"

@@ -76,6 +76,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 | VIEWER | O | X | X | X |
 
 - 초안은 소유자만 고친다. MANAGER와 ADMIN도 예외가 아니다(`requireDraftOwner`). 문서 체크아웃은 편집 역할이면 누구나 할 수 있다.
+- 소유자는 MANAGER와 편집 역할인 현재 소유자가 `PUT …/owners/{entityType}/{entityId}`로 바꾼다(`requireOwnerChange`). 대상은 범위·품목·BOM·문서·ECO·ECR이다. 새 소유자는 활성 MANAGER·EDITOR여야 하고 범위는 MANAGER여야 한다. ECO·ECR은 DRAFT일 때만 바꾼다. 문서 체크아웃과 결재 상신자는 바뀌지 않는다. 감사 `PDM_OWNER_CHANGED`에 이전 소유자와 새 소유자를 남긴다. 유형별 구현은 `PdmOwnedTarget`이다.
 - ADMIN은 멤버가 아니어도 읽는다. 쓰기는 ADMIN도 멤버 역할을 따른다.
 - 결재는 지정된 APPROVER만, 회수는 편집 역할(MANAGER·EDITOR)을 유지한 상신자만 한다. 상신 뒤 강등된 상신자의 회수는 버전과 관계없이 403이다. 자기결재는 할 수 없다.
 - 진행 중인 업무가 남은 멤버는 해제하거나 편집 권한 없는 역할로 바꿀 수 없다(`PdmMembershipGuard`). 409 `REFERENCE_IN_USE`이며 위반 코드는 아래와 같다. EDITOR와 MANAGER 사이의 변경은 막지 않는다.

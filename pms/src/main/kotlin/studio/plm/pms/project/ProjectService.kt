@@ -35,6 +35,7 @@ data class ProjectPatch(
     @JsonSetter(nulls = Nulls.FAIL) val endDate: LocalDate? = null,
 )
 data class ProjectCancel(val reason: String)
+data class ProjectOwnerPut(val ownerId: String)
 data class ProjectView(
     val id: String, val code: String, val name: String, val ownerId: String, val status: ProjectStatus,
     val currentStage: GateStage?, val progress: BigDecimal, val startDate: LocalDate, val endDate: LocalDate,
@@ -182,6 +183,22 @@ class ProjectService(
         p.status = ProjectStatus.CANCELLED
         audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_CANCELLED", "ACTIVE", "CANCELLED: ${reason.trim()}")
         return ProjectWriteResponse(id, access.finishWrite(id), p.view(ProjectRole.PM, tasks.findAllByProjectId(id)))
+    }
+
+    /** 프로젝트 소유자를 다른 PM에게 넘긴다. 이전 소유자는 PM으로 남는다. */
+    @Transactional
+    fun changeOwner(id: String, actor: Actor, version: Long, ownerId: String): ProjectWriteResponse<ProjectView> {
+        val scope = access.lockForWrite(id, actor, version) { it.requireOwnerChange() }
+        scope.requireActive()
+        val role = access.requireMember(id, ownerId).role
+        if (role != ProjectRole.PM) throw PlmException.invalidInput(OWNER_ROLE_FIXED, "ownerId", "소유자는 PM이어야 합니다.")
+        if (ownerId == scope.ownerId) throw PlmException.invalidInput(DUPLICATE_VALUE, "ownerId", "이미 이 프로젝트의 소유자입니다.")
+        val p = access.project(id)
+        p.ownerId = ownerId
+        val names = users.findViews(listOf(scope.ownerId, ownerId)).mapValues { it.value.displayName }
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_OWNER_CHANGED",
+            "owner=${names[scope.ownerId]}(${scope.ownerId})", "owner=${names[ownerId]}($ownerId)")
+        return ProjectWriteResponse(id, access.finishWrite(id), p.view(scope.role, tasks.findAllByProjectId(id)))
     }
 
     fun members(id: String, actor: Actor): ProjectItemsResponse<ProjectMemberView> {

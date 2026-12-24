@@ -38,6 +38,9 @@ import type {
   PdmItemsResponse,
   PdmMember,
   PdmMemberPut,
+  PdmOwnedEntityType,
+  PdmOwner,
+  PdmOwnerPut,
   PdmRevisionCreate,
   PdmRevisionView,
   PdmScope,
@@ -70,14 +73,14 @@ function attachmentsPath(scopeId: string, partId: string, revisionId: string): s
 }
 
 /**
- * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 44개 작업).
+ * PDM HTTP 어댑터(docs/pdm/openapi.yaml의 45개 작업).
  *
  * - 기존 범위의 모든 쓰기는 If-Match: "<scopeVersion>"을 보낸다(POST /pdm/scopes만 예외).
  * - 고정 개정을 지정한 조회는 revisionId를 그대로 보낸다. 없으면 404이며 최신본으로 대체하지 않는다.
  * - storageKey·저장 경로는 응답 타입에 없다.
  */
 export const pdmApi = {
-  // Scopes & members (7)
+  // Scopes, members & owners (8)
   listScopes(ctx: RequestContext): Promise<PdmScopeList> {
     return requestJson<PdmScopeList>('/pdm/scopes', { ctx });
   },
@@ -111,6 +114,19 @@ export const pdmApi = {
     return requestJson<PdmWriteResponse<PdmDeletedResult>>(
       `${scopePath(scopeId)}/members/${encodeURIComponent(userId)}`,
       { method: 'DELETE', ifMatchVersion: version, ctx },
+    );
+  },
+  putOwner(
+    scopeId: string,
+    entityType: PdmOwnedEntityType,
+    entityId: string,
+    payload: PdmOwnerPut,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmOwner>> {
+    return requestJson<PdmWriteResponse<PdmOwner>>(
+      `${scopePath(scopeId)}/owners/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`,
+      { method: 'PUT', body: payload, ifMatchVersion: version, ctx },
     );
   },
   listScopeAudit(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Audit>> {

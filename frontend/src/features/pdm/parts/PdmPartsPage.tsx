@@ -37,6 +37,7 @@ import {
 } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { PartAttachmentsSection } from './PartAttachmentsSection';
 
 interface PartFormValue {
@@ -551,6 +552,18 @@ const PartDetailPanel: React.FC<{
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                 다시 조회
               </Button>
+              <PdmOwnerChange
+                scoped={scoped}
+                entityType="PART"
+                entityId={partId}
+                ownerId={item.ownerId}
+                version={detailQuery.data.scopeVersion}
+                disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
+                onChanged={async () => {
+                  await detailQuery.reload();
+                  await listQuery.reload();
+                }}
+              />
               {editable && isLatest && item.revision.state === 'IN_WORK' && (
                 <Button
                   variant="tertiary"

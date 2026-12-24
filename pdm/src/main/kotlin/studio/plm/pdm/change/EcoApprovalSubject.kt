@@ -17,6 +17,7 @@ import studio.plm.pdm.api.EcoStatus
 import studio.plm.pdm.api.LockedPdmScope
 import studio.plm.pdm.api.PdmApprovalSubject
 import studio.plm.pdm.api.PdmMembershipGuard
+import studio.plm.pdm.api.PdmOwnedTarget
 import studio.plm.pdm.api.PdmReference
 import studio.plm.pdm.api.PdmReferenceReader
 import studio.plm.pdm.api.PdmRefs
@@ -145,5 +146,19 @@ class EcoMembershipGuard(private val ecos: PdmEcoRepository) : PdmMembershipGuar
 
     private companion object {
         val ACTIVE_STATUSES = listOf(EcoStatus.DRAFT, EcoStatus.IN_REVIEW)
+    }
+}
+
+/** ECO 소유자 변경. 결재 중이거나 발행된 ECO의 소유자는 기록이므로 바꾸지 않는다. */
+@Component
+class PdmEcoOwnedTarget(private val ecos: PdmEcoRepository) : PdmOwnedTarget {
+    override val entityType = PdmRefs.ECO
+
+    override fun findOwner(scopeId: String, entityId: String): String? = ecos.findByIdAndScopeId(entityId, scopeId)?.ownerId
+
+    override fun changeOwner(scopeId: String, entityId: String, ownerId: String) {
+        val target = ecos.findByIdAndScopeIdForUpdate(entityId, scopeId) ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
+        if (target.status != EcoStatus.DRAFT) throw PlmException.invalidTransition("ECO 초안일 때만 소유자를 바꿀 수 있습니다.")
+        target.ownerId = ownerId
     }
 }

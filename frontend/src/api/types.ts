@@ -154,6 +154,10 @@ export interface ProjectCancel {
   reason: string;
 }
 
+export interface ProjectOwnerPut {
+  ownerId: string;
+}
+
 export interface DashboardProject extends Project {
   overdueTaskCount: number;
   blockingCount: number;
@@ -492,6 +496,19 @@ export interface PdmMember {
 
 export interface PdmMemberPut {
   role: PdmRole;
+}
+
+/** 소유자를 바꿀 수 있는 유형. */
+export type PdmOwnedEntityType = 'SCOPE' | 'PART' | 'BOM' | 'DOCUMENT' | 'ECO' | 'ECR';
+
+export interface PdmOwnerPut {
+  ownerId: string;
+}
+
+export interface PdmOwner {
+  entityType: PdmOwnedEntityType;
+  entityId: string;
+  ownerId: string;
 }
 
 export interface PdmDeletedResult {

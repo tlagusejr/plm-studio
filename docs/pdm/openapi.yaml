@@ -134,6 +134,34 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/owners/{entityType}/{entityId}:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: entityType, in: path, required: true, schema: {type: string}}
+      - {name: entityId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [scopes]
+      operationId: putOwner
+      summary: 소유자 변경
+      description: 'MANAGER와 편집 역할인 현재 소유자만 가능하다. entityType은 SCOPE·PART·BOM·DOCUMENT·ECO·ECR이며 그 밖의 값과 이 범위에 없는 대상은 404다. 새 소유자는 활성 MANAGER·EDITOR여야 하고(SCOPE는 MANAGER) 아니면 400이다. ECO·ECR은 DRAFT일 때만 바꾸며 아니면 409 INVALID_TRANSITION. 감사 PDM_OWNER_CHANGED에 이전·새 소유자를 남긴다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PdmOwnerPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/PdmOwnerView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/audit:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1281,6 +1309,18 @@ components:
       required: [role]
       properties:
         role: {$ref: '#/components/schemas/PdmRole'}
+    PdmOwnerPut:
+      type: object
+      required: [ownerId]
+      properties:
+        ownerId: {type: string}
+    PdmOwnerView:
+      type: object
+      required: [entityType, entityId, ownerId]
+      properties:
+        entityType: {type: string}
+        entityId: {type: string}
+        ownerId: {type: string}
     PdmDeletedResult:
       type: object
       required: [id]

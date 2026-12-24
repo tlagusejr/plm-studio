@@ -25,9 +25,12 @@ class PdmEco(
     val number: String,
     title: String,
     reason: String?,
-    @Column(name = "owner_id", nullable = false, length = 36, updatable = false)
-    val ownerId: String,
+    ownerId: String,
 ) : VersionedEntity() {
+    @Column(name = "owner_id", nullable = false, length = 36)
+    var ownerId: String = ownerId
+        internal set
+
     @Column(name = "title", nullable = false, length = 255)
     var title: String = title
         internal set

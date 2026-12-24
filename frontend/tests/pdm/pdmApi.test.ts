@@ -6,7 +6,7 @@ import { installMockFetch, jsonResponse, type MockRequest } from './testUtils';
 const ctx = { demoUser: 'pm' };
 
 describe('PDM API adapter contract', () => {
-  it('maps all 39 operations to their HTTP paths, verbs, If-Match and multipart bodies', async () => {
+  it('maps all 40 operations to their HTTP paths, verbs, If-Match and multipart bodies', async () => {
     const calls: MockRequest[] = [];
     installMockFetch((req) => {
       calls.push(req);
@@ -52,6 +52,11 @@ describe('PDM API adapter contract', () => {
     await run(() => pdmApi.deleteScopeMember('s1', 'u1', 3, ctx), {
       method: 'DELETE',
       path: `${base}/members/u1`,
+      ifMatch: '"3"',
+    });
+    await run(() => pdmApi.putOwner('s1', 'PART', 'p1', { ownerId: 'u2' }, 3, ctx), {
+      method: 'PUT',
+      path: `${base}/owners/PART/p1`,
       ifMatch: '"3"',
     });
     await run(() => pdmApi.listScopeAudit('s1', ctx), { method: 'GET', path: `${base}/audit` });
@@ -175,7 +180,7 @@ describe('PDM API adapter contract', () => {
     });
     await run(() => pdmApi.listEcns('s1', ctx), { method: 'GET', path: `${base}/ecns` });
     await run(() => pdmApi.getEcn('s1', 'n1', ctx), { method: 'GET', path: `${base}/ecns/n1` });
-    expect(calls).toHaveLength(39);
+    expect(calls).toHaveLength(40);
   });
 
   it('maps Error responses and download failures to ApiError with traceId and violations', async () => {

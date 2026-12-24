@@ -237,6 +237,28 @@ class ProjectHttpTest : ProjectFixture() {
         assertThat(last("PROJECT_CANCELLED")).isEqualTo("ACTIVE" to "CANCELLED: 사업 종료")
     }
 
+    @Test fun changeOwner() {
+        val owner = mapOf("ownerId" to uid(viewer))
+        assertThat(call("PUT", "$path/owner", body = owner).expect(400)["violations"][0]["code"].asText()).isEqualTo("OWNER_ROLE_FIXED")
+        call("PUT", "$path/owner", body = mapOf("ownerId" to uid(outsider))).expect(400)
+        write("$path/members/${uid(viewer)}", mapOf("role" to "PM"), 200, "PUT")
+        call("PUT", "$path/owner", engineer, body = owner).expect(403)
+        call("PUT", "$path/owner", body = mapOf("ownerId" to uid(pm))).expect(400)
+
+        // 소유자가 아닌 PM도 넘길 수 있고 누가 누구에게 넘겼는지 남는다.
+        assertThat(write("$path/owner", owner, 200, "PUT", viewer)["ownerId"].asText()).isEqualTo(uid(viewer))
+        val record = get("$path/audit")["items"].single { it["action"].asText() == "PROJECT_OWNER_CHANGED" }
+        assertThat(record["actorId"].asText()).isEqualTo(uid(viewer))
+        assertThat(record["beforeState"].asText()).startsWith("owner=").endsWith("(${uid(pm)})")
+        assertThat(record["afterState"].asText()).startsWith("owner=").endsWith("(${uid(viewer)})")
+
+        // 이전 소유자는 PM으로 남되 취소할 수 없고, 이제 멤버에서 뺄 수 있다.
+        call("POST", "$path/cancel", body = mapOf("reason" to "종료")).expect(403)
+        write("$path/members/${uid(pm)}", emptyMap<String, String>(), 200, "DELETE", viewer)
+        write("$path/cancel", mapOf("reason" to "종료"), 200, login = viewer)
+        call("PUT", "$path/owner", viewer, body = owner).expect(409)
+    }
+
     @Test fun accessAndOwnership() {
         call("GET", path, null).expect(401)
         call("GET", path, outsider).expect(403)

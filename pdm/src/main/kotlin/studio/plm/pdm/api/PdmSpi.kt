@@ -92,6 +92,17 @@ interface PdmReferenceReader {
     fun find(entityId: String, revisionId: String?): PdmReference?
 }
 
+/** 소유자를 바꿀 수 있는 유형. 권한·버전·새 소유자의 자격은 `pdm.shared`가 확인하고 감사도 그쪽에서 남긴다. */
+interface PdmOwnedTarget {
+    val entityType: String
+
+    /** 이 범위에 없으면 null이다. 잠그지 않는다. */
+    fun findOwner(scopeId: String, entityId: String): String?
+
+    /** 범위 루트를 잠근 뒤 부른다. 마스터를 잠그고 바꿀 수 있는 상태인지 확인한 다음 소유자를 바꾼다. */
+    fun changeOwner(scopeId: String, entityId: String, ownerId: String)
+}
+
 /** 멤버 해제나 편집 권한이 없는 역할로의 변경을 막는 유형별 검사. */
 fun interface PdmMembershipGuard {
     /** 남은 초안은 MEMBER_HAS_DRAFTS, 체크아웃은 MEMBER_HAS_CHECKOUTS로 돌려준다. 없으면 빈 목록이다. */

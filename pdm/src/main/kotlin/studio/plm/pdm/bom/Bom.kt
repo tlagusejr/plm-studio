@@ -28,9 +28,12 @@ class PdmBomView(
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "usage_code", nullable = false, length = 16, updatable = false)
     val usage: BomUsage,
-    @Column(name = "owner_id", nullable = false, length = 36, updatable = false)
-    val ownerId: String,
-) : VersionedEntity()
+    ownerId: String,
+) : VersionedEntity() {
+    @Column(name = "owner_id", nullable = false, length = 36)
+    var ownerId: String = ownerId
+        internal set
+}
 
 /** BOM 개정. id는 core_revision.id와 같고 고정한 루트 품목 개정을 가리킨다. */
 @Entity

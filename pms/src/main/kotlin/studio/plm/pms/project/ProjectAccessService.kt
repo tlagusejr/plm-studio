@@ -20,7 +20,7 @@ import java.time.LocalDate
 class Project(
     val code: String,
     var name: String,
-    val ownerId: String,
+    var ownerId: String,
     var startDate: LocalDate,
     var endDate: LocalDate,
 ) : VersionedEntity() {
@@ -60,6 +60,13 @@ interface MemberRepository : JpaRepository<ProjectMember, String> {
 fun LockedProjectScope.requirePm() {
     if (role != ProjectRole.PM) throw PlmException.forbidden()
 }
+
+/**
+ * 소유자는 PM만 바꾼다. 현재 소유자도 항상 PM이다.
+ *
+ * 누가 바꿀 수 있는지는 여기에서만 정한다. 프로젝트별 설정으로 바꾼다면 이 함수만 고친다.
+ */
+fun LockedProjectScope.requireOwnerChange() = requirePm()
 
 fun LockedProjectScope.requireActive() {
     if (!status.writable) throw PlmException.invalidTransition("종료된 프로젝트입니다.")
