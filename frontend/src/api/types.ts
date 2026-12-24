@@ -211,6 +211,22 @@ export interface GateCheck {
   violations: Violation[];
 }
 
+/** 통과한 게이트에 고정된 항목. name과 revisionLabel은 서버가 아는 유형에만 있다. */
+export interface GateBaselineItem {
+  ref: ArtifactRef;
+  name: string | null;
+  revisionLabel: string | null;
+}
+
+export interface GateBaseline {
+  projectVersion: number;
+  baselineId: string;
+  gateId: string;
+  createdBy: string;
+  createdAt: string;
+  items: GateBaselineItem[];
+}
+
 export interface SubmitRequest {
   approverIds: string[];
 }
