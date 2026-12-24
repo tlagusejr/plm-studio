@@ -70,6 +70,8 @@ subprojects {
         useJUnitPlatform()
         // 모듈 안의 테스트는 한 JVM에서 순서대로 실행한다(H2 메모리 DB·장벽 테스트 격리).
         maxParallelForks = 1
+        // 통합 테스트가 Spring 컨텍스트 여러 개를 함께 캐시한다. 기본 512MB에서는 마지막 컨텍스트를 만들다 메모리가 모자란다.
+        maxHeapSize = "1g"
         jvmArgs("-Dfile.encoding=UTF-8", "-Duser.language=ko", "-XX:+EnableDynamicAgentLoading", "-XX:TieredStopAtLevel=1")
         testLogging {
             events("failed", "skipped")

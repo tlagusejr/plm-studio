@@ -118,6 +118,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 
 - 릴리스 대상은 `PdmReleaseCoordinator.lock`이 2번 전체를 처리한다. ECO는 변경 전후 개정을 모두 잠근다.
 - 그 밖의 쓰기는 자기 마스터를 FOR UPDATE로 잠근 뒤 `RevisionService.lockAll(개정 ID들)`을 부른다. 새 개정을 만들 때는 마스터와 현재 최신 개정을 잠근다.
+- PMS의 게이트 상신은 `pms_project` 다음에 지정한 대상의 `pdm_scope`를 ID 오름차순으로 모두 잠그고, 상신자의 `pdm_scope_member`와 2번을 이어서 잠근다(`PdmGateTargetSource.lock`). 값을 바꾸지 않으므로 `lockForWrite`를 쓰지 않고 범위 버전도 올리지 않는다. 범위를 잠근 뒤 PMS 프로젝트를 잠그거나, 범위 여럿을 다른 순서로 잠그는 경로를 만들지 않는다.
 - 읽기만 하는 하위 참조의 개정은 잠그지 않는다. 상태 변경도 같은 범위 루트를 먼저 잠그므로 그사이 바뀌지 않는다.
 
 ```kotlin
@@ -156,6 +157,7 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 | `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃, 결재 중인 ECR | `PdmScopeService` |
 | `PdmDemoContributor` | Wave 1 `@Order(10)`, A `@Order(20)`, B `@Order(30)` | `DemoSeed` |
 | `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF 첨부 |
+| core `GateTargetSource` | Wave 1 `PdmGateTargetSource` | PMS 게이트의 PDM 대상 지정·상신 |
 
 - 유형별 포트는 `entityType` 하나에 빈 하나다. 중복 등록은 오류다. 미등록이면 릴리스 대상은 404, 참조는 없음으로 처리하고 결재 대상은 조립 오류다. 기능이 하나도 없어도 앱은 기동한다.
 - core의 `ApprovalDecisionHandler`, `ApprovalTargetHandler`(PDM), `RevisionScheme`(PDM), `ObjectRefResolver`(PDM)를 따로 등록하지 않는다. 이미 공통 구현이 있거나 `PdmApprovalSubject`가 겸한다.
@@ -239,7 +241,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 위치는 `pdm/src/main/resources/db/migration/pdm`, 이름은 `V20261223HHmm__소문자_이름.sql`이다. `R__`, `U__`, 콜백, Kotlin·Java 마이그레이션은 쓰지 않는다.
 - `migration-baselines.json`의 모든 커밋에 있던 SQL은 고치거나 지우거나 옮길 수 없다. 이 목록은 뒤에 추가만 한다.
-- 마지막 등록 커밋 `f8c5104`까지 SQL 22개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 저장소에 있는 가장 높은 버전(지금 `202612230020`)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전(`202612230020`)까지만 스스로 막으므로, 등록하지 않은 구간을 고정하려면 그 SQL이 든 커밋을 `--base <SHA>`로 준다. CI의 `--base`도 `f8c5104`까지 있어 `0018`~`0020`의 수정은 자동으로 막는다.
+- 마지막 등록 커밋 `f8c5104`까지 SQL 22개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 저장소에 있는 가장 높은 버전(지금 PMS의 `202612230021`)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전(`202612230020`)까지만 스스로 막으므로, 등록하지 않은 구간을 고정하려면 그 SQL이 든 커밋을 `--base <SHA>`로 준다. CI의 `--base`도 `f8c5104`까지 있어 `0018`~`0020`의 수정은 자동으로 막는다.
 - Wave 2 구현 중의 담당별 검사: A `--allow-range 202612230001-202612230009`, B `--allow-range 202612230010-202612230019`.
 - `out-of-order=false`다. B 브랜치에서 만든 파일 H2(`.local/`)에 A의 낮은 버전을 나중에 적용할 수 없으므로, 병합 뒤에는 브랜치에서 쓰던 로컬 DB를 재사용하지 않는다.
 

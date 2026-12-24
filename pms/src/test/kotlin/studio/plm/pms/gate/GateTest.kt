@@ -39,7 +39,7 @@ class FailureSwitch : GateVerificationHook, GatePassParticipant {
 @ContextConfiguration(classes = [PmsTestConfiguration::class])
 @ActiveProfiles("test")
 @EnablePmsPortFakes
-@Import(ProjectService::class, ProjectAccessService::class, GateAccessService::class, GateRules::class, GateService::class,
+@Import(ProjectService::class, ProjectAccessService::class, GateAccessService::class, GateRules::class, GateService::class, GatePdmTargetService::class,
     GateApprovalHandler::class, PmsDecisionHandler::class, FailureSwitch::class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class GateTest @Autowired constructor(
