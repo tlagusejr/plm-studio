@@ -1,12 +1,13 @@
 package studio.plm.pdm.bom
 
-import studio.plm.core.common.PlmException
-import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.RevisionView
 import studio.plm.pdm.api.PdmQuantity
 import studio.plm.pdm.api.WhereUsedPath
 import studio.plm.pdm.api.WhereUsedStep
 import studio.plm.pdm.part.PdmPart
+
+/** 역조회 전개 결과. [limitExceeded]이면 [paths]는 상한에 걸리기 전에 최상위까지 닿은 경로만 담은 일부다. */
+internal data class WhereUsedTrace(val paths: List<WhereUsedPath>, val limitExceeded: Boolean)
 
 /**
  * 품목 역조회의 경로 전개. 호출자가 범위 하나의 BOM 자료를 모두 읽어 넘기며 여기서는 DB를 읽지 않는다.
@@ -22,39 +23,48 @@ internal class BomWhereUsed(
 ) {
     private val upstream = lines.filter { it.childBomRevisionId != null }.groupBy { it.childBomRevisionId!! }
 
-    fun pathsOf(partId: String, partRevisionId: String): List<WhereUsedPath> {
-        val traversal = Traversal()
-        sorted(lines.filter { it.childPartId == partId && it.childPartRevisionId == partRevisionId })
-            .forEach { line -> traversal.visit(line, emptySet()) }
-        return traversal.result
-    }
+    /**
+     * 최상위까지 이어진 경로와 상한 초과 여부를 돌려준다. 상한에 걸려도 예외를 던지지 않으며, 거절할지는 호출자가 정한다.
+     *
+     * 깊은 BOM에서 호출 스택이 넘치지 않도록 반복문 DFS로 전개한다. 쌓인 프레임이 현재 경로다.
+     */
+    fun trace(partId: String, partRevisionId: String): WhereUsedTrace {
+        val paths = mutableListOf<WhereUsedPath>()
+        val current = ArrayList<WhereUsedStep>()
+        val visiting = mutableSetOf<String>()
+        val stack = ArrayDeque<Frame>()
+        var expanded = 0
 
-    private inner class Traversal {
-        val result = mutableListOf<WhereUsedPath>()
-        private val current = ArrayList<WhereUsedStep>()
-        private var expanded = 0
-
-        fun visit(line: PdmBomLine, visited: Set<String>) {
-            val currentStep = step(line) ?: return
+        stack.addLast(Frame(null, sorted(lines.filter { it.childPartId == partId && it.childPartRevisionId == partRevisionId }).iterator()))
+        while (stack.isNotEmpty()) {
+            val frame = stack.last()
+            if (!frame.lines.hasNext()) {
+                stack.removeLast()
+                if (frame.bomRevisionId != null) {
+                    visiting -= frame.bomRevisionId
+                    current.removeAt(current.lastIndex)
+                }
+                continue
+            }
+            val line = frame.lines.next()
+            val currentStep = step(line) ?: continue
+            if (expanded == MAX_BOM_NODES) return WhereUsedTrace(paths, limitExceeded = true)
             expanded++
-            if (expanded > MAX_BOM_NODES) {
-                throw PlmException.invalidInput(
-                    ViolationCode.OUT_OF_RANGE,
-                    "where-used",
-                    "BOM 역조회 전개 항목이 ${MAX_BOM_NODES}개를 넘을 수 없습니다.",
-                )
-            }
             current.add(currentStep)
-            val parents = if (line.bomRevisionId in visited) emptyList() else sorted(upstream[line.bomRevisionId].orEmpty())
+            val parents = if (line.bomRevisionId in visiting) emptyList() else sorted(upstream[line.bomRevisionId].orEmpty())
             if (parents.isEmpty()) {
-                result += WhereUsedPath(current.toList())
+                paths += WhereUsedPath(current.toList())
+                current.removeAt(current.lastIndex)
             } else {
-                val nextVisited = visited + line.bomRevisionId
-                parents.forEach { parent -> visit(parent, nextVisited) }
+                visiting += line.bomRevisionId
+                stack.addLast(Frame(line.bomRevisionId, parents.iterator()))
             }
-            current.removeAt(current.lastIndex)
         }
+        return WhereUsedTrace(paths, limitExceeded = false)
     }
+
+    /** [bomRevisionId]를 하위로 고정한 라인을 차례로 훑는 자리. 맨 아래 프레임은 품목을 직접 쓴 라인이라 개정이 없다. */
+    private class Frame(val bomRevisionId: String?, val lines: Iterator<PdmBomLine>)
 
     private fun step(line: PdmBomLine): WhereUsedStep? {
         val bomRevision = bomRevisions[line.bomRevisionId] ?: return null
