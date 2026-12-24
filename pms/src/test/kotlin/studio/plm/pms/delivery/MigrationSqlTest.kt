@@ -48,6 +48,7 @@ class MigrationSqlTest {
                 "202612220202",
                 "202612220203",
                 "202612230019",
+                "202612230021",
             )
             assertThat(nullable(connection, "pms_ticket", "due_date")).isEqualTo("YES")
 
@@ -88,6 +89,7 @@ class MigrationSqlTest {
                 "202612220202",
                 "202612220203",
                 "202612230019",
+                "202612230021",
             )
             assertThat(columns(connection, "pms_deliverable")).containsExactlyInAnyOrder(
                 "id", "project_id", "gate_id", "title", "owner_id", "required",
