@@ -76,7 +76,7 @@ class DocumentPdfSource(
         // `; charset=binary` 같은 파라미터는 빼고 형식만 비교한다.
         val mime = file.mimeType?.trim().orEmpty()
         if (mime.isNotEmpty() && mime.substringBefore(';').trim().lowercase(Locale.ROOT) !in format.mimeTypes) {
-            throw invalidFormat("${format.format}로 볼 수 없는 MIME 형식입니다.")
+            throw invalidFormat("${format.format} 파일에 쓸 수 없는 MIME 형식입니다.")
         }
         requireWithinLimit(file.sizeBytes)
         return format

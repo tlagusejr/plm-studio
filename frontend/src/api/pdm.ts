@@ -219,7 +219,7 @@ export const pdmApi = {
     );
   },
 
-  // Part PDF attachments (4)
+  // Part PDF/STEP attachments (4)
   listPartAttachments(
     scopeId: string,
     partId: string,

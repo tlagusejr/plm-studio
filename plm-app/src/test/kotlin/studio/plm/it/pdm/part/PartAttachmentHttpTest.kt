@@ -452,6 +452,12 @@ class PartAttachmentHttpTest : PdmFixture() {
             assertThat(response.raw.getHeader("X-Content-Type-Options")).isEqualTo("nosniff")
             assertThat(response.raw.getHeader("Cache-Control")).contains("no-store").contains("private")
         }
+        // PDF만 받겠다고 해도 PDF로 바꿔 보내지 않는다.
+        val asPdf = mvc.perform(
+            get("/api/v1$path?disposition=inline").header("X-Demo-User", scope.viewer).accept(MediaType.APPLICATION_PDF),
+        ).andReturn().response
+        assertThat(asPdf.contentType).isNotEqualTo("application/pdf")
+        assertThat(asPdf.getHeader("Content-Disposition").orEmpty()).doesNotStartWith("inline")
         call("GET", "$path?disposition=open", scope.viewer).expect(400, "INVALID_INPUT")
         call("GET", "$path?disposition=inline", scope.outsider).expect(403, "FORBIDDEN")
     }
