@@ -52,7 +52,9 @@ class EcrService(
     @Transactional(readOnly = true)
     fun list(scopeId: String, actor: Actor): PdmItemsResponse<EcrView> {
         val scope = access.requireRead(scopeId, actor)
-        return PdmItemsResponse(scope.version, ecrs.findAllByScopeIdOrderByNumberAsc(scopeId).map { views.ecrView(it, itemsOf(it.id)) })
+        val found = ecrs.findAllByScopeIdOrderByNumberAsc(scopeId)
+        val targets = if (found.isEmpty()) emptyList() else items.findAllByEcrIdInOrderBySortNoAscIdAsc(found.map { it.id })
+        return PdmItemsResponse(scope.version, views.ecrViews(scopeId, found, targets))
     }
 
     @Transactional(readOnly = true)

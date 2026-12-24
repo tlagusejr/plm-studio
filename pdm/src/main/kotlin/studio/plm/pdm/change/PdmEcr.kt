@@ -75,7 +75,7 @@ class PdmEcrItem(
 
 interface PdmEcrRepository : JpaRepository<PdmEcr, String> {
     fun findByIdAndScopeId(id: String, scopeId: String): PdmEcr?
-    fun findByEcoId(ecoId: String): PdmEcr?
+    fun findAllByEcoIdIn(ecoIds: Collection<String>): List<PdmEcr>
     fun findAllByScopeIdOrderByNumberAsc(scopeId: String): List<PdmEcr>
     fun existsByScopeIdAndNumber(scopeId: String, number: String): Boolean
     fun existsByScopeIdAndOwnerIdAndStatus(scopeId: String, ownerId: String, status: EcrStatus): Boolean
@@ -87,4 +87,5 @@ interface PdmEcrRepository : JpaRepository<PdmEcr, String> {
 
 interface PdmEcrItemRepository : JpaRepository<PdmEcrItem, String> {
     fun findAllByEcrIdOrderBySortNoAscIdAsc(ecrId: String): List<PdmEcrItem>
+    fun findAllByEcrIdInOrderBySortNoAscIdAsc(ecrIds: Collection<String>): List<PdmEcrItem>
 }
