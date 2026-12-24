@@ -15,7 +15,7 @@ import java.io.File
 /**
  * tools/checks의 배포 전 점검 SQL을 실제 MySQL 8.0의 합성 데이터로 확인한다.
  *
- * 스키마를 다른 테스트와 함께 쓰므로 결과는 이 테스트의 범위만 골라 비교한다.
+ * 스키마를 다른 테스트와 함께 쓰므로 결과는 이 테스트의 범위만 골라 비교한다. 가장 깊은 10건은 범위를 고르기 전에 잘리므로 순서와 첫 행만 본다.
  */
 @Tag("mysql")
 @MysqlPdmIntegrationTest
@@ -68,6 +68,28 @@ class MysqlPredeployChecksTest : MysqlPdmFixture() {
         assertThat(check(ECO)).isEmpty()
     }
 
+    /** 한쪽이 NULL인 두 경우. `<>`로 비교하면 둘 다 빠진다. */
+    @Test
+    fun mysqlPredeployEcoCheckFindsReviewsWhereOneSideIsNull() {
+        val tag = shortId()
+        // 첫 발행으로 상신했는데 그 사이 이전 반복이 발행됐다.
+        val released = part("PN-$tag")
+        val target = revise(released, "NEW_ITERATION")
+        val firstRelease = eco("PRE-NULL-FROM-$tag", item(released, to = target))
+        val approvalId = submit(firstRelease, scope.approver)
+        // 발행본이 없는데 변경 전 개정이 적혀 있다. API로는 만들 수 없어 DB에 직접 적는다.
+        val unreleased = part("PU-$tag")
+        val noRelease = eco("PRE-NULL-LATEST-$tag", item(unreleased)).also { submit(it, scope.approver) }
+        assertThat(check(ECO)).describedAs("둘 다 NULL이면 정상").isEmpty()
+        releaseDirectly(released.revisionId)
+        assertThat(jdbc.update("update pdm_eco_item set from_revision_id = ? where eco_id = ?", unreleased.revisionId, noRelease)).isEqualTo(1)
+
+        assertThat(check(ECO).map { Triple(it["eco_id"], it["from_revision_id"], it["latest_released_revision_id"]) }).containsExactlyInAnyOrder(
+            Triple(firstRelease, null, released.revisionId), Triple(noRelease, unreleased.revisionId, null),
+        )
+        approve(approvalId, scope.approver).expect(409, "RELEASE_BLOCKED")
+    }
+
     @Test
     fun mysqlPredeployBomChecksFindOnlyTooDeepBomsAndEndOnCycles() {
         val tag = shortId()
@@ -85,7 +107,7 @@ class MysqlPredeployChecksTest : MysqlPdmFixture() {
         assertThat(found["depth"].toString()).isEqualTo("101")
         assertThat(found["revision_sequence_no"].toString()).isEqualTo("1").isEqualTo(found["latest_sequence_no"].toString())
         assertThat(check(DEEPEST).first()["bom_revision_id"]).isEqualTo(overLimit.revisionId)
-        assertThat(check(DEEPEST).map { it["depth"].toString().toInt() }).isEqualTo((101 downTo 92).toList())
+        assertThat(check(DEEPEST).map { it["depth"].toString().toInt() }).startsWith(101).hasSizeBetween(2, 10).isSortedAccordingTo(reverseOrder())
 
         // API가 막는 순환을 DB에 직접 만든다. 두 BOM이 서로를 가리킨다.
         val a = part("CA-$tag")
@@ -100,9 +122,13 @@ class MysqlPredeployChecksTest : MysqlPdmFixture() {
             assertThat(check(OVER_LIMIT).map { it["bom_revision_id"] to it["depth"].toString() }).containsExactlyInAnyOrder(
                 bomA.revisionId to "900", bomB.revisionId to "900", overLimit.revisionId to "101",
             )
+            assertThat(check(DEEPEST).map { it["bom_revision_id"] to it["depth"].toString() })
+                .contains(bomA.revisionId to "900", bomB.revisionId to "900")
         } finally {
-            // 같은 스키마를 쓰는 다른 테스트에 순환을 남기지 않는다.
-            jdbc.update("update pdm_bom_line set child_bom_revision_id = null where bom_revision_id = ?", bomB.revisionId)
+            // 같은 스키마를 쓰는 다른 테스트에 순환과 깊은 BOM을 남기지 않는다.
+            (chain.map { it.revisionId } + bomB.revisionId).forEach {
+                jdbc.update("update pdm_bom_line set child_bom_revision_id = null where bom_revision_id = ?", it)
+            }
         }
     }
 
