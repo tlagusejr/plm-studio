@@ -34,8 +34,18 @@ enum class PdmOwnerChangeRule {
     MANAGER_AND_OWNER,
 }
 
-/** 현재 서비스는 EBOM만 만든다. MBOM은 저장 계약에 예약한 값이며 요청하면 400이다. */
+/** 설계 BOM과 제조 BOM. MBOM은 발행된 EBOM 개정을 원본으로 고정해 전용 요청으로만 만든다. */
 enum class BomUsage { EBOM, MBOM }
+
+/** 목록과 역조회에서 고르는 용도. 생략하면 EBOM이다. */
+enum class BomUsageFilter {
+    EBOM,
+    MBOM,
+    ALL,
+    ;
+
+    fun accepts(usage: BomUsage) = this == ALL || name == usage.name
+}
 
 /** 반려·회수되면 DRAFT로 돌아가 다시 편집·상신할 수 있다. 이력은 결재와 감사 기록에 남는다. */
 enum class EcoStatus { DRAFT, IN_REVIEW, RELEASED }
