@@ -217,6 +217,91 @@ class ProjectHttpTest : ProjectFixture() {
         call("PATCH", path, body = mapOf("name" to "변경")).expect(409)
     }
 
+    @Test fun auditKeepsChangedValues() {
+        fun last(action: String) = get("$path/audit")["items"].single { it["action"].asText() == action }
+            .let { it["beforeState"].asText() to it["afterState"].asText() }
+
+        val name = get(path)["name"].asText()
+        write(path, mapOf("name" to "바뀐 이름", "endDate" to "2028-01-31"), 200, "PATCH")
+        val (oldProject, newProject) = last("PROJECT_UPDATED")
+        assertThat(oldProject).startsWith("name=$name,").doesNotContain("endDate=2028-01-31")
+        assertThat(newProject).startsWith("name=바뀐 이름,").endsWith("endDate=2028-01-31")
+
+        val task = task("작업")
+        write("$path/tasks/$task", mapOf("progress" to 45.5, "assigneeId" to null), 200, "PATCH")
+        val (oldTask, newTask) = last("TASK_UPDATED")
+        assertThat(oldTask).contains("title=작업,", "assignee=${uid(engineer)}").endsWith("progress=0")
+        assertThat(newTask).contains("title=작업,", "assignee=-").endsWith("progress=45.5")
+
+        write("$path/cancel", mapOf("reason" to " 사업 종료 "), 200)
+        assertThat(last("PROJECT_CANCELLED")).isEqualTo("ACTIVE" to "CANCELLED: 사업 종료")
+    }
+
+    @Test fun changeOwner() {
+        val owner = mapOf("ownerId" to uid(viewer))
+        assertThat(call("PUT", "$path/owner", body = owner).expect(400)["violations"][0]["code"].asText()).isEqualTo("OWNER_ROLE_FIXED")
+        call("PUT", "$path/owner", body = mapOf("ownerId" to uid(outsider))).expect(400)
+        write("$path/members/${uid(viewer)}", mapOf("role" to "PM"), 200, "PUT")
+        call("PUT", "$path/owner", engineer, body = owner).expect(403)
+        call("PUT", "$path/owner", body = mapOf("ownerId" to uid(pm))).expect(400)
+
+        // 소유자가 아닌 PM도 넘길 수 있고 누가 누구에게 넘겼는지 남는다.
+        assertThat(write("$path/owner", owner, 200, "PUT", viewer)["ownerId"].asText()).isEqualTo(uid(viewer))
+        val record = get("$path/audit")["items"].single { it["action"].asText() == "PROJECT_OWNER_CHANGED" }
+        assertThat(record["actorId"].asText()).isEqualTo(uid(viewer))
+        assertThat(record["beforeState"].asText()).startsWith("owner=").endsWith("(${uid(pm)})")
+        assertThat(record["afterState"].asText()).startsWith("owner=사용자(${uid(viewer)})")
+
+        // 이전 소유자는 PM으로 남고, 이제 멤버에서 뺄 수 있다.
+        write("$path/members/${uid(pm)}", emptyMap<String, String>(), 200, "DELETE", viewer)
+    }
+
+    @Test fun takingOwnershipDoesNotAllowCancel() {
+        val reason = mapOf("reason" to "종료")
+        fun owner(login: String) = mapOf("ownerId" to uid(login))
+        fun cancelOwner() = get(path)["cancelOwnerId"].let { if (it.isNull) null else it.asText() }
+        listOf(viewer, engineer).forEach { write("$path/members/${uid(it)}", mapOf("role" to "PM"), 200, "PUT") }
+        assertThat(cancelOwner()).isNull()
+
+        // 다른 PM이 소유자를 가져가거나 또 다른 PM을 거쳐도 취소 권한은 원래 소유자에게 남는다.
+        write("$path/owner", owner(viewer), 200, "PUT", viewer)
+        assertThat(cancelOwner()).isEqualTo(uid(pm))
+        call("POST", "$path/cancel", viewer, body = reason).expect(403)
+        write("$path/owner", owner(engineer), 200, "PUT", viewer)
+        call("POST", "$path/cancel", engineer, body = reason).expect(403)
+        call("POST", "$path/cancel", viewer, body = reason).expect(403)
+        call("PUT", "$path/owner", engineer, body = owner(engineer)).expect(400)
+        val record = get("$path/audit")["items"].filter { it["action"].asText() == "PROJECT_OWNER_CHANGED" }
+        assertThat(record).hasSize(2).allSatisfy { assertThat(it["afterState"].asText()).contains(",cancelOwner=").endsWith("(${uid(pm)})") }
+
+        // 원래 소유자를 멤버에서 빼도 권한이 넘어오지 않는다.
+        write("$path/members/${uid(pm)}", emptyMap<String, String>(), 200, "DELETE", engineer)
+        call("POST", "$path/cancel", engineer, body = reason).expect(403)
+        write("$path/members/${uid(pm)}", mapOf("role" to "PM"), 200, "PUT", engineer)
+
+        // 원래 소유자가 직접 넘기면 현재 소유자가 취소할 수 있고 원래 소유자는 못 한다.
+        write("$path/owner", owner(engineer), 200, "PUT")
+        assertThat(cancelOwner()).isNull()
+        call("POST", "$path/cancel", body = reason).expect(403)
+        write("$path/cancel", reason, 200, login = engineer)
+        call("PUT", "$path/owner", engineer, body = owner(viewer)).expect(409)
+    }
+
+    @Test fun originalOwnerCanStillCancelAfterTakeover() {
+        write("$path/members/${uid(viewer)}", mapOf("role" to "PM"), 200, "PUT")
+        write("$path/owner", mapOf("ownerId" to uid(viewer)), 200, "PUT", viewer)
+        assertThat(write("$path/cancel", mapOf("reason" to "종료"), 200)["status"].asText()).isEqualTo("CANCELLED")
+    }
+
+    @Test fun currentOwnerCancelsWhenOriginalOwnerIsInactive() {
+        write("$path/members/${uid(viewer)}", mapOf("role" to "PM"), 200, "PUT")
+        write("$path/owner", mapOf("ownerId" to uid(viewer)), 200, "PUT", viewer)
+        call("POST", "$path/cancel", viewer, body = mapOf("reason" to "종료")).expect(403)
+        jdbc.update("update core_user set active = false where id = ?", uid(pm))
+        assertThat(get(path, viewer)["cancelOwnerId"].isNull).isTrue()
+        write("$path/cancel", mapOf("reason" to "종료"), 200, login = viewer)
+    }
+
     @Test fun accessAndOwnership() {
         call("GET", path, null).expect(401)
         call("GET", path, outsider).expect(403)

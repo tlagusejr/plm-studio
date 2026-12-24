@@ -218,6 +218,22 @@ class PdmSharedTest(
     }
 
     @Test
+    fun `릴리스된 적이 있는 대상은 가장 최근에 릴리스된 개정을 변경 전 개정으로 지정해야 한다`() {
+        val first = target(partTarget)
+        data.release(scope, first.toRevisionId)
+        val second = next(first)
+
+        assertReleaseBlocked(ViolationCode.REQUIRED, second)
+        write { coordinator.requireValid(scope.id, listOf(second.copy(fromRevisionId = first.toRevisionId)), LifecycleState.IN_WORK) }
+
+        data.release(scope, second.toRevisionId)
+        val third = next(first)
+        assertReleaseBlocked(ViolationCode.REVISION_NOT_LATEST, third.copy(fromRevisionId = first.toRevisionId))
+        write { coordinator.requireValid(scope.id, listOf(third.copy(fromRevisionId = second.toRevisionId)), LifecycleState.IN_WORK) }
+        assertThat(states(listOf(third))).containsOnly(LifecycleState.IN_WORK)
+    }
+
+    @Test
     fun `참조 라우터는 권한을 확인하고 고정 개정을 최신본으로 바꾸지 않는다`() {
         val id = UUID.randomUUID().toString()
         parts.put(id, PdmReference(scope.id, "P-1 A.1", "r1"))
@@ -256,6 +272,10 @@ class PdmSharedTest(
         fake.put(scope.id, ReleaseRevisionInfo(fake.entityType, id, "N-1", "대상", rev.id, rev.revisionLabel, rev.iteration, rev.lifecycleState))
         return ReleaseItem(fake.entityType, id, null, rev.id)
     }
+
+    /** 같은 대상의 다음 정식 개정. 변경 전 개정은 비워 둔다. */
+    private fun next(item: ReleaseItem): ReleaseItem =
+        item.copy(fromRevisionId = null, toRevisionId = data.revision(scope, PdmRefs.ref(item.entityType, item.entityId)).id)
 
     private fun states(items: List<ReleaseItem>) = revisions.findAll(items.map { it.toRevisionId }).values.map { it.lifecycleState }
 

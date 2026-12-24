@@ -31,6 +31,7 @@ class PdmOpenApiContractTest {
         val s = "/pdm/scopes/{scopeId}"
         assertThat(operations.map { "${it.first} ${it.second.replace(s, "S")}" }).containsExactlyInAnyOrder(
             "get /pdm/scopes", "post /pdm/scopes", "get S", "get S/members", "put S/members/{userId}", "delete S/members/{userId}", "get S/audit",
+            "put S/owners/{entityType}/{entityId}",
             "get S/parts", "post S/parts", "get S/parts/{partId}", "put S/parts/{partId}", "get S/parts/{partId}/revisions",
             "post S/parts/{partId}/revisions", "get S/parts/{partId}/where-used",
             "get S/boms", "post S/boms", "get S/boms/{bomId}", "put S/boms/{bomId}", "get S/boms/{bomId}/revisions",

@@ -60,6 +60,18 @@ fun LockedPdmScope.requireEditor() {
     if (!role.canEdit) throw studio.plm.core.common.PlmException.forbidden()
 }
 
+/**
+ * 소유자는 MANAGER와 편집 역할을 가진 현재 소유자만 바꾼다. ADMIN도 멤버 역할을 따른다.
+ *
+ * 누가 바꿀 수 있는지는 여기에서만 정한다. 범위별 설정으로 바꾼다면 이 함수만 고친다.
+ */
+fun LockedPdmScope.requireOwnerChange(ownerId: String, actor: Actor) {
+    requireEditor()
+    if (role != PdmRole.MANAGER && ownerId != actor.userId) {
+        throw studio.plm.core.common.PlmException.forbidden("MANAGER나 현재 소유자만 소유자를 바꿀 수 있습니다.")
+    }
+}
+
 /** 초안은 소유자만 고친다. MANAGER와 ADMIN도 예외가 아니다. */
 fun LockedPdmScope.requireDraftOwner(ownerId: String, actor: Actor) {
     requireEditor()

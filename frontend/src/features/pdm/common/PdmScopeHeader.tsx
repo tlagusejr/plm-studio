@@ -15,6 +15,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } fro
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, type ScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError, validateRequiredText } from './pdmHelpers';
+import { PdmOwnerChange } from './PdmOwnerChange';
 import type { PdmScopeState } from './usePdmScope';
 
 const ROLE_OPTIONS: PdmRole[] = ['MANAGER', 'EDITOR', 'APPROVER', 'VIEWER'];
@@ -411,6 +412,7 @@ const ScopeMembersModal: React.FC<{
                       <p className="text-xs text-[#525252] font-mono-num">{member.userId}</p>
                     </div>
                     <div className="flex items-center gap-2">
+                      {isOwner && <StatusBadge tone="info" label="소유자" />}
                       {manager ? (
                         <>
                           <label htmlFor={`pdm-member-role-${member.userId}`} className="sr-only">
@@ -446,6 +448,21 @@ const ScopeMembersModal: React.FC<{
                         <StatusBadge tone="neutral" label={PDM_ROLE_LABELS[member.role]} />
                       )}
                     </div>
+                    {isOwner && membersQuery.data && (
+                      <PdmOwnerChange
+                        scoped={scope}
+                        entityType="SCOPE"
+                        entityId={scope.id}
+                        ownerId={scope.ownerId}
+                        version={membersQuery.data.scopeVersion}
+                        inline
+                        onChanged={async () => {
+                          onChanged();
+                          await membersQuery.reload();
+                          if (auditQuery.status !== 'idle') await auditQuery.reload();
+                        }}
+                      />
+                    )}
                   </li>
                 );
               })}

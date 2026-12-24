@@ -18,9 +18,12 @@ class PdmPart(
     val scopeId: String,
     @Column(name = "number", nullable = false, length = 64, updatable = false)
     val number: String,
-    @Column(name = "owner_id", nullable = false, length = 36, updatable = false)
-    val ownerId: String,
-) : VersionedEntity()
+    ownerId: String,
+) : VersionedEntity() {
+    @Column(name = "owner_id", nullable = false, length = 36)
+    var ownerId: String = ownerId
+        internal set
+}
 
 /** 품목 개정 속성. id는 core_revision.id와 같다. 번호·상태·작성자는 core_revision에만 둔다. */
 @Entity

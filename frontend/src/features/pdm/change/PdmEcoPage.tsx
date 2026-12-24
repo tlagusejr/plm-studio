@@ -30,6 +30,7 @@ import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { PdmOwnerChange } from '../common/PdmOwnerChange';
 
 function ecoTone(status: Eco['status']): BadgeTone {
   switch (status) {
@@ -517,6 +518,20 @@ const EcoDetailPanel: React.FC<{
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                 다시 조회
               </Button>
+              {item.status === 'DRAFT' && (
+                <PdmOwnerChange
+                  scoped={scoped}
+                  entityType="ECO"
+                  entityId={ecoId}
+                  ownerId={item.ownerId}
+                  version={detailQuery.data.scopeVersion}
+                  disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
+                  onChanged={async () => {
+                    await detailQuery.reload();
+                    await listQuery.reload();
+                  }}
+                />
+              )}
               <Button
                 variant="primary"
                 size="sm"
@@ -777,7 +792,6 @@ const EcoItemPicker: React.FC<{
 }> = ({ scoped, onAdd }) => {
   const [entityType, setEntityType] = useState<'PART' | 'BOM' | 'DOCUMENT'>('PART');
   const [entityId, setEntityId] = useState('');
-  const [fromRevisionId, setFromRevisionId] = useState('');
   const [toRevisionId, setToRevisionId] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
 
@@ -802,7 +816,6 @@ const EcoItemPicker: React.FC<{
 
   useEffect(() => {
     setEntityId('');
-    setFromRevisionId('');
     setToRevisionId('');
     setPickerError(null);
   }, [entityType]);
@@ -825,10 +838,13 @@ const EcoItemPicker: React.FC<{
     if (!toRevisionId || !list.some((r) => r.revisionId === toRevisionId)) {
       setToRevisionId(list[0].revisionId);
     }
-    if (fromRevisionId && !list.some((r) => r.revisionId === fromRevisionId)) {
-      setFromRevisionId('');
-    }
-  }, [revisionsQuery.data, entityId, toRevisionId, fromRevisionId]);
+  }, [revisionsQuery.data, entityId, toRevisionId]);
+
+  // 서버는 가장 최근에 발행된 개정만 변경 전 개정으로 받고, 발행된 적이 있으면 비워 둘 수 없다.
+  const releasedRevision =
+    (entityId ? (revisionsQuery.data ?? []) : [])
+      .filter((r) => r.state === 'RELEASED')
+      .sort((a, b) => b.sequenceNo - a.sequenceNo)[0] ?? null;
 
   const options: Array<{ id: string; label: string }> =
     entityType === 'PART'
@@ -865,7 +881,7 @@ const EcoItemPicker: React.FC<{
     }
     const revisions = revisionsQuery.data ?? [];
     const toRev = revisions.find((rev) => rev.revisionId === toRevisionId);
-    const fromRev = fromRevisionId ? revisions.find((rev) => rev.revisionId === fromRevisionId) : undefined;
+    const fromRev = releasedRevision;
     const selectedPart = entityType === 'PART' ? partsQuery.data?.items.find((p) => p.id === entityId) : undefined;
     const selectedBom = entityType === 'BOM' ? bomsQuery.data?.items.find((b) => b.id === entityId) : undefined;
     const selectedDoc = entityType === 'DOCUMENT' ? docsQuery.data?.items.find((d) => d.id === entityId) : undefined;
@@ -878,7 +894,7 @@ const EcoItemPicker: React.FC<{
     const error = onAdd({
       entityType,
       entityId,
-      fromRevisionId: fromRev?.revisionId ?? (fromRevisionId || null),
+      fromRevisionId: fromRev?.revisionId ?? null,
       toRevisionId: toRev.revisionId,
       meta: {
         number,
@@ -939,7 +955,6 @@ const EcoItemPicker: React.FC<{
             disabled={listLoading}
             onChange={(e) => {
               setEntityId(e.target.value);
-              setFromRevisionId('');
               setToRevisionId('');
             }}
             className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
@@ -954,22 +969,22 @@ const EcoItemPicker: React.FC<{
         </div>
         <div>
           <label htmlFor="pdm-eco-item-from" className="block text-[11px] text-[#525252] mb-1">
-            변경 전 개정 (선택)
+            변경 전 개정
           </label>
           <select
             id="pdm-eco-item-from"
             data-testid="pdm-eco-item-from"
-            value={fromRevisionId}
             disabled={!entityId || revisionsQuery.status === 'loading'}
-            onChange={(e) => setFromRevisionId(e.target.value)}
             className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
           >
-            <option value="">없음 (신규)</option>
-            {(revisionsQuery.data ?? []).map((rev) => (
-              <option key={rev.revisionId} value={rev.revisionId}>
-                {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
+            {releasedRevision ? (
+              <option value={releasedRevision.revisionId}>
+                {formatPdmRevisionLabel(releasedRevision.revisionLabel, releasedRevision.iteration)} ·{' '}
+                {LIFECYCLE_LABELS[releasedRevision.state]}
               </option>
-            ))}
+            ) : (
+              <option value="">없음 (신규)</option>
+            )}
           </select>
         </div>
         <div>

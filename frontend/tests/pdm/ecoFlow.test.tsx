@@ -182,6 +182,52 @@ describe('ECO / ECN flows', () => {
     );
   });
 
+  it('uses the most recently released revision as the from revision', async () => {
+    const revisions = [
+      makeRevision({ revisionId: 'rev-c1', revisionLabel: 'C', sequenceNo: 4 }),
+      makeRevision({ revisionId: 'rev-b2', revisionLabel: 'B', iteration: 2, sequenceNo: 3, state: 'RELEASED' }),
+      makeRevision({ revisionId: 'rev-b1', revisionLabel: 'B', sequenceNo: 2 }),
+      makeRevision({ revisionId: 'rev-a1', revisionLabel: 'A', sequenceNo: 1, state: 'RELEASED' }),
+    ];
+    const part = makePart({ id: 'part-1', number: 'P-1001', ownerId: 'u-pm', revision: revisions[0], latestRevisionId: 'rev-c1' });
+    const eco: Eco = {
+      id: 'eco-1', number: 'ECO-1', title: '변경', reason: '사유', ownerId: 'u-pm',
+      status: 'DRAFT', items: [], lastApprovalId: null, ecnId: null,
+    };
+    const puts: any[] = [];
+    installMockFetch((req) => {
+      const base = '/api/v1/pdm/scopes/scope-1';
+      if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [SCOPE] });
+      if (req.pathname === `${base}/members`) return jsonResponse({ scopeVersion: 5, items: MEMBERS });
+      if (req.pathname === `${base}/parts`) return jsonResponse({ scopeVersion: 5, items: [part] });
+      if (req.pathname === `${base}/parts/part-1/revisions`) return jsonResponse({ scopeVersion: 5, items: revisions });
+      if (req.pathname === `${base}/ecos`) return jsonResponse({ scopeVersion: 5, items: [eco] });
+      if (req.pathname === `${base}/ecos/eco-1` && req.method === 'GET') return jsonResponse({ scopeVersion: 5, item: eco });
+      if (req.pathname === `${base}/ecos/eco-1` && req.method === 'PUT') {
+        puts.push(req.body.items);
+        return jsonResponse({ scopeId: 'scope-1', scopeVersion: 6, result: eco });
+      }
+      return undefined;
+    });
+    renderWithProviders(<PdmEcoPage />, { entries: ['/pdm/eco?scope=scope-1&eco=eco-1'], login: 'pm' });
+
+    const user = userEvent.setup();
+    const picker = await screen.findByTestId('pdm-eco-item-picker');
+    const entitySelect = within(picker).getByTestId('pdm-eco-item-entity');
+    await waitFor(() => expect(within(entitySelect).getByRole('option', { name: /P-1001/ })).toBeInTheDocument());
+    await user.selectOptions(entitySelect, 'part-1');
+    const from = within(picker).getByTestId('pdm-eco-item-from') as HTMLSelectElement;
+    await waitFor(() => expect(from.value).toBe('rev-b2'));
+    expect(within(from).getAllByRole('option')).toHaveLength(1);
+    await waitFor(() => expect((within(picker).getByTestId('pdm-eco-item-to') as HTMLSelectElement).value).toBe('rev-c1'));
+    await user.click(within(picker).getByTestId('pdm-eco-item-add-btn'));
+    await user.click(screen.getByTestId('pdm-eco-save-btn'));
+
+    await waitFor(() => expect(puts).toEqual([
+      [{ entityType: 'PART', entityId: 'part-1', fromRevisionId: 'rev-b2', toRevisionId: 'rev-c1' }],
+    ]));
+  });
+
   it('shows ECN detail read-only with ECO link', async () => {
     const item: EcoItem = {
       entityType: 'PART',

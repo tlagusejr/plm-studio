@@ -73,5 +73,6 @@ export function pdmPermissions(scope: PdmScope | null, currentUserId: string | n
   const canManage = role === 'MANAGER';
   const isOwner = (ownerId: string | null | undefined) => !!ownerId && !!currentUserId && ownerId === currentUserId;
   const canEditDraft = (ownerId: string | null | undefined) => canEdit && isOwner(ownerId);
-  return { role, isMember, canEdit, canManage, isOwner, canEditDraft };
+  const canChangeOwner = (ownerId: string | null | undefined) => canManage || canEditDraft(ownerId);
+  return { role, isMember, canEdit, canManage, isOwner, canEditDraft, canChangeOwner };
 }

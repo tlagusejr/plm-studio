@@ -156,6 +156,34 @@ interface CoreRevisionRepository : JpaRepository<CoreRevision, String> {
         """,
     )
     fun findLatest(ownerModule: String, ownerType: String, ownerIds: Collection<String>): List<CoreRevision>
+
+    @Query(
+        """
+        select r from CoreRevision r
+        where r.ownerModule = :ownerModule and r.ownerType = :ownerType and r.ownerId in :ownerIds
+          and r.sequenceNo = (
+            select max(x.sequenceNo) from CoreRevision x
+            where x.ownerModule = r.ownerModule and x.ownerType = r.ownerType and x.ownerId = r.ownerId
+              and x.lifecycleState = studio.plm.core.revision.LifecycleState.RELEASED
+          )
+        """,
+    )
+    fun findLatestReleased(ownerModule: String, ownerType: String, ownerIds: Collection<String>): List<CoreRevision>
+
+    @Query(
+        """
+        select r.id from CoreRevision r
+        where r.ownerModule = :ownerModule and r.ownerType = :ownerType and r.ownerId in :ownerIds
+          and (
+            r.lifecycleState = studio.plm.core.revision.LifecycleState.RELEASED
+            or r.sequenceNo = (
+              select max(x.sequenceNo) from CoreRevision x
+              where x.ownerModule = r.ownerModule and x.ownerType = r.ownerType and x.ownerId = r.ownerId
+            )
+          )
+        """,
+    )
+    fun findLatestOrReleasedIds(ownerModule: String, ownerType: String, ownerIds: Collection<String>): List<String>
 }
 
 /** 추가와 조회만 연다. */

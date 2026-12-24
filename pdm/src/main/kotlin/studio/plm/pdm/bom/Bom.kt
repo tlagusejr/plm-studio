@@ -28,9 +28,12 @@ class PdmBomView(
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "usage_code", nullable = false, length = 16, updatable = false)
     val usage: BomUsage,
-    @Column(name = "owner_id", nullable = false, length = 36, updatable = false)
-    val ownerId: String,
-) : VersionedEntity()
+    ownerId: String,
+) : VersionedEntity() {
+    @Column(name = "owner_id", nullable = false, length = 36)
+    var ownerId: String = ownerId
+        internal set
+}
 
 /** BOM 개정. id는 core_revision.id와 같고 고정한 루트 품목 개정을 가리킨다. */
 @Entity
@@ -69,10 +72,21 @@ class PdmBomLine(
     var note: String?,
 ) : VersionedEntity()
 
+/** 순환 검사에 쓰는 라인의 연결만 담은 읽기 전용 투영. */
+data class BomEdge(
+    val bomRevisionId: String,
+    val rootPartId: String,
+    val childPartId: String,
+    val childBomRevisionId: String?,
+)
+
 interface PdmBomViewRepository : JpaRepository<PdmBomView, String> {
     fun findByIdAndScopeId(id: String, scopeId: String): PdmBomView?
 
     fun findAllByScopeId(scopeId: String): List<PdmBomView>
+
+    @Query("select b.id from PdmBomView b where b.scopeId = :scopeId")
+    fun findIdsByScopeId(@Param("scopeId") scopeId: String): List<String>
 
     fun findAllByScopeIdAndOwnerId(scopeId: String, ownerId: String): List<PdmBomView>
 
@@ -111,6 +125,15 @@ interface PdmBomLineRepository : JpaRepository<PdmBomLine, String> {
     fun findAllByBomRevisionIdIn(bomRevisionIds: Collection<String>): List<PdmBomLine>
 
     fun existsByChildBomRevisionId(childBomRevisionId: String): Boolean
+
+    @Query(
+        """
+        select distinct new studio.plm.pdm.bom.BomEdge(l.bomRevisionId, r.rootPartId, l.childPartId, l.childBomRevisionId)
+        from PdmBomLine l, PdmBomRevision r
+        where l.bomRevisionId = r.id and r.id in :bomRevisionIds
+        """,
+    )
+    fun findEdges(@Param("bomRevisionIds") bomRevisionIds: Collection<String>): List<BomEdge>
 
     @Query(
         """

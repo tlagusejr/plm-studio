@@ -125,6 +125,8 @@ export interface Project {
   endDate: string;
   myRole: ProjectRole | null;
   projectVersion: number;
+  /** 취소할 수 있는 PM이 소유자와 다를 때만 값이 있다. */
+  cancelOwnerId?: string | null;
 }
 
 export interface ProjectList {
@@ -152,6 +154,10 @@ export interface ProjectPatch {
 
 export interface ProjectCancel {
   reason: string;
+}
+
+export interface ProjectOwnerPut {
+  ownerId: string;
 }
 
 export interface DashboardProject extends Project {
@@ -492,6 +498,19 @@ export interface PdmMember {
 
 export interface PdmMemberPut {
   role: PdmRole;
+}
+
+/** 소유자를 바꿀 수 있는 유형. */
+export type PdmOwnedEntityType = 'SCOPE' | 'PART' | 'BOM' | 'DOCUMENT' | 'ECO' | 'ECR';
+
+export interface PdmOwnerPut {
+  ownerId: string;
+}
+
+export interface PdmOwner {
+  entityType: PdmOwnedEntityType;
+  entityId: string;
+  ownerId: string;
 }
 
 export interface PdmDeletedResult {

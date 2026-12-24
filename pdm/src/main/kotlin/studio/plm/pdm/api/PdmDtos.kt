@@ -36,6 +36,10 @@ data class PdmMemberPut(val role: PdmRole)
 
 data class PdmDeletedResult(val id: String)
 
+data class PdmOwnerPut(val ownerId: String)
+
+data class PdmOwnerView(val entityType: String, val entityId: String, val ownerId: String)
+
 /** 모든 PDM 개정의 공통 표현. */
 data class PdmRevisionView(
     val revisionId: String,

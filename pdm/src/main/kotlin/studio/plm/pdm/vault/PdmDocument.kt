@@ -20,9 +20,12 @@ class PdmDocument(
     @Column(name = "number", nullable = false, length = 64, updatable = false)
     val number: String,
     title: String,
-    @Column(name = "owner_id", nullable = false, length = 36, updatable = false)
-    val ownerId: String,
+    ownerId: String,
 ) : VersionedEntity() {
+    @Column(name = "owner_id", nullable = false, length = 36)
+    var ownerId: String = ownerId
+        internal set
+
     @Column(name = "title", nullable = false, length = 255)
     var title: String = title
         internal set

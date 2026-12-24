@@ -38,6 +38,7 @@ import {
 } from '../common/pdmHelpers';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { PdmOwnerChange } from '../common/PdmOwnerChange';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -579,6 +580,18 @@ const DocumentDetailPanel: React.FC<{
                   최신 개정 보기
                 </Button>
               )}
+              <PdmOwnerChange
+                scoped={scoped}
+                entityType="DOCUMENT"
+                entityId={documentId}
+                ownerId={item.ownerId}
+                version={detailQuery.data.scopeVersion}
+                disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
+                onChanged={async () => {
+                  await detailQuery.reload();
+                  await listQuery.reload();
+                }}
+              />
               {permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED' && (
                 <Button
                   variant="tertiary"

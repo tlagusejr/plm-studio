@@ -15,6 +15,7 @@ import studio.plm.pdm.api.EcrStatus
 import studio.plm.pdm.api.LockedPdmScope
 import studio.plm.pdm.api.PdmApprovalSubject
 import studio.plm.pdm.api.PdmMembershipGuard
+import studio.plm.pdm.api.PdmOwnedTarget
 import studio.plm.pdm.api.PdmReference
 import studio.plm.pdm.api.PdmReferenceReader
 import studio.plm.pdm.api.PdmRefs
@@ -108,4 +109,18 @@ class EcrMembershipGuard(private val ecrs: PdmEcrRepository) : PdmMembershipGuar
         } else {
             emptyList()
         }
+}
+
+/** ECR 소유자 변경. 결재 중이거나 승인된 ECR의 소유자는 기록이므로 바꾸지 않는다. */
+@Component
+class PdmEcrOwnedTarget(private val ecrs: PdmEcrRepository) : PdmOwnedTarget {
+    override val entityType = PdmRefs.ECR
+
+    override fun findOwner(scopeId: String, entityId: String): String? = ecrs.findByIdAndScopeId(entityId, scopeId)?.ownerId
+
+    override fun changeOwner(scopeId: String, entityId: String, ownerId: String) {
+        val target = ecrs.findByIdAndScopeIdForUpdate(entityId, scopeId) ?: throw PlmException.notFound("ECR을 찾을 수 없습니다.")
+        if (target.status != EcrStatus.DRAFT) throw PlmException.invalidTransition("ECR 초안일 때만 소유자를 바꿀 수 있습니다.")
+        target.ownerId = ownerId
+    }
 }

@@ -12,7 +12,7 @@ import studio.plm.core.revision.LifecycleState
 data class ReleaseItem(
     val entityType: String,
     val entityId: String,
-    /** 변경 전 RELEASED 개정. 첫 릴리스이면 null이다. */
+    /** 변경 전 개정. 가장 최근에 릴리스된 개정이며 첫 릴리스일 때만 null이다. */
     val fromRevisionId: String?,
     /** 이번에 릴리스할 개정(core_revision.id). */
     val toRevisionId: String,
@@ -90,6 +90,17 @@ interface PdmReferenceReader {
 
     /** 고정 개정이 없거나 다른 객체 소속이면 null이다. 최신본으로 대체하지 않는다. */
     fun find(entityId: String, revisionId: String?): PdmReference?
+}
+
+/** 소유자를 바꿀 수 있는 유형. 권한·버전·새 소유자의 자격은 `pdm.shared`가 확인하고 감사도 그쪽에서 남긴다. */
+interface PdmOwnedTarget {
+    val entityType: String
+
+    /** 이 범위에 없으면 null이다. 잠그지 않는다. */
+    fun findOwner(scopeId: String, entityId: String): String?
+
+    /** 범위 루트를 잠근 뒤 부른다. 마스터를 잠그고 바꿀 수 있는 상태인지 확인한 다음 소유자를 바꾼다. */
+    fun changeOwner(scopeId: String, entityId: String, ownerId: String)
 }
 
 /** 멤버 해제나 편집 권한이 없는 역할로의 변경을 막는 유형별 검사. */

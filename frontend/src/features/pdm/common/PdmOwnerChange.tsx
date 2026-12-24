@@ -1,0 +1,145 @@
+import React, { useEffect, useState } from 'react';
+import { UserCog } from 'lucide-react';
+import { PDM_ROLE_LABELS } from '../../../api/labels';
+import { pdmApi } from '../../../api/pdm';
+import type { PdmOwnedEntityType, PdmOwner, PdmScope, PdmWriteResponse } from '../../../api/types';
+import { Button, ErrorBanner, LoadingState, Modal } from '../../../components/CarbonUI';
+import { useSession } from '../../../context/SessionContext';
+import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { isStaleVersion, toDisplayError } from './pdmHelpers';
+import { pdmPermissions } from './usePdmScope';
+
+/** 소유자 변경 버튼과 창. MANAGER와 편집 역할인 현재 소유자에게만 보인다. 최종 판정은 서버가 한다. */
+export const PdmOwnerChange: React.FC<{
+  scoped: PdmScope;
+  entityType: PdmOwnedEntityType;
+  entityId: string;
+  ownerId: string;
+  /** 화면에 보이는 대상을 읽은 scopeVersion. If-Match로 보낸다. */
+  version: number;
+  disabledReason?: string;
+  /** 이미 열린 창 안에서 쓸 때. 창을 겹치지 않고 그 자리에 펼친다. */
+  inline?: boolean;
+  onChanged: () => Promise<void> | void;
+}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged }) => {
+  const { currentUser, userDisplayName, sessionEpoch } = useSession();
+  const [open, setOpen] = useState(false);
+  const [nextOwnerId, setNextOwnerId] = useState('');
+
+  useEffect(() => {
+    setOpen(false);
+    setNextOwnerId('');
+  }, [scoped.id, entityType, entityId, sessionEpoch]);
+
+  const membersQuery = useScopedQuery({
+    scopeId: scoped.id,
+    targetId: `owner-candidates:${entityType}:${entityId}`,
+    enabled: open,
+    load: (ctx) => pdmApi.listScopeMembers(scoped.id, ctx),
+  });
+  const change = useScopedMutation<string, PdmWriteResponse<PdmOwner>>({
+    scopeId: scoped.id,
+    targetId: `owner-change:${entityType}:${entityId}`,
+    send: (next, baseVersion, ctx) => pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx),
+  });
+
+  if (!pdmPermissions(scoped, currentUser?.id).canChangeOwner(ownerId)) return null;
+
+  const candidates = (membersQuery.data?.items ?? []).filter(
+    (m) => m.userId !== ownerId && (m.role === 'MANAGER' || (m.role === 'EDITOR' && entityType !== 'SCOPE')),
+  );
+  const close = () => {
+    setOpen(false);
+    setNextOwnerId('');
+    change.clearError();
+  };
+  const submit = async () => {
+    const outcome = await change.run(nextOwnerId, version);
+    if (outcome.kind === 'applied') {
+      close();
+      await onChanged();
+    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+      await onChanged();
+    }
+  };
+
+  const form = (
+    <div className="space-y-4">
+      <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
+      <ErrorBanner error={toDisplayError(change.error)} onDismiss={change.clearError} />
+      <p className="text-xs text-[#525252]">현재 소유자 {userDisplayName(ownerId)}</p>
+      {membersQuery.status === 'loading' ? (
+        <LoadingState label="멤버를 불러오는 중입니다..." />
+      ) : (
+        <div>
+          <label htmlFor="pdm-owner-change-select" className="block text-xs font-semibold text-[#161616] mb-1">
+            새 소유자
+          </label>
+          <select
+            id="pdm-owner-change-select"
+            data-testid="pdm-owner-change-select"
+            value={nextOwnerId}
+            onChange={(e) => setNextOwnerId(e.target.value)}
+            className="carbon-input"
+          >
+            <option value="">{candidates.length === 0 ? '넘길 수 있는 멤버 없음' : '멤버 선택'}</option>
+            {candidates.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.displayName} ({PDM_ROLE_LABELS[m.role]})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <p className="text-xs text-[#525252]">
+        넘기면 새 소유자만 초안을 고칠 수 있습니다. 누가 누구에게 넘겼는지 감사 기록에 남습니다.
+      </p>
+      <div className="flex justify-end gap-2">
+        <Button variant="tertiary" size="md" onClick={close}>
+          취소
+        </Button>
+        <Button
+          variant="primary"
+          size="md"
+          data-testid="pdm-owner-change-submit"
+          disabled={!nextOwnerId || change.pending}
+          onClick={() => void submit()}
+        >
+          {change.pending ? '바꾸는 중...' : '소유자 변경'}
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <Button
+        variant="tertiary"
+        size="sm"
+        data-testid="pdm-owner-change-btn"
+        disabled={!!disabledReason}
+        disabledReason={disabledReason}
+        onClick={() => setOpen(true)}
+      >
+        <UserCog className="w-3.5 h-3.5" aria-hidden="true" />
+        소유자 변경
+      </Button>
+      {inline ? (
+        open && (
+          <div
+            role="group"
+            aria-label="소유자 변경"
+            className="w-full border border-[#e0e0e0] bg-[#f4f4f4] p-3"
+            data-testid="pdm-owner-change-panel"
+          >
+            {form}
+          </div>
+        )
+      ) : (
+        <Modal open={open} title="소유자 변경" onClose={close} testId="pdm-owner-change-modal">
+          {form}
+        </Modal>
+      )}
+    </>
+  );
+};
