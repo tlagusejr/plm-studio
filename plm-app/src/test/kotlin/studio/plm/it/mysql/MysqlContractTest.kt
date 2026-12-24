@@ -22,6 +22,7 @@ import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.user.UserService
 import java.sql.DriverManager
+import java.sql.SQLException
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
@@ -65,6 +66,62 @@ class MysqlFlywayTest {
         assertThat(applied).contains("202612220100", "202612220200", "202612220201", "202612220202")
         // 같은 DB로 다시 기동해도 Flyway·Hibernate validate를 통과하고 추가 적용이 없다.
         start().use { assertThat(it.getBean(Flyway::class.java).info().applied()).hasSize(applied.size) }
+    }
+
+    /** 이전 버전의 범위 데이터를 둔 스키마에 소유자 변경 규칙 열을 더한다. */
+    @Test
+    fun mysqlPdmOwnerChangeRuleMigratesExistingScopes() {
+        val url = requireNotNull(System.getenv("DB_URL")) { "DB_URL이 필요합니다." }
+        val user = System.getenv("DB_USER")
+        val password = System.getenv("DB_PASSWORD")
+        DriverManager.getConnection(url, user, password).use { c ->
+            // clean은 전용 테스트 스키마에서만 허용한다.
+            assertThat(c.metaData.databaseProductName).isEqualTo("MySQL")
+            assertThat(c.metaData.databaseProductVersion).startsWith("8.0.")
+            assertThat(c.catalog).isEqualTo(DEDICATED_SCHEMA)
+        }
+        fun flyway() = Flyway.configure().dataSource(url, user, password)
+            .locations("classpath:db/migration/core", "classpath:db/migration/pms", "classpath:db/migration/pdm")
+        flyway().cleanDisabled(false).load().clean()
+        flyway().target("202612230019").load().migrate()
+
+        val userId = UUID.randomUUID().toString()
+        val scopeId = UUID.randomUUID().toString()
+        DriverManager.getConnection(url, user, password).use { c ->
+            fun execute(sql: String, vararg values: String) = c.prepareStatement(sql).use { statement ->
+                values.forEachIndexed { index, value -> statement.setString(index + 1, value) }
+                statement.executeUpdate()
+            }
+            fun row(columns: String) = c.prepareStatement("select $columns from pdm_scope where id = ?").use { statement ->
+                statement.setString(1, scopeId)
+                statement.executeQuery().use { rows ->
+                    check(rows.next())
+                    (1..rows.metaData.columnCount).map { rows.getString(it) }
+                }
+            }
+            execute(
+                "insert into core_user values (?, ?, '기존 사용자', 'USER', true, 0, utc_timestamp(6), utc_timestamp(6))",
+                userId, "rule-${userId.take(8)}",
+            )
+            execute(
+                "insert into pdm_scope (id, code, name, owner_id, change_seq, version, created_at, updated_at) " +
+                    "values (?, ?, '기존 범위', ?, 3, 3, utc_timestamp(6), utc_timestamp(6))",
+                scopeId, "RULE-${scopeId.take(8).uppercase()}", userId,
+            )
+            execute(
+                "insert into pdm_scope_member values (?, ?, ?, 'MANAGER', 0, utc_timestamp(6), utc_timestamp(6))",
+                UUID.randomUUID().toString(), scopeId, userId,
+            )
+            val before = row("version, updated_at")
+
+            flyway().load().migrate()
+
+            assertThat(row("owner_change_rule")).containsExactly("MANAGER_AND_OWNER")
+            assertThat(row("version, updated_at")).isEqualTo(before)
+            assertThatThrownBy { execute("update pdm_scope set owner_change_rule = 'OWNER_ONLY' where id = ?", scopeId) }
+                .isInstanceOfSatisfying(SQLException::class.java) { assertThat(it.errorCode).isEqualTo(3819) }
+        }
+        start().use { assertThat(it.getBean(Flyway::class.java).info().pending()).isEmpty() }
     }
 
     /** 동시에 여러 물리 커넥션을 열어 모두 5초 한도가 적용됐는지 본다. */
