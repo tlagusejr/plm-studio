@@ -9,7 +9,7 @@
 Java 21, Docker, `curl`이 필요하다. 명령은 bash에서 저장소 루트 기준이다.
 
 ```bash
-./gradlew :plm-app:bootJar
+./gradlew clean :plm-app:bootJar
 JAR=$(ls plm-app/build/libs/*.jar)
 WORK=$(mktemp -d)
 code() { for p in "$@"; do curl -s -o /dev/null -w "%{http_code} $p\n" -H 'X-Demo-User: pm' "http://127.0.0.1:$PORT$p"; done; }
@@ -51,6 +51,8 @@ kill %1
 
 ## 3. 데모를 켠 `prod`는 기동을 거부한다
 
+2번과 같은 셸에서 실행한다. `DB_URL` 등이 없으면 데모가 아니라 데이터소스 때문에 멈춘다.
+
 ```bash
 java -jar "$JAR" --spring.profiles.active=prod --plm.demo-mode.enabled=true; echo "종료 코드 $?"
 ```
@@ -67,6 +69,6 @@ docker rm -f plm-smoke; unset DB_URL DB_USER DB_PASSWORD; rm -r "$WORK"
 
 | 날짜 | 환경 | 결과 |
 |---|---|---|
-| 2026-12-24 | Linux, OpenJDK 21.0.13, MySQL 8.0.40 | 1번 모두 404. `bootRun`은 302와 200. 2번 마이그레이션 22건 성공(`202612230020`까지), 보호 API 401, 나머지 404. 3번 종료 코드 1, `PLM_DEMO=true`는 무시되고 401 |
+| 2026-12-24 | Linux, OpenJDK 21.0.13, MySQL 8.0.40 | 1번 모두 404. `bootRun`은 302와 200. 2번 마이그레이션 22건 성공(`202612230020`까지), 보호 API 401, 나머지 404. 3번 종료 코드 1, `PLM_DEMO=true`는 무시되고 401. Swagger를 일반 의존성으로 바꾸면 `bootJar`가 파일 23개를 찾고 실패 |
 
 운영 서버, 운영 인증, 프록시를 앞에 둔 구성은 확인하지 않았다.
