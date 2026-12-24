@@ -392,6 +392,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <h2 className="text-sm font-semibold text-[#161616]">프로젝트 멤버 ({members.length})</h2>
             <span className="text-xs text-[#525252]">역할별 접근·쓰기 제어</span>
           </div>
+          <p className="text-xs text-[#525252]" data-testid="project-owner-change-policy">
+            소유자는 항상 PM이며 PM이면 누구나 바꿀 수 있습니다.
+          </p>
 
           {isPm && !isReadOnly && (
             <div className="flex flex-wrap gap-2 bg-[#f4f4f4] border border-[#e0e0e0] p-3">

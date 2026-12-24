@@ -479,6 +479,15 @@ export interface PdmScope {
   ownerId: string;
   myRole: PdmRole | null;
   scopeVersion: number;
+  /** 없으면 기본값 MANAGER_AND_OWNER로 본다. */
+  ownerChangeRule?: PdmOwnerChangeRule;
+}
+
+/** 품목·BOM·문서·ECO·ECR의 소유자를 바꿀 수 있는 사람. MANAGER는 어느 규칙에서도 바꾼다. */
+export type PdmOwnerChangeRule = 'MANAGER_ONLY' | 'MANAGER_AND_OWNER';
+
+export interface PdmOwnerChangeRulePut {
+  rule: PdmOwnerChangeRule;
 }
 
 export interface PdmScopeList {

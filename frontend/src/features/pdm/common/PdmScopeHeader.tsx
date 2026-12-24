@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, Settings, Users } from 'lucide-react';
-import { PDM_ROLE_LABELS, formatUtcDateTime } from '../../../api/labels';
+import { PDM_OWNER_CHANGE_RULE_LABELS, PDM_ROLE_LABELS, formatUtcDateTime } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
   PdmDeletedResult,
   PdmMember,
   PdmMemberPut,
+  PdmOwnerChangeRule,
+  PdmOwnerChangeRulePut,
   PdmRole,
   PdmScope,
   PdmScopeCreate,
@@ -19,6 +21,7 @@ import { PdmOwnerChange } from './PdmOwnerChange';
 import type { PdmScopeState } from './usePdmScope';
 
 const ROLE_OPTIONS: PdmRole[] = ['MANAGER', 'EDITOR', 'APPROVER', 'VIEWER'];
+const RULE_OPTIONS: PdmOwnerChangeRule[] = ['MANAGER_ONLY', 'MANAGER_AND_OWNER'];
 
 /**
  * 헤더가 범위를 다시 읽어(범위 새로고침·멤버 변경) 목록보다 새 버전을 알게 되면 목록도 다시 조회한다.
@@ -105,7 +108,11 @@ export const PdmScopeHeader: React.FC<{
               variant="tertiary"
               size="sm"
               data-testid="pdm-open-manage-scope-btn"
-              onClick={() => setManageOpen(true)}
+              onClick={() => {
+                setManageOpen(true);
+                // 다른 화면의 쓰기는 범위 목록을 갱신하지 않는다. 창의 규칙과 버전을 새로 받는다.
+                void scopeState.reloadScopes();
+              }}
             >
               <Settings className="w-3.5 h-3.5" aria-hidden="true" />
               멤버·감사
@@ -143,6 +150,7 @@ export const PdmScopeHeader: React.FC<{
           open={manageOpen}
           onClose={() => setManageOpen(false)}
           scope={scope}
+          scopeStatus={scopeState.query.status}
           onChanged={() => void scopeState.reloadScopes()}
         />
       )}
@@ -238,13 +246,21 @@ const ScopeMembersModal: React.FC<{
   open: boolean;
   onClose: () => void;
   scope: PdmScope;
+  /** 규칙과 If-Match는 범위 조회의 값이다. ready일 때만 규칙을 바꾼다. */
+  scopeStatus: ScopedQuery<unknown>['status'];
   onChanged: () => void;
-}> = ({ open, onClose, scope, onChanged }) => {
+}> = ({ open, onClose, scope, scopeStatus, onChanged }) => {
   const { currentUser, demoUsers, userDisplayName, sessionEpoch } = useSession();
   const [tab, setTab] = useState<'members' | 'audit'>('members');
   const [newUserId, setNewUserId] = useState('');
   const [newRole, setNewRole] = useState<PdmRole>('EDITOR');
   const [formError, setFormError] = useState<string | null>(null);
+  /** 고르기만 한 규칙. 저장 버튼을 눌러야 보낸다. */
+  const [ruleDraft, setRuleDraft] = useState<PdmOwnerChangeRule | null>(null);
+
+  useEffect(() => {
+    setRuleDraft(null);
+  }, [open, scope.id, scope.ownerChangeRule, sessionEpoch]);
 
   useEffect(() => {
     setTab('members');
@@ -276,6 +292,14 @@ const ScopeMembersModal: React.FC<{
     send: (userId, version, ctx) => pdmApi.deleteScopeMember(scope.id, userId, version, ctx),
   });
 
+  const putRule = useScopedMutation<PdmOwnerChangeRulePut, PdmWriteResponse<PdmScope>>({
+    scopeId: scope.id,
+    targetId: 'scope-owner-change-rule-put',
+    send: (payload, version, ctx) => pdmApi.putOwnerChangeRule(scope.id, payload, version, ctx),
+  });
+
+  const rule = scope.ownerChangeRule ?? 'MANAGER_AND_OWNER';
+  const selectedRule = ruleDraft ?? rule;
   const members = membersQuery.data?.items ?? [];
   const manager = scope.myRole === 'MANAGER';
   const candidates = useMemo(
@@ -287,6 +311,7 @@ const ScopeMembersModal: React.FC<{
     setFormError(null);
     putMember.clearError();
     deleteMember.clearError();
+    putRule.clearError();
   };
   const reloadMembers = () => {
     clearMemberErrors();
@@ -323,6 +348,20 @@ const ScopeMembersModal: React.FC<{
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
       onChanged();
+    } else if (outcome.kind === 'failed') {
+      await refreshIfStale(outcome.error);
+    }
+  };
+
+  const saveRule = async () => {
+    clearMemberErrors();
+    // 멤버 목록의 버전이 아니라 화면의 규칙과 함께 받은 범위 버전이다. 못 본 규칙을 덮어쓰지 않는다.
+    const outcome = await putRule.run({ rule: selectedRule }, scope.scopeVersion);
+    if (outcome.kind === 'applied') {
+      // 범위부터 다시 읽어 그동안 규칙을 막는다.
+      onChanged();
+      await membersQuery.reload();
+      if (auditQuery.status !== 'idle') await auditQuery.reload();
     } else if (outcome.kind === 'failed') {
       await refreshIfStale(outcome.error);
     }
@@ -377,14 +416,14 @@ const ScopeMembersModal: React.FC<{
       {tab === 'members' ? (
         <div className="space-y-4">
           <ErrorBanner error={toDisplayError(membersQuery.error)} />
-          {membersQuery.error !== null && !isStaleVersion(putMember.error || deleteMember.error) && (
+          {membersQuery.error !== null && !isStaleVersion(putMember.error || deleteMember.error || putRule.error) && (
             <Button variant="tertiary" size="sm" data-testid="pdm-member-reload-btn" onClick={reloadMembers}>
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               멤버 다시 조회
             </Button>
           )}
           <ErrorBanner
-            error={toDisplayError(putMember.error || deleteMember.error)}
+            error={toDisplayError(putMember.error || deleteMember.error || putRule.error)}
             onReload={reloadMembers}
             onDismiss={clearMemberErrors}
           />
@@ -467,6 +506,56 @@ const ScopeMembersModal: React.FC<{
                 );
               })}
             </ul>
+          )}
+
+          {manager ? (
+            <div className="border border-[#e0e0e0] p-3 space-y-2">
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label htmlFor="pdm-owner-change-rule" className="block text-xs font-semibold text-[#161616] mb-1">
+                    소유자 변경 권한
+                  </label>
+                  <select
+                    id="pdm-owner-change-rule"
+                    data-testid="pdm-owner-change-rule"
+                    aria-describedby="pdm-owner-change-rule-help"
+                    value={selectedRule}
+                    disabled={scopeStatus !== 'ready' || putRule.pending}
+                    onChange={(e) => setRuleDraft(e.target.value as PdmOwnerChangeRule)}
+                    className="h-8 bg-[#f4f4f4] border border-[#8d8d8d] px-2 text-xs"
+                  >
+                    {RULE_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {PDM_OWNER_CHANGE_RULE_LABELS[option]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid="pdm-owner-change-rule-save"
+                  disabled={selectedRule === rule || scopeStatus !== 'ready' || putRule.pending}
+                  onClick={() => void saveRule()}
+                >
+                  {putRule.pending ? '저장 중...' : '규칙 저장'}
+                </Button>
+                {scopeStatus === 'error' && (
+                  <Button variant="tertiary" size="sm" onClick={onChanged}>
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    범위 다시 조회
+                  </Button>
+                )}
+              </div>
+              <p id="pdm-owner-change-rule-help" className="text-[11px] text-[#525252]">
+                관리자만으로 바꾸면 편집자는 자기가 소유한 품목·BOM·문서·ECO·ECR도 넘길 수 없습니다.
+              </p>
+            </div>
+          ) : (
+            <div className="text-xs text-[#525252]" data-testid="pdm-owner-change-rule-readonly">
+              <p>소유자 변경 권한: {PDM_OWNER_CHANGE_RULE_LABELS[rule]}</p>
+              <p>규칙은 MANAGER만 바꿀 수 있습니다.</p>
+            </div>
           )}
 
           {manager ? (
