@@ -231,7 +231,8 @@ export const ErrorBanner: React.FC<{
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <AlertOctagon className="w-4 h-4 text-[#da1e28] shrink-0" aria-hidden="true" />
-            <span className="font-mono-num text-xs font-semibold text-[#da1e28]">{error.code}</span>
+            {/* 응답을 받지 못한 오류(status 0)에는 서버가 준 코드가 없다. */}
+            {error.status > 0 && <span className="font-mono-num text-xs font-semibold text-[#da1e28]">{error.code}</span>}
             <span className="font-medium text-[#161616]">{error.message}</span>
           </div>
           {error.violations.length > 0 && (

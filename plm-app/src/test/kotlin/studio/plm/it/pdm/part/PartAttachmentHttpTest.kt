@@ -21,6 +21,7 @@ import studio.plm.it.pdm.PdmReply
 import studio.plm.pdm.api.PartAttachmentLink
 import studio.plm.pdm.part.PartAttachmentService
 import studio.plm.pdm.shared.PdmVaultProperties
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -376,7 +377,9 @@ class PartAttachmentHttpTest : PdmFixture() {
             scope.version = result.scopeVersion
             return result.result.id
         }
-        fun open(part: Part, id: String) = attachments.content(scope.id, part.id, part.revisionId, id, actor)
+        // 본문은 열어야 읽히므로 응답처럼 끝까지 흘려보낸다.
+        fun open(part: Part, id: String): Long =
+            attachments.content(scope.id, part.id, part.revisionId, id, actor).open().stream.use { it.transferTo(OutputStream.nullOutputStream()) }
         // 첫 호출의 클래스 적재·질의 준비 비용은 재지 않는다.
         val warm = createPart()
         open(warm, link(warm, pdfDocument()))
@@ -385,7 +388,9 @@ class PartAttachmentHttpTest : PdmFixture() {
         val doc = pdfDocument(ByteArray(20 * 1024 * 1024).also { pdfBytes("limit").copyInto(it) })
         lateinit var attachmentId: String
         assertThat(allocatedBytes { attachmentId = link(part, doc) }).isLessThan(ALLOCATION_LIMIT)
-        assertThat(allocatedBytes { open(part, attachmentId) }).isLessThan(ALLOCATION_LIMIT)
+        var sent = 0L
+        assertThat(allocatedBytes { sent = open(part, attachmentId) }).isLessThan(ALLOCATION_LIMIT)
+        assertThat(sent).isEqualTo(20L * 1024 * 1024)
 
         // 기록보다 커진 저장 파일은 읽기 전에 크기로 거절한다.
         val before = storedNames()
