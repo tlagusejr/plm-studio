@@ -258,21 +258,54 @@ class GatePdmTargetHttpTest : GatePdmTargetFixture() {
     fun `상신하면 지정 목록이 결재 요청과 함께 고정되고 결재 중에는 바꿀 수 없다`() {
         val other = newPdmScope()
         other.member(pm, "VIEWER")
-        val parts = listOf(pdm.releasedPart(), other.releasedPart())
+        val child = pdm.part()
+        val root = pdm.part()
+        val bom = pdm.bom(root, child)
+        pdm.release(child, root, bom)
+        val parts = listOf(root, bom, other.releasedPart())
         val target = parts.map { assign(it) }.first()["id"].asText()
         val versions = listOf(pdm.version, other.version)
 
         submit()
 
-        assertThat(evidenceOf(approval).map { it["target_id"] to it["revision_id"] }).containsExactlyInAnyOrderElementsOf(parts.map { it.id to it.revisionId })
-        assertThat(evidenceOf(approval).map { it["pdm_scope_id"] }).containsExactlyInAnyOrder(pdm.id, other.id)
+        assertThat(evidenceOf(approval).map { Item(it["target_type"] as String, it["target_id"] as String, it["revision_id"] as String) to it["pdm_scope_id"] })
+            .containsExactlyInAnyOrder(root to pdm.id, bom to pdm.id, parts.last() to other.id)
         assertThat(listOf(pdm.version, other.version)).describedAs("PDM 범위는 잠그기만 한다").isEqualTo(versions)
         val next = pdm.releasedPart()
         unchanged {
             assertThat(tryAssign(next).expect(409)["code"].asText()).isEqualTo("INVALID_TRANSITION")
             assertThat(call("DELETE", "$targetsPath/$target").expect(409)["code"].asText()).isEqualTo("INVALID_TRANSITION")
         }
-        assertThat(targets()["items"]).hasSize(2)
+        assertThat(targets()["items"]).hasSize(3)
+    }
+
+    @Test
+    fun `새로 발행된 BOM도 상신을 막는다`() {
+        val child = pdm.part()
+        val root = pdm.part()
+        val bom = pdm.bom(root, child)
+        pdm.release(child, root, bom)
+        assign(bom)
+        prepareEvidence()
+        pdm.rerelease(bom)
+
+        val blocked = unchanged { call("POST", "$path/gates/$gate/submit", body = line()).expect(409) }
+        assertThat(blocked.codes()).containsExactly("EVIDENCE_CHANGED")
+        assertThat(blocked["violations"].single()["entityId"].asText()).isEqualTo(bom.id)
+    }
+
+    @Test
+    fun `결재자가 여럿이면 중간 승인은 되고 마지막 승인만 막힌다`() {
+        val second = login().also { write("$path/members/${uid(it)}", mapOf("role" to "APPROVER"), 200, "PUT") }
+        assign(pdm.releasedPart())
+        prepareEvidence()
+        approval = write("$path/gates/$gate/submit", mapOf("approverIds" to listOf(uid(qa), uid(second))), 200)["id"].asText()
+
+        write("/approvals/$approval/approve", emptyMap<String, Any>(), 200, login = qa)
+
+        val blocked = unchanged { call("POST", "/approvals/$approval/approve", second).expect(409) }
+        assertThat(blocked.codes()).containsExactly("HOOK_VIOLATION")
+        write("/approvals/$approval/reject", mapOf("comment" to "다시"), 200, login = second)
     }
 
     @Test
@@ -302,7 +335,8 @@ class GatePdmTargetHttpTest : GatePdmTargetFixture() {
 
         val second = write("$path/gates/$gate/submit", line(), 200)["id"].asText()
         write("/approvals/$second/withdraw", emptyMap<String, Any>(), 200)
-        write("$targetsPath/${targets()["items"].single()["id"].asText()}", emptyMap<String, Any>(), 200, "DELETE")
+        val removed = targets()["items"].single()["id"].asText()
+        write("$targetsPath/$removed", emptyMap<String, Any>(), 200, "DELETE")
 
         // 끝난 요청의 목록은 대상을 지워도 남는다.
         for (request in listOf(first, second)) assertThat(evidenceOf(request).single()["revision_id"]).isEqualTo(part.revisionId)
@@ -311,7 +345,10 @@ class GatePdmTargetHttpTest : GatePdmTargetFixture() {
         approval = write("$path/gates/$gate/submit", line(), 200)["id"].asText()
         assertThat(evidenceOf(approval)).isEmpty()
         approve().expect(200)
+        version++
         assertThat(get("$path/gates")["items"][0]["status"].asText()).isEqualTo("PASSED")
+        // 통과한 게이트에는 지정할 수 없다.
+        unchanged { assertThat(tryAssign(part).expect(409)["code"].asText()).isEqualTo("INVALID_TRANSITION") }
     }
 
     @Test

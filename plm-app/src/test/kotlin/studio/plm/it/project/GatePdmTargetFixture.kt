@@ -31,9 +31,14 @@ abstract class GatePdmTargetFixture : ProjectFixture() {
         }
 
         /** 새 초안 개정. */
-        fun revise(part: Item): Item = Item(
-            "PART", part.id, write("POST", "/parts/${part.id}/revisions", mapOf("change" to "NEW_REVISION"), status = 201)["latestRevisionId"].asText(),
-        )
+        fun revise(item: Item): Item {
+            if (item.type == "BOM") {
+                val root = get("$path/boms/${item.id}", manager)["item"]["rootPartRevisionId"].asText()
+                val created = write("POST", "/boms/${item.id}/revisions", mapOf("change" to "NEW_REVISION", "rootPartRevisionId" to root), status = 201)
+                return created.toItem("BOM")
+            }
+            return item.copy(revisionId = write("POST", "/parts/${item.id}/revisions", mapOf("change" to "NEW_REVISION"), status = 201)["latestRevisionId"].asText())
+        }
 
         /** ECO를 만들어 상신하고 결재 ID를 돌려준다. [from]은 대상 ID → 변경 전 개정이다. */
         fun submitEco(vararg items: Item, from: Map<String, String> = emptyMap()): String {
@@ -53,7 +58,7 @@ abstract class GatePdmTargetFixture : ProjectFixture() {
         fun releasedPart(): Item = part().also { release(it) }
 
         /** 새 개정을 만들어 발행한다. */
-        fun rerelease(part: Item): Item = revise(part).also { release(it, from = mapOf(part.id to part.revisionId)) }
+        fun rerelease(item: Item): Item = revise(item).also { release(it, from = mapOf(item.id to item.revisionId)) }
 
         private fun JsonNode.toItem(type: String) = Item(type, this["id"].asText(), this["revision"]["revisionId"].asText())
     }
