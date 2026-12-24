@@ -36,7 +36,7 @@ $env:PLM_DEMO='true'; $env:PLM_SEED='true'
 
 - 호출하려면 **Authorize**에 데모 계정 login(예: `pm`)을 넣는다.
 - 쓰기의 `If-Match`에는 마지막으로 조회한 `projectVersion`(PDM은 `scopeVersion`)을 큰따옴표까지 넣는다(예: `"12"`).
-- `bootRun`의 `local`·`test` 프로파일에서만 열린다. `bootJar`에는 화면과 명세를 넣지 않는다. 명세를 고치면 다시 띄워야 반영된다.
+- `bootRun`의 `local`·`test` 프로파일에서만 열린다. `bootJar`에는 화면과 명세를 넣지 않으며, 만들 때마다 자동으로 확인한다. 띄워서 확인하는 절차는 [docs/bootjar-smoke.md](docs/bootjar-smoke.md)에 있다. 명세를 고치면 다시 띄워야 반영된다.
 
 ## 검증
 
