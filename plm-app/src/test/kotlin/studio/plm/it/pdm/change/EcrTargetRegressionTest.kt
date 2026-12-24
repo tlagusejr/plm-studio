@@ -72,6 +72,9 @@ class EcrTargetRegressionTest : PdmFixture() {
             "PDM_ECR_PUT:$ENGINEER",
             "PDM_ECR_SUBMITTED:$ENGINEER",
             "PDM_ECR_APPROVED:$DIRECTOR",
+            "APPROVAL_SUBMITTED:$ENGINEER",
+            "APPROVAL_STEP_APPROVED:$QA",
+            "APPROVAL_APPROVED:$DIRECTOR",
         )
     }
 

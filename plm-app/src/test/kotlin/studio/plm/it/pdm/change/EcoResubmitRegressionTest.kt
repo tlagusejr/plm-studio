@@ -118,6 +118,13 @@ class EcoResubmitRegressionTest : PdmFixture() {
             "PDM_ECO_PUT:$ENGINEER",
             "PDM_ECO_SUBMITTED:$ENGINEER",
             "PDM_ECO_RELEASED:$DIRECTOR",
+            // 막힌 최종 승인은 결재 감사도 남기지 않는다.
+            "APPROVAL_SUBMITTED:$ENGINEER",
+            "APPROVAL_STEP_APPROVED:$QA",
+            "APPROVAL_REJECTED:$DIRECTOR",
+            "APPROVAL_SUBMITTED:$ENGINEER",
+            "APPROVAL_STEP_APPROVED:$QA",
+            "APPROVAL_APPROVED:$DIRECTOR",
         )
         assertThat(audits.of(ecn["id"].asText())).containsExactly("PDM_ECN_ISSUED:$DIRECTOR")
     }
