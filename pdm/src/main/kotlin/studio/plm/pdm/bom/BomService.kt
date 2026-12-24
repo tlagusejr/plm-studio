@@ -309,20 +309,24 @@ class BomService(
         val bom = requireBom(scopeId, bomId)
         val (fromRow, _) = requireRevision(bom.id, fromRevisionId)
         val (toRow, _) = requireRevision(bom.id, toRevisionId)
-        val fromLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(fromRow.id).associateBy { it.lineKey }
-        val toLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(toRow.id).associateBy { it.lineKey }
-        val fromViews = toLineViews(fromLines.values.toList())
-        val toViews = toLineViews(toLines.values.toList())
-        val keys = (fromLines.keys + toLines.keys).sorted()
-        val entries = keys.mapNotNull { key ->
-            val beforeRow = fromLines[key]
-            val afterRow = toLines[key]
-            val before = beforeRow?.let { fromViews.getValue(it.id) }
-            val after = afterRow?.let { toViews.getValue(it.id) }
-            val kinds = diffKinds(beforeRow, afterRow)
-            if (kinds.isEmpty()) null else BomDiffEntry(key, kinds, before, after)
-        }
+        val entries = lineChanges(listOf(fromRow.id to toRow.id)).getValue(toRow.id)
         return PdmItemResponse(scope.version, BomDiff(bomId, fromRevisionId, toRevisionId, entries))
+    }
+
+    /** 변경 전·후 개정 ID의 쌍마다 직속 행 차이를 후 개정 ID로 돌려준다. 질의 수는 쌍의 수에 따라 늘지 않는다. 소속은 호출자가 확인한다. */
+    internal fun lineChanges(pairs: List<Pair<String, String>>): Map<String, List<BomDiffEntry>> {
+        if (pairs.isEmpty()) return emptyMap()
+        val rows = lines.findAllByBomRevisionIdIn(pairs.flatMap { it.toList() }.toSet())
+        val views = toLineViews(rows)
+        val byRevision = rows.groupBy { it.bomRevisionId }.mapValues { (_, own) -> own.associateBy { it.lineKey } }
+        return pairs.associate { (fromId, toId) ->
+            val before = byRevision[fromId].orEmpty()
+            val after = byRevision[toId].orEmpty()
+            toId to (before.keys + after.keys).sorted().mapNotNull { key ->
+                val kinds = diffKinds(before[key], after[key])
+                if (kinds.isEmpty()) null else BomDiffEntry(key, kinds, before[key]?.let { views.getValue(it.id) }, after[key]?.let { views.getValue(it.id) })
+            }
+        }
     }
 
     /** 같은 라인 키의 변경 종류. 바뀐 것이 없으면 빈 목록이다. */
@@ -501,6 +505,7 @@ class BomService(
      * 품목 순환을 막는다. 비교 대상은 각 BOM의 최신 개정, 발행된 개정, 그리고 이들이 하위로 고정한 개정이다.
      *
      * 새 반복으로 대체됐고 아무도 고정하지 않은 미발행 개정은 고칠 수도 지울 수도 없으므로 새 구조를 막지 않는다.
+     * 그래서 그런 개정 위에는 순환이 이미 있을 수 있다. 저장하려는 라인이 고정하면 루트로 돌아오지 않는 순환도 [BomPinnedCycles]가 찾는다.
      */
     private fun requireAcyclic(
         scopeId: String,
@@ -511,12 +516,14 @@ class BomService(
         val adjacency = mutableMapOf<String, MutableSet<String>>()
         proposed.forEach { line -> adjacency.getOrPut(rootPartId) { mutableSetOf() } += line.childPart.id }
         val visited = mutableSetOf(excludeRevisionId)
-        var pending = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId)) +
-            proposed.mapNotNull { it.childBomRevisionId }
+        val current = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId)) - excludeRevisionId
+        val loaded = mutableListOf<BomEdge>()
+        var pending = current + proposed.mapNotNull { it.childBomRevisionId }
         while (true) {
             pending = pending.filterTo(mutableSetOf()) { visited.add(it) }
             if (pending.isEmpty()) break
             val edges = lines.findEdges(pending)
+            loaded += edges
             edges.forEach { adjacency.getOrPut(it.rootPartId) { mutableSetOf() } += it.childPartId }
             pending = edges.mapNotNullTo(mutableSetOf()) { it.childBomRevisionId }
         }
@@ -534,8 +541,9 @@ class BomService(
             return false
         }
 
+        val pinnedCycles = BomPinnedCycles(loaded, current)
         val violations = proposed.mapIndexedNotNull { index, line ->
-            if (reachesRoot(line.childPart.id)) {
+            if (reachesRoot(line.childPart.id) || line.childBomRevisionId?.let { pinnedCycles.existsBelow(line.childPart.id, it) } == true) {
                 Violation(
                     ViolationCode.COMPONENT_CYCLE,
                     "품목 순환을 만들 수 없습니다.",

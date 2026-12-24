@@ -10,6 +10,14 @@ import studio.plm.pdm.part.PdmPart
 internal data class WhereUsedTrace(val paths: List<WhereUsedPath>, val limitExceeded: Boolean)
 
 /**
+ * 역조회에 남은 상한. 여러 품목을 이어서 전개할 때 하나를 함께 쓴다.
+ *
+ * @property expansions 더 전개할 수 있는 단계 수. 여러 경로가 공유하는 하위 쪽 단계는 한 번만 센다.
+ * @property steps 결과에 더 담을 수 있는 단계 수. 공유하는 단계도 경로마다 세므로 응답 크기를 막는다.
+ */
+internal class WhereUsedBudget(var expansions: Int = MAX_BOM_NODES, var steps: Int = Int.MAX_VALUE)
+
+/**
  * 품목 역조회의 경로 전개. 호출자가 범위 하나의 BOM 자료를 모두 읽어 넘기며 여기서는 DB를 읽지 않는다.
  *
  * 직접 사용한 라인에서 시작해 그 BOM 개정을 하위로 고정한 라인을 따라 최상위까지 올라간다.
@@ -28,12 +36,11 @@ internal class BomWhereUsed(
      *
      * 깊은 BOM에서 호출 스택이 넘치지 않도록 반복문 DFS로 전개한다. 쌓인 프레임이 현재 경로다.
      */
-    fun trace(partId: String, partRevisionId: String): WhereUsedTrace {
+    fun trace(partId: String, partRevisionId: String, budget: WhereUsedBudget = WhereUsedBudget()): WhereUsedTrace {
         val paths = mutableListOf<WhereUsedPath>()
         val current = ArrayList<WhereUsedStep>()
         val visiting = mutableSetOf<String>()
         val stack = ArrayDeque<Frame>()
-        var expanded = 0
 
         stack.addLast(Frame(null, sorted(lines.filter { it.childPartId == partId && it.childPartRevisionId == partRevisionId }).iterator()))
         while (stack.isNotEmpty()) {
@@ -48,11 +55,13 @@ internal class BomWhereUsed(
             }
             val line = frame.lines.next()
             val currentStep = step(line) ?: continue
-            if (expanded == MAX_BOM_NODES) return WhereUsedTrace(paths, limitExceeded = true)
-            expanded++
+            if (budget.expansions == 0) return WhereUsedTrace(paths, limitExceeded = true)
+            budget.expansions--
             current.add(currentStep)
             val parents = if (line.bomRevisionId in visiting) emptyList() else sorted(upstream[line.bomRevisionId].orEmpty())
             if (parents.isEmpty()) {
+                if (budget.steps < current.size) return WhereUsedTrace(paths, limitExceeded = true)
+                budget.steps -= current.size
                 paths += WhereUsedPath(current.toList())
                 current.removeAt(current.lastIndex)
             } else {

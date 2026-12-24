@@ -126,14 +126,40 @@ class BomWhereUsedTest {
         assertThat(trace.paths.map(::route)).containsExactly("A-first#1")
     }
 
+    @Test
+    fun `여러 품목이 상한을 함께 쓰면 뒤의 품목은 남은 만큼만 전개한다`() {
+        use("leaf", root = "P1")
+        use("P1", root = "P2", pinned = true)
+        use("other", root = "Q1")
+        use("other", root = "Q2")
+        val budget = WhereUsedBudget(expansions = 3)
+
+        assertThat(trace("leaf", budget)).satisfies({ assertThat(it.limitExceeded).isFalse() }, { assertThat(it.paths).hasSize(1) })
+        assertThat(trace("other", budget)).satisfies({ assertThat(it.limitExceeded).isTrue() }, { assertThat(it.paths.map(::route)).containsExactly("Q1#1") })
+        assertThat(trace("unused", budget).limitExceeded).describedAs("쓰는 곳이 없으면 상한과 무관하다").isFalse()
+    }
+
+    @Test
+    fun `공유한 단계도 결과에 담는 만큼 센다`() {
+        // 공유한 P1은 한 번만 전개하지만 두 경로에 모두 담긴다.
+        use("leaf", root = "P1")
+        use("P1", root = "P2", pinned = true)
+        use("P1", root = "P3", pinned = true)
+
+        assertThat(trace("leaf", WhereUsedBudget(steps = 4)).limitExceeded).isFalse()
+        val cut = trace("leaf", WhereUsedBudget(steps = 3))
+        assertThat(cut.limitExceeded).isTrue()
+        assertThat(cut.paths.map(::route)).containsExactly("P1#1 P2#1")
+    }
+
     /** leaf를 쓰는 P1부터 P<levels>까지 한 줄로 쌓는다. */
     private fun chain(levels: Int) {
         use("leaf", root = "P1")
         for (level in 2..levels) use("P${level - 1}", root = "P$level", pinned = true)
     }
 
-    private fun trace(partId: String) =
-        BomWhereUsed(lines, revisions, boms, parts, revisions.mapValues { core(it.value) }).trace(partId, "$partId-rev")
+    private fun trace(partId: String, budget: WhereUsedBudget = WhereUsedBudget()) =
+        BomWhereUsed(lines, revisions, boms, parts, revisions.mapValues { core(it.value) }).trace(partId, "$partId-rev", budget)
 
     private fun routes(partId: String) = trace(partId).paths.map(::route)
 

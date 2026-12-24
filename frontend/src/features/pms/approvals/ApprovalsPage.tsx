@@ -60,6 +60,8 @@ export const ApprovalsPage: React.FC = () => {
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [listError, setListError] = useState<ApiError | string | null>(null);
   const [detailError, setDetailError] = useState<ApiError | string | null>(null);
+  // Stays after the error banner is dismissed, so a failed detail never looks like a loading one
+  const [detailFailure, setDetailFailure] = useState<{ id: string; forbidden: boolean } | null>(null);
 
   // Drop everything that belongs to the previous user/box before it can render or trigger a request
   const viewKey = `${sessionEpoch}:${box}`;
@@ -82,6 +84,8 @@ export const ApprovalsPage: React.FC = () => {
   const listSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<(() => void) | null>(null);
+  // The link whose approval has been opened, and whether that approval was outside the list
+  const openedLinkRef = useRef<{ link: string; outside: boolean } | null>(null);
 
   epochRef.current = sessionEpoch;
   boxRef.current = box;
@@ -96,6 +100,8 @@ export const ApprovalsPage: React.FC = () => {
       const baseCtx = getRequestContext();
       const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
       const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+      const link = `${box}:${paramId}`;
+      if (openedLinkRef.current?.link !== link) openedLinkRef.current = null;
 
       if (!preserveSelection) {
         setLoadingList(true);
@@ -111,27 +117,27 @@ export const ApprovalsPage: React.FC = () => {
           // do NOT auto-jump to another pending item when the decided item leaves the box.
           return;
         }
-        if (res.items.length > 0) {
-          setSelectedId((prev) => {
-            const nextId =
-              paramId && res.items.some((i) => i.id === paramId)
-                ? paramId
-                : prev && res.items.some((i) => i.id === prev)
-                  ? prev
-                  : res.items[0].id;
-            if (nextId !== prev) {
-              setDetail(null);
-              setComment('');
-              setValidationMsg(null);
-              setDetailError(null);
-            }
-            return nextId;
-          });
-        } else {
-          setSelectedId(null);
-          setDetail(null);
-          setDetailError(null);
-        }
+        const inList = (id: string) => res.items.some((i) => i.id === id);
+        // A linked approval may be outside this box: open exactly that one and never another in its place.
+        // Once opened, the link is not applied again after a user switch or another selection.
+        const firstOpen = openedLinkRef.current === null;
+        const opened = openedLinkRef.current ?? { link, outside: !!paramId && !inList(paramId) };
+        openedLinkRef.current = opened;
+        setSelectedId((prev) => {
+          const nextId =
+            paramId && (firstOpen || inList(paramId) || (opened.outside && prev === paramId))
+              ? paramId
+              : prev && inList(prev)
+                ? prev
+                : (res.items[0]?.id ?? null);
+          if (nextId !== prev || nextId === null) {
+            setDetail(null);
+            setComment('');
+            setValidationMsg(null);
+            setDetailError(null);
+          }
+          return nextId;
+        });
       } catch (err) {
         if (isAbortError(err) || !isCurrent()) return;
         setListError(err instanceof ApiError ? err : String(err));
@@ -164,6 +170,7 @@ export const ApprovalsPage: React.FC = () => {
 
       setDetail(null);
       setDetailError(null);
+      setDetailFailure(null);
       setLoadingDetail(true);
       try {
         const res = await plmApi.getApproval(id, ctx);
@@ -173,6 +180,7 @@ export const ApprovalsPage: React.FC = () => {
         if (isAbortError(err) || !isCurrent()) return;
         setDetail(null);
         setDetailError(err instanceof ApiError ? err : String(err));
+        setDetailFailure({ id, forbidden: err instanceof ApiError && err.status === 403 });
       } finally {
         cleanup();
         if (isCurrent()) setLoadingDetail(false);
@@ -203,6 +211,7 @@ export const ApprovalsPage: React.FC = () => {
   // Actions MUST ONLY bind to a verified detail snapshot matching the currently selectedId!
   const matchedDetail = detail && detail.id === selectedId ? detail : null;
   const selectedListItem = items.find((i) => i.id === selectedId) ?? null;
+  const failure = detailFailure?.id === selectedId ? detailFailure : null;
 
   const canDecide = useMemo(() => {
     if (!matchedDetail || !currentUser || matchedDetail.status !== 'PENDING') return false;
@@ -333,7 +342,14 @@ export const ApprovalsPage: React.FC = () => {
           <p className="text-xs text-[#525252]">공통 결재 엔진 · PMS / PDM</p>
           <h1 className="text-xl font-semibold text-[#161616] mt-0.5">결재함</h1>
         </div>
-        <Button variant="tertiary" size="sm" onClick={() => void loadList()}>
+        <Button
+          variant="tertiary"
+          size="sm"
+          onClick={() => {
+            void loadList();
+            if (failure) void loadDetail(failure.id);
+          }}
+        >
           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
           새로고침
         </Button>
@@ -379,7 +395,7 @@ export const ApprovalsPage: React.FC = () => {
 
       {loadingList ? (
         <LoadingState label="결재 목록을 불러오는 중입니다..." />
-      ) : items.length === 0 && !matchedDetail && !detailError ? (
+      ) : items.length === 0 && !selectedId ? (
         <EmptyState
           title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
           description="게이트 또는 산출물 개정을 상신하면 순차 결재가 여기에 표시됩니다."
@@ -392,7 +408,11 @@ export const ApprovalsPage: React.FC = () => {
               <div className="p-4">
                 <EmptyState
                   title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
-                  description="방금 처리한 결재 결과가 오른쪽에 유지됩니다."
+                  description={
+                    selectedId === paramId
+                      ? '링크로 연 결재는 이 목록에 없습니다.'
+                      : '방금 처리한 결재 결과가 오른쪽에 유지됩니다.'
+                  }
                 />
               </div>
             ) : (
@@ -448,7 +468,7 @@ export const ApprovalsPage: React.FC = () => {
               onViolationClick={handleNavigateViolation}
             />
 
-            {loadingDetail || (selectedId && !matchedDetail && !detailError) ? (
+            {loadingDetail || (selectedId && !matchedDetail && !failure) ? (
               <LoadingState label="결재 상세 정보를 불러오는 중입니다..." />
             ) : matchedDetail ? (
               <>
@@ -597,7 +617,14 @@ export const ApprovalsPage: React.FC = () => {
                 )}
               </>
             ) : (
-              <EmptyState title="결재 상세를 불러올 수 없습니다." description="항목을 다시 선택하거나 새로고침하세요." />
+              <EmptyState
+                title="결재 상세를 불러올 수 없습니다."
+                description={
+                  failure?.forbidden
+                    ? '상신자, 결재자, 관리자만 볼 수 있습니다. 소유자가 바뀌었다면 이전 소유자가 올린 결재일 수 있습니다.'
+                    : '항목을 다시 선택하거나 새로고침하세요.'
+                }
+              />
             )}
           </section>
         </div>

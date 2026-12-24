@@ -17,7 +17,7 @@ import studio.plm.pdm.api.EcoSubmit
 
 @RestController
 @RequestMapping("/api/v1/pdm/scopes/{scopeId}/ecos")
-class EcoController(private val service: EcoService) {
+class EcoController(private val service: EcoService, private val impacts: EcoImpactService) {
     @GetMapping
     fun list(@PathVariable scopeId: String, actor: Actor) = service.list(scopeId, actor)
 
@@ -33,6 +33,10 @@ class EcoController(private val service: EcoService) {
     @GetMapping("/{ecoId}")
     fun detail(@PathVariable scopeId: String, @PathVariable ecoId: String, actor: Actor) =
         service.get(scopeId, ecoId, actor)
+
+    @GetMapping("/{ecoId}/impact")
+    fun impact(@PathVariable scopeId: String, @PathVariable ecoId: String, actor: Actor) =
+        impacts.get(scopeId, ecoId, actor)
 
     @PutMapping("/{ecoId}")
     fun put(

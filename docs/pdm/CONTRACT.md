@@ -1,6 +1,6 @@
 # PDM 2차 공통 계약
 
-Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 문서와 아래 파일이 어긋나면 파일이 우선한다. **MySQL 8.0 실런타임 미검증**이며 모든 자동 검증은 H2로 한다.
+Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 문서와 아래 파일이 어긋나면 파일이 우선한다. 통합 게이트는 H2로 돌고, 실제 MySQL 8.0 계약 테스트는 CI의 `mysql-8.0`에서 따로 돈다(9절).
 
 | 계약 | 기준 파일 | 자동 확인 |
 |---|---|---|
@@ -11,7 +11,7 @@ Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 �
 | 고정한 SQL의 기준 커밋 | [migration-baselines.json](migration-baselines.json) | `tools/gates/migration_gate.py` |
 | 결과 하한·고정 테스트·필수 사례 | [results-baseline.json](results-baseline.json), [frozen-tests.json](frozen-tests.json), [required-cases.json](required-cases.json) | `tools/gates/verify_results.py` |
 
-SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C·D는 Wave 1 동결(`3914186`)을 등록한 커밋에서 나눴고, 마지막 항목 `490547f`가 통합본의 SQL 16개를 고정한다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
+SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C·D는 Wave 1 동결(`3914186`)을 등록한 커밋에서 나눴고, 이어서 통합본 `490547f`(16개), PDF 첨부 `f488b06`(17개), ECR 분리 `8f974ba`(19개), `V202612230018`~`0020`을 담은 `f8c5104`(22개)를 등록했다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
 
 ## 1. 파일 경계
 
@@ -192,18 +192,19 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 라인의 `line_key`는 개정을 넘어 유지되는 계보 키다. 새 개정은 라인을 복사하며 키를 유지한다. PUT은 `line_key`로 대조해 UPDATE하고, 없는 키는 INSERT, 빠진 키는 DELETE한다. 요청에 없던 키가 오면 400이다.
 - 하위 BOM의 루트 개정과 자품목 개정이 다르면 `COMPONENT_MISMATCH`다. DB의 복합 FK도 막는다.
-- 순환은 개정이 아니라 **품목** 기준으로 막는다. 라인의 하위 트리에 루트 품목이 있거나, 루트 품목의 모든 상위 품목(역조회) 안에 자품목이 있으면 `BOM_CYCLE`이다. 공유 하위 조립품은 허용한다. 각 BOM의 최신 개정과 발행된 개정, 그리고 이들이나 저장하려는 라인이 하위 BOM으로 고정한 개정의 라인만 본다. 고정되지 않은 채 대체된 미발행 개정은 보지 않는다.
+- 순환은 개정이 아니라 **품목** 기준으로 막는다. 라인의 하위 트리에 루트 품목이 있거나, 루트 품목의 모든 상위 품목(역조회) 안에 자품목이 있으면 `BOM_CYCLE`이다. 공유 하위 조립품은 허용한다. 각 BOM의 최신 개정과 발행된 개정, 그리고 이들이나 저장하려는 라인이 하위 BOM으로 고정한 개정의 라인만 본다. 고정되지 않은 채 대체된 미발행 개정은 보지 않는다. 하위 BOM을 고정한 라인은 그 아래 한 경로에 같은 품목이 되풀이돼도 `BOM_CYCLE`이다. PUT에 담긴 모든 라인을 보므로 바꾸지 않은 라인도 같다.
 - `BOM_UPDATED` 감사의 전후 값은 라인 수와 바뀐 라인의 바뀐 값이다. 감사 열은 1,000자이므로 다 담지 못하면 ` 외 N건`으로 남은 라인 수를 적는다.
 - 다른 BOM이 하위로 고정한 개정의 루트 개정을 바꾸면 409 `REFERENCE_IN_USE`다. FK 오류가 500으로 새지 않게 먼저 검사한다.
 - 다른 범위의 자품목은 쓸 수 없다. `usage=MBOM` 요청은 400이다.
 - 전개는 요청당 5,000개까지다. 넘으면 일부만 돌려주지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`로 거절한다. 트리는 노드 수를 세고 `field=tree`다. 역조회는 전개하며 방문한 단계 수를 세고 `field=where-used`다. 여러 경로가 공유하는 하위 쪽 단계는 한 번만 세므로 응답의 경로 수나 `steps` 총합과는 다르다.
-- 트리 조회의 깊이는 서버 설정 `plm.pdm.bom.max-tree-depth`(환경 변수 `PLM_PDM_BOM_MAX_TREE_DEPTH`)로 제한한다. 기본값은 100, 범위는 1~5000의 정수이며 벗어나거나 비어 있으면 서버가 기동하지 않는다. 바꾸면 재시작해야 한다. 루트의 직접 자품목이 1레벨이다. 설정 레벨을 넘으면 자르지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`(`field=tree`)로 거절하며, 404·403 판정이 먼저다. 요청 파라미터로는 바꿀 수 없다. 저장은 이 값으로 거절하지 않는다. 값을 크게 올리면 노드마다 경로를 담으므로 응답이 빠르게 커진다(한 줄 체인 측정값: 100단 245KB, 1000단 20MB, 5000단 490MB).
+- 트리 조회의 깊이는 서버 설정 `plm.pdm.bom.max-tree-depth`(환경 변수 `PLM_PDM_BOM_MAX_TREE_DEPTH`)로 제한한다. 기본값은 100, 범위는 1~5000의 정수이며 벗어나거나 비어 있으면 서버가 기동하지 않는다. 바꾸면 재시작해야 한다. 루트의 직접 자품목이 1레벨이다. 설정 레벨을 넘으면 자르지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`(`field=tree`)로 거절하며, 404·403 판정이 먼저다. 요청 파라미터로는 바꿀 수 없다. 저장은 이 값으로 거절하지 않는다. 화면은 깊이로 거절되면 이유와 제한 값을 보여 주고 직속 행만 편집하게 하며 내보내기는 막는다. 깊이 초과는 위반 문구의 레벨 제한으로 노드 수 초과와 구분한다. 값을 크게 올리면 노드마다 경로를 담으므로 응답이 빠르게 커진다(한 줄 체인 측정값: 100단 245KB, 1000단 20MB, 5000단 490MB).
 
 **B**: `pdm_document`(범위 내 번호 유일), `pdm_document_checkout`(PK `document_id`), 파일 메타는 core의 파일 메타를 쓴다. `pdm_eco`(범위 내 번호 유일), `pdm_eco_item`(UNIQUE `eco_id, entity_type, entity_id`), `pdm_ecn`(UNIQUE `eco_id`). `pdm_eco_item`은 A의 테이블이 아니라 `core_revision`만 FK로 참조한다.
 
 - 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
 - 저장소는 `PdmVaultProperties`만 쓴다. local·test에서만 켤 수 있다. 꺼져 있으면 문서 쓰기와 다운로드는 404다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다. 다운로드는 저장 파일을 한 번 열어 해시를 확인한 뒤 스트림으로 보내고, 기록한 해시와 다르면 보내지 않고 500이다.
 - ECO 대상의 번호와 이름은 최종 승인 때 `pdm_eco_item.released_number`·`released_name`(`V202612230018`)에 고정한다. 발행된 ECO와 ECN은 이 값을 보여 주므로, 문서 제목을 새 개정에서 바꿔도 그대로다. 초안과 결재 중에는 지금 값을 보여 준다.
+- `GET …/ecos/{ecoId}/impact`는 저장된 대상의 영향을 조회할 때마다 계산한다(`PdmBomImpactSource`를 A의 `bom`이 구현한다). 품목은 변경 전 개정을 쓰는 같은 범위 EBOM의 상위 경로이며 각 BOM의 **가장 나중에 발행된 개정만** 따라간다. 상위가 과거에 발행된 하위 BOM을 고정하고 있으면 그 연결로는 나오지 않으므로, 빈 경로는 "최신 발행본끼리 이은 구조에서 쓰는 곳이 없음"이다. 과거 발행 개정, 작성·결재 중인 개정, 품목의 다른 개정, MBOM은 없다. BOM은 변경 전과 후의 직속 행 차이이고 규칙은 개정 비교와 같다. 저장된 변경 전 개정이 없으면 `FIRST_RELEASE`, 문서는 `NOT_APPLICABLE`이며 이때 목록은 비지 않고 null이다. 상한은 전개 5,000단계와 경로에 담는 단계의 합 20,000개이며 경로에만, ECO 전체에 한 번 적용한다(행 차이에는 상한이 없다). 걸려도 200이며 `partial`과 대상의 `PARTIAL`로 알린다. scopeVersion·감사·데이터를 바꾸지 않는다.
 - ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
 
 **ECR/ECO 분리(3-A)**: ECR은 "왜 바꾸는가", ECO는 "어떻게 바꾸고 발행하는가"다. `pdm_ecr`(`V202612230016`, UNIQUE `scope_id, number`와 `eco_id`)과 `pdm_ecr_item`(`V202612230017`, UNIQUE `ecr_id, entity_type, entity_id`)이 저장한다. `pdm_ecr_item`은 `core_revision`만 FK로 참조한다.
@@ -213,7 +214,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 결재는 공통 결재 엔진을 그대로 쓴다(`subjectRef.entityType=ECR`). **ECR 승인은 개정의 동결·발행과 ECN 생성을 하지 않는다.** 잠금 순서는 `pdm_scope → pdm_ecr → core_approval_request → core_approval_step`이다.
 - 승인된 ECR에서 `POST …/ecrs/{ecrId}/eco`로 ECO를 **한 건만** 만든다. 편집 역할이면 누구나 만들고 만든 사람이 ECO 소유자다. 제목·사유를 복사한 대상 없는 DRAFT이며 새 개정은 자동으로 만들지 않는다. 생성·연결·두 감사 기록·scopeVersion 1 증가가 한 트랜잭션이다. 낡은 버전은 `STALE_VERSION`, 최신 버전의 재연결은 `INVALID_TRANSITION`, 번호 중복은 `DUPLICATE`이며 전체가 롤백된다.
 - ECO 응답의 `ecrId`는 ECR 없이 만든 ECO에서 null이다. ECO 직접 생성은 그대로이며, ECO의 상태는 ECR의 상태를 바꾸지 않는다. ECR 응답의 `ecoStatus`는 연결 ECO의 현재 상태다.
-- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`).
+- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`). 상신·승인·반려·회수의 전후 값은 `상태 draftRevision=N`이다(#40 이전의 상신·승인 기록에는 상태만 있다). 상신 뒤 반려되어 내용을 고치면 처음 상신한 내용은 남지 않는다.
 
 **품목 PDF 첨부(3-A)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
 
@@ -238,7 +239,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 위치는 `pdm/src/main/resources/db/migration/pdm`, 이름은 `V20261223HHmm__소문자_이름.sql`이다. `R__`, `U__`, 콜백, Kotlin·Java 마이그레이션은 쓰지 않는다.
 - `migration-baselines.json`의 모든 커밋에 있던 SQL은 고치거나 지우거나 옮길 수 없다. 이 목록은 뒤에 추가만 한다.
-- 통합본 `490547f`를 등록해 A·B의 SQL까지 16개를 모두 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 이후 추가하는 SQL은 `202612230014`보다 높은 버전이어야 하며, 아직 등록하지 않은 구간은 `--base <SHA>`로 검사한다.
+- 마지막 등록 커밋 `f8c5104`까지 SQL 22개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 저장소에 있는 가장 높은 버전(지금 `202612230020`)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전(`202612230020`)까지만 스스로 막으므로, 등록하지 않은 구간을 고정하려면 그 SQL이 든 커밋을 `--base <SHA>`로 준다. CI의 `--base`도 `f8c5104`까지 있어 `0018`~`0020`의 수정은 자동으로 막는다.
 - Wave 2 구현 중의 담당별 검사: A `--allow-range 202612230001-202612230009`, B `--allow-range 202612230010-202612230019`.
 - `out-of-order=false`다. B 브랜치에서 만든 파일 H2(`.local/`)에 A의 낮은 버전을 나중에 적용할 수 없으므로, 병합 뒤에는 브랜치에서 쓰던 로컬 DB를 재사용하지 않는다.
 
@@ -296,7 +297,10 @@ python tools/gates/integration.py --stage integration --base <동결 SHA>
 
 실행기는 SQL 게이트, 게이트 fixture, `gradlew clean check :plm-app:bootJar`, `npm ci`, Vitest, 프런트 빌드를 실행하고 종료 코드를 모두 확인한다. 통합 단계는 이어서 bootJar와 `dist`를 메모리 H2로 띄워 Playwright를 실행한다. 마지막에 이번 실행의 XML·JSON만 읽어 건수를 판정한다. 로그와 `summary.json`은 `.local/gates/<실행 ID>/`에 남는다.
 
+CI는 같은 실행기를 `--part server`(E2E를 뺀 전부)와 `--part e2e`(bootJar·`dist` 빌드와 Playwright)로 나눠 `build-test`·`e2e` 작업에서 동시에 돌린다. 각 작업은 자기 결과만 판정하고, 필수 검사 `integration-gate`는 두 작업이 모두 성공해야 통과한다. 옵션 없이 실행하는 로컬 게이트는 전체를 실행한다.
+
 - 8080이나 5173을 다른 프로세스가 쓰면 실패한다. 그 프로세스는 건드리지 않는다.
 - Playwright 브라우저가 없으면 `npx.cmd playwright install chromium`을 먼저 실행하거나 `PLAYWRIGHT_CHANNEL`을 지정한다.
 - `summary.json`의 `dirty`가 비어 있을 때만 그 SHA의 결과로 인정한다.
-- `testMysql`, `verifyMysqlTestXml`은 실행하지 않는다. **MySQL 8.0 실런타임 미검증.**
+- 이 실행기는 `testMysql`, `verifyMysqlTestXml`을 실행하지 않는다. 실제 MySQL 8.0.40은 CI의 `mysql-8.0`이 PR과 `main`마다 빈 스키마에서 `:plm-app:testMysql`로 검증한다. 로컬에서는 [README](../../README.md)의 `verifyMysqlTestXml`을 쓴다.
+- 기존 데이터가 있는 MySQL에서 확인한 마이그레이션은 `V202612230018`~`0020`이다(`MysqlFlywayTest`). 실제 운영 DB와 운영 배포는 확인하지 않았다.

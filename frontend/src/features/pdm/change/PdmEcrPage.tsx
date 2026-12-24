@@ -38,7 +38,7 @@ import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 
-const TITLE_MAX = 200;
+const TITLE_MAX = 255;
 const REASON_MAX = 1000;
 
 function ecrTone(status: Ecr['status']): BadgeTone {
