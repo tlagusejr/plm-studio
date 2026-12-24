@@ -256,6 +256,26 @@ class ProjectHttpTest : ProjectFixture() {
         write("$path/members/${uid(pm)}", emptyMap<String, String>(), 200, "DELETE", viewer)
     }
 
+    /** 소유자가 PM이 아닐 수 없으므로 PMS에는 소유자 변경 규칙을 두지 않는다. 그 근거를 고정한다. */
+    @Test fun ownerAlwaysStaysPm() {
+        fun refused(reply: Reply) =
+            assertThat(reply.expect(409)["violations"].map { it["code"].asText() }).containsExactly("OWNER_ROLE_FIXED")
+        val owner = "$path/members/${uid(pm)}"
+        write("$path/members/${uid(viewer)}", mapOf("role" to "PM"), 200, "PUT")
+        listOf(pm, viewer).forEach { actor ->
+            listOf("MEMBER", "APPROVER", "VIEWER").forEach { refused(call("PUT", owner, actor, body = mapOf("role" to it))) }
+            refused(call("DELETE", owner, actor))
+        }
+        assertThat(get("$path/members")["items"].single { it["userId"].asText() == uid(pm) }["role"].asText()).isEqualTo("PM")
+
+        val input = mapOf(
+            "code" to "npd-" + UUID.randomUUID().toString().take(10), "name" to "신규", "startDate" to "2027-01-01",
+            "endDate" to "2027-12-31", "members" to listOf(mapOf("userId" to uid(pm), "role" to "MEMBER")),
+        )
+        val error = call("POST", "/projects", pm, null, input).expect(400)
+        assertThat(error["violations"].map { it["code"].asText() }).containsExactly("OWNER_ROLE_FIXED")
+    }
+
     @Test fun takingOwnershipDoesNotAllowCancel() {
         val reason = mapOf("reason" to "종료")
         fun owner(login: String) = mapOf("ownerId" to uid(login))
