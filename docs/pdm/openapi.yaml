@@ -668,6 +668,28 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/source-diff:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: getMbomSourceDiff
+      summary: MBOM 원본과 새 EBOM 발행본 비교
+      description: 'MBOM 개정이 고정한 원본과 같은 EBOM의 다른 발행 개정의 직접 행을 개정 비교와 같은 규칙으로 비교하고, 바뀐 원본 행마다 대응된 MBOM 행을 준다. 읽기만 한다. 대상의 최신 발행본이 원본과 같으면 NO_NEW_REVISION, 다른 개정인데 차이가 없으면 NO_CHANGE, 아니면 CHANGES다. EBOM의 bomId처럼 원본이 없으면 404다. 다른 EBOM의 개정은 400 COMPONENT_MISMATCH, 발행되지 않은 개정은 400 COMPONENT_NOT_RELEASED, 새 발행본이 있는데 원본 자신을 고르면 400 OUT_OF_RANGE다(field=targetEbomRevisionId). 없거나 다른 범위의 개정은 404다.'
+      parameters:
+        - {name: mbomRevisionId, in: query, required: false, description: '생략하면 MBOM의 최신 개정', schema: {type: string}}
+        - {name: targetEbomRevisionId, in: query, required: false, description: '생략하면 원본 EBOM의 최신 발행 개정', schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/MbomSourceDiff'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/documents:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1654,6 +1676,31 @@ components:
         fromRevisionId: {type: string}
         toRevisionId: {type: string}
         entries: {type: array, items: {$ref: '#/components/schemas/BomDiffEntry'}}
+    MbomSourceDiffStatus:
+      type: string
+      enum:
+        - NO_NEW_REVISION
+        - NO_CHANGE
+        - CHANGES
+    MbomSourceDiffEntry:
+      type: object
+      required: [sourceLineKey, kinds, before, after, lineKeys]
+      properties:
+        sourceLineKey: {type: string}
+        kinds: {type: array, items: {$ref: '#/components/schemas/BomDiffKind'}}
+        before: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
+        after: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
+        lineKeys: {description: '영향받는 MBOM 행. 대응이 없으면 비어 있고 새 원본 행은 언제나 비어 있다.', type: array, items: {type: string}}
+    MbomSourceDiff:
+      type: object
+      required: [bomId, mbomRevisionId, source, target, status, entries]
+      properties:
+        bomId: {type: string}
+        mbomRevisionId: {type: string}
+        source: {$ref: '#/components/schemas/MbomSourceView'}
+        target: {$ref: '#/components/schemas/MbomSourceView'}
+        status: {$ref: '#/components/schemas/MbomSourceDiffStatus'}
+        entries: {type: array, items: {$ref: '#/components/schemas/MbomSourceDiffEntry'}}
     DocumentFileView:
       type: object
       required: [fileName, sizeBytes, sha256, mimeType]

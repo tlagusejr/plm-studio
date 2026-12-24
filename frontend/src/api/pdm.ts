@@ -13,6 +13,7 @@ import type {
   BomRevisionCreate,
   BomSummary,
   BomTree,
+  MbomSourceDiff,
   DocumentCreate,
   DocumentDownload,
   DocumentPut,
@@ -359,6 +360,23 @@ export const pdmApi = {
       withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/diff`, {
         fromRevisionId,
         toRevisionId,
+      }),
+      { ctx },
+    );
+  },
+
+  /** MBOM이 고정한 원본과 같은 EBOM의 다른 발행 개정 비교. 대상이 null이면 최신 발행본이다. */
+  getMbomSourceDiff(
+    scopeId: string,
+    bomId: string,
+    mbomRevisionId: string,
+    targetEbomRevisionId: string | null,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<MbomSourceDiff>> {
+    return requestJson<PdmItemResponse<MbomSourceDiff>>(
+      withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/source-diff`, {
+        mbomRevisionId,
+        targetEbomRevisionId,
       }),
       { ctx },
     );
