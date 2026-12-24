@@ -28,6 +28,7 @@ import studio.plm.pdm.api.DocumentPut
 import studio.plm.pdm.api.DocumentVersionView
 import studio.plm.pdm.api.DocumentView
 import studio.plm.pdm.api.PdmAccess
+import studio.plm.pdm.api.PdmFileBody
 import studio.plm.pdm.api.PdmItemResponse
 import studio.plm.pdm.api.PdmItemsResponse
 import studio.plm.pdm.api.PdmNumbers
@@ -43,7 +44,8 @@ import java.security.MessageDigest
 import java.time.Clock
 import java.util.HexFormat
 
-data class DocumentContent(val fileName: String, val bytes: ByteArray)
+/** [open]이 저장 파일을 한 번 열어 해시를 확인하고 그 파일을 그대로 돌려준다. */
+class DocumentContent(val fileName: String, val open: () -> PdmFileBody)
 
 /** 문서 마스터·배타 체크아웃·체크인 이력과 저장소 파일을 다룬다. 모든 쓰기는 범위 루트를 먼저 잠근다. */
 @Service
@@ -237,7 +239,7 @@ class DocumentService(
         vault.requireEnabled()
         val meta = revision.file ?: throw PlmException.notFound("파일이 없는 개정입니다.")
         val key = meta.storageKey ?: throw PlmException.notFound("파일이 없는 개정입니다.")
-        return DocumentContent(meta.fileName, vault.load(key))
+        return DocumentContent(meta.fileName) { vault.openVerified(key) { it.requireRecorded(meta) } }
     }
 
     private fun findDocument(scopeId: String, documentId: String): PdmDocument =

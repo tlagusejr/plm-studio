@@ -3,15 +3,26 @@ package studio.plm.pdm.vault
 import org.springframework.stereotype.Component
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
+import studio.plm.core.revision.FileMetaView
+import studio.plm.pdm.api.PdmFileBody
 import studio.plm.pdm.shared.PdmVaultProperties
+import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
+import java.nio.channels.Channels
+import java.nio.channels.SeekableByteChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.UUID
 
 /**
@@ -62,40 +73,62 @@ class PdmVaultStorage(private val properties: PdmVaultProperties) {
         }
     }
 
-    fun load(key: String): ByteArray {
-        val file = locate(key)
-        return file.open().use {
-            try {
-                it.readAllBytes()
-            } catch (_: IOException) {
-                throw PlmException.notFound("파일을 찾을 수 없습니다.")
-            }
+    /**
+     * 저장 파일을 한 번 열어 [verify]로 확인하고, **같은 파일**을 처음부터 읽는 본문을 돌려준다.
+     *
+     * 확인한 뒤 같은 경로에 다른 파일이 놓여도 확인한 내용이 나간다. 확인에 실패하면 파일을 닫고 예외를 그대로 던진다.
+     * 본문의 스트림은 받은 쪽이 닫는다.
+     */
+    fun openVerified(key: String, verify: (OpenedFile) -> Unit): PdmFileBody {
+        val file = open(key)
+        try {
+            verify(file)
+            return PdmFileBody(file.size, file.stream())
+        } catch (error: Throwable) {
+            runCatching { file.close() }.onFailure(error::addSuppressed)
+            // 원인 메시지에 경로가 있을 수 있어 넘기지 않는다.
+            throw if (error is IOException) PlmException.notFound("파일을 찾을 수 없습니다.") else error
         }
     }
 
-    /** 내용을 읽지 않고 저장 파일을 찾는다. 크기를 먼저 확인하고 스트림으로 읽을 때 쓴다. */
-    fun locate(key: String): StoredFile {
+    /** 저장 파일을 찾아 연다. 연 쪽이 닫는다. */
+    fun open(key: String): OpenedFile {
         requireEnabled()
         val path = resolveKey(key)
         if (!Files.isRegularFile(path)) throw PlmException.notFound("파일을 찾을 수 없습니다.")
         val realRoot = runCatching { root.toRealPath() }.getOrNull() ?: throw PlmException.notFound("파일을 찾을 수 없습니다.")
         val real = runCatching { path.toRealPath() }.getOrNull() ?: throw PlmException.notFound("파일을 찾을 수 없습니다.")
         if (!real.startsWith(realRoot)) throw PlmException.notFound("파일을 찾을 수 없습니다.")
-        val size = try {
-            Files.size(real)
+        return try {
+            OpenedFile(Files.newByteChannel(real, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))
         } catch (_: IOException) {
             throw PlmException.notFound("파일을 찾을 수 없습니다.")
         }
-        return StoredFile(size, real)
     }
 
-    /** 확인을 마친 저장 파일. 경로는 밖에 내보내지 않는다. */
-    class StoredFile internal constructor(val size: Long, private val path: Path) {
-        fun open(): InputStream = try {
-            Files.newInputStream(path)
-        } catch (_: IOException) {
-            throw PlmException.notFound("파일을 찾을 수 없습니다.")
+    /** 연 채로 여러 번 처음부터 읽을 수 있는 저장 파일. 경로는 밖에 내보내지 않는다. */
+    class OpenedFile internal constructor(private val channel: SeekableByteChannel) : Closeable {
+        val size: Long get() = channel.size()
+
+        val isOpen: Boolean get() = channel.isOpen
+
+        /** 앞부분 최대 [length]바이트. */
+        fun head(length: Int): ByteArray = stream().readNBytes(length)
+
+        /** 저장본이 체크인 때 기록한 해시와 다르면 거절한다. 통째로 올리지 않고 계산하며 메시지에 경로를 넣지 않는다. */
+        fun requireRecorded(meta: FileMetaView) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            DigestInputStream(stream(), digest).transferTo(OutputStream.nullOutputStream())
+            check(HexFormat.of().formatHex(digest.digest()) == meta.sha256) { "저장된 파일이 기록한 해시와 다릅니다: ${meta.id}" }
         }
+
+        /** 처음부터 읽는 스트림. 스트림을 닫으면 파일도 닫힌다. */
+        fun stream(): InputStream {
+            channel.position(0)
+            return Channels.newInputStream(channel)
+        }
+
+        override fun close() = channel.close()
     }
 
     /** 실패·롤백 정리용. 없는 파일이나 잘못된 키는 조용히 무시한다. */
