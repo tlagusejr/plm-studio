@@ -82,6 +82,8 @@ export const ApprovalsPage: React.FC = () => {
   const listSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<(() => void) | null>(null);
+  // The approval a link asked for, remembered once it has been opened
+  const openedLinkRef = useRef<string | null>(null);
 
   epochRef.current = sessionEpoch;
   boxRef.current = box;
@@ -111,27 +113,27 @@ export const ApprovalsPage: React.FC = () => {
           // do NOT auto-jump to another pending item when the decided item leaves the box.
           return;
         }
-        if (res.items.length > 0) {
-          setSelectedId((prev) => {
-            const nextId =
-              paramId && res.items.some((i) => i.id === paramId)
-                ? paramId
-                : prev && res.items.some((i) => i.id === prev)
-                  ? prev
-                  : res.items[0].id;
-            if (nextId !== prev) {
-              setDetail(null);
-              setComment('');
-              setValidationMsg(null);
-              setDetailError(null);
-            }
-            return nextId;
-          });
-        } else {
-          setSelectedId(null);
-          setDetail(null);
-          setDetailError(null);
-        }
+        const inList = (id: string) => res.items.some((i) => i.id === id);
+        // A linked approval may be outside this box: open exactly that one and never another in its place.
+        // The link belongs to whoever opened it, so it is not applied again after a user switch.
+        const link = `${box}:${paramId}`;
+        const firstOpen = openedLinkRef.current !== link;
+        openedLinkRef.current = link;
+        setSelectedId((prev) => {
+          const nextId =
+            paramId && (firstOpen || inList(paramId) || prev === paramId)
+              ? paramId
+              : prev && inList(prev)
+                ? prev
+                : (res.items[0]?.id ?? null);
+          if (nextId !== prev || nextId === null) {
+            setDetail(null);
+            setComment('');
+            setValidationMsg(null);
+            setDetailError(null);
+          }
+          return nextId;
+        });
       } catch (err) {
         if (isAbortError(err) || !isCurrent()) return;
         setListError(err instanceof ApiError ? err : String(err));
@@ -203,6 +205,7 @@ export const ApprovalsPage: React.FC = () => {
   // Actions MUST ONLY bind to a verified detail snapshot matching the currently selectedId!
   const matchedDetail = detail && detail.id === selectedId ? detail : null;
   const selectedListItem = items.find((i) => i.id === selectedId) ?? null;
+  const forbidden = detailError instanceof ApiError && detailError.status === 403;
 
   const canDecide = useMemo(() => {
     if (!matchedDetail || !currentUser || matchedDetail.status !== 'PENDING') return false;
@@ -379,7 +382,7 @@ export const ApprovalsPage: React.FC = () => {
 
       {loadingList ? (
         <LoadingState label="결재 목록을 불러오는 중입니다..." />
-      ) : items.length === 0 && !matchedDetail && !detailError ? (
+      ) : items.length === 0 && !selectedId ? (
         <EmptyState
           title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
           description="게이트 또는 산출물 개정을 상신하면 순차 결재가 여기에 표시됩니다."
@@ -392,7 +395,11 @@ export const ApprovalsPage: React.FC = () => {
               <div className="p-4">
                 <EmptyState
                   title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
-                  description="방금 처리한 결재 결과가 오른쪽에 유지됩니다."
+                  description={
+                    selectedId === paramId
+                      ? '링크로 연 결재가 오른쪽에 표시됩니다.'
+                      : '방금 처리한 결재 결과가 오른쪽에 유지됩니다.'
+                  }
                 />
               </div>
             ) : (
@@ -597,7 +604,14 @@ export const ApprovalsPage: React.FC = () => {
                 )}
               </>
             ) : (
-              <EmptyState title="결재 상세를 불러올 수 없습니다." description="항목을 다시 선택하거나 새로고침하세요." />
+              <EmptyState
+                title="결재 상세를 불러올 수 없습니다."
+                description={
+                  forbidden
+                    ? '상신자, 결재자, 관리자만 볼 수 있습니다. 소유자가 바뀌었다면 이전 소유자가 올린 결재일 수 있습니다.'
+                    : '항목을 다시 선택하거나 새로고침하세요.'
+                }
+              />
             )}
           </section>
         </div>
