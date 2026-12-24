@@ -30,14 +30,15 @@ import studio.plm.pdm.api.PartAttachmentView
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmDeletedResult
 import studio.plm.pdm.api.PdmDocumentFile
+import studio.plm.pdm.api.PdmFileBody
 import studio.plm.pdm.api.PdmItemsResponse
 import studio.plm.pdm.api.PdmPdfSource
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireDraftOwner
-import java.io.InputStream
 
-class PartAttachmentContent(val fileName: String, val inline: Boolean, val size: Long, val open: () -> InputStream)
+/** [open]이 저장 파일을 한 번 열어 확인하고 그 파일을 그대로 돌려준다. */
+class PartAttachmentContent(val fileName: String, val inline: Boolean, val open: () -> PdmFileBody)
 
 /**
  * 품목 개정의 PDF 첨부. 읽기는 범위 읽기 권한, 쓰기는 품목 초안 소유자의 최신 IN_WORK 개정이다.
@@ -89,7 +90,10 @@ class PartAttachmentService(
         if (attachments.existsByPartRevisionIdAndDocumentId(latest.id, input.documentId)) {
             throw PlmException.duplicate("이미 첨부한 문서입니다. 다른 개정을 붙이려면 먼저 해제하세요.")
         }
-        val source = pdfs.readPdf(scopeId, input.documentId, input.documentRevisionId).source
+        val pdf = pdfs.readPdf(scopeId, input.documentId, input.documentRevisionId)
+        // 연결할 때는 확인만 하고 본문은 쓰지 않는다.
+        pdf.open().stream.close()
+        val source = pdf.source
         val row = attachments.saveAndFlush(
             PdmPartAttachment(
                 partRevisionId = latest.id,
@@ -162,7 +166,7 @@ class PartAttachmentService(
         }
         val pdf = pdfs.readPdf(scopeId, row.documentId, row.documentRevisionId)
         check(pdf.source.fileId == row.fileId && pdf.source.file.sha256 == row.sha256) { "첨부가 고정한 파일과 다릅니다: ${row.id}" }
-        return PartAttachmentContent(pdf.source.file.fileName, inline, pdf.size, pdf.open)
+        return PartAttachmentContent(pdf.source.file.fileName, inline, pdf.open)
     }
 
     private fun requireAttachment(revision: RevisionView, attachmentId: String): PdmPartAttachment =
@@ -231,13 +235,14 @@ class PartAttachmentController(private val service: PartAttachmentService) {
         actor: Actor,
     ): ResponseEntity<InputStreamResource> {
         val content = service.content(scopeId, partId, revisionId, attachmentId, actor, disposition)
+        val body = content.open()
         val builder = if (content.inline) ContentDisposition.inline() else ContentDisposition.attachment()
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, builder.filename(content.fileName, Charsets.UTF_8).build().toString())
             .header("X-Content-Type-Options", "nosniff")
             .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
             .contentType(MediaType.APPLICATION_PDF)
-            .contentLength(content.size)
-            .body(InputStreamResource(content.open()))
+            .contentLength(body.size)
+            .body(InputStreamResource(body.stream))
     }
 }
