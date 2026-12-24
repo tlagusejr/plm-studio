@@ -279,8 +279,8 @@ const ScopeMembersModal: React.FC<{
     if (focusId === null) return;
     let target = document.getElementById(focusId);
     if (target?.matches(':disabled')) {
-      // 아직 잠겨 있으면 풀리는 렌더에서 다시 확인한다. 범위를 읽지 못해 풀리지 않으면 다시 조회 버튼으로 보낸다.
-      if (scopeStatus !== 'error') return;
+      // 아직 잠겨 있으면 풀리는 렌더에서 다시 확인한다. 규칙은 범위를 읽지 못하면 풀리지 않으므로 다시 조회 버튼으로 보낸다.
+      if (focusId !== RULE_SELECT_ID || scopeStatus !== 'error') return;
       target = document.getElementById(SCOPE_RELOAD_ID);
     }
     const active = document.activeElement;
@@ -405,8 +405,9 @@ const ScopeMembersModal: React.FC<{
       setFormError('추가할 사용자를 선택하세요.');
       return;
     }
-    await saveMember(newUserId, newRole, 'pdm-add-member-user');
+    // 저장이 끝나면 초점이 사용자 선택으로 돌아온다. 그때 새로 고른 값을 지우지 않게 먼저 비운다.
     setNewUserId('');
+    await saveMember(newUserId, newRole, 'pdm-add-member-user');
   };
 
   return (

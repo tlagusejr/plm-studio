@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PdmRole } from '../../src/api/types';
 import { PdmPartsPage } from '../../src/features/pdm/parts/PdmPartsPage';
-import { apiErrorResponse, installMockFetch, jsonResponse, makePart, makeScope, renderWithProviders } from './testUtils';
+import { DEMO_USERS, apiErrorResponse, installMockFetch, jsonResponse, makePart, makeScope, renderWithProviders } from './testUtils';
 
 type Rule = 'MANAGER_ONLY' | 'MANAGER_AND_OWNER';
 
@@ -34,6 +34,7 @@ function open({ login = 'pm', myRole = 'MANAGER', rule = 'MANAGER_AND_OWNER', ..
     revertAfterSave: null as Rule | null,
     auditLoads: 0,
     memberPuts: [] as unknown[],
+    failMemberPut: false,
     /** 있으면 멤버 목록 응답을 이 약속이 끝날 때까지 미룬다. */
     memberGate: null as Promise<void> | null,
   };
@@ -80,6 +81,7 @@ function open({ login = 'pm', myRole = 'MANAGER', rule = 'MANAGER_AND_OWNER', ..
       return jsonResponse({ scopeId: 'scope-1', scopeVersion: result.scopeVersion, result });
     }
     if (req.pathname.startsWith(`${BASE}/members/`) && req.method === 'PUT') {
+      if (state.failMemberPut) return apiErrorResponse(409, 'REFERENCE_IN_USE', '남은 업무가 있습니다.');
       state.memberPuts.push(req.body);
       return jsonResponse({ scopeId: 'scope-1', scopeVersion: 10, result: { ...MEMBERS[1], ...(req.body as object) } });
     }
@@ -223,6 +225,36 @@ describe('소유자 변경 규칙', () => {
     await members.open();
     await waitFor(() => expect(role).toBeEnabled());
     expect(addRole).toHaveFocus();
+
+    // 규칙과 달리 역할은 범위를 읽지 못해도 풀린다. 다시 조회 버튼으로 보내지 않는다.
+    state.failScopes = true;
+    await user.click(screen.getByTestId('pdm-scope-refresh-btn'));
+    await within(modal).findByRole('button', { name: '범위 다시 조회' });
+    members = gate();
+    state.memberGate = members.closed;
+    await user.selectOptions(role, 'EDITOR');
+    await loseFocusWhileDisabled(role);
+    await members.open();
+    await waitFor(() => expect(role).toHaveFocus());
+  });
+
+  it('역할 변경이나 규칙 저장이 거절돼도 초점이 그 입력에 남는다', async () => {
+    const user = userEvent.setup();
+    const { state } = open();
+    const modal = await openManage(user);
+    const select = await within(modal).findByLabelText('소유자 변경 권한');
+    await waitFor(() => expect(select).toBeEnabled());
+    await user.selectOptions(select, 'MANAGER_ONLY');
+    state.conflict = 'MANAGER_ONLY';
+    await user.click(within(modal).getByTestId('pdm-owner-change-rule-save'));
+    expect(await within(modal).findByTestId('stale-version-banner')).toBeInTheDocument();
+    await waitFor(() => expect(select).toHaveFocus());
+
+    state.failMemberPut = true;
+    await user.selectOptions(within(modal).getByTestId('pdm-add-member-user'), DEMO_USERS.find((u) => !MEMBERS.some((m) => m.userId === u.id))!.id);
+    await user.click(within(modal).getByTestId('pdm-add-member-submit'));
+    expect(await within(modal).findByText(/남은 업무가 있습니다/)).toBeInTheDocument();
+    await waitFor(() => expect(within(modal).getByTestId('pdm-add-member-user')).toHaveFocus());
   });
 
   it('저장한 뒤 범위를 다시 읽지 못하면 저장한 값을 두고 초점을 다시 조회 버튼으로 보낸다', async () => {
