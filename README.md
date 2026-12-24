@@ -1,12 +1,12 @@
 # plm-studio
 
-NPD 프로젝트의 WBS·게이트·산출물·결재·이슈를 다루는 PLM이다. 1차는 PMS이고 2차로 PDM(품목·BOM·문서·설계 변경)을 더하고 있다. 설계는 [docs/DESIGN-v1.2.md](docs/DESIGN-v1.2.md), HTTP 계약은 [docs/openapi.yaml](docs/openapi.yaml)이 기준이다. PDM은 [docs/pdm/CONTRACT.md](docs/pdm/CONTRACT.md)와 [docs/pdm/openapi.yaml](docs/pdm/openapi.yaml)을 따른다.
+NPD 프로젝트의 WBS·게이트·산출물·결재·이슈를 다루는 PLM이다. 1차는 PMS이고 2차로 PDM(품목·BOM·문서·설계 변경)을 더했다. 설계는 [docs/DESIGN-v1.2.md](docs/DESIGN-v1.2.md), HTTP 계약은 [docs/openapi.yaml](docs/openapi.yaml)이 기준이다. PDM은 [docs/pdm/CONTRACT.md](docs/pdm/CONTRACT.md)와 [docs/pdm/openapi.yaml](docs/pdm/openapi.yaml)을 따른다.
 
 | 모듈 | 책임 |
 |---|---|
 | `plm-core` | 사용자, 순차 결재 엔진, 리비전·파일 메타, Baseline, 모듈 링크, 감사, SPI |
 | `pms` | 공용 포트(`studio.plm.pms.api`)와 프로젝트·게이트·WBS·산출물·티켓 |
-| `pdm` | 공용 포트(`studio.plm.pdm.api`)와 PDM 접근 범위. 품목·BOM·문서·ECO는 Wave 2에서 추가한다 |
+| `pdm` | 공용 포트(`studio.plm.pdm.api`), PDM 접근 범위, 품목·BOM·문서·설계 변경(ECR/ECO) |
 | `plm-app` | 실행 진입점, 공통 결재함·오류·인증, 프로파일, 통합 테스트. `bootJar`는 여기만 만든다 |
 | `frontend` | React 화면 |
 
@@ -57,7 +57,7 @@ python tools/gates/integration.py --stage wave1
 
 `check`의 기본 기준선은 통합 커밋용이라 W2·W3 구현이 없는 커밋에서는 실패한다. H2 결과는 MySQL 검증을 대신하지 않는다.
 
-**MySQL 게이트 미실행·미검증 — 머지/릴리스 전 오라클 MySQL 8.0 기동 후 실행 필수**
+CI의 `mysql-8.0`이 PR과 `main`마다 MySQL 8.0.40의 빈 스키마에서 `:plm-app:testMysql`을 실행한다. 머지하려면 성공해야 한다. 실제 운영 DB와 운영 배포는 아직 확인하지 않았다.
 
 ## Wave 2 구현 계약
 
