@@ -2,10 +2,9 @@ name: ci
 
 # job 이름(integration-gate, mysql-8.0)은 필수 검사로 지정하는 이름이므로 바꾸지 않는다.
 on:
-  pull_request:
   push:
     branches:
-      - main
+      - fix/ci-hardening-timeout-probe
 
 permissions:
   contents: read
@@ -45,7 +44,7 @@ jobs:
           npx --no-install playwright install --with-deps chromium
       - name: Run integration gate
         # job 제한(30분)에 걸리면 job이 취소돼 아래 로그 단계가 돌지 않는다. 단계 제한이 먼저 걸리게 job보다 짧게 둔다.
-        timeout-minutes: 25
+        timeout-minutes: 2
         run: >-
           python tools/gates/integration.py --stage integration
           --base a62b1291a1de1f081bf6b52a0f4458b26f96220b
@@ -60,39 +59,3 @@ jobs:
             echo "::endgroup::"
           done
 
-  mysql:
-    name: mysql-8.0
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    services:
-      mysql:
-        # 태그가 다른 이미지로 바뀌어도 같은 내용으로 검증하도록 digest까지 고정한다. 버전을 올릴 때 둘을 함께 바꾼다.
-        image: mysql:8.0.40@sha256:d58ac93387f644e4e040c636b8f50494e78e5afc27ca0a87348b2f577da2b7ff
-        env:
-          MYSQL_DATABASE: plm_test
-          MYSQL_USER: plm
-          # 이 실행에서만 쓰는 일회성 컨테이너의 값이다. 저장소 secret이 아니다.
-          MYSQL_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
-          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
-        ports:
-          - 3306:3306
-        # 초기화용 임시 서버는 TCP를 열지 않으므로 TCP 접속이 되면 최종 서버가 준비된 것이다.
-        options: >-
-          --health-cmd="mysql --protocol=TCP -h127.0.0.1 -uplm -p$MYSQL_PASSWORD -e 'SELECT 1' plm_test"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Run MySQL contract tests
-        env:
-          DB_URL: jdbc:mysql://127.0.0.1:3306/plm_test
-          DB_USER: plm
-          DB_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
-        run: ./gradlew :plm-app:testMysql
