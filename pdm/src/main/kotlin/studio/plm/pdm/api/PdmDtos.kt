@@ -116,6 +116,8 @@ data class BomSummary(
     val rootPartName: String,
     val rootPartRevisionId: String,
     val revision: PdmRevisionView,
+    /** MBOM만 값이 있다. */
+    val source: MbomSourceView?,
 )
 
 data class BomLineView(
@@ -130,6 +132,8 @@ data class BomLineView(
     val childPartIteration: Int,
     val childBomId: String?,
     val childBomRevisionId: String?,
+    /** 하위로 고정한 BOM의 용도. 고정하지 않았으면 null이다. */
+    val childBomUsage: BomUsage?,
     /** [PdmQuantity]의 10진 문자열. */
     val quantity: String,
     val unit: String,
@@ -147,7 +151,36 @@ data class BomDetail(
     val revision: PdmRevisionView,
     val latestRevisionId: String,
     val lines: List<BomLineView>,
+    /** 여기부터는 MBOM만 값이 있고 EBOM은 null이다. */
+    val source: MbomSourceView?,
+    /** 행 하나가 여러 원본 행과, 원본 행 하나가 여러 행과 이어질 수 있다. */
+    val lineMappings: List<MbomLineMapping>?,
+    /** 이 MBOM의 어느 행과도 연결되지 않은 원본 행. */
+    val unmappedSourceLineKeys: List<String>?,
+    /** 원본 없음. 원본에 없는 제조 전용 품목과 아직 연결하지 않은 행을 구분하지 않는다. */
+    val unmappedLineKeys: List<String>?,
+    val quantityComparisons: List<MbomQuantityComparison>?,
 )
+
+/** MBOM 개정이 고정한 원본. 원본이 새로 개정돼도 바뀌지 않는다. */
+data class MbomSourceView(val ebomBomId: String, val ebomRevisionId: String, val revisionLabel: String, val iteration: Int)
+
+data class MbomLineMapping(val lineKey: String, val sourceLineKey: String)
+
+enum class MbomQuantityState { EQUAL, DIFFERENT, NOT_COMPARABLE }
+
+/** 대응으로 이어진 행 묶음 하나의 수량 비교. 알림일 뿐 저장과 발행을 막지 않는다. */
+data class MbomQuantityComparison(
+    val sourceLineKeys: List<String>,
+    val lineKeys: List<String>,
+    val state: MbomQuantityState,
+    /** 10진 문자열. 품목 개정이나 단위가 섞여 비교할 수 없으면 null이다. */
+    val sourceTotal: String?,
+    val mbomTotal: String?,
+)
+
+/** 원본으로 고정할 발행된 EBOM 개정. 루트 품목과 용도는 서버가 정한다. */
+data class MbomCreate(val sourceBomId: String, val sourceRevisionId: String)
 
 data class BomCreate(val rootPartId: String, val rootPartRevisionId: String, val usage: BomUsage = BomUsage.EBOM)
 
@@ -252,6 +285,8 @@ data class EcoItemView(
     val entityId: String,
     val number: String,
     val name: String,
+    /** BOM만 값이 있다. */
+    val usage: BomUsage?,
     val from: EcoRevisionRef?,
     val to: EcoRevisionRef,
 )
@@ -299,6 +334,8 @@ data class EcrItemView(
     val entityId: String,
     val number: String,
     val name: String,
+    /** BOM만 값이 있다. */
+    val usage: BomUsage?,
     val revision: EcoRevisionRef,
 )
 

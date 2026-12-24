@@ -85,8 +85,8 @@ interface PdmBomViewRepository : JpaRepository<PdmBomView, String> {
 
     fun findAllByScopeId(scopeId: String): List<PdmBomView>
 
-    @Query("select b.id from PdmBomView b where b.scopeId = :scopeId")
-    fun findIdsByScopeId(@Param("scopeId") scopeId: String): List<String>
+    @Query("select b.id from PdmBomView b where b.scopeId = :scopeId and b.usage = :usage")
+    fun findIdsByScopeId(@Param("scopeId") scopeId: String, @Param("usage") usage: BomUsage): List<String>
 
     fun findAllByScopeIdAndOwnerId(scopeId: String, ownerId: String): List<PdmBomView>
 
@@ -113,10 +113,10 @@ interface PdmBomRevisionRepository : JpaRepository<PdmBomRevision, String> {
     @Query(
         """
         select r from PdmBomRevision r, PdmBomView b
-        where r.bomId = b.id and b.scopeId = :scopeId
+        where r.bomId = b.id and b.scopeId = :scopeId and b.usage = :usage
         """,
     )
-    fun findAllInScope(@Param("scopeId") scopeId: String): List<PdmBomRevision>
+    fun findAllInScope(@Param("scopeId") scopeId: String, @Param("usage") usage: BomUsage): List<PdmBomRevision>
 }
 
 interface PdmBomLineRepository : JpaRepository<PdmBomLine, String> {
@@ -138,8 +138,8 @@ interface PdmBomLineRepository : JpaRepository<PdmBomLine, String> {
     @Query(
         """
         select l from PdmBomLine l, PdmBomRevision r, PdmBomView v
-        where l.bomRevisionId = r.id and r.bomId = v.id and v.scopeId = :scopeId
+        where l.bomRevisionId = r.id and r.bomId = v.id and v.scopeId = :scopeId and v.usage = :usage
         """,
     )
-    fun findAllInScope(@Param("scopeId") scopeId: String): List<PdmBomLine>
+    fun findAllInScope(@Param("scopeId") scopeId: String, @Param("usage") usage: BomUsage): List<PdmBomLine>
 }

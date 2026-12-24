@@ -42,6 +42,7 @@ class EcoViews(
                 entityId = item.entityId,
                 number = item.releasedNumber ?: info?.number ?: item.entityId,
                 name = item.releasedName ?: info?.name ?: item.entityType,
+                usage = info?.usage,
                 from = item.fromRevisionId?.let { found[it] }?.toRef(),
                 to = to.toRef(),
             )

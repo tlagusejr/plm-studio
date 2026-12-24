@@ -1,6 +1,6 @@
 # MBOM 업무 규칙 및 데이터 계약 (#23)
 
-> 결정된 업무 규칙 (2026-12-25, 오너). 코드 기준은 `main` `cdd0739`다. 이 문서는 기존 EBOM/SQL/테스트를 바꾸지 않는다. #24~#27이 이 결정을 구현한다.
+> 결정된 업무 규칙 (2026-12-25, 오너). 코드 기준은 `main` `cdd0739`다. 이 문서는 기존 EBOM/SQL/테스트를 바꾸지 않는다. #24가 저장 모델, 생성, 조회, 발행 검사를 구현했고(SQL `V202612230022`) #25~#27이 나머지를 구현한다.
 
 ## 1. 업무 결정
 
@@ -64,7 +64,7 @@
 ### 순환과 역조회 세부 규칙
 
 1. **EBOM**: #43 반영 뒤의 EBOM 규칙 그대로의 보수적인 품목 그래프(동일 scope의 EBOM 최신/발행 및 하위 고정 EBOM 개정, 현재 편집 개정의 이전 행만 제외)를 사용. 새 MBOM 뷰/라인/source 행이 있어도 후보/edges/상한에 포함하지 않는다. EBOM에서 MBOM 고정은 400 COMPONENT_MISMATCH로 차단. 기존 BOM-01/04/07/09 유지.
-2. **MBOM**: 첫 단계는 MBOM 최신/발행/고정된 과거 MBOM의 품목 그래프 자체의 직·간접 순환 검사(기존 보수적 품목 규칙). 두 번째는 실제 childBomRevisionId만 따라가는 혼합 구조를 검사한다. 직접 수정 대상과 이 개정을 실제로 고정한 활성 상위 MBOM(역방향으로 찾음)에서 순회하고, 동일 경로에서 partId 또는 revisionId 재등장 및 잘못된 usage를 거절한다. EBOM fallback은 해당 RELEASED EBOM과 그 실제 고정 EBOM 하위 개정만 전개하고, 전 범위의 EBOM 품목 그래프를 MBOM에 섞지 않는다. 소스 매핑 관계는 사용 구조 edge가 아니다. 공유 하위 조립품은 경로별 visiting을 풀어 별도 누계를 유지한다. scope 잠금 중 검증하고 DFS 반복문, 깊이 100/노드 5000 기존 조회 상한 및 구현에서 제안하는 유한 검사 한도를 명시; 상한 초과는 요청 거절/명확한 오류, 조용한 누락 금지.
+2. **MBOM**: 첫 단계는 MBOM 최신/발행/고정된 과거 MBOM의 품목 그래프 자체의 직·간접 순환 검사(기존 보수적 품목 규칙). 두 번째는 실제 childBomRevisionId만 따라가는 혼합 구조를 검사한다. 직접 수정 대상과 이 개정을 실제로 고정한 활성 상위 MBOM(역방향으로 찾음)에서 순회하고, 동일 경로에서 partId 또는 revisionId 재등장 및 잘못된 usage를 거절한다. EBOM fallback은 해당 RELEASED EBOM과 그 실제 고정 EBOM 하위 개정만 전개하고, 전 범위의 EBOM 품목 그래프를 MBOM에 섞지 않는다. 소스 매핑 관계는 사용 구조 edge가 아니다. 공유 하위 조립품은 경로별 visiting을 풀어 별도 누계를 유지한다. scope 잠금 중 반복문으로 검증하고 같은 개정은 한 번만 계산한다. 순환 검사에는 별도 한도를 두지 않는다. 깊이 100과 노드 5,000은 트리, 역조회, 내보내기에만 적용한다. #24의 생성은 새 개정이라 이를 고정한 상위 MBOM이 없다. 상위 방향 검사는 저장을 여는 #25에서 더한다.
 3. 예: EBOM A→B(자품목 leaf), MBOM B→A(leaf)는 같은 scope라도 별개 용도라 EBOM 결과/MBOM 판정에 거짓 순환이 없어야 한다. 그러나 MBOM B→A에서 EBOM A의 발행 하위 BOM을 실제 pin하고 그 하위에 B가 있다면 같은 경로 B→A→B이므로 거부한다. MBOM A→B, B→A는 실제 고정 유무와 별개로 기존 보수적 품목 순환 정책을 MBOM 안에서 적용한다.
 4. **역조회**: 기존 default EBOM은 all scope 중 EBOM 행만 적재해 #13의 현재 순서·상한 그대로. usage=MBOM은 MBOM 직접 사용 + 해당 대상의 고정 EBOM fallback에서 연결되는 하위 EBOM 행을 포함하되 **최상위 MBOM에 도달하는 경로만** 결과로 생성한다. 먼저 MBOM 개정들에서 실제 pin된 하위 closure와 upstream을 구축하고 그 후보에서 전개해, 무관한 EBOM 행이 결과 또는 상한 카운트에 영향을 주지 않게 한다. EBOM 공유 하위 조립품이 서로 다른 MBOM에 쓰이면 경로 별도. usage=ALL은 두 조회를 구분된 path(최상위 용도 정보)로 합쳐 전체 5,000 전개 상한을 지킨다. 중복 경로는 안정적(deterministic) 키로 중복 제거하되 서로 다른 물리 경로는 유지. 순환 보호 및 상한 초과는 400 OUT_OF_RANGE, field=where-used. #13 helper의 반복문을 재사용하고 테스트에서 실제 가지치기/상한 검증.
 
@@ -79,7 +79,7 @@
 
 기존 예시 SQL과 기본 열/키 차이 없음. 단 예시는 **같은 scope, 동일 root, 부모 사용 유형/발행 상태/정확한 source를 단독 FK로 보장하지 않는다**; 이 조건은 같은 scope 잠금을 선행한 서비스 검증에서 강제하며 #24 테스트는 실제 서비스 및 직접 제약 양쪽을 확인한다. 기존 PdmBomSchemaContractTest는 별도 H2에 예시 확장을 적용하여 FK와 다대다 구조를 입증할 뿐 RELEASED·scope 같은 업무 규칙을 검증하는 테스트는 아니다. 추가 변경이 필요하면 새로운 migration만, 기존 예시·기준선 승인 없는 수정 없음.
 
-- MBOM 신규 생성: PDM scope root 잠금(기존 PdmAccess.lockForWrite/requireEditor/If-Match) → 원본 master/revision 동일 범위/유형/RELEASED 확인 → 복사할 행으로 「순환과 역조회 세부 규칙」 2번의 MBOM 순환·용도·상한 검사(순환이면 409 `BOM_CYCLE`, 아무것도 저장하지 않음) → 새 MBOM master/core revision(IN_WORK)/PdmBomRevision→copy 행마다 새 lineKey→source/map INSERT→감사→finishWrite. 행 키는 서버 발급, 원본 key와 동일하게 착각하지 않도록 구분. 원본의 pinned childBomRevisionId는 정확히 유지. 중복 root usage는 409 DUPLICATE.
+- MBOM 신규 생성: PDM scope root 잠금(기존 PdmAccess.lockForWrite/requireEditor/If-Match) → 원본 master/revision 동일 범위/유형/RELEASED 확인 → 복사할 행으로 「순환과 역조회 세부 규칙」 2번의 MBOM 순환·용도 검사(순환이면 409 `BOM_CYCLE`, 아무것도 저장하지 않음) → 새 MBOM master/core revision(IN_WORK)/PdmBomRevision→copy 행마다 새 lineKey→source/map INSERT→감사→finishWrite. 행 키는 서버 발급, 원본 key와 동일하게 착각하지 않도록 구분. 원본의 pinned childBomRevisionId는 정확히 유지. 중복 root usage는 409 DUPLICATE.
 - 동일 MBOM의 반복/개정 생성은 source 및 map을 새 revision으로 복사(동일 MBOM lineKey 계보, 이전 map 불변). 변경할 rootPartRevisionId는 기존 BOM과 같은 rootPart 소속 검증. source 원본 revision은 유지하므로 root 개정이 달라지면 UI에서 명시. 첫 버전에는 원본을 바꾸는 기능이 없다. 필요하면 별도 이슈로 만든다.
 - #25에서는 MBOM 저장 시 구조와 map을 **하나의 PUT, scope 잠금·If-Match·owner rule, 단일 트랜잭션**으로 교체한다. 새 행 매핑은 clientLineId(요청 내 유일한 임시 식별자)→서버 생성 lineKey로 응답; 영속 키를 client가 임의 발급하거나 기존 key를 바꾸지 않는다. 기존 MBOM lineKey와 새 행의 임시 ID는 상호 배타. 요청 전체를 먼저 검증 후 삭제될 기존 map을 제거→라인 수정/삭제/생성→새 map INSERT/flush. 삭제 후 삽입·source·감사·버전 모두 롤백. 요청 내 중복 링크 거절, 다른 MBOM/원본 revision의 행 거절. DB FK는 최종 안전망. #24에서 생성만 연 단계에는 map을 깨는 일반 PUT/일반 revision 생성 경로가 있으면 열지 않고 명시적으로 차단한다. #25에서 두 경로를 완성한 뒤 개방.
 - 새로운 개정을 만드는 시점에 원본 맵이 유효하면 그대로 복사. 제조 행 삭제 시 그 행의 매핑만 제거하고 소스 미대응으로 다시 표시. 동일 source의 여러 행 연결/한 행을 여러 제조 행으로 분할 자유.
@@ -91,11 +91,11 @@
 
 | 요청 | 계약 |
 |---|---|
-| GET /boms?partId=&usage=EBOM|MBOM|ALL | usage 생략 시 EBOM. 기존 목록 형식/정렬을 유지하고 MBOM에만 sourceSummary(ebomBomId, ebomRevisionId, label, iteration) 제공. scope 읽기 권한 및 없는 part 404 기존대로. 알 수 없는 usage 400. |
+| GET /boms?partId=&usage=EBOM|MBOM|ALL | usage 생략 시 EBOM. 기존 목록 형식/정렬을 유지하고 MBOM에만 `source`(ebomBomId, ebomRevisionId, revisionLabel, iteration)의 값을 준다. EBOM은 null이다. scope 읽기 권한 및 없는 part 404 기존대로. 알 수 없는 usage 400. |
 | POST /boms | 기존 EBOM create 유지(usage 생략/EBOM), 기존 MBOM 400 유지. MBOM은 별도 POST /boms/mbom (201)로 구분, body sourceBomId, sourceRevisionId, If-Match 필수. source root 및 usage 서버 결정; 미발행/MBOM 원본 400 COMPONENT_NOT_RELEASED 또는 COMPONENT_MISMATCH, 다른 scope/없는 revision 404, 중복 409. |
-| GET /boms/{bomId}?revisionId= | 기존 detail에 MBOM일 때만 source 및 lineMappings, unmappedSourceLineKeys, sourceComparisonState 포함. #24 최소 조회 source와 1:1 추적부터, #25 매핑 편집 상태. 권한/없는 개정/최신 대체 금지 유지. |
+| GET /boms/{bomId}?revisionId= | 기존 detail에 MBOM일 때만 값이 있는 `source`, `lineMappings`, `unmappedSourceLineKeys`(연결되지 않은 원본 행), `unmappedLineKeys`(원본 없음), `quantityComparisons`를 더한다. 비교 항목은 `{sourceLineKeys, lineKeys, state, sourceTotal, mbomTotal}`이고 `state`는 `EQUAL`, `DIFFERENT`, `NOT_COMPARABLE`이다. 합계는 10진 문자열이며 비교할 수 없으면 null이다. #24 최소 조회 source와 1:1 추적부터, #25 매핑 편집 상태. 권한/없는 개정/최신 대체 금지 유지. |
 | PUT /boms/{bomId}/mbom | #25 구조+map 저장. body rootPartRevisionId, lines(기존 필드 + 새 행 clientLineId), mappings [{targetLineKey 또는 clientLineId, sourceLineKey}]. 원본 revision은 서버가 source에서 결정(클라이언트 재지정 거부). 기존 일반 PUT은 EBOM 전용 동작 유지; MBOM 수정은 이 경로로만. 기존 PdmWriteResponse와 scopeVersion +1, 생성 key 대응. |
-| POST /boms/{bomId}/revisions | #25에서 MBOM source/map 함께 복사, 기존 EBOM 응답 유지. MBOM은 #24 단독 단계에서 map 없는 개정 생성을 차단. |
+| POST /boms/{bomId}/revisions | #25에서 MBOM source/map 함께 복사, 기존 EBOM 응답 유지. #25 전까지 MBOM은 일반 PUT과 함께 400 `INVALID_INPUT` + `OUT_OF_RANGE`(field=`usage`)로 막는다. 권한과 버전을 먼저 확인한다. |
 | GET /ecos, /ecns, /ecrs의 BOM 항목 | `usage`를 추가한다(#24). BOM이 아니면 null이다. 기존 필드는 그대로다. |
 | GET /parts/{partId}/where-used?revisionId=&usage= | EBOM 기본, MBOM/ALL 명시. 경로마다 usage, 고정 개정, 기존 상한·정렬·quantity 형식. |
 | GET /boms/{mbomId}/source-diff?mbomRevisionId=&targetEbomRevisionId= | #26 읽기 전용; 고정된 source와 **같은 EBOM 뷰의 다른 RELEASED 개정**(생략 시 최신 발행). source 없거나 잘못된 ID 404, 비교 불가능한 visible 개정 400. 최신 발행이 원본과 같으면 NO_NEW_REVISION, 다른 개정인데 diff 0은 NO_CHANGE, 아니면 CHANGES. 기존 diffKinds 재사용 + before/after source lineKey 및 연결 MBOM lineKeys. 새 원본 행은 unmapped, 삭제 행은 기존 연결을 표시. 자동 수정/변경 없음. |
