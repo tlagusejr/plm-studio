@@ -161,22 +161,18 @@ class BomService(
         val existing = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(row.id).associateBy { it.lineKey }
         val validated = validateLines(scopeId, input.lines, existing.keys)
         requireAcyclic(scopeId, bom.rootPartId, validated, excludeRevisionId = row.id)
-        val beforeLines = existing.size
+        val beforeRootRevisionId = row.rootPartRevisionId
+        val beforeLines = toLineViews(existing.values.toList()).values.toList()
         if (input.rootPartRevisionId != row.rootPartRevisionId) {
             row.rootPartRevisionId = input.rootPartRevisionId
             bomRevisions.saveAndFlush(row)
         }
         applyLines(row.id, existing, validated)
         lines.flush()
-        audit.record(
-            actor.userId,
-            PdmRefs.scope(scopeId),
-            owner,
-            "BOM_UPDATED",
-            beforeState = "lines=$beforeLines",
-            afterState = "lines=${validated.size}",
-        )
-        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), detail(scopeId, bom, row, latest, latest.id))
+        val updated = detail(scopeId, bom, row, latest, latest.id)
+        val change = BomChangeSummary.of(beforeRootRevisionId, beforeLines, updated.rootPartRevisionId, updated.lines)
+        audit.record(actor.userId, PdmRefs.scope(scopeId), owner, "BOM_UPDATED", change.before, change.after)
+        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), updated)
     }
 
     @Transactional(readOnly = true)

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Import
+import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
@@ -48,6 +49,7 @@ class BomServiceTest(
     @Autowired private val reader: BomReferenceReader,
     @Autowired private val coordinator: PdmReleaseCoordinator,
     @Autowired private val guard: PdmPartBomMembershipGuard,
+    @Autowired private val audit: AuditLogService,
 ) {
     private lateinit var scope: TestScope
 
@@ -123,6 +125,47 @@ class BomServiceTest(
         putLines(bomX, x, emptyList())
 
         assertViolation(ErrorCode.BOM_CYCLE, ViolationCode.COMPONENT_CYCLE) { putLines(bomY, y, listOf(line(x))) }
+    }
+
+    @Test
+    fun `BOM 저장 감사는 바뀐 라인의 전후 값을 남긴다`() {
+        val root = createPart("U-100")
+        val kept = createPart("U-110")
+        val changed = createPart("U-120")
+        val removed = createPart("U-130")
+        val added = createPart("U-140")
+        val bom = createBom(root, listOf(line(kept, sortNo = 1), line(changed, "2", sortNo = 2), line(removed, "3", sortNo = 3)))
+        val keys = bom.lines.associate { it.childPartNumber to it.lineKey }
+
+        putLines(
+            bom, root,
+            listOf(
+                line(kept, lineKey = keys.getValue("U-110"), sortNo = 1),
+                line(changed, "20", lineKey = keys.getValue("U-120"), sortNo = 2),
+                line(added, "4", sortNo = 4),
+            ),
+        )
+
+        val record = audit.list(PdmRefs.scope(scope.id)).single { it.action == "BOM_UPDATED" && it.beforeState!!.startsWith("lines=3") }
+        assertThat(record.beforeState).isEqualTo(
+            "lines=3; U-120#2(quantity=2); U-130#3(part=U-130,revision=A.1,quantity=3,unit=EA,sortNo=3)",
+        )
+        assertThat(record.afterState).isEqualTo(
+            "lines=3; U-120#2(quantity=20); U-140#4(part=U-140,revision=A.1,quantity=4,unit=EA,sortNo=4)",
+        )
+    }
+
+    @Test
+    fun `BOM 저장 감사가 길면 남은 라인 수를 적고 열 길이를 넘지 않는다`() {
+        val root = createPart("U-200")
+        val child = createPart("U-210")
+        createBom(root, (1..100).map { line(child, sortNo = it) })
+
+        val record = audit.list(PdmRefs.scope(scope.id)).single { it.action == "BOM_UPDATED" }
+        val written = Regex("U-210#").findAll(record.afterState!!).count()
+        assertThat(record.afterState).startsWith("lines=100; ").endsWith(" 외 ${100 - written}건").hasSizeLessThanOrEqualTo(1000)
+        assertThat(record.beforeState).isEqualTo("lines=0 외 ${100 - written}건")
+        assertThat(written).isPositive()
     }
 
     @Test

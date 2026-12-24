@@ -115,6 +115,8 @@ class ProjectService(
         if (name.isBlank() || name.length > 200) throw PlmException.invalidInput(OUT_OF_RANGE, "name", "이름은 1~200자입니다.")
     }
 
+    private fun describe(p: Project) = "name=${p.name},startDate=${p.startDate},endDate=${p.endDate}"
+
     /** 요청한 멤버에 소유자를 PM으로 더한 역할 목록. */
     private fun initialRoles(actor: Actor, inputs: List<MemberInput>): Map<String, ProjectRole> {
         val roles = inputs.associate { it.userId to it.role }
@@ -160,10 +162,11 @@ class ProjectService(
         val rows = tasks.findAllByProjectId(id)
         validatePeriod(start, end, rows, gates.findAllByProjectIdOrderBySeq(id))
         input.name?.let { validateName(it) }
+        val before = describe(p)
         p.name = input.name?.trim() ?: p.name
         p.startDate = start
         p.endDate = end
-        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_UPDATED")
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_UPDATED", before, describe(p))
         return ProjectWriteResponse(id, access.finishWrite(id), p.view(ProjectRole.PM, rows))
     }
 
@@ -177,7 +180,7 @@ class ProjectService(
         if (approvals.hasPending(PmsRefs.scope(id))) throw PlmException(ErrorCode.APPROVAL_PENDING, "진행 중인 결재가 있습니다.")
         val p = access.project(id)
         p.status = ProjectStatus.CANCELLED
-        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_CANCELLED", "ACTIVE", "CANCELLED")
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_CANCELLED", "ACTIVE", "CANCELLED: ${reason.trim()}")
         return ProjectWriteResponse(id, access.finishWrite(id), p.view(ProjectRole.PM, tasks.findAllByProjectId(id)))
     }
 

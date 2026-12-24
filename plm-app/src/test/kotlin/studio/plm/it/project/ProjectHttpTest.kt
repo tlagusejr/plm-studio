@@ -217,6 +217,26 @@ class ProjectHttpTest : ProjectFixture() {
         call("PATCH", path, body = mapOf("name" to "변경")).expect(409)
     }
 
+    @Test fun auditKeepsChangedValues() {
+        fun last(action: String) = get("$path/audit")["items"].single { it["action"].asText() == action }
+            .let { it["beforeState"].asText() to it["afterState"].asText() }
+
+        val name = get(path)["name"].asText()
+        write(path, mapOf("name" to "바뀐 이름", "endDate" to "2028-01-31"), 200, "PATCH")
+        val (oldProject, newProject) = last("PROJECT_UPDATED")
+        assertThat(oldProject).startsWith("name=$name,").doesNotContain("endDate=2028-01-31")
+        assertThat(newProject).startsWith("name=바뀐 이름,").endsWith("endDate=2028-01-31")
+
+        val task = task("작업")
+        write("$path/tasks/$task", mapOf("progress" to 45.5, "assigneeId" to null), 200, "PATCH")
+        val (oldTask, newTask) = last("TASK_UPDATED")
+        assertThat(oldTask).contains("title=작업,", "assignee=${uid(engineer)}").endsWith("progress=0")
+        assertThat(newTask).contains("title=작업,", "assignee=-").endsWith("progress=45.5")
+
+        write("$path/cancel", mapOf("reason" to " 사업 종료 "), 200)
+        assertThat(last("PROJECT_CANCELLED")).isEqualTo("ACTIVE" to "CANCELLED: 사업 종료")
+    }
+
     @Test fun accessAndOwnership() {
         call("GET", path, null).expect(401)
         call("GET", path, outsider).expect(403)
