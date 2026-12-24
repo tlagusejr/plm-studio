@@ -78,6 +78,8 @@ class PartReferenceReader(
             revisionId = selected.id,
         )
     }
+
+    override fun findScopeIds(entityIds: Set<String>): Map<String, String> = parts.findAllById(entityIds).associate { it.id to it.scopeId }
 }
 
 /** 품목 소유자 변경. 개정 상태와 관계없이 바꿀 수 있다. */

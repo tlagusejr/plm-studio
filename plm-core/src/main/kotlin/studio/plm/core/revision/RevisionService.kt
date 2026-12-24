@@ -168,6 +168,21 @@ class RevisionService(
             withFiles(revisions.findLatestReleased(module, entityType, ownerIds.toSet())).associateBy { it.ownerRef.entityId }
         }
 
+    /**
+     * [findLatestReleased]와 같지만 지금 커밋된 값을 잠가 읽는다. 앞선 조회가 정한 스냅샷(REPEATABLE READ)에 매이지 않는다.
+     *
+     * scope와 소유 마스터를 잠근 뒤, 결재 요청·단계를 잠그기 전에 호출한다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun findLatestReleasedForUpdate(module: String, entityType: String, ownerIds: Collection<String>): Map<String, RevisionView> =
+        if (ownerIds.isEmpty()) {
+            emptyMap()
+        } else {
+            // 순번 오름차순이라 객체마다 마지막 값이 남는다.
+            withFiles(revisions.findReleasedForUpdate(module, entityType, ownerIds.toSortedSet()).associateBy { it.ownerId }.values.toList())
+                .associateBy { it.ownerRef.entityId }
+        }
+
     /** 최신이거나 릴리스된 리비전의 ID. 새 반복으로 대체된 미릴리스 리비전만 빠진다. */
     @Transactional(readOnly = true)
     fun findLatestOrReleasedIds(module: String, entityType: String, ownerIds: Collection<String>): Set<String> =
