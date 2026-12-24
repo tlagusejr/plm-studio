@@ -41,6 +41,8 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** 내장 톰캣에서 본문을 보내다가 실패했을 때 클라이언트가 받는 바이트와 서버가 남기는 로그를 확인한다. */
@@ -86,6 +88,7 @@ class VaultTransferFailureTest : PdmFixture() {
         urls = listOf("/documents/$documentId/revisions/$documentRevisionId/content", "$attachments/$attachmentId/content")
             .map { "/api/v1${scope.path}$it" }
         vault.bodies.clear()
+        FINISHED.set(0)
     }
 
     @ParameterizedTest
@@ -126,22 +129,23 @@ class VaultTransferFailureTest : PdmFixture() {
 
     @Test
     fun `받는 쪽이 끊으면 파일을 닫고 서버 오류로 남기지 않는다`(output: CapturedOutput) {
+        vault.breakAt = Break.PAUSE to HALF
         urls.forEach { url ->
-            val before = FINISHED.get()
+            vault.resume = CountDownLatch(1)
             Socket("127.0.0.1", port).use { socket ->
                 socket.setSoLinger(true, 0)
                 socket.getOutputStream().write(rawRequest(url))
                 assertThat(socket.getInputStream().readNBytes(1000)).hasSize(1000)
             }
-            await { FINISHED.get() > before }
+            // 연결이 끊긴 뒤에 나머지 절반을 보내게 한다.
+            vault.resume.countDown()
         }
+        await { FINISHED.get() == urls.size }
         assertClosed()
-        assertThat(vault.bodies).hasSize(urls.size)
+        assertThat(vault.bodies).hasSize(urls.size).noneMatch { it.reachedEnd }
         assertThat(output.all).doesNotContain(" ERROR ", "\tat ")
-    }
 
-    @Test
-    fun `끊은 다음에도 온전히 내려받는다`() {
+        vault.breakAt = null
         urls.forEach { assertThat(client.send(request(it), HttpResponse.BodyHandlers.ofByteArray()).body()).isEqualTo(bytes) }
         assertClosed()
     }
@@ -179,19 +183,23 @@ class VaultTransferFailureTest : PdmFixture() {
         assertThat(done()).describedAs("10초 안에 끝나야 한다").isTrue()
     }
 
-    enum class Break { READ_ERROR, TRUNCATED }
+    enum class Break { READ_ERROR, TRUNCATED, PAUSE }
 
     /** 저장 파일의 본문을 [breakAt] 바이트까지 읽으면 그 방법으로 망가뜨리는 저장소. */
     class BreakingVault(private val properties: PdmVaultProperties) : PdmVaultStorage(properties) {
         @Volatile var breakAt: Pair<Break, Int>? = null
+        @Volatile var resume = CountDownLatch(0)
         val bodies = CopyOnWriteArrayList<BreakingStream>()
 
         override fun openVerified(key: String, verify: (OpenedFile) -> Unit): PdmFileBody {
             val body = super.openVerified(key, verify)
             val (kind, at) = breakAt ?: (null to Int.MAX_VALUE)
             val stream = BreakingStream(body.stream, at) {
-                if (kind == Break.READ_ERROR) throw IOException("READ_ERROR")
-                RandomAccessFile(Path.of(properties.root, key).toFile(), "rw").use { it.setLength(at.toLong()) }
+                when (kind) {
+                    Break.READ_ERROR -> throw IOException("READ_ERROR")
+                    Break.TRUNCATED -> RandomAccessFile(Path.of(properties.root, key).toFile(), "rw").use { it.setLength(at.toLong()) }
+                    else -> resume.await(10, TimeUnit.SECONDS)
+                }
             }
             bodies += stream
             return PdmFileBody(body.size, stream)
@@ -200,12 +208,19 @@ class VaultTransferFailureTest : PdmFixture() {
 
     class BreakingStream(private val source: InputStream, private var left: Int, private val onBreak: () -> Unit) : InputStream() {
         @Volatile var closed = false
+        @Volatile var reachedEnd = false
+        private var broken = false
 
         override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 0xff }
 
         override fun read(target: ByteArray, offset: Int, length: Int): Int {
-            if (left == 0) onBreak()
-            return source.read(target, offset, if (left > 0) minOf(length, left) else length).also { if (left > 0 && it > 0) left -= it }
+            if (left == 0 && !broken) {
+                broken = true
+                onBreak()
+            }
+            return source.read(target, offset, if (broken) length else minOf(length, left)).also {
+                if (it < 0) reachedEnd = true else if (!broken) left -= it
+            }
         }
 
         override fun close() {

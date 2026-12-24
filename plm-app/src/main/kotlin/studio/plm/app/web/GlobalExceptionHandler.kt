@@ -160,8 +160,7 @@ class GlobalExceptionHandler {
 
     /** 보내려던 본문의 헤더를 지운다. 서블릿에는 헤더 하나만 지우는 방법이 없어 모두 비우고 나머지를 되돌린다. */
     private fun HttpServletResponse.dropBodyHeaders() {
-        val kept = headerNames.toSet().filterNot { it.startsWith("Content-", ignoreCase = true) || it.equals(HttpHeaders.CACHE_CONTROL, ignoreCase = true) }
-            .associateWith { getHeaders(it).toList() }
+        val kept = headerNames.toSet().filterNot { name -> BODY_HEADERS.any { it.equals(name, ignoreCase = true) } }.associateWith { getHeaders(it).toList() }
         reset()
         kept.forEach { (name, values) -> values.forEach { addHeader(name, it) } }
     }
@@ -176,6 +175,10 @@ class GlobalExceptionHandler {
     }
 
     companion object {
+        private val BODY_HEADERS = listOf(
+            HttpHeaders.CONTENT_TYPE, HttpHeaders.CONTENT_LENGTH, HttpHeaders.CONTENT_DISPOSITION, HttpHeaders.CACHE_CONTROL,
+        )
+
         fun respond(
             code: ErrorCode,
             message: String,

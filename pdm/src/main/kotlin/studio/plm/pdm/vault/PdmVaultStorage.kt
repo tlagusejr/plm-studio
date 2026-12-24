@@ -140,6 +140,8 @@ class PdmVaultStorage(private val properties: PdmVaultProperties) {
 
         override fun read(target: ByteArray, offset: Int, length: Int): Int = `in`.read(target, offset, length).also(::count)
 
+        override fun skip(n: Long): Long = `in`.skip(n).also { left -= it }
+
         private fun count(read: Int) {
             if (read < 0 && left > 0) throw IOException("저장된 파일이 읽는 중에 짧아졌습니다.")
             if (read > 0) left -= read
