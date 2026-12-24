@@ -199,13 +199,14 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 다른 BOM이 하위로 고정한 개정의 루트 개정을 바꾸면 409 `REFERENCE_IN_USE`다. FK 오류가 500으로 새지 않게 먼저 검사한다.
 - 다른 범위의 자품목은 쓸 수 없다. `usage=MBOM` 요청은 400이다.
 - 전개는 요청당 5,000개까지다. 넘으면 일부만 돌려주지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`로 거절한다. 트리는 노드 수를 세고 `field=tree`다. 역조회는 전개하며 방문한 단계 수를 세고 `field=where-used`다. 여러 경로가 공유하는 하위 쪽 단계는 한 번만 세므로 응답의 경로 수나 `steps` 총합과는 다르다.
-- 트리 조회의 깊이는 서버 설정 `plm.pdm.bom.max-tree-depth`(환경 변수 `PLM_PDM_BOM_MAX_TREE_DEPTH`)로 제한한다. 기본값은 100, 범위는 1~5000의 정수이며 벗어나거나 비어 있으면 서버가 기동하지 않는다. 바꾸면 재시작해야 한다. 루트의 직접 자품목이 1레벨이다. 설정 레벨을 넘으면 자르지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`(`field=tree`)로 거절하며, 404·403 판정이 먼저다. 요청 파라미터로는 바꿀 수 없다. 저장은 이 값으로 거절하지 않는다. 값을 크게 올리면 노드마다 경로를 담으므로 응답이 빠르게 커진다(한 줄 체인 측정값: 100단 245KB, 1000단 20MB, 5000단 490MB).
+- 트리 조회의 깊이는 서버 설정 `plm.pdm.bom.max-tree-depth`(환경 변수 `PLM_PDM_BOM_MAX_TREE_DEPTH`)로 제한한다. 기본값은 100, 범위는 1~5000의 정수이며 벗어나거나 비어 있으면 서버가 기동하지 않는다. 바꾸면 재시작해야 한다. 루트의 직접 자품목이 1레벨이다. 설정 레벨을 넘으면 자르지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`(`field=tree`)로 거절하며, 404·403 판정이 먼저다. 요청 파라미터로는 바꿀 수 없다. 저장은 이 값으로 거절하지 않는다. 화면은 깊이로 거절되면 이유와 제한 값을 보여 주고 직속 행만 편집하게 하며 내보내기는 막는다. 깊이 초과는 위반 문구의 레벨 제한으로 노드 수 초과와 구분한다. 값을 크게 올리면 노드마다 경로를 담으므로 응답이 빠르게 커진다(한 줄 체인 측정값: 100단 245KB, 1000단 20MB, 5000단 490MB).
 
 **B**: `pdm_document`(범위 내 번호 유일), `pdm_document_checkout`(PK `document_id`), 파일 메타는 core의 파일 메타를 쓴다. `pdm_eco`(범위 내 번호 유일), `pdm_eco_item`(UNIQUE `eco_id, entity_type, entity_id`), `pdm_ecn`(UNIQUE `eco_id`). `pdm_eco_item`은 A의 테이블이 아니라 `core_revision`만 FK로 참조한다.
 
 - 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
 - 저장소는 `PdmVaultProperties`만 쓴다. local·test에서만 켤 수 있다. 꺼져 있으면 문서 쓰기와 다운로드는 404다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다. 다운로드는 저장 파일을 한 번 열어 해시를 확인한 뒤 스트림으로 보내고, 기록한 해시와 다르면 보내지 않고 500이다.
 - ECO 대상의 번호와 이름은 최종 승인 때 `pdm_eco_item.released_number`·`released_name`(`V202612230018`)에 고정한다. 발행된 ECO와 ECN은 이 값을 보여 주므로, 문서 제목을 새 개정에서 바꿔도 그대로다. 초안과 결재 중에는 지금 값을 보여 준다.
+- `GET …/ecos/{ecoId}/impact`는 저장된 대상의 영향을 조회할 때마다 계산한다(`PdmBomImpactSource`를 A의 `bom`이 구현한다). 품목은 변경 전 개정을 쓰는 같은 범위 EBOM의 상위 경로이며 각 BOM의 **가장 나중에 발행된 개정만** 따라간다. 상위가 과거에 발행된 하위 BOM을 고정하고 있으면 그 연결로는 나오지 않으므로, 빈 경로는 "최신 발행본끼리 이은 구조에서 쓰는 곳이 없음"이다. 과거 발행 개정, 작성·결재 중인 개정, 품목의 다른 개정, MBOM은 없다. BOM은 변경 전과 후의 직속 행 차이이고 규칙은 개정 비교와 같다. 저장된 변경 전 개정이 없으면 `FIRST_RELEASE`, 문서는 `NOT_APPLICABLE`이며 이때 목록은 비지 않고 null이다. 상한은 전개 5,000단계와 경로에 담는 단계의 합 20,000개이며 경로에만, ECO 전체에 한 번 적용한다(행 차이에는 상한이 없다). 걸려도 200이며 `partial`과 대상의 `PARTIAL`로 알린다. scopeVersion·감사·데이터를 바꾸지 않는다.
 - ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
 
 **ECR/ECO 분리(3-A)**: ECR은 "왜 바꾸는가", ECO는 "어떻게 바꾸고 발행하는가"다. `pdm_ecr`(`V202612230016`, UNIQUE `scope_id, number`와 `eco_id`)과 `pdm_ecr_item`(`V202612230017`, UNIQUE `ecr_id, entity_type, entity_id`)이 저장한다. `pdm_ecr_item`은 `core_revision`만 FK로 참조한다.
@@ -215,7 +216,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 결재는 공통 결재 엔진을 그대로 쓴다(`subjectRef.entityType=ECR`). **ECR 승인은 개정의 동결·발행과 ECN 생성을 하지 않는다.** 잠금 순서는 `pdm_scope → pdm_ecr → core_approval_request → core_approval_step`이다.
 - 승인된 ECR에서 `POST …/ecrs/{ecrId}/eco`로 ECO를 **한 건만** 만든다. 편집 역할이면 누구나 만들고 만든 사람이 ECO 소유자다. 제목·사유를 복사한 대상 없는 DRAFT이며 새 개정은 자동으로 만들지 않는다. 생성·연결·두 감사 기록·scopeVersion 1 증가가 한 트랜잭션이다. 낡은 버전은 `STALE_VERSION`, 최신 버전의 재연결은 `INVALID_TRANSITION`, 번호 중복은 `DUPLICATE`이며 전체가 롤백된다.
 - ECO 응답의 `ecrId`는 ECR 없이 만든 ECO에서 null이다. ECO 직접 생성은 그대로이며, ECO의 상태는 ECR의 상태를 바꾸지 않는다. ECR 응답의 `ecoStatus`는 연결 ECO의 현재 상태다.
-- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`).
+- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`). 상신·승인·반려·회수의 전후 값은 `상태 draftRevision=N`이다(#40 이전의 상신·승인 기록에는 상태만 있다). 상신 뒤 반려되어 내용을 고치면 처음 상신한 내용은 남지 않는다.
 
 **품목 PDF 첨부(3-A)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
 
