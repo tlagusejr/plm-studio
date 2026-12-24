@@ -19,6 +19,7 @@ import studio.plm.core.user.Actor
 import studio.plm.pdm.api.LockedPdmScope
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmApprovalSubject
+import studio.plm.pdm.api.PdmOwnerChangeRule
 import studio.plm.pdm.api.PdmReadScope
 import studio.plm.pdm.api.PdmReference
 import studio.plm.pdm.api.PdmReferenceReader
@@ -38,6 +39,7 @@ data class FakePdmScope(
     val members: Map<String, PdmRole>,
     val version: Long = 0,
     val inactiveUsers: Set<String> = emptySet(),
+    val ownerChangeRule: PdmOwnerChangeRule = PdmOwnerChangeRule.MANAGER_AND_OWNER,
 )
 
 /** 권한·버전·확인 순서를 실제 계약과 같게 지키는 [PdmAccess] 대역. 롤백되면 버전도 되돌린다. */
@@ -62,7 +64,7 @@ class FakePdmAccess : PdmAccess {
         val scope = get(scopeId)
         val role = scope.members[actor.userId]?.takeIf { actor.userId !in scope.inactiveUsers }
             ?: throw PlmException.forbidden("이 PDM 범위의 활성 멤버가 아닙니다.")
-        val result = LockedPdmScope(scope.id, scope.ownerId, role, scope.version)
+        val result = LockedPdmScope(scope.id, scope.ownerId, role, scope.version, scope.ownerChangeRule)
         authorize(result)
         if (scope.version != expectedVersion) throw PlmException.staleVersion()
         check(locked.get() == null) { "한 트랜잭션에서 같은 PDM 범위를 두 번 잠글 수 없습니다." }
@@ -99,7 +101,7 @@ class FakePdmAccess : PdmAccess {
     private fun FakePdmScope.readableBy(actor: Actor): PdmReadScope? {
         val role = members[actor.userId]
         if ((role == null && !actor.isAdmin) || actor.userId in inactiveUsers) return null
-        return PdmReadScope(id, code, code, ownerId, role, version)
+        return PdmReadScope(id, code, code, ownerId, role, version, ownerChangeRule)
     }
 
     private fun onCompletion(action: (Boolean) -> Unit) {

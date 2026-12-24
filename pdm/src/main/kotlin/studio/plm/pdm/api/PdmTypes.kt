@@ -21,6 +21,19 @@ enum class PdmRole {
     val canEdit: Boolean get() = this == MANAGER || this == EDITOR
 }
 
+/**
+ * 범위에서 품목·BOM·문서·ECO·ECR의 소유자를 바꿀 수 있는 사람. MANAGER는 어느 규칙에서도 바꿀 수 있다.
+ *
+ * 엄격한 값을 앞에 둔다. 요청에 순번 0이 들어와도 권한이 넓어지지 않는다.
+ */
+enum class PdmOwnerChangeRule {
+    /** MANAGER만. */
+    MANAGER_ONLY,
+
+    /** MANAGER와 편집 역할인 현재 소유자. 기본값이다. */
+    MANAGER_AND_OWNER,
+}
+
 /** 현재 서비스는 EBOM만 만든다. MBOM은 저장 계약에 예약한 값이며 요청하면 400이다. */
 enum class BomUsage { EBOM, MBOM }
 

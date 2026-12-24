@@ -97,10 +97,31 @@ class PdmContractTest {
 
     @Test
     fun `남의 초안은 MANAGER도 고칠 수 없다`() {
-        fun locked(role: PdmRole) = LockedPdmScope("s", "u-0", role, 1)
+        fun locked(role: PdmRole) = LockedPdmScope("s", "u-0", role, 1, PdmOwnerChangeRule.MANAGER_AND_OWNER)
         locked(PdmRole.EDITOR).requireDraftOwner(editor.userId, editor)
         assertCode(ErrorCode.FORBIDDEN) { locked(PdmRole.MANAGER).requireDraftOwner("u-0", editor) }
         listOf(PdmRole.VIEWER, PdmRole.APPROVER).forEach { role -> assertCode(ErrorCode.FORBIDDEN) { locked(role).requireDraftOwner(editor.userId, editor) } }
+    }
+
+    @Test
+    fun `소유자 변경 규칙은 역할과 소유 여부로 판정한다`() {
+        // (규칙, 역할, 대상 소유자인가). 여기에 없는 조합은 모두 403이다.
+        val allowed = setOf(
+            Triple(PdmOwnerChangeRule.MANAGER_AND_OWNER, PdmRole.MANAGER, true),
+            Triple(PdmOwnerChangeRule.MANAGER_AND_OWNER, PdmRole.MANAGER, false),
+            Triple(PdmOwnerChangeRule.MANAGER_AND_OWNER, PdmRole.EDITOR, true),
+            Triple(PdmOwnerChangeRule.MANAGER_ONLY, PdmRole.MANAGER, true),
+            Triple(PdmOwnerChangeRule.MANAGER_ONLY, PdmRole.MANAGER, false),
+        )
+        PdmOwnerChangeRule.entries.forEach { rule ->
+            PdmRole.entries.forEach { role ->
+                listOf(true, false).forEach { owns ->
+                    val locked = LockedPdmScope("s", "u-0", role, 1, rule)
+                    val attempt = { locked.requireOwnerChange(if (owns) editor.userId else "u-0", editor) }
+                    if (Triple(rule, role, owns) in allowed) attempt() else assertCode(ErrorCode.FORBIDDEN, attempt)
+                }
+            }
+        }
     }
 
     private fun beforeCommit() = TransactionSynchronizationManager.getSynchronizations().forEach { it.beforeCommit(false) }

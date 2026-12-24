@@ -14,6 +14,7 @@ import studio.plm.core.user.SystemRole
 import studio.plm.pdm.api.BomTree
 import studio.plm.pdm.api.BomUsage
 import studio.plm.pdm.api.PdmAccess
+import studio.plm.pdm.api.PdmOwnerChangeRule
 import studio.plm.pdm.api.PdmReadScope
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmRole
@@ -41,7 +42,7 @@ class BomTreeDepthTest {
             partRevision.id, PdmRefs.ref(PdmRefs.PART, part.id), "A", 1, 1,
             LifecycleState.IN_WORK, "u1", Instant.EPOCH, null, null,
         )
-        val access = stub<PdmAccess> { PdmReadScope(scopeId, "S", "범위", "u1", PdmRole.VIEWER, 7) }
+        val access = stub<PdmAccess> { PdmReadScope(scopeId, "S", "범위", "u1", PdmRole.VIEWER, 7, PdmOwnerChangeRule.MANAGER_AND_OWNER) }
         val boms = stub<PdmBomViewRepository> { bom }
         val bomRevisions = stub<PdmBomRevisionRepository> { call ->
             if (call.method.name == "findAllById") {

@@ -31,7 +31,7 @@ class PdmOpenApiContractTest {
         val s = "/pdm/scopes/{scopeId}"
         assertThat(operations.map { "${it.first} ${it.second.replace(s, "S")}" }).containsExactlyInAnyOrder(
             "get /pdm/scopes", "post /pdm/scopes", "get S", "get S/members", "put S/members/{userId}", "delete S/members/{userId}", "get S/audit",
-            "put S/owners/{entityType}/{entityId}",
+            "put S/owners/{entityType}/{entityId}", "put S/owner-change-rule",
             "get S/parts", "post S/parts", "get S/parts/{partId}", "put S/parts/{partId}", "get S/parts/{partId}/revisions",
             "post S/parts/{partId}/revisions", "get S/parts/{partId}/where-used",
             "get S/boms", "post S/boms", "get S/boms/{bomId}", "put S/boms/{bomId}", "get S/boms/{bomId}/revisions",
@@ -83,6 +83,7 @@ class PdmOpenApiContractTest {
             "ErrorCode" to ErrorCode.entries, "ViolationCode" to ViolationCode.entries, "PdmRole" to PdmRole.entries, "BomUsage" to BomUsage.entries,
             "EcoStatus" to EcoStatus.entries, "BomDiffKind" to BomDiffKind.entries, "LifecycleState" to LifecycleState.entries,
             "RevisionChange" to RevisionChange.entries, "EcrStatus" to EcrStatus.entries,
+            "PdmOwnerChangeRule" to PdmOwnerChangeRule.entries,
         ).forEach { (name, entries) -> assertThat(schemas.getValue(name)["enum"]).describedAs(name).isEqualTo(entries.map { it.name }) }
     }
 
@@ -90,6 +91,7 @@ class PdmOpenApiContractTest {
     fun `DTO 필드와 필수 여부, null 허용이 스키마와 같다`() {
         val dtos: List<KClass<*>> = listOf(
             PdmScopeList::class, PdmScopeView::class, PdmScopeCreate::class, PdmMemberView::class, PdmMemberPut::class, PdmDeletedResult::class,
+            PdmOwnerChangeRulePut::class,
             PdmRevisionView::class, PdmRevisionCreate::class, PartView::class, PartCreate::class, PartPut::class,
             BomSummary::class, BomLineView::class, BomDetail::class, BomCreate::class, BomLineInput::class, BomPut::class, BomRevisionCreate::class,
             BomTreeNode::class, BomTree::class, WhereUsedStep::class, WhereUsedPath::class, BomDiffEntry::class, BomDiff::class,

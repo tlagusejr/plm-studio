@@ -73,6 +73,32 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/owner-change-rule:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [scopes]
+      operationId: putOwnerChangeRule
+      summary: 소유자 변경 규칙 설정
+      description: '그 범위의 MANAGER만 가능하다. 멤버가 아닌 ADMIN은 범위 조회의 ownerChangeRule을 읽기만 한다. rule이 없거나 모르는 값이면 400이다. 같은 값을 저장해도 scopeVersion은 1 오르지만 감사는 남기지 않는다. 값이 바뀌면 감사 PDM_OWNER_CHANGE_RULE_CHANGED에 이전·새 값을 남긴다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PdmOwnerChangeRulePut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/PdmScopeView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/members:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -143,7 +169,7 @@ paths:
       tags: [scopes]
       operationId: putOwner
       summary: 소유자 변경
-      description: 'MANAGER와 편집 역할인 현재 소유자만 가능하다. entityType은 SCOPE·PART·BOM·DOCUMENT·ECO·ECR이며 그 밖의 값과 이 범위에 없는 대상은 404다. 새 소유자는 활성 MANAGER·EDITOR여야 하고(SCOPE는 MANAGER) 아니면 400이다. ECO·ECR은 DRAFT일 때만 바꾸며 아니면 409 INVALID_TRANSITION. 감사 PDM_OWNER_CHANGED에 이전·새 소유자를 남긴다.'
+      description: 'MANAGER는 언제나 가능하고, 편집 역할인 현재 소유자는 범위의 ownerChangeRule이 MANAGER_AND_OWNER(기본값)일 때만 가능하며 MANAGER_ONLY면 403이다. entityType은 SCOPE·PART·BOM·DOCUMENT·ECO·ECR이며 그 밖의 값과 이 범위에 없는 대상은 404다. 새 소유자는 활성 MANAGER·EDITOR여야 하고(SCOPE는 MANAGER) 아니면 400이다. ECO·ECR은 DRAFT일 때만 바꾸며 아니면 409 INVALID_TRANSITION. 감사 PDM_OWNER_CHANGED에 이전·새 소유자를 남긴다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1167,6 +1193,12 @@ components:
         - EDITOR
         - APPROVER
         - VIEWER
+    PdmOwnerChangeRule:
+      type: string
+      description: 'MANAGER_ONLY는 MANAGER만, MANAGER_AND_OWNER(기본값)는 MANAGER와 편집 역할인 현재 소유자가 소유자를 바꾼다.'
+      enum:
+        - MANAGER_ONLY
+        - MANAGER_AND_OWNER
     BomUsage:
       type: string
       enum:
@@ -1283,7 +1315,7 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/PdmScopeView'}}
     PdmScopeView:
       type: object
-      required: [id, code, name, ownerId, myRole, scopeVersion]
+      required: [id, code, name, ownerId, myRole, scopeVersion, ownerChangeRule]
       properties:
         id: {type: string}
         code: {type: string}
@@ -1291,6 +1323,7 @@ components:
         ownerId: {type: string}
         myRole: {nullable: true, allOf: [{$ref: '#/components/schemas/PdmRole'}]}
         scopeVersion: {type: integer, format: int64}
+        ownerChangeRule: {$ref: '#/components/schemas/PdmOwnerChangeRule'}
     PdmScopeCreate:
       type: object
       required: [code, name]
@@ -1309,6 +1342,11 @@ components:
       required: [role]
       properties:
         role: {$ref: '#/components/schemas/PdmRole'}
+    PdmOwnerChangeRulePut:
+      type: object
+      required: [rule]
+      properties:
+        rule: {$ref: '#/components/schemas/PdmOwnerChangeRule'}
     PdmOwnerPut:
       type: object
       required: [ownerId]

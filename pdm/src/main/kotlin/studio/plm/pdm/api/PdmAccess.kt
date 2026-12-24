@@ -12,6 +12,7 @@ data class PdmReadScope(
     val role: PdmRole?,
     /** 응답의 scopeVersion이며 다음 쓰기의 If-Match 값이다. */
     val version: Long,
+    val ownerChangeRule: PdmOwnerChangeRule,
 )
 
 /** pdm_scope 행을 잠그고 권한·버전을 확인한 쓰기 범위. 현재 트랜잭션 안에서만 유효하다. */
@@ -21,6 +22,8 @@ data class LockedPdmScope(
     /** 쓰기는 ADMIN도 멤버 역할을 따르므로 항상 값이 있다. */
     val role: PdmRole,
     val version: Long,
+    /** 잠근 행에서 읽은 값이다. */
+    val ownerChangeRule: PdmOwnerChangeRule,
 )
 
 /**
@@ -61,14 +64,19 @@ fun LockedPdmScope.requireEditor() {
 }
 
 /**
- * 소유자는 MANAGER와 편집 역할을 가진 현재 소유자만 바꾼다. ADMIN도 멤버 역할을 따른다.
+ * MANAGER는 언제나 소유자를 바꾼다. 편집 역할인 현재 소유자는 범위 규칙이 [PdmOwnerChangeRule.MANAGER_AND_OWNER]일 때만 바꾼다.
+ * ADMIN도 멤버 역할을 따른다.
  *
- * 누가 바꿀 수 있는지는 여기에서만 정한다. 범위별 설정으로 바꾼다면 이 함수만 고친다.
+ * 누가 바꿀 수 있는지는 여기에서만 정한다.
  */
 fun LockedPdmScope.requireOwnerChange(ownerId: String, actor: Actor) {
     requireEditor()
-    if (role != PdmRole.MANAGER && ownerId != actor.userId) {
-        throw studio.plm.core.common.PlmException.forbidden("MANAGER나 현재 소유자만 소유자를 바꿀 수 있습니다.")
+    if (role == PdmRole.MANAGER) return
+    when (ownerChangeRule) {
+        PdmOwnerChangeRule.MANAGER_ONLY ->
+            throw studio.plm.core.common.PlmException.forbidden("이 범위에서는 MANAGER만 소유자를 바꿀 수 있습니다.")
+        PdmOwnerChangeRule.MANAGER_AND_OWNER ->
+            if (ownerId != actor.userId) throw studio.plm.core.common.PlmException.forbidden("MANAGER나 현재 소유자만 소유자를 바꿀 수 있습니다.")
     }
 }
 

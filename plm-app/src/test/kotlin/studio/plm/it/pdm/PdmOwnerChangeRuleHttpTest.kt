@@ -4,21 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.transaction.support.TransactionTemplate
 import studio.plm.core.user.SystemRole
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 /** 범위별 소유자 변경 규칙: 누가 바꿀 수 있는지, 바꾼 규칙이 소유자 변경에 어떻게 적용되는지 확인한다. */
 @PdmIntegrationTest
 class PdmOwnerChangeRuleHttpTest : PdmFixture() {
-    @Autowired private lateinit var jdbc: JdbcTemplate
-    @Autowired private lateinit var tx: TransactionTemplate
-
     private lateinit var scope: Scope
 
     @BeforeEach
@@ -101,7 +92,7 @@ class PdmOwnerChangeRuleHttpTest : PdmFixture() {
         }
 
         call("PUT", path, scope.manager, before - 1, body).expect(409, "STALE_VERSION")
-        whileScopeLocked { call("PUT", path, scope.manager, before, body).expect(409, "LOCK_CONFLICT") }
+        // 409 LOCK_CONFLICT는 MysqlPdmOwnerChangeRuleTest가 확인한다. H2의 대기 초과는 커넥션 풀이 연결을 버려 다른 응답이 된다.
 
         assertThat(get(scope).path("ownerChangeRule").asText()).isEqualTo(DEFAULT)
         assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(before)
@@ -192,26 +183,6 @@ class PdmOwnerChangeRuleHttpTest : PdmFixture() {
         call("PUT", "${scope.path}/owners/$type/$id", login, version, mapOf("ownerId" to uid(to)))
 
     private fun ruleAudits() = get(scope, "/audit")["items"].filter { it["action"].asText() == "PDM_OWNER_CHANGE_RULE_CHANGED" }
-
-    /** 다른 트랜잭션이 범위 행을 잠근 동안 [block]을 실행한다. */
-    private fun whileScopeLocked(block: () -> Unit) {
-        val locked = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val holder = thread {
-            tx.executeWithoutResult {
-                jdbc.queryForObject("select id from pdm_scope where id = ? for update", String::class.java, scope.id)
-                locked.countDown()
-                release.await(20, TimeUnit.SECONDS)
-            }
-        }
-        try {
-            assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue()
-            block()
-        } finally {
-            release.countDown()
-            holder.join()
-        }
-    }
 
     private companion object {
         const val DEFAULT = "MANAGER_AND_OWNER"

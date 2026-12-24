@@ -36,6 +36,8 @@ import studio.plm.pdm.api.PdmMemberPut
 import studio.plm.pdm.api.PdmMemberView
 import studio.plm.pdm.api.PdmMembershipGuard
 import studio.plm.pdm.api.PdmNumbers
+import studio.plm.pdm.api.PdmOwnerChangeRule
+import studio.plm.pdm.api.PdmOwnerChangeRulePut
 import studio.plm.pdm.api.PdmReadScope
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmRole
@@ -124,6 +126,28 @@ class PdmScopeService(
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), PdmDeletedResult(member.userId))
     }
 
+    /** 같은 값 저장도 범위 버전은 올리지만 감사는 남기지 않는다. */
+    @Transactional
+    fun putOwnerChangeRule(scopeId: String, rule: PdmOwnerChangeRule, actor: Actor, expected: Long): PdmWriteResponse<PdmScopeView> {
+        val locked = access.lockForWrite(scopeId, actor, expected) { it.requireManager() }
+        val scope = scopes.findById(scopeId).orElseThrow { PlmException.notFound("PDM 범위를 찾을 수 없습니다.") }
+        if (locked.ownerChangeRule != rule) {
+            scope.ownerChangeRule = rule
+            audit.record(
+                actor.userId,
+                PdmRefs.scope(scopeId),
+                PdmRefs.ref(PdmRefs.SCOPE, scopeId),
+                "PDM_OWNER_CHANGE_RULE_CHANGED",
+                beforeState = locked.ownerChangeRule.name,
+                afterState = rule.name,
+            )
+        }
+        // 값을 대입한 뒤에는 조회를 넣지 않는다. 중간에 flush되면 버전이 2 오른다.
+        access.finishWrite(scopeId)
+        val view = scope.readScope(locked.role).toView()
+        return PdmWriteResponse(scopeId, view.scopeVersion, view)
+    }
+
     @Transactional(readOnly = true)
     fun audit(scopeId: String, actor: Actor): PdmItemsResponse<AuditView> =
         PdmItemsResponse(access.requireRead(scopeId, actor).version, audit.list(PdmRefs.scope(scopeId)))
@@ -146,7 +170,7 @@ class PdmScopeService(
         if (violations.isNotEmpty()) throw PlmException(ErrorCode.REFERENCE_IN_USE, "멤버의 남은 업무를 먼저 정리하세요.", violations)
     }
 
-    private fun PdmReadScope.toView() = PdmScopeView(scopeId, code, name, ownerId, role, version)
+    private fun PdmReadScope.toView() = PdmScopeView(scopeId, code, name, ownerId, role, version, ownerChangeRule)
 }
 
 @RestController
@@ -161,6 +185,10 @@ class PdmScopeController(private val service: PdmScopeService) {
 
     @GetMapping("/{scopeId}")
     fun detail(@PathVariable scopeId: String, actor: Actor) = service.get(scopeId, actor)
+
+    @PutMapping("/{scopeId}/owner-change-rule")
+    fun putOwnerChangeRule(@PathVariable scopeId: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: PdmOwnerChangeRulePut) =
+        service.putOwnerChangeRule(scopeId, input.rule, actor, expected.value)
 
     @GetMapping("/{scopeId}/members")
     fun members(@PathVariable scopeId: String, actor: Actor) = service.members(scopeId, actor)

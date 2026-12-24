@@ -26,6 +26,7 @@ data class PdmScopeView(
     val ownerId: String,
     val myRole: PdmRole?,
     val scopeVersion: Long,
+    val ownerChangeRule: PdmOwnerChangeRule,
 )
 
 data class PdmScopeCreate(val code: String, val name: String)
@@ -35,6 +36,8 @@ data class PdmMemberView(val userId: String, val displayName: String, val role: 
 data class PdmMemberPut(val role: PdmRole)
 
 data class PdmDeletedResult(val id: String)
+
+data class PdmOwnerChangeRulePut(val rule: PdmOwnerChangeRule)
 
 data class PdmOwnerPut(val ownerId: String)
 
