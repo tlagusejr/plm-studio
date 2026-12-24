@@ -77,7 +77,7 @@ const reason = () => screen.getByTestId('pdm-ecr-edit-reason');
 
 describe('ECR 저장 충돌', () => {
   it('ECR-CONFLICT-01 409를 받아도 편집 내용이 남고 자동으로 다시 보내지 않는다', async () => {
-    const { puts, notice, user } = await rejectedSave();
+    const { state, puts, notice, user } = await rejectedSave();
 
     expect(notice).toHaveTextContent('저장이 거절되었습니다 (409 STALE_VERSION)');
     expect(title()).toHaveValue('내가 고친 제목');
@@ -88,8 +88,9 @@ describe('ECR 저장 충돌', () => {
     expect(screen.getByTestId('pdm-ecr-submit-btn')).toBeDisabled();
 
     // 최신본을 다시 조회해도 편집 내용은 그대로이고 저장 요청은 처음 한 번뿐이다.
+    state.version = 10;
     await user.click(within(notice).getByTestId('pdm-conflict-reload-btn'));
-    await waitFor(() => expect(screen.getByTestId('pdm-conflict-reload-btn')).toBeEnabled());
+    await waitFor(() => expect(screen.getByTestId('pdm-conflict-notice')).toHaveTextContent('v10'));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(title()).toHaveValue('내가 고친 제목');
     expect(reason()).toHaveValue('내가 고친 사유');
@@ -120,8 +121,8 @@ describe('ECR 저장 충돌', () => {
     const { puts, user } = await rejectedSave();
 
     await user.click(screen.getByTestId('pdm-conflict-discard-btn'));
-    const confirm = screen.queryByTestId('pdm-ecr-discard-confirm');
-    if (confirm) await user.click(confirm);
+    expect(title()).toHaveValue('내가 고친 제목');
+    await user.click(await screen.findByTestId('pdm-ecr-discard-confirm'));
     await waitFor(() => expect(title()).toHaveValue('다른 사람이 바꾼 제목'));
     expect(reason()).toHaveValue('시험에서 균열');
     expect(screen.queryByTestId('pdm-conflict-notice')).not.toBeInTheDocument();

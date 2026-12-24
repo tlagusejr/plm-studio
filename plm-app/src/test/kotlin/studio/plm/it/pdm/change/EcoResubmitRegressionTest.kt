@@ -86,9 +86,14 @@ class EcoResubmitRegressionTest : PdmFixture() {
 
         // 변경 전 개정을 그대로 둔 재상신은 여전히 막히고 아무것도 바꾸지 않는다.
         val versionInDraft = scope.version
-        call("POST", "${scope.path}/ecos/$ecoId/submit", scope.editor, versionInDraft, approverBody()).expect(409, "RELEASE_BLOCKED")
+        val auditInDraft = get(scope, "/audit")["items"]
+        val draft = eco(ecoId)
+        val refused = call("POST", "${scope.path}/ecos/$ecoId/submit", scope.editor, versionInDraft, approverBody()).expect(409, "RELEASE_BLOCKED")
+        assertThat(refused["violations"].map { it["code"].asText() }).containsExactly("REVISION_NOT_LATEST")
         assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(versionInDraft)
-        assertThat(eco(ecoId)["status"].asText()).isEqualTo("DRAFT")
+        assertThat(eco(ecoId)).isEqualTo(draft)
+        assertThat(get(scope, "/audit")["items"]).isEqualTo(auditInDraft)
+        assertThat(history(docId)).containsExactly("B.2:IN_WORK", "B.1:RELEASED", "A.1:RELEASED")
 
         // 최근 발행본으로 고치면 재상신과 결재를 거쳐 ECN이 나온다.
         putEco(ecoId, docId, from = intervening, to = target)
