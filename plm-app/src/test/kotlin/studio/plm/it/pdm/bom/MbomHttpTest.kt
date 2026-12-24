@@ -203,8 +203,10 @@ class MbomHttpTest(
         val (mbomX, mbomY, mbomT) = boms.map(::createMbom)
         insertLine(mbomX, y)
         val latestX = supersede(mbomX)
-        // 고정되지 않은 X의 첫 반복은 Y가 X를 쓰는 것을 막지 않는다. T는 그 첫 반복을 고정한다.
+        // 고정되지 않은 X의 첫 반복은 Y가 X를 쓰는 것을 막지 않는다.
         insertLine(mbomY, x)
+        submit(eco(item("BOM", mbomY)))
+        // T는 그 첫 반복을 고정한다.
         insertLine(mbomT, x, mbomX)
         // 하위 개정이 발행되지 않은 것과 별개로 순환을 보고한다.
         assertThat(blocked(mbomT)).contains("COMPONENT_CYCLE" to x.id)
