@@ -177,22 +177,49 @@ describe('BOM XLSX 내보내기', () => {
     expect(created).toEqual([]);
   });
 
-  it('UI-07 저장하지 않은 초안과 저장 충돌 상태에서는 내보낼 수 없다', async () => {
+  const BLOCKED = '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.';
+
+  it('UI-07 저장하지 않은 변경이 있으면 내보낼 수 없고 되돌리면 다시 된다', async () => {
+    const server = install();
+    const { button, user } = await open();
+    const quantity = screen.getByTestId('bom-qty-/k1') as HTMLInputElement;
+    const original = quantity.value;
+
+    await user.type(quantity, '1');
+    expect(JSON.parse(screen.getByTestId('bom-draft').textContent!)).toMatchObject({ dirty: true, conflict: null });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', BLOCKED);
+    await user.click(button);
+    expect(server.exports()).toHaveLength(0);
+
+    await user.clear(quantity);
+    await user.type(quantity, original);
+    expect(button).toBeEnabled();
+  });
+
+  it('UI-07 저장 충돌이 남아 있으면 편집을 되돌려도 내보낼 수 없다', async () => {
     const server = install((req) =>
       req.pathname === `${BASE}/boms/bom-1` && req.method === 'PUT'
         ? apiErrorResponse(409, 'STALE_VERSION', '다른 사용자가 먼저 변경했습니다.')
         : undefined,
     );
     const { button, user } = await open();
+    const quantity = screen.getByTestId('bom-qty-/k1') as HTMLInputElement;
+    const original = quantity.value;
 
-    await user.type(screen.getByTestId('bom-qty-/k1'), '1');
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute('title', '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.');
-
+    await user.type(quantity, '1');
     await user.click(screen.getByTestId('bom-save'));
     await waitFor(() => expect(server.requests.some((req) => req.method === 'PUT')).toBe(true));
     await waitFor(() => expect(screen.getByTestId('bom-draft').textContent).toContain('save-rejected'));
+
+    // 편집을 되돌려 저장하지 않은 변경이 없는 상태에서 충돌만으로 막히는지 본다.
+    await user.clear(quantity);
+    await user.type(quantity, original);
+    const draft = JSON.parse(screen.getByTestId('bom-draft').textContent!);
+    expect(draft.dirty).toBe(false);
+    expect(draft.conflict).toMatchObject({ kind: 'save-rejected' });
     expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', BLOCKED);
     await user.click(button);
     expect(server.exports()).toHaveLength(0);
   });
