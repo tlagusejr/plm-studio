@@ -10,6 +10,7 @@ import {
   makePart,
   makeRevision,
   makeScope,
+  removeBlobUrlMocks,
   renderWithProviders,
   type MockRequest,
 } from './testUtils';
@@ -47,10 +48,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
-  Reflect.deleteProperty(URL, 'createObjectURL');
-  Reflect.deleteProperty(URL, 'revokeObjectURL');
-});
+afterEach(removeBlobUrlMocks);
 
 function pdfResponse(contentType = 'application/pdf'): Response {
   return new Response('%PDF-1.7\n', {
@@ -311,7 +309,6 @@ describe('품목 PDF 첨부', () => {
     expect(sent(server, 'GET', `${ATTACHMENTS}/att-1/content`)[0].headers.get('Accept')).toBe('application/pdf, application/json');
     // 미리보기 URL 해제까지 끝낸 뒤 테스트를 마친다.
     await user.click(screen.getByRole('button', { name: '모달 닫기' }));
-    // 앞 테스트의 다운로드 URL은 타이머로 늦게 해제돼 함께 기록될 수 있다.
     await waitFor(() => expect(revoked).toContain('blob:preview-1'));
   });
 });

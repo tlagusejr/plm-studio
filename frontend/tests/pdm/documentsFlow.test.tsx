@@ -9,6 +9,7 @@ import {
   jsonResponse,
   makeRevision,
   makeScope,
+  removeBlobUrlMocks,
   renderWithProviders,
   type MockRequest,
 } from './testUtils';
@@ -208,8 +209,7 @@ describe('Document checkout/checkin/history flows', () => {
         expect(screen.getByTestId('pdm-doc-download-status')).toHaveTextContent('spec_v1.txt');
       });
     } finally {
-      delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
-      delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
+      await removeBlobUrlMocks();
     }
   });
 });
