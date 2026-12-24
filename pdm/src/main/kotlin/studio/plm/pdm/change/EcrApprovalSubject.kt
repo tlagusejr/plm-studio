@@ -52,15 +52,17 @@ class EcrApprovalSubject(
     override fun onSubmitted(context: ApprovalTransitionContext) {
         val ecr = ecr(context)
         if (ecr.status != EcrStatus.DRAFT) throw PlmException.invalidTransition("초안 ECR만 상신할 수 있습니다.")
+        val before = state(ecr)
         ecr.status = EcrStatus.IN_REVIEW
         ecr.lastApprovalId = context.approvalId
-        record(context, ecr, "PDM_ECR_SUBMITTED", EcrStatus.DRAFT.name, EcrStatus.IN_REVIEW.name)
+        record(context, ecr, "PDM_ECR_SUBMITTED", before)
     }
 
     override fun onApproved(context: ApprovalTransitionContext) {
         val ecr = requireInReview(context)
+        val before = state(ecr)
         ecr.status = EcrStatus.APPROVED
-        record(context, ecr, "PDM_ECR_APPROVED", EcrStatus.IN_REVIEW.name, EcrStatus.APPROVED.name)
+        record(context, ecr, "PDM_ECR_APPROVED", before)
     }
 
     override fun onRejected(context: ApprovalTransitionContext) = returnToDraft(context, "PDM_ECR_REJECTED")
@@ -69,10 +71,10 @@ class EcrApprovalSubject(
 
     private fun returnToDraft(context: ApprovalTransitionContext, action: String) {
         val ecr = requireInReview(context)
-        val before = ecr.draftRevision
+        val before = state(ecr)
         ecr.status = EcrStatus.DRAFT
-        ecr.draftRevision = before + 1
-        record(context, ecr, action, "${EcrStatus.IN_REVIEW} draftRevision=$before", "${EcrStatus.DRAFT} draftRevision=${before + 1}")
+        ecr.draftRevision += 1
+        record(context, ecr, action, before)
     }
 
     private fun requireInReview(context: ApprovalTransitionContext): PdmEcr {
@@ -87,8 +89,11 @@ class EcrApprovalSubject(
         ecrs.findByIdAndScopeId(context.subject.entityId, context.scope.id)
             ?: throw PlmException.notFound("ECR을 찾을 수 없습니다.")
 
-    private fun record(context: ApprovalTransitionContext, ecr: PdmEcr, action: String, before: String, after: String) =
-        audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECR, ecr.id), action, before, after)
+    /** 감사의 전후 값. 어느 초안을 상신하고 결정했는지 이어 볼 수 있게 초안 버전을 함께 남긴다. */
+    private fun state(ecr: PdmEcr) = "${ecr.status} draftRevision=${ecr.draftRevision}"
+
+    private fun record(context: ApprovalTransitionContext, ecr: PdmEcr, action: String, before: String) =
+        audit.record(context.actor.userId, context.scope, PdmRefs.ref(PdmRefs.ECR, ecr.id), action, before, state(ecr))
 }
 
 /** 개정이 없는 ECR 참조. */
