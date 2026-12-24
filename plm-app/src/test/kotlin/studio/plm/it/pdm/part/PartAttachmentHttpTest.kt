@@ -222,7 +222,7 @@ class PartAttachmentHttpTest : PdmFixture() {
         assertThat(version()).isEqualTo(before)
         assertThat(actions()).doesNotContain("PART_ATTACHMENT_LINKED")
 
-        // 허용하는 선언 형식: 빈 값, application/pdf, application/octet-stream. 확장자 대소문자는 구분하지 않는다.
+        // 허용하는 선언 형식: 빈 값, application/pdf, application/octet-stream. 뒤에 붙은 파라미터는 무시한다(PDF-15). 확장자 대소문자는 구분하지 않는다.
         listOf(
             pdfDocument(mime = ""),
             pdfDocument(mime = "application/octet-stream"),
