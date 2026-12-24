@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RefreshCw, Settings, Users } from 'lucide-react';
 import { PDM_OWNER_CHANGE_RULE_LABELS, PDM_ROLE_LABELS, formatUtcDateTime } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
@@ -21,6 +21,8 @@ import { PdmOwnerChange } from './PdmOwnerChange';
 import type { PdmScopeState } from './usePdmScope';
 
 const ROLE_OPTIONS: PdmRole[] = ['MANAGER', 'EDITOR', 'APPROVER', 'VIEWER'];
+const RULE_SELECT_ID = 'pdm-owner-change-rule';
+const SCOPE_RELOAD_ID = 'pdm-owner-change-rule-scope-reload';
 const RULE_OPTIONS: PdmOwnerChangeRule[] = ['MANAGER_ONLY', 'MANAGER_AND_OWNER'];
 
 /**
@@ -262,10 +264,36 @@ const ScopeMembersModal: React.FC<{
     setRuleDraft(null);
   }, [open, scope.id, scope.ownerChangeRule, sessionEpoch]);
 
+  /** 저장한 규칙은 범위를 다시 읽을 때까지만 보여 준다. 그사이 다른 관리자가 되돌렸으면 위의 값들은 저장 전과 같다. */
+  const ruleSavedRef = useRef(false);
+  useEffect(() => {
+    // scope는 범위를 다시 읽을 때마다 새 객체다.
+    if (!ruleSavedRef.current) return;
+    ruleSavedRef.current = false;
+    setRuleDraft(null);
+  }, [scope]);
+
+  /** 저장하는 동안 잠긴 입력에서 빠진 초점을 돌려줄 요소의 id. */
+  const [focusId, setFocusId] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusId === null) return;
+    let target = document.getElementById(focusId);
+    if (target?.matches(':disabled')) {
+      // 아직 잠겨 있으면 풀리는 렌더에서 다시 확인한다. 규칙은 범위를 읽지 못하면 풀리지 않으므로 다시 조회 버튼으로 보낸다.
+      if (focusId !== RULE_SELECT_ID || scopeStatus !== 'error') return;
+      target = document.getElementById(SCOPE_RELOAD_ID);
+    }
+    const active = document.activeElement;
+    // 그동안 사용자가 다른 입력으로 옮겼으면 뺏지 않는다.
+    if (!active || active === document.body || active.matches(':disabled')) target?.focus();
+    setFocusId(null);
+  });
+
   useEffect(() => {
     setTab('members');
     setNewUserId('');
     setFormError(null);
+    setFocusId(null);
   }, [scope.id, sessionEpoch]);
 
   const membersQuery = useScopedQuery({
@@ -325,16 +353,18 @@ const ScopeMembersModal: React.FC<{
     await membersQuery.reload();
   };
 
-  const saveMember = async (userId: string, role: PdmRole) => {
+  const saveMember = async (userId: string, role: PdmRole, focusAfter: string) => {
     clearMemberErrors();
     const version = membersQuery.data?.scopeVersion;
     if (version === undefined) return;
     const outcome = await putMember.run({ userId, payload: { role } }, version);
     if (outcome.kind === 'applied') {
+      setFocusId(focusAfter);
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
       onChanged();
     } else if (outcome.kind === 'failed') {
+      setFocusId(focusAfter);
       await refreshIfStale(outcome.error);
     }
   };
@@ -358,11 +388,14 @@ const ScopeMembersModal: React.FC<{
     // 멤버 목록의 버전이 아니라 화면의 규칙과 함께 받은 범위 버전이다. 못 본 규칙을 덮어쓰지 않는다.
     const outcome = await putRule.run({ rule: selectedRule }, scope.scopeVersion);
     if (outcome.kind === 'applied') {
+      setFocusId(RULE_SELECT_ID);
       // 범위부터 다시 읽어 그동안 규칙을 막는다.
+      ruleSavedRef.current = true;
       onChanged();
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
     } else if (outcome.kind === 'failed') {
+      setFocusId(RULE_SELECT_ID);
       await refreshIfStale(outcome.error);
     }
   };
@@ -372,8 +405,9 @@ const ScopeMembersModal: React.FC<{
       setFormError('추가할 사용자를 선택하세요.');
       return;
     }
-    await saveMember(newUserId, newRole);
+    // 저장이 끝나면 초점이 사용자 선택으로 돌아온다. 그때 새로 고른 값을 지우지 않게 먼저 비운다.
     setNewUserId('');
+    await saveMember(newUserId, newRole, 'pdm-add-member-user');
   };
 
   return (
@@ -463,7 +497,7 @@ const ScopeMembersModal: React.FC<{
                             value={member.role}
                             disabled={isOwner || saving || membersQuery.status !== 'ready'}
                             title={isOwner ? '범위 소유자는 MANAGER로 고정됩니다.' : undefined}
-                            onChange={(e) => void saveMember(member.userId, e.target.value as PdmRole)}
+                            onChange={(e) => void saveMember(member.userId, e.target.value as PdmRole, e.target.id)}
                             className="h-8 bg-[#f4f4f4] border border-[#8d8d8d] px-2 text-xs"
                           >
                             {ROLE_OPTIONS.map((role) => (
@@ -516,7 +550,7 @@ const ScopeMembersModal: React.FC<{
                     소유자 변경 권한
                   </label>
                   <select
-                    id="pdm-owner-change-rule"
+                    id={RULE_SELECT_ID}
                     data-testid="pdm-owner-change-rule"
                     aria-describedby="pdm-owner-change-rule-help"
                     value={selectedRule}
@@ -541,7 +575,15 @@ const ScopeMembersModal: React.FC<{
                   {putRule.pending ? '저장 중...' : '규칙 저장'}
                 </Button>
                 {scopeStatus === 'error' && (
-                  <Button variant="tertiary" size="sm" onClick={onChanged}>
+                  <Button
+                    variant="tertiary"
+                    size="sm"
+                    id={SCOPE_RELOAD_ID}
+                    onClick={() => {
+                      setFocusId(RULE_SELECT_ID);
+                      onChanged();
+                    }}
+                  >
                     <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                     범위 다시 조회
                   </Button>
