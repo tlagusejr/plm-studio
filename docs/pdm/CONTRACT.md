@@ -186,7 +186,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 ## 6. 데이터 계약
 
-**공통**: `pdm_scope`, `pdm_scope_member`는 `V202612230000__pdm_scope.sql`에 있고, `pdm_scope.owner_change_rule`(`MANAGER_ONLY`·`MANAGER_AND_OWNER`, 기본값 `MANAGER_AND_OWNER`)은 `V202612230020__pdm_scope_owner_change_rule.sql`이 더한다. ID는 `VARCHAR(36)`, 시각은 `DATETIME(6)`, enum 열은 `@Enumerated(STRING)`과 `@JdbcTypeCode(SqlTypes.VARCHAR)`를 함께 쓴다. 가변 엔티티는 `VersionedEntity`를 상속한다.
+**공통**: `pdm_scope`, `pdm_scope_member`는 `V202612230000__pdm_scope.sql`에 있고, `pdm_scope.owner_change_rule`(`MANAGER_ONLY`·`MANAGER_AND_OWNER`, 기본값 `MANAGER_AND_OWNER`)은 `V202612230020__pdm_scope_owner_change_rule.sql`이 더한다. 배포 순서와 SQL이 중간에 실패했을 때의 복구는 [owner-change-rule-deploy.md](owner-change-rule-deploy.md)에 있다. ID는 `VARCHAR(36)`, 시각은 `DATETIME(6)`, enum 열은 `@Enumerated(STRING)`과 `@JdbcTypeCode(SqlTypes.VARCHAR)`를 함께 쓴다. 가변 엔티티는 `VersionedEntity`를 상속한다.
 
 **A**: `bom-schema-contract.sql`의 테이블·열·제약·인덱스를 같은 이름으로 만든다. 열은 더할 수 있고 빼거나 완화할 수 없다. 필수 사례 BOM-12가 실제 마이그레이션 결과를 이 파일과 대조한다.
 
