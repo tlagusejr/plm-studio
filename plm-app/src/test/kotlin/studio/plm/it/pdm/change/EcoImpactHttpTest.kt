@@ -71,8 +71,17 @@ class EcoImpactHttpTest : BomTreeDepthFixture() {
         assertThat(paths()).containsExactly(listOf("B", "D"))
 
         // B의 새 개정이 발행되면, 과거 발행된 B를 고정한 D로는 이어지지 않는다.
-        release(listOf("BOM" to revise("BOM", shared.bomB, root = shared.b)), mapOf(shared.bomB.id to shared.bomB))
+        val secondB = revise("BOM", shared.bomB, root = shared.b)
+        release(listOf("BOM" to secondB), mapOf(shared.bomB.id to shared.bomB))
         assertThat(paths()).containsExactly(listOf("B"))
+
+        // B의 그다음 개정이 A를 빼면, D가 과거 발행된 B로 아직 A를 쓰고 있어도 경로가 없다.
+        val thirdB = revise("BOM", secondB, root = shared.b)
+        write(scope, "PUT", "/boms/${thirdB.id}", mapOf("rootPartRevisionId" to shared.b.revisionId, "lines" to listOf(line(f))), scope.editor)
+        release(listOf("BOM" to thirdB), mapOf(secondB.id to secondB))
+        val item = impact(shared.eco)["items"].single()
+        assertThat(item["status"].asText()).isEqualTo("CALCULATED")
+        assertThat(item["usedIn"]).isEmpty()
     }
 
     @Test
@@ -175,6 +184,50 @@ class EcoImpactHttpTest : BomTreeDepthFixture() {
         assertThat(second["usedIn"]).isEmpty()
         assertThat(third["status"].asText()).isEqualTo("CALCULATED")
         assertThat(third["usedIn"]).isEmpty()
+    }
+
+    @Test
+    fun `경로마다 되풀이되는 단계가 많으면 결과 크기 상한에 걸린다`() {
+        // 아래 20단은 한 줄이고 위 3단은 10행씩이다. 전개는 1,130단계뿐이지만 23단 경로가 1,000개라 담는 단계는 23,000개다.
+        val leaf = part("L")
+        var child = leaf
+        var childBom: JsonNode? = null
+        val created = mutableListOf("PART" to leaf)
+        repeat(23) { level ->
+            val root = part("T-${10 + level}")
+            val bom = bom(root, *(1..if (level < 20) 1 else 10).map { line(child, childBom, sortNo = it) }.toTypedArray())
+            created += listOf("PART" to root, "BOM" to bom)
+            child = root
+            childBom = bom
+        }
+        release(created)
+
+        val item = impact(eco(item("PART", revise("PART", leaf), from = leaf)))["items"].single()
+        assertThat(item["status"].asText()).isEqualTo("PARTIAL")
+        assertThat(paths(item).map { it.size }).hasSize(20_000 / 23).containsOnly(23)
+    }
+
+    @Test
+    fun `바뀐 BOM 두 개와 품목이 섞여도 대상마다 자기 영향만 담는다`() {
+        val shared = Shared()
+        fun requantify(released: JsonNode, root: JsonNode, child: JsonNode, childBom: JsonNode?, quantity: String): JsonNode {
+            val draft = revise("BOM", released, root)
+            val key = mapOf("lineKey" to draft["lines"].single()["lineKey"].asText())
+            return write(
+                scope, "PUT", "/boms/${draft.id}",
+                mapOf("rootPartRevisionId" to root.revisionId, "lines" to listOf(key + line(child, childBom, quantity))), scope.editor,
+            )
+        }
+        val changedC = requantify(shared.bomC, shared.c, shared.b, shared.bomB, "3")
+        val changedB = requantify(shared.bomB, shared.b, shared.a, null, "7")
+        val eco = eco(item("BOM", changedC, from = shared.bomC), item("PART", get(scope, "/parts/${shared.a.id}")["item"], from = shared.a), item("BOM", changedB, from = shared.bomB))
+
+        val (first, part, second) = impact(eco)["items"].toList()
+        assertThat(first["lineChanges"].single()["after"]["quantity"].asText()).isEqualTo("3")
+        assertThat(first["lineChanges"].single()["after"]["childPartNumber"].asText()).isEqualTo("B")
+        assertThat(paths(part)).containsExactly(listOf("B", "C"), listOf("B", "D"))
+        assertThat(second["lineChanges"].single()["before"]["quantity"].asText()).isEqualTo("1")
+        assertThat(second["lineChanges"].single()["after"]["quantity"].asText()).isEqualTo("7")
     }
 
     @Test
