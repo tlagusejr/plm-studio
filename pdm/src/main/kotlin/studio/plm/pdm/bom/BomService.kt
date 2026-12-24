@@ -501,6 +501,7 @@ class BomService(
      * 품목 순환을 막는다. 비교 대상은 각 BOM의 최신 개정, 발행된 개정, 그리고 이들이 하위로 고정한 개정이다.
      *
      * 새 반복으로 대체됐고 아무도 고정하지 않은 미발행 개정은 고칠 수도 지울 수도 없으므로 새 구조를 막지 않는다.
+     * 그래서 그런 개정 위에는 순환이 이미 있을 수 있다. 저장하려는 라인이 고정하면 루트로 돌아오지 않는 순환도 [BomPinnedCycles]가 찾는다.
      */
     private fun requireAcyclic(
         scopeId: String,
@@ -511,12 +512,14 @@ class BomService(
         val adjacency = mutableMapOf<String, MutableSet<String>>()
         proposed.forEach { line -> adjacency.getOrPut(rootPartId) { mutableSetOf() } += line.childPart.id }
         val visited = mutableSetOf(excludeRevisionId)
-        var pending = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId)) +
-            proposed.mapNotNull { it.childBomRevisionId }
+        val current = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId)) - excludeRevisionId
+        val loaded = mutableListOf<BomEdge>()
+        var pending = current + proposed.mapNotNull { it.childBomRevisionId }
         while (true) {
             pending = pending.filterTo(mutableSetOf()) { visited.add(it) }
             if (pending.isEmpty()) break
             val edges = lines.findEdges(pending)
+            loaded += edges
             edges.forEach { adjacency.getOrPut(it.rootPartId) { mutableSetOf() } += it.childPartId }
             pending = edges.mapNotNullTo(mutableSetOf()) { it.childBomRevisionId }
         }
@@ -534,8 +537,9 @@ class BomService(
             return false
         }
 
+        val pinnedCycles = BomPinnedCycles(loaded, current)
         val violations = proposed.mapIndexedNotNull { index, line ->
-            if (reachesRoot(line.childPart.id)) {
+            if (reachesRoot(line.childPart.id) || line.childBomRevisionId?.let { pinnedCycles.existsBelow(line.childPart.id, it) } == true) {
                 Violation(
                     ViolationCode.COMPONENT_CYCLE,
                     "품목 순환을 만들 수 없습니다.",

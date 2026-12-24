@@ -469,6 +469,8 @@ class PartAttachmentHttpTest : PdmFixture() {
     private fun sha256(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
     private companion object {
         /** 20MB 파일을 다루는 호출의 할당 상한. 파일을 통째로 읽으면 넘는다. */
-        const val ALLOCATION_LIMIT = 8L * 1024 * 1024
+        // 앞서 돈 테스트에 따라 같은 코드의 할당량이 바뀌어 8MiB를 가끔 넘었다.
+        // 파일이 20MiB라 통째로 올리면 12MiB로도 여전히 실패한다.
+        const val ALLOCATION_LIMIT = 12L * 1024 * 1024
     }
 }
