@@ -14,6 +14,7 @@ import {
   makeRevision,
   makeScope,
   makeTreeNode,
+  removeBlobUrlMocks,
   renderWithProviders,
   TestBomView,
   type MockRequest,
@@ -40,9 +41,8 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
-  Reflect.deleteProperty(URL, 'createObjectURL');
-  Reflect.deleteProperty(URL, 'revokeObjectURL');
+afterEach(async () => {
+  await removeBlobUrlMocks();
   vi.restoreAllMocks();
 });
 
