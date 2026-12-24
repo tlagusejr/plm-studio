@@ -124,6 +124,78 @@ class MysqlFlywayTest {
         start().use { assertThat(it.getBean(Flyway::class.java).info().pending()).isEmpty() }
     }
 
+    /** 이전 버전의 ECO와 프로젝트를 둔 스키마에 발행 대상 표시 고정(0018)과 프로젝트 취소 권한(0019)을 차례로 적용한다. */
+    @Test
+    fun mysqlReleasedLabelAndCancelOwnerMigrateExistingRows() {
+        val url = requireNotNull(System.getenv("DB_URL")) { "DB_URL이 필요합니다." }
+        val user = System.getenv("DB_USER")
+        val password = System.getenv("DB_PASSWORD")
+        DriverManager.getConnection(url, user, password).use { c ->
+            // clean은 전용 테스트 스키마에서만 허용한다.
+            assertThat(c.metaData.databaseProductName).isEqualTo("MySQL")
+            assertThat(c.metaData.databaseProductVersion).startsWith("8.0.")
+            assertThat(c.catalog).isEqualTo(DEDICATED_SCHEMA)
+        }
+        fun flyway() = Flyway.configure().dataSource(url, user, password)
+            .locations("classpath:db/migration/core", "classpath:db/migration/pms", "classpath:db/migration/pdm")
+        flyway().cleanDisabled(false).load().clean()
+        flyway().target("202612230017").load().migrate()
+
+        DriverManager.getConnection(url, user, password).use { c ->
+            fun execute(sql: String) = c.createStatement().use { it.executeUpdate(sql) }
+            /** 첫 열을 키로, 나머지 열을 값으로 읽는다. */
+            fun rows(sql: String): Map<String, List<String?>> = c.createStatement().use { statement ->
+                statement.executeQuery(sql).use { rows ->
+                    generateSequence { if (rows.next()) rows.getString(1) to (2..rows.metaData.columnCount).map(rows::getString) else null }.toMap()
+                }
+            }
+            val now = "utc_timestamp(6), utc_timestamp(6)"
+            execute("insert into core_user values ('user', 'migration-user', '기존 사용자', 'USER', true, 0, $now)")
+            execute("insert into pdm_scope values ('scope', 'SCOPE', '기존 범위', 'user', 3, 3, $now)")
+            execute("insert into pdm_document values ('doc', 'scope', 'DOC-1', '설계 사양서 / Spec 😀', 'user', 2, $now)")
+            // 세 유형 모두 문서와 같은 ID를 쓴다. 유형을 가리지 않고 채우면 품목·BOM 대상도 채워져 드러난다.
+            val types = listOf("DOCUMENT", "PART", "BOM")
+            types.forEach { type ->
+                execute("insert into core_revision values ('rev-$type', 'PDM', '$type', 'doc', 'A', 1, 1, 'RELEASED', 'user', null, 0, $now)")
+            }
+            listOf("RELEASED", "IN_REVIEW", "DRAFT").forEach { status ->
+                execute("insert into pdm_eco values ('$status', 'scope', 'ECO-$status', '변경', '사유', 'user', '$status', null, 4, $now)")
+                types.forEachIndexed { index, type ->
+                    execute("insert into pdm_eco_item values ('$status-$type', '$status', $index, '$type', 'doc', null, 'rev-$type', 1, $now)")
+                }
+            }
+            val itemColumns = "id, eco_id, sort_no, entity_type, entity_id, from_revision_id, to_revision_id, version, created_at, updated_at"
+            val itemsBefore = rows("select $itemColumns from pdm_eco_item")
+            assertThat(itemsBefore).hasSize(9)
+
+            flyway().target("202612230018").load().migrate()
+
+            assertThat(rows("select id, released_number, released_name from pdm_eco_item where released_number is not null or released_name is not null"))
+                .isEqualTo(mapOf("RELEASED-DOCUMENT" to listOf("DOC-1", "설계 사양서 / Spec 😀")))
+            assertThat(rows("select $itemColumns from pdm_eco_item")).isEqualTo(itemsBefore)
+
+            listOf("ACTIVE", "CANCELLED").forEach { status ->
+                execute(
+                    "insert into pms_project values ('project-$status', 'NPD-$status', '기존 과제', 'user', '2026-01-01', '2026-12-31', '$status', 1, 5, 6, $now)",
+                )
+            }
+            val projectColumns = "id, code, name, owner_id, start_date, end_date, status, current_seq, change_seq, version, created_at, updated_at"
+            val projectsBefore = rows("select $projectColumns from pms_project")
+
+            flyway().target("202612230019").load().migrate()
+
+            assertThat(rows("select id, cancel_owner_id from pms_project"))
+                .isEqualTo(mapOf("project-ACTIVE" to listOf(null), "project-CANCELLED" to listOf(null)))
+            assertThat(rows("select $projectColumns from pms_project")).isEqualTo(projectsBefore)
+            assertThatThrownBy { execute("update pms_project set cancel_owner_id = 'nobody' where id = 'project-ACTIVE'") }
+                .isInstanceOfSatisfying(SQLException::class.java) { assertThat(it.errorCode).isEqualTo(1452) }
+            assertThat(execute("update pms_project set cancel_owner_id = 'user' where id = 'project-ACTIVE'")).isEqualTo(1)
+        }
+        // 다른 테스트가 이어서 쓰도록 최신 버전까지 올리고, 앱이 이 데이터 위에서 기동하는지 본다.
+        flyway().load().migrate()
+        start().use { assertThat(it.getBean(Flyway::class.java).info().pending()).isEmpty() }
+    }
+
     /** 동시에 여러 물리 커넥션을 열어 모두 5초 한도가 적용됐는지 본다. */
     private fun assertSessionLockTimeout(dataSource: DataSource) {
         val connections = List(3) { dataSource.connection }
