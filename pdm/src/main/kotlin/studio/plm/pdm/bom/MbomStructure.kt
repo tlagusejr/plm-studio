@@ -22,31 +22,34 @@ internal class MbomStructure(
     /**
      * [children] 중 순환을 만드는 행의 번호.
      *
-     * 두 가지를 본다. MBOM끼리는 EBOM과 같이 최신·발행 개정과 그 개정이 고정한 MBOM의 품목 연결로 본다. 고정한 하위 BOM은 용도와
+     * 두 가지를 본다. MBOM끼리는 EBOM과 같은 규칙으로 최신·발행 개정과 거기서 고정한 MBOM의 품목 연결을 본다. 고정한 하위 BOM은 용도와
      * 관계없이 실제로 고정한 개정만 따라 내려가며, 고정하지 않은 자품목은 펼치지 않는다. 그래서 같은 품목의 EBOM이 있다는 이유만으로는
      * 순환이 되지 않는다. 개정마다 한 번만 계산하고 별도 한도를 두지 않는다.
      */
     fun cyclicChildren(scopeId: String, rootPartId: String, children: List<MbomChild>, excludeRevisionId: String? = null): List<Int> {
-        val mbomEdges = mbomEdges(scopeId, children.mapNotNull { it.bomRevisionId }, excludeRevisionId)
-        val below = mbomEdges.groupBy({ it.rootPartId }, { it.childPartId })
-        val pinnedEdges = pinnedEdges(children.mapNotNull { it.bomRevisionId })
+        val excluded = setOfNotNull(excludeRevisionId)
+        val current = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId, BomUsage.MBOM)) - excluded
+        val pinned = children.mapNotNullTo(mutableSetOf()) { it.bomRevisionId }
+        val mbomEdges = closure(current + onlyMboms(pinned), excluded, ::onlyMboms)
+        val amongMboms = BomPinnedCycles(mbomEdges, current)
+        val aboveRoot = partsAbove(rootPartId, mbomEdges)
         // 저장하려는 행을 행마다 개정 하나로 놓고, 그 개정 아래에서 루트나 다른 품목이 되풀이되는지 본다.
         val proposed = children.mapIndexed { index, child -> BomEdge("proposed-$index", rootPartId, child.partId, child.bomRevisionId) }
-        val pinnedCycles = BomPinnedCycles(pinnedEdges + proposed, currentRevisionIds = emptySet())
-        val seen = mutableSetOf<String>()
-        fun reachesRoot(partId: String): Boolean {
-            val stack = ArrayDeque(listOf(partId))
-            val visited = mutableSetOf<String>()
-            while (stack.isNotEmpty()) {
-                val next = stack.removeLast()
-                if (next == rootPartId) return true
-                if (next !in seen && visited.add(next)) stack.addAll(below[next].orEmpty())
-            }
-            // 루트에 닿지 않는 품목은 다음 행에서 다시 펼치지 않는다.
-            seen += visited
-            return false
+        val alongPins = BomPinnedCycles(closure(pinned, emptySet()) { it } + proposed, currentRevisionIds = emptySet())
+        return children.indices.filter { index ->
+            val child = children[index]
+            child.partId in aboveRoot || alongPins.existsBelow(rootPartId, proposed[index].bomRevisionId) ||
+                (child.bomRevisionId != null && amongMboms.existsBelow(child.partId, child.bomRevisionId))
         }
-        return children.indices.filter { reachesRoot(children[it].partId) || pinnedCycles.existsBelow(rootPartId, proposed[it].bomRevisionId) }
+    }
+
+    /** [partId]와, 연결을 거슬러 닿는 모든 상위 품목. */
+    private fun partsAbove(partId: String, edges: List<BomEdge>): Set<String> {
+        val up = edges.groupBy({ it.childPartId }, { it.rootPartId })
+        val found = mutableSetOf(partId)
+        val pending = ArrayDeque(found)
+        while (pending.isNotEmpty()) up[pending.removeLast()].orEmpty().filterTo(pending, found::add)
+        return found
     }
 
     /** MBOM이 하위로 고정할 수 없는, 아직 발행되지 않은 EBOM 개정. */
@@ -77,16 +80,9 @@ internal class MbomStructure(
         }
     }
 
-    /** 최신·발행 MBOM 개정, 저장하려는 행이 고정한 MBOM 개정, 그리고 여기서 다시 고정한 MBOM 개정의 연결. */
-    private fun mbomEdges(scopeId: String, pinnedRevisionIds: List<String>, excludeRevisionId: String?): List<BomEdge> {
-        val current = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId, BomUsage.MBOM))
-        return closure(current + onlyMboms(pinnedRevisionIds.toSet()), setOfNotNull(excludeRevisionId), ::onlyMboms)
-    }
-
     private fun onlyMboms(revisionIds: Set<String>): Set<String> = usagesOf(revisionIds).filterValues { it == BomUsage.MBOM }.keys
 
-    private fun pinnedEdges(revisionIds: Collection<String>): List<BomEdge> = closure(revisionIds.toSet(), emptySet()) { it }
-
+    /** [start]와 거기서 [follow]로 고른 고정 개정의 모든 연결. */
     private fun closure(start: Set<String>, skip: Set<String>, follow: (Set<String>) -> Set<String>): List<BomEdge> {
         val visited = skip.toMutableSet()
         val loaded = mutableListOf<BomEdge>()

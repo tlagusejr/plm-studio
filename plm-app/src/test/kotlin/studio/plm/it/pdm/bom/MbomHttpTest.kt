@@ -6,13 +6,22 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+import org.springframework.transaction.support.TransactionTemplate
+import studio.plm.core.revision.CreateRevisionCommand
+import studio.plm.core.revision.RevisionChange
+import studio.plm.core.revision.RevisionService
 import studio.plm.it.pdm.PdmIntegrationTest
 import studio.plm.it.pdm.PdmReply
+import studio.plm.pdm.api.PdmRefs
 import java.util.UUID
 
 /** 발행된 EBOM 개정을 원본으로 고정한 MBOM의 HTTP 계약. */
 @PdmIntegrationTest
-class MbomHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomTreeDepthFixture() {
+class MbomHttpTest(
+    @Autowired private val jdbc: JdbcTemplate,
+    @Autowired private val revisions: RevisionService,
+    @Autowired private val tx: TransactionTemplate,
+) : BomTreeDepthFixture() {
     /** R이 X(하위 BOM 고정)와 Y 두 행을 쓰고, X는 P를, P는 L을 쓰는 3단 EBOM. 모두 발행했다. */
     private inner class Released {
         val r = part("R")
@@ -182,6 +191,41 @@ class MbomHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomTreeDepthFixt
         val mbomD = createMbom(bomD)
         insertLine(mbomE, d, mbomD)
         assertThat(blocked(mbomE)).contains("COMPONENT_CYCLE" to d.id)
+    }
+
+    @Test
+    fun `대체된 MBOM 개정을 고정하면 그 아래에서 같은 품목으로 돌아오는 순환도 막는다`() {
+        val x = part("X")
+        val y = part("Y")
+        val top = part("T")
+        val boms = listOf(x, y, top).map { bom(it) }
+        release(listOf(x, y, top).map { "PART" to it } + boms.map { "BOM" to it })
+        val (mbomX, mbomY, mbomT) = boms.map(::createMbom)
+        insertLine(mbomX, y)
+        val latestX = supersede(mbomX)
+        // 고정되지 않은 X의 첫 반복은 Y가 X를 쓰는 것을 막지 않는다. T는 그 첫 반복을 고정한다.
+        insertLine(mbomY, x)
+        insertLine(mbomT, x, mbomX)
+        // 하위 개정이 발행되지 않은 것과 별개로 순환을 보고한다.
+        assertThat(blocked(mbomT)).contains("COMPONENT_CYCLE" to x.id)
+
+        jdbc.update("update pdm_bom_line set child_bom_revision_id = ? where bom_revision_id = ?", latestX, mbomT.revisionId)
+        assertThat(blocked(mbomT)).doesNotContain("COMPONENT_CYCLE" to x.id)
+    }
+
+    @Test
+    fun `역조회 상한은 고른 용도끼리만 함께 쓴다`() {
+        val root = part("R")
+        val leaf = part("L")
+        val ebom = bom(root, *Array(2_600) { line(leaf, sortNo = it) })
+        release(listOf("PART" to root, "PART" to leaf, "BOM" to ebom))
+        createMbom(ebom)
+        val path = "/parts/${leaf.id}/where-used"
+
+        // MBOM의 2,600단계는 기본 역조회의 상한을 쓰지 않는다.
+        assertThat(get(scope, path)["items"]).hasSize(2_600)
+        assertThat(get(scope, "$path?usage=MBOM")["items"]).hasSize(2_600)
+        rejected(call("GET", "${scope.path}$path?usage=ALL", scope.viewer), "where-used", "OUT_OF_RANGE")
     }
 
     @Test
@@ -359,15 +403,26 @@ class MbomHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomTreeDepthFixt
 
     /** MBOM 편집 API가 없으므로 라인을 직접 넣는다. */
     private fun insertLine(mbom: JsonNode, child: JsonNode, childBom: JsonNode? = null) {
-        val columns = jdbc.queryForList("select * from pdm_bom_line where bom_revision_id <> ?", mbom.revisionId).first().toMutableMap()
-        columns["id"] = UUID.randomUUID().toString()
-        columns["bom_revision_id"] = mbom.revisionId
-        columns["line_key"] = UUID.randomUUID().toString()
-        columns["sort_no"] = 99
-        columns["child_part_id"] = child.id
-        columns["child_part_revision_id"] = child.revisionId
-        columns["child_bom_revision_id"] = childBom?.revisionId
-        jdbc.update("insert into pdm_bom_line (${columns.keys.joinToString()}) values (${columns.keys.joinToString { "?" }})", *columns.values.toTypedArray())
+        jdbc.update(
+            "insert into pdm_bom_line (id, bom_revision_id, line_key, sort_no, child_part_id, child_part_revision_id, child_bom_revision_id, " +
+                "quantity, unit, version, created_at, updated_at) select ?, id, ?, 99, ?, ?, ?, 1, 'EA', 0, created_at, updated_at from pdm_bom_revision where id = ?",
+            UUID.randomUUID().toString(), UUID.randomUUID().toString(), child.id, child.revisionId, childBom?.revisionId, mbom.revisionId,
+        )
+    }
+
+    /** MBOM의 새 반복 API가 없으므로 라인 없는 다음 반복을 직접 만들고 그 개정 ID를 돌려준다. */
+    private fun supersede(mbom: JsonNode): String {
+        val next = tx.execute {
+            val owner = PdmRefs.ref(PdmRefs.BOM, mbom.id)
+            val actor = users.findActiveActor(scope.editor)!!
+            revisions.create(CreateRevisionCommand(owner, PdmRefs.scope(scope.id), null, null, actor, RevisionChange.NEW_ITERATION)).id
+        }!!
+        jdbc.update(
+            "insert into pdm_bom_revision (id, bom_id, root_part_id, root_part_revision_id, version, created_at, updated_at) " +
+                "select ?, bom_id, root_part_id, root_part_revision_id, 0, created_at, updated_at from pdm_bom_revision where id = ?",
+            next, mbom.revisionId,
+        )
+        return next
     }
 
     private fun item(type: String, target: JsonNode, from: JsonNode? = null) =
