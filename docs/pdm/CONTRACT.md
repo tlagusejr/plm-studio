@@ -300,4 +300,4 @@ python tools/gates/integration.py --stage integration --base <동결 SHA>
 - Playwright 브라우저가 없으면 `npx.cmd playwright install chromium`을 먼저 실행하거나 `PLAYWRIGHT_CHANNEL`을 지정한다.
 - `summary.json`의 `dirty`가 비어 있을 때만 그 SHA의 결과로 인정한다.
 - 이 실행기는 `testMysql`, `verifyMysqlTestXml`을 실행하지 않는다. 실제 MySQL 8.0.40은 CI의 `mysql-8.0`이 PR과 `main`마다 빈 스키마에서 `:plm-app:testMysql`로 검증한다. 로컬에서는 [README](../../README.md)의 `verifyMysqlTestXml`을 쓴다.
-- 기존 데이터가 있는 MySQL에서 확인한 마이그레이션은 `V202612230020`뿐이다(`MysqlFlywayTest`). 실제 운영 DB와 운영 배포는 확인하지 않았다.
+- 기존 데이터가 있는 MySQL에서 확인한 마이그레이션은 `V202612230018`~`0020`이다(`MysqlFlywayTest`). 실제 운영 DB와 운영 배포는 확인하지 않았다.
