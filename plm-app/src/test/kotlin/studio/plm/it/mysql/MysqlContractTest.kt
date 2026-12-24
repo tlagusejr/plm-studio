@@ -153,14 +153,15 @@ class MysqlFlywayTest {
             execute("insert into core_user values ('user', 'migration-user', '기존 사용자', 'USER', true, 0, $now)")
             execute("insert into pdm_scope values ('scope', 'SCOPE', '기존 범위', 'user', 3, 3, $now)")
             execute("insert into pdm_document values ('doc', 'scope', 'DOC-1', '설계 사양서 / Spec 😀', 'user', 2, $now)")
-            val types = listOf("DOCUMENT" to "doc", "PART" to "part", "BOM" to "bom")
-            types.forEach { (type, id) ->
-                execute("insert into core_revision values ('rev-$id', 'PDM', '$type', '$id', 'A', 1, 1, 'RELEASED', 'user', null, 0, $now)")
+            // 세 유형 모두 문서와 같은 ID를 쓴다. 유형을 가리지 않고 채우면 품목·BOM 대상도 채워져 드러난다.
+            val types = listOf("DOCUMENT", "PART", "BOM")
+            types.forEach { type ->
+                execute("insert into core_revision values ('rev-$type', 'PDM', '$type', 'doc', 'A', 1, 1, 'RELEASED', 'user', null, 0, $now)")
             }
             listOf("RELEASED", "IN_REVIEW", "DRAFT").forEach { status ->
                 execute("insert into pdm_eco values ('$status', 'scope', 'ECO-$status', '변경', '사유', 'user', '$status', null, 4, $now)")
-                types.forEachIndexed { index, (type, id) ->
-                    execute("insert into pdm_eco_item values ('$status-$type', '$status', $index, '$type', '$id', null, 'rev-$id', 1, $now)")
+                types.forEachIndexed { index, type ->
+                    execute("insert into pdm_eco_item values ('$status-$type', '$status', $index, '$type', 'doc', null, 'rev-$type', 1, $now)")
                 }
             }
             val itemColumns = "id, eco_id, sort_no, entity_type, entity_id, from_revision_id, to_revision_id, version, created_at, updated_at"
