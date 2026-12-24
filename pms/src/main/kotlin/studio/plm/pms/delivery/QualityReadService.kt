@@ -42,6 +42,10 @@ class QualityReadService(
     }
 
     @Transactional(readOnly = true)
+    override fun deliverableTitles(projectId: String, deliverableIds: Set<String>): Map<String, String> =
+        deliverables.findAllById(deliverableIds).filter { it.projectId == projectId }.associate { it.id to it.title }
+
+    @Transactional(readOnly = true)
     override fun pendingDeliverables(projectId: String, gateId: String): List<PendingDeliverable> {
         val found = deliverables.findAllByProjectIdAndGateIdOrderByCreatedAtAscIdAsc(projectId, gateId)
         if (found.isEmpty()) return emptyList()
