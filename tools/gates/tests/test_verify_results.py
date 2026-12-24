@@ -154,6 +154,28 @@ class VerifyResultsTest(unittest.TestCase):
         self.publish()
         self.fails("[junit:pdm] 성공 1 < 하한 2", "[vitest] 성공 1 < 하한 2", "[e2e] 성공 0 < 하한 1")
 
+    def test_split_layers_judge_only_their_own_results(self):
+        (self.run_dir / "e2e.json").unlink()
+        self.assertEqual([], gate.verify(self.repo, self.run_dir, "integration", False, ("junit", "vitest"))[1])
+        self.publish()
+        (self.run_dir / "vitest.json").unlink()
+        self.xml.unlink()
+        counts, problems = gate.verify(self.repo, self.run_dir, "integration", False, ("e2e",))
+        self.assertEqual([], problems)
+        self.assertEqual(["e2e"], list(counts))
+
+    def test_split_layers_keep_every_check(self):
+        """나눈 작업의 문제를 합치면 한 번에 판정한 문제와 같아야 한다."""
+        self.cases = {"renamed": ""}
+        self.vitest["testResults"][0]["assertionResults"] = [{"status": "passed", "fullName": "other"}]
+        self.vitest["numTotalTests"] = 1
+        self.e2e.update(suites=[], stats={**self.e2e["stats"], "expected": 0})
+        self.publish()
+        whole = gate.verify(self.repo, self.run_dir, "integration", False)[1]
+        split = [p for layers in (("junit", "vitest"), ("e2e",)) for p in gate.verify(self.repo, self.run_dir, "integration", False, layers)[1]]
+        self.assertTrue(any("E2E-01" in p for p in whole))
+        self.assertEqual(sorted(whole), sorted(split))
+
     def test_removed_frozen_test_fails_even_above_floor(self):
         self.cases = {"renamed": "", "BOM-01 cycle()": "", "more": ""}
         self.publish()

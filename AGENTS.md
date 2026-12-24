@@ -58,6 +58,6 @@ python tools/gates/integration.py --stage integration --base <동결 SHA>
 ## 브랜치와 머지
 
 - `main`이 안정·기본 브랜치다. 작업 브랜치 `feature/`·`fix/`·`refactor/<scope>`는 최신 `main`에서 만들고, 워커마다 worktree를 따로 쓴다.
-- 머지 조건: PR, CI `integration-gate`·`mysql-8.0` 성공, 구현과 다른 모델인 Opus의 읽기 전용 검토에서 Critical/High/Medium 미해결 0건(오너가 처리를 결정한 지적은 PR에 남은 위험으로 적는다).
+- 머지 조건: PR, CI `integration-gate`·`mysql-8.0` 성공, 구현에 참여하지 않은 별도 Opus 세션의 읽기 전용 검토에서 Critical/High/Medium 미해결 0건(오너가 처리를 결정한 지적은 PR에 남은 위험으로 적는다).
 - merge commit으로만 병합한다. `main` 직접 push, 강제 push, 검사 우회, 테스트 약화, 오너 승인 없는 배포·브랜치 삭제는 금지다.
 - 전체 규칙은 [docs/BRANCHING.md](docs/BRANCHING.md)를 따른다.
