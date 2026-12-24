@@ -42,6 +42,7 @@ import {
 import { pdmPermissions } from '../common/usePdmScope';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import {
+  asBomTreeLimit,
   buildBomRows,
   hasFieldErrors,
   mapTempLineKeys,
@@ -102,14 +103,22 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     targetId,
     load: async (ctx) => {
       const detailRes = await pdmApi.getBom(scoped.id, bomId, revisionId, ctx);
-      const [treeRes, partRes] = await Promise.all([
-        pdmApi.getBomTree(scoped.id, bomId, revisionId, ctx),
+      const [tree, partRes] = await Promise.all([
+        pdmApi.getBomTree(scoped.id, bomId, revisionId, ctx).then(
+          (res) => ({ tree: res.item, treeLimit: null }),
+          (error: unknown) => {
+            // 너무 깊어 전체 구조를 못 받아도 직속 행은 보고 고칠 수 있어야 한다. 다른 오류는 그대로 실패한다.
+            const treeLimit = asBomTreeLimit(error);
+            if (!treeLimit) throw error;
+            return { tree: null, treeLimit };
+          },
+        ),
         pdmApi.getPart(scoped.id, detailRes.item.rootPartId, detailRes.item.rootPartRevisionId, ctx),
       ]);
       return {
         detail: detailRes.item,
         detailScopeVersion: detailRes.scopeVersion,
-        tree: treeRes.item,
+        ...tree,
         rootPart: partRes.item,
       };
     },
@@ -132,6 +141,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const data = dataQuery.data;
   const detail = data?.detail ?? null;
   const rootPart = data?.rootPart ?? null;
+  const treeLimit = data?.treeLimit ?? null;
 
   const permission: BomPermission = !permissions.canEdit
     ? { mode: 'readonly', reason: 'ROLE' }
@@ -424,8 +434,9 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     draft.dirty || conflict || save.pending ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.' : undefined;
 
   // 파일은 저장된 서버 개정으로 만든다. 화면과 다를 수 있는 상태에서는 받지 않는다.
-  const exportDisabledReason =
-    draft.dirty || conflict || save.pending
+  const exportDisabledReason = treeLimit
+    ? `${treeLimit.maxDepth}단을 넘는 BOM은 내보낼 수 없습니다.`
+    : draft.dirty || conflict || save.pending
       ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.'
       : stale || dataQuery.status !== 'ready' || revisionMutation.pending
         ? '최신 데이터를 확인한 뒤 내보내세요.'
@@ -550,6 +561,15 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           {dataQuery.error ? (
             <ErrorBanner error={toDisplayError(dataQuery.error)} onReload={() => void dataQuery.reload()} />
           ) : null}
+          {treeLimit && (
+            <div className="space-y-1" data-testid="pdm-bom-tree-limit">
+              <ErrorBanner error={treeLimit.error} />
+              <p className="text-xs text-[#161616]">
+                이 BOM은 {treeLimit.maxDepth}단보다 깊어서 전체 구조 대신 직속 행만 보여 줍니다.
+                {permission.mode === 'edit' && ' 직속 행은 고치고 저장할 수 있습니다.'}
+              </p>
+            </div>
+          )}
           <ErrorBanner error={toDisplayError(exportMutation.error)} onDismiss={exportMutation.clearError} />
           {exportMessage && (
             <p role="alert" className="text-xs text-[#da1e28]">

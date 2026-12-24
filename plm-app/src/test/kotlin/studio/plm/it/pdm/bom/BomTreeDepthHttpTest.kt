@@ -63,6 +63,8 @@ abstract class BomTreeDepthFixture : PdmFixture() {
         val reply = call("GET", "${scope.path}$path", scope.viewer)
         val error = reply.expect(400, "INVALID_INPUT")
         assertThat(error["violations"].map { it["code"].asText() to it["field"].asText() }).containsExactly("OUT_OF_RANGE" to "tree")
+        // 화면(asBomTreeLimit)이 이 문구로 깊이 초과를 노드 수 초과와 구분한다.
+        assertThat(error["violations"].single()["message"].asText()).matches("BOM 레벨은 [0-9]+을 넘을 수 없습니다\\.")
         assertThat(error.has("item")).isFalse()
     }
 
