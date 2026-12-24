@@ -20,6 +20,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.mock.web.MockMultipartFile
+import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.ActiveProfiles
 import studio.plm.PlmStudioApplication
 import studio.plm.core.testkit.SqlCaptureConfiguration
@@ -53,6 +54,8 @@ import java.util.concurrent.atomic.AtomicInteger
 )
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+// 이 클래스만 쓰는 컨텍스트가 캐시에 남으면 테스트 JVM의 힙을 많이 차지한다. 끝나면 닫는다.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Import(SqlCaptureConfiguration::class, VaultTransferFailureTest.Doubles::class)
 @ExtendWith(OutputCaptureExtension::class)
 class VaultTransferFailureTest : PdmFixture() {
