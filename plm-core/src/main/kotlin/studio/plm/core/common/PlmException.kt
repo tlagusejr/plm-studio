@@ -36,3 +36,10 @@ class PlmException(
             PlmException(ErrorCode.GATE_BLOCKED, message, violations)
     }
 }
+
+/**
+ * 저장된 파일이 기록한 해시와 다르다. 다시 시도해도 같으므로 500이되 문의하라고 안내한다.
+ *
+ * 메시지는 로그에만 남는다. 저장 경로는 넣지 않는다.
+ */
+class StoredFileMismatchException(fileId: String) : IllegalStateException("저장된 파일이 기록한 해시와 다릅니다: $fileId")

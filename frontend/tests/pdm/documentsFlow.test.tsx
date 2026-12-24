@@ -207,7 +207,50 @@ describe('Document checkout/checkin/history flows', () => {
       expect(createObjectURL).toHaveBeenCalled();
       await waitFor(() => {
         expect(screen.getByTestId('pdm-doc-download-status')).toHaveTextContent('spec_v1.txt');
+        expect(screen.getByTestId('pdm-doc-download-status')).toHaveTextContent('A.1 이전 버전');
       });
+    } finally {
+      await removeBlobUrlMocks();
+    }
+  });
+
+  it('calls the latest version latest and shows the server guidance when a stored file is damaged', async () => {
+    const latest = makeRevision({ revisionId: 'rev-a2', revisionLabel: 'A.2', iteration: 2, sequenceNo: 2 });
+    const file: DocumentFile = { fileName: 'spec_v2.txt', sizeBytes: 5, sha256: 'sha', mimeType: 'text/plain' };
+    const doc: PdmDocument = {
+      id: 'doc-1', number: 'DOC-1001', title: '조립 도면', ownerId: 'u-pm', revision: latest, latestRevisionId: 'rev-a2', file, checkout: null,
+    };
+    const guidance = '다시 시도해도 같으니 추적 ID로 담당자에게 문의하세요.';
+    let damaged = false;
+    const base = '/api/v1/pdm/scopes/scope-1';
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [SCOPE] });
+      if (req.pathname === `${base}/documents`) return jsonResponse({ scopeVersion: 5, items: [doc] });
+      if (req.pathname === `${base}/documents/doc-1`) return jsonResponse({ scopeVersion: 5, item: doc });
+      if (req.pathname === `${base}/documents/doc-1/revisions`) {
+        return jsonResponse({ scopeVersion: 5, items: [{ revision: latest, file }] });
+      }
+      if (req.pathname === `${base}/documents/doc-1/revisions/rev-a2/content`) {
+        return damaged ? apiErrorResponse(500, 'INTERNAL_ERROR', guidance) : new Response(new Blob(['hello']), { status: 200 });
+      }
+      return undefined;
+    });
+    Object.defineProperty(URL, 'createObjectURL', { value: vi.fn(() => 'blob:test-url'), configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
+
+    try {
+      renderWithProviders(<PdmDocumentsPage />, { entries: ['/pdm/documents?scope=scope-1&doc=doc-1'], login: 'pm' });
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByTestId('pdm-doc-download-rev-a2'));
+      expect(await screen.findByTestId('pdm-doc-download-status')).toHaveTextContent('A.2 최신 버전 다운로드를 시작했습니다: spec_v2.txt');
+
+      damaged = true;
+      await user.click(screen.getByTestId('pdm-doc-download-rev-a2'));
+      const banner = await screen.findByTestId('api-error-banner');
+      expect(banner).toHaveTextContent(guidance);
+      expect(banner).toHaveTextContent('trace-pdm-test');
+      expect(screen.queryByTestId('pdm-doc-download-status')).not.toBeInTheDocument();
     } finally {
       await removeBlobUrlMocks();
     }

@@ -69,7 +69,7 @@ export class ApiError extends Error {
   }
 }
 
-/** 서버 오류는 그대로, 네트워크 실패처럼 응답이 없는 오류는 원문(String(err))을 담은 ApiError로 바꾼다. */
+/** ApiError는 그대로, 그 밖의 오류는 원문(String(err))을 담은 ApiError로 바꾼다. 네트워크 실패는 요청 함수가 이미 ApiError로 바꿔 던진다. */
 export function toApiError(err: unknown): ApiError {
   return err instanceof ApiError
     ? err
@@ -111,8 +111,23 @@ function buildHeaders(
   return headers;
 }
 
+/** 응답을 받지 못했거나 받다가 끊기면 브라우저가 던지는 TypeError를 이해할 수 있는 문구로 바꾼다. 취소 같은 다른 오류는 그대로 던진다. */
+async function explainNetworkFailure<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+    throw new ApiError(0, {
+      code: 'INTERNAL_ERROR',
+      message: '서버와 연결하지 못했거나 연결이 끊겼습니다. 네트워크를 확인한 뒤 다시 시도하세요.',
+      traceId: '',
+      violations: [],
+    });
+  }
+}
+
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
-  const text = await res.text();
+  const text = await explainNetworkFailure(res.text());
   let parsed: unknown = undefined;
   if (text) {
     try {
@@ -160,12 +175,14 @@ export async function requestJson<T>(
     contentType: body !== undefined ? 'application/json' : undefined,
   });
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal: ctx?.signal,
-  });
+  const res = await explainNetworkFailure(
+    fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: ctx?.signal,
+    }),
+  );
   return parseJsonOrThrow<T>(res);
 }
 
@@ -181,12 +198,14 @@ export async function requestForm<T>(
 ): Promise<T> {
   const { method = 'POST', ifMatchVersion, ctx } = options;
   const headers = buildHeaders(ctx, { ifMatchVersion });
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: formData,
-    signal: ctx?.signal,
-  });
+  const res = await explainNetworkFailure(
+    fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: formData,
+      signal: ctx?.signal,
+    }),
+  );
   return parseJsonOrThrow<T>(res);
 }
 
@@ -197,11 +216,13 @@ export async function requestBlob(
 ): Promise<DocumentDownload> {
   const { ctx, ifMatchVersion, accept = 'application/octet-stream' } = options;
   const headers = buildHeaders(ctx, { ifMatchVersion, accept });
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'GET',
-    headers,
-    signal: ctx?.signal,
-  });
+  const res = await explainNetworkFailure(
+    fetch(`${API_BASE}${path}`, {
+      method: 'GET',
+      headers,
+      signal: ctx?.signal,
+    }),
+  );
   if (!res.ok) {
     // 오류 본문은 JSON(Error)이므로 공통 파서로 상태와 traceId를 보존한다.
     await parseJsonOrThrow<unknown>(res);
@@ -215,7 +236,7 @@ export async function requestBlob(
   const disposition = res.headers.get('Content-Disposition');
   const fileName = disposition ? parseDispositionFileName(disposition) : null;
   return {
-    blob: await res.blob(),
+    blob: await explainNetworkFailure(res.blob()),
     fileName,
     contentType: res.headers.get('Content-Type'),
   };
