@@ -430,9 +430,10 @@ paths:
       tags: [parts]
       operationId: listWhereUsed
       summary: 경로별 역조회
-      description: '직접 상위부터 최상위까지의 경로 하나가 한 항목이다. revisionId가 없으면 최신 개정 기준이다. 전개하며 방문한 단계가 5,000개를 넘으면 일부만 돌려주지 않고 400 INVALID_INPUT + OUT_OF_RANGE(field=where-used)다.'
+      description: '직접 상위부터 최상위까지의 경로 하나가 한 항목이다. revisionId가 없으면 최신 개정 기준이다. 전개하며 방문한 단계가 5,000개를 넘으면 일부만 돌려주지 않고 400 INVALID_INPUT + OUT_OF_RANGE(field=where-used)다. usage=MBOM은 최상위가 MBOM인 실제 고정 경로만 주고, ALL은 EBOM 경로 뒤에 MBOM 경로를 이어 주며 상한 하나를 함께 쓴다.'
       parameters:
         - {name: revisionId, in: query, required: false, schema: {type: string}}
+        - {$ref: '#/components/parameters/BomUsageFilter'}
       responses:
         '200':
           description: 성공
@@ -452,6 +453,7 @@ paths:
       summary: BOM 목록
       parameters:
         - {name: partId, in: query, required: false, schema: {type: string}}
+        - {$ref: '#/components/parameters/BomUsageFilter'}
       responses:
         '200':
           description: 성공
@@ -466,7 +468,7 @@ paths:
       tags: [boms]
       operationId: createBom
       summary: BOM 생성
-      description: '편집 역할만. usage=MBOM은 400 INVALID_INPUT. 같은 루트·용도는 409 DUPLICATE.'
+      description: '편집 역할만. EBOM만 만든다. usage=MBOM은 400 INVALID_INPUT이며 MBOM은 createMbom으로 만든다. 같은 루트·용도는 409 DUPLICATE.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -474,6 +476,32 @@ paths:
         content:
           application/json:
             schema: {$ref: '#/components/schemas/BomCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/mbom:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [boms]
+      operationId: createMbom
+      summary: 발행된 EBOM 개정을 원본으로 MBOM 생성
+      description: '편집 역할만. 원본과 같은 루트 품목의 MBOM을 만들고 원본의 직접 라인을 새 lineKey로 복사해 1:1로 대응시킨다. 하위로 고정한 EBOM 개정은 그대로 둔다. 원본이 없거나 다른 범위면 404, EBOM이 아니면 400 COMPONENT_MISMATCH, 발행되지 않았으면 400 COMPONENT_NOT_RELEASED, 같은 루트의 MBOM이 있으면 409 DUPLICATE, 복사한 라인이 MBOM 순환을 만들면 409 BOM_CYCLE다. 실패하면 아무것도 저장하지 않는다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MbomCreate'}
       responses:
         '201':
           description: 성공
@@ -493,7 +521,7 @@ paths:
       tags: [boms]
       operationId: getBom
       summary: BOM 상세와 직접 라인
-      description: '라인은 sortNo, lineKey 순.'
+      description: '라인은 sortNo, lineKey 순. source부터 quantityComparisons까지는 MBOM만 값이 있고 EBOM은 null이다. 수량 비교는 알림이며 저장과 발행을 막지 않는다.'
       parameters:
         - {name: revisionId, in: query, required: false, schema: {type: string}}
       responses:
@@ -510,7 +538,7 @@ paths:
       tags: [boms]
       operationId: putBom
       summary: 초안 라인 전체 저장
-      description: '소유자만 최신 IN_WORK 개정을 바꾼다. 순환은 409 BOM_CYCLE + COMPONENT_CYCLE, 하위 참조와 품목 불일치는 400 + COMPONENT_MISMATCH. 실패하면 아무 라인도 바뀌지 않는다.'
+      description: '소유자만 최신 IN_WORK 개정을 바꾼다. 순환은 409 BOM_CYCLE + COMPONENT_CYCLE, 하위 참조와 품목 불일치, 하위로 고정한 MBOM은 400 + COMPONENT_MISMATCH. MBOM에는 쓸 수 없고 400 + OUT_OF_RANGE(field=usage)다. 실패하면 아무 라인도 바뀌지 않는다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -550,7 +578,7 @@ paths:
       tags: [boms]
       operationId: createBomRevision
       summary: 새 반복·개정
-      description: '조건은 품목과 같다. 라인을 lineKey까지 복사하고 루트 개정은 본문 값으로 고정한다.'
+      description: '조건은 품목과 같다. 라인을 lineKey까지 복사하고 루트 개정은 본문 값으로 고정한다. MBOM에는 아직 쓸 수 없고 400 + OUT_OF_RANGE(field=usage)다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1164,6 +1192,12 @@ components:
       required: true
       description: 큰따옴표로 감싼 마지막 scopeVersion
       schema: {type: string, pattern: '^"(0|[1-9][0-9]{0,18})"$'}
+    BomUsageFilter:
+      name: usage
+      in: query
+      required: false
+      description: 조회할 용도. 모르는 값은 400이다.
+      schema: {type: string, enum: [EBOM, MBOM, ALL], default: EBOM}
   responses:
     Error:
       description: 공통 오류. 내부 정보는 담지 않고 traceId로 로그를 찾는다.
@@ -1451,7 +1485,7 @@ components:
         linkedAt: {type: string, format: date-time}
     BomSummary:
       type: object
-      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision]
+      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision, source]
       properties:
         id: {type: string}
         usage: {$ref: '#/components/schemas/BomUsage'}
@@ -1461,9 +1495,10 @@ components:
         rootPartName: {type: string}
         rootPartRevisionId: {type: string}
         revision: {$ref: '#/components/schemas/PdmRevisionView'}
+        source: {nullable: true, description: 'MBOM만 값이 있다.', allOf: [{$ref: '#/components/schemas/MbomSourceView'}]}
     BomLineView:
       type: object
-      required: [lineKey, sortNo, childPartId, childPartNumber, childPartName, childPartRevisionId, childPartRevisionLabel, childPartIteration, childBomId, childBomRevisionId, quantity, unit, note]
+      required: [lineKey, sortNo, childPartId, childPartNumber, childPartName, childPartRevisionId, childPartRevisionLabel, childPartIteration, childBomId, childBomRevisionId, childBomUsage, quantity, unit, note]
       properties:
         lineKey: {type: string}
         sortNo: {type: integer}
@@ -1475,12 +1510,13 @@ components:
         childPartIteration: {type: integer}
         childBomId: {nullable: true, type: string}
         childBomRevisionId: {nullable: true, type: string}
+        childBomUsage: {nullable: true, description: '하위로 고정한 BOM의 용도.', allOf: [{$ref: '#/components/schemas/BomUsage'}]}
         quantity: {type: string}
         unit: {type: string}
         note: {nullable: true, type: string}
     BomDetail:
       type: object
-      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision, latestRevisionId, lines]
+      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision, latestRevisionId, lines, source, lineMappings, unmappedSourceLineKeys, unmappedLineKeys, quantityComparisons]
       properties:
         id: {type: string}
         usage: {$ref: '#/components/schemas/BomUsage'}
@@ -1492,6 +1528,47 @@ components:
         revision: {$ref: '#/components/schemas/PdmRevisionView'}
         latestRevisionId: {type: string}
         lines: {type: array, items: {$ref: '#/components/schemas/BomLineView'}}
+        source: {nullable: true, allOf: [{$ref: '#/components/schemas/MbomSourceView'}]}
+        lineMappings: {nullable: true, type: array, items: {$ref: '#/components/schemas/MbomLineMapping'}}
+        unmappedSourceLineKeys: {nullable: true, description: '이 MBOM의 어느 행과도 연결되지 않은 원본 행.', type: array, items: {type: string}}
+        unmappedLineKeys: {nullable: true, description: '원본 없음. 제조 전용 품목과 아직 연결하지 않은 행을 구분하지 않는다.', type: array, items: {type: string}}
+        quantityComparisons: {nullable: true, type: array, items: {$ref: '#/components/schemas/MbomQuantityComparison'}}
+    MbomSourceView:
+      type: object
+      required: [ebomBomId, ebomRevisionId, revisionLabel, iteration]
+      properties:
+        ebomBomId: {type: string}
+        ebomRevisionId: {type: string}
+        revisionLabel: {type: string}
+        iteration: {type: integer}
+    MbomLineMapping:
+      type: object
+      required: [lineKey, sourceLineKey]
+      properties:
+        lineKey: {type: string}
+        sourceLineKey: {type: string}
+    MbomQuantityState:
+      type: string
+      enum:
+        - EQUAL
+        - DIFFERENT
+        - NOT_COMPARABLE
+    MbomQuantityComparison:
+      type: object
+      description: '대응으로 이어진 행 묶음 하나. 묶음 전체의 품목 개정과 단위가 하나일 때만 합계를 낸다.'
+      required: [sourceLineKeys, lineKeys, state, sourceTotal, mbomTotal]
+      properties:
+        sourceLineKeys: {type: array, items: {type: string}}
+        lineKeys: {type: array, items: {type: string}}
+        state: {$ref: '#/components/schemas/MbomQuantityState'}
+        sourceTotal: {nullable: true, type: string}
+        mbomTotal: {nullable: true, type: string}
+    MbomCreate:
+      type: object
+      required: [sourceBomId, sourceRevisionId]
+      properties:
+        sourceBomId: {type: string}
+        sourceRevisionId: {type: string}
     BomCreate:
       type: object
       required: [rootPartId, rootPartRevisionId]
@@ -1639,12 +1716,13 @@ components:
         state: {$ref: '#/components/schemas/LifecycleState'}
     EcoItemView:
       type: object
-      required: [entityType, entityId, number, name, from, to]
+      required: [entityType, entityId, number, name, usage, from, to]
       properties:
         entityType: {type: string}
         entityId: {type: string}
         number: {type: string}
         name: {type: string}
+        usage: {nullable: true, description: 'BOM만 값이 있다.', allOf: [{$ref: '#/components/schemas/BomUsage'}]}
         from: {nullable: true, allOf: [{$ref: '#/components/schemas/EcoRevisionRef'}]}
         to: {$ref: '#/components/schemas/EcoRevisionRef'}
     EcoView:
@@ -1720,12 +1798,13 @@ components:
         revisionId: {type: string}
     EcrItemView:
       type: object
-      required: [entityType, entityId, number, name, revision]
+      required: [entityType, entityId, number, name, usage, revision]
       properties:
         entityType: {type: string}
         entityId: {type: string}
         number: {type: string}
         name: {type: string}
+        usage: {nullable: true, description: 'BOM만 값이 있다.', allOf: [{$ref: '#/components/schemas/BomUsage'}]}
         revision: {$ref: '#/components/schemas/EcoRevisionRef'}
     EcrView:
       type: object

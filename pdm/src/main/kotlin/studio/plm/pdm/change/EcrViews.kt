@@ -58,6 +58,7 @@ class EcrViews(
                 entityId = item.entityId,
                 number = info?.number ?: item.entityId,
                 name = info?.name ?: item.entityType,
+                usage = info?.usage,
                 revision = EcoRevisionRef(revision.id, revision.revisionLabel, revision.iteration, revision.lifecycleState),
             )
         }

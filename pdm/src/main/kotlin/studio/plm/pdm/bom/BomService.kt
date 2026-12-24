@@ -40,6 +40,7 @@ import studio.plm.pdm.api.BomSummary
 import studio.plm.pdm.api.BomTree
 import studio.plm.pdm.api.BomTreeNode
 import studio.plm.pdm.api.BomUsage
+import studio.plm.pdm.api.BomUsageFilter
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmItemResponse
 import studio.plm.pdm.api.PdmItemsResponse
@@ -62,7 +63,11 @@ import java.util.UUID
 /** 트리와 역조회가 한 번에 전개하는 항목 수의 상한. */
 internal const val MAX_BOM_NODES = 5000
 
-/** EBOM 작성·조회·트리·역조회·개정 diff. 개정은 core_revision만 바꾸고 라인은 불변 계보 키로 대응한다. */
+/**
+ * BOM 조회·트리·역조회·개정 diff와 EBOM 작성. 개정은 core_revision만 바꾸고 라인은 불변 계보 키로 대응한다.
+ *
+ * MBOM 작성과 원본 정보는 [MbomService]가 맡는다.
+ */
 @Service
 @EnableConfigurationProperties(PdmBomProperties::class)
 class BomService(
@@ -88,11 +93,11 @@ class BomService(
     )
 
     @Transactional(readOnly = true)
-    fun list(scopeId: String, partId: String?, actor: Actor): PdmItemsResponse<BomSummary> {
+    fun list(scopeId: String, partId: String?, actor: Actor, usage: BomUsageFilter = BomUsageFilter.EBOM): PdmItemsResponse<BomSummary> {
         val scope = access.requireRead(scopeId, actor)
         if (partId != null) requirePart(scopeId, partId, "품목을 찾을 수 없습니다.")
         val views = boms.findAllByScopeId(scopeId)
-            .filter { partId == null || it.rootPartId == partId }
+            .filter { (partId == null || it.rootPartId == partId) && usage.accepts(it.usage) }
         return PdmItemsResponse(scope.version, summaries(views))
     }
 
@@ -115,7 +120,7 @@ class BomService(
             locked.requireEditor()
         }
         if (input.usage != BomUsage.EBOM) {
-            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "usage", "현재는 EBOM만 만들 수 있습니다.")
+            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "usage", "MBOM은 발행된 EBOM을 원본으로 골라 만듭니다.")
         }
         if (rootAttributes.partId != rootPart.id) {
             throw mismatch("rootPartRevisionId", "루트 품목 개정이 루트 품목에 속하지 않습니다.")
@@ -148,6 +153,7 @@ class BomService(
             requireLineReferencesInScope(scopeId, input.lines)
             locked.requireDraftOwner(bom.ownerId, actor)
         }
+        requireEbom(bom)
         val owner = PdmRefs.ref(PdmRefs.BOM, bomId)
         val latest = lockLatest(bom)
         if (latest.lifecycleState != LifecycleState.IN_WORK) {
@@ -162,7 +168,7 @@ class BomService(
         val validated = validateLines(scopeId, input.lines, existing.keys)
         requireAcyclic(scopeId, bom.rootPartId, validated, excludeRevisionId = row.id)
         val beforeRootRevisionId = row.rootPartRevisionId
-        val beforeLines = toLineViews(existing.values.toList()).values.toList()
+        val beforeLines = toLineViews(existing.values.toList(), bom.usage).values.toList()
         if (input.rootPartRevisionId != row.rootPartRevisionId) {
             row.rootPartRevisionId = input.rootPartRevisionId
             bomRevisions.saveAndFlush(row)
@@ -197,6 +203,7 @@ class BomService(
             requirePartRevisionInScope(scopeId, input.rootPartRevisionId, "루트 품목 개정을 찾을 수 없습니다.")
             locked.requireDraftOwner(bom.ownerId, actor)
         }
+        requireEbom(bom)
         val owner = PdmRefs.ref(PdmRefs.BOM, bomId)
         val latest = lockLatest(bom)
         latest.requireChangeAllowed(input.change)
@@ -253,12 +260,12 @@ class BomService(
         val stack = ArrayDeque<Frame>()
         val visiting = mutableSetOf<String>()
 
-        fun enter(bomRevisionId: String, path: List<String>, quantity: BigDecimal) {
+        fun enter(bomRevisionId: String, usage: BomUsage, path: List<String>, quantity: BigDecimal) {
             visiting += bomRevisionId
-            stack.addLast(Frame(bomRevisionId, path, quantity, cache.getOrPut(bomRevisionId) { lineViewsOf(bomRevisionId) }.iterator()))
+            stack.addLast(Frame(bomRevisionId, path, quantity, cache.getOrPut(bomRevisionId) { lineViewsOf(bomRevisionId, usage) }.iterator()))
         }
 
-        enter(row.id, emptyList(), BigDecimal.ONE)
+        enter(row.id, bom.usage, emptyList(), BigDecimal.ONE)
         while (stack.isNotEmpty()) {
             val frame = stack.last()
             if (!frame.lines.hasNext()) {
@@ -283,7 +290,8 @@ class BomService(
                 throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "tree", "BOM 트리 노드는 ${MAX_BOM_NODES}개를 넘을 수 없습니다.")
             }
             val childBomRevisionId = line.childBomRevisionId
-            if (childBomRevisionId != null && childBomRevisionId !in visiting) enter(childBomRevisionId, childPath, total)
+            val childUsage = line.childBomUsage
+            if (childBomRevisionId != null && childUsage != null && childBomRevisionId !in visiting) enter(childBomRevisionId, childUsage, childPath, total)
         }
         return PdmItemResponse(
             scope.version,
@@ -317,7 +325,7 @@ class BomService(
     internal fun lineChanges(pairs: List<Pair<String, String>>): Map<String, List<BomDiffEntry>> {
         if (pairs.isEmpty()) return emptyMap()
         val rows = lines.findAllByBomRevisionIdIn(pairs.flatMap { it.toList() }.toSet())
-        val views = toLineViews(rows)
+        val views = toLineViews(rows, usage = null)
         val byRevision = rows.groupBy { it.bomRevisionId }.mapValues { (_, own) -> own.associateBy { it.lineKey } }
         return pairs.associate { (fromId, toId) ->
             val before = byRevision[fromId].orEmpty()
@@ -346,29 +354,51 @@ class BomService(
     }
 
     @Transactional(readOnly = true)
-    fun whereUsed(scopeId: String, partId: String, revisionId: String?, actor: Actor): PdmItemsResponse<WhereUsedPath> {
+    fun whereUsed(
+        scopeId: String,
+        partId: String,
+        revisionId: String?,
+        actor: Actor,
+        usage: BomUsageFilter = BomUsageFilter.EBOM,
+    ): PdmItemsResponse<WhereUsedPath> {
         val scope = access.requireRead(scopeId, actor)
         val part = requirePart(scopeId, partId, "품목을 찾을 수 없습니다.")
         val targetRevisionId = requireWhereUsedRevisionId(part, revisionId)
 
-        val allLines = lines.findAllInScope(scopeId)
-        val scopeRevisions = bomRevisions.findAllInScope(scopeId).associateBy { it.id }
-        val whereUsed = BomWhereUsed(
-            lines = allLines,
-            bomRevisions = scopeRevisions,
-            boms = boms.findAllByScopeId(scopeId).associateBy { it.id },
-            parts = parts.findAllByScopeIdOrderByNumber(scopeId).associateBy { it.id },
-            coreRevisions = revisions.findAll(scopeRevisions.keys),
-        )
-        val trace = whereUsed.trace(part.id, targetRevisionId)
-        if (trace.limitExceeded) {
+        val scopeBoms = boms.findAllByScopeId(scopeId).associateBy { it.id }
+        val scopeParts = parts.findAllByScopeIdOrderByNumber(scopeId).associateBy { it.id }
+        // 상한은 요청 하나에 한 번이다. 보지 않는 용도의 자료는 읽지도 세지도 않는다.
+        val budget = WhereUsedBudget()
+        val traces = BomUsage.entries.filter(usage::accepts).map { selected ->
+            val (rows, usedLines) = if (selected == BomUsage.EBOM) ebomStructure(scopeId) else mbomStructure(scopeId)
+            BomWhereUsed(usedLines, rows, scopeBoms, scopeParts, revisions.findAll(rows.keys)).trace(part.id, targetRevisionId, budget)
+        }
+        if (traces.any { it.limitExceeded }) {
             throw PlmException.invalidInput(
                 ViolationCode.OUT_OF_RANGE,
                 "where-used",
                 "BOM 역조회 전개 항목이 ${MAX_BOM_NODES}개를 넘을 수 없습니다.",
             )
         }
-        return PdmItemsResponse(scope.version, trace.paths)
+        return PdmItemsResponse(scope.version, traces.flatMap { it.paths })
+    }
+
+    private fun ebomStructure(scopeId: String): Pair<Map<String, PdmBomRevision>, List<PdmBomLine>> =
+        bomRevisions.findAllInScope(scopeId, BomUsage.EBOM).associateBy { it.id } to lines.findAllInScope(scopeId, BomUsage.EBOM)
+
+    /** MBOM 개정과, 거기서부터 실제로 고정한 하위 BOM 개정. 이 안에서 위로 올라가면 언제나 MBOM에서 끝난다. */
+    private fun mbomStructure(scopeId: String): Pair<Map<String, PdmBomRevision>, List<PdmBomLine>> {
+        val rows = bomRevisions.findAllInScope(scopeId, BomUsage.MBOM).associateByTo(mutableMapOf()) { it.id }
+        val used = lines.findAllInScope(scopeId, BomUsage.MBOM).toMutableList()
+        val visited = rows.keys.toMutableSet()
+        var level: List<PdmBomLine> = used.toList()
+        while (true) {
+            val pinned = level.mapNotNullTo(mutableSetOf()) { line -> line.childBomRevisionId?.takeIf(visited::add) }
+            if (pinned.isEmpty()) return rows to used
+            bomRevisions.findAllInScopeByIds(scopeId, pinned).associateByTo(rows) { it.id }
+            level = lines.findAllByBomRevisionIdIn(pinned)
+            used += level
+        }
     }
 
     /** 고정 개정이 없으면 최신 개정을 쓴다. 다른 품목의 개정은 없는 개정과 같은 404다. */
@@ -412,6 +442,13 @@ class BomService(
     private fun lockLatest(bom: PdmBomView): RevisionView {
         boms.findForUpdate(bom.id, bom.scopeId) ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
         return requireLatest(bom).also { revisions.lockAll(listOf(it.id)) }
+    }
+
+    /** 일반 저장과 개정은 행 대응을 모르므로 MBOM에 열면 원본과의 연결이 사라진다. */
+    private fun requireEbom(bom: PdmBomView) {
+        if (bom.usage != BomUsage.EBOM) {
+            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "usage", "이 요청으로는 EBOM만 고칠 수 있습니다.")
+        }
     }
 
     private fun requireRootRevision(scopeId: String, rootPartId: String, revisionId: String) {
@@ -494,15 +531,16 @@ class BomService(
     private fun requireChildBom(scopeId: String, childBomRevisionId: String, childPart: PdmPart, childPartRevisionId: String, prefix: String) {
         val childBomRevision = bomRevisions.findById(childBomRevisionId).orElse(null)
             ?: throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
-        boms.findById(childBomRevision.bomId).orElse(null)?.takeIf { it.scopeId == scopeId }
+        val childBom = boms.findById(childBomRevision.bomId).orElse(null)?.takeIf { it.scopeId == scopeId }
             ?: throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
+        if (childBom.usage != BomUsage.EBOM) throw mismatch("$prefix.childBomRevisionId", "EBOM의 하위로는 EBOM만 고정할 수 있습니다.")
         if (childBomRevision.rootPartId != childPart.id || childBomRevision.rootPartRevisionId != childPartRevisionId) {
             throw mismatch("$prefix.childBomRevisionId", "하위 BOM의 루트 개정과 자품목 개정이 다릅니다.")
         }
     }
 
     /**
-     * 품목 순환을 막는다. 비교 대상은 각 BOM의 최신 개정, 발행된 개정, 그리고 이들이 하위로 고정한 개정이다.
+     * 품목 순환을 막는다. MBOM은 보지 않는다. 비교 대상은 각 EBOM의 최신 개정, 발행된 개정, 그리고 이들이 하위로 고정한 개정이다.
      *
      * 새 반복으로 대체됐고 아무도 고정하지 않은 미발행 개정은 고칠 수도 지울 수도 없으므로 새 구조를 막지 않는다.
      * 그래서 그런 개정 위에는 순환이 이미 있을 수 있다. 저장하려는 라인이 고정하면 루트로 돌아오지 않는 순환도 [BomPinnedCycles]가 찾는다.
@@ -516,7 +554,7 @@ class BomService(
         val adjacency = mutableMapOf<String, MutableSet<String>>()
         proposed.forEach { line -> adjacency.getOrPut(rootPartId) { mutableSetOf() } += line.childPart.id }
         val visited = mutableSetOf(excludeRevisionId)
-        val current = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId)) - excludeRevisionId
+        val current = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId, BomUsage.EBOM)) - excludeRevisionId
         val loaded = mutableListOf<BomEdge>()
         var pending = current + proposed.mapNotNull { it.childBomRevisionId }
         while (true) {
@@ -611,7 +649,12 @@ class BomService(
             rootPartRevisionId = row.rootPartRevisionId,
             revision = PdmRevisionView.of(core),
             latestRevisionId = latestRevisionId,
-            lines = lineViewsOf(row.id),
+            lines = lineViewsOf(row.id, bom.usage),
+            source = null,
+            lineMappings = null,
+            unmappedSourceLineKeys = null,
+            unmappedLineKeys = null,
+            quantityComparisons = null,
         )
     }
 
@@ -635,18 +678,20 @@ class BomService(
                 rootPartName = rootAttributes.name,
                 rootPartRevisionId = row.rootPartRevisionId,
                 revision = PdmRevisionView.of(core),
+                source = null,
             )
         }.sortedWith(compareBy({ it.rootPartNumber }, { it.id }))
     }
 
     /** 정렬 번호·라인 키 순의 표시용 라인. */
-    private fun lineViewsOf(bomRevisionId: String): List<BomLineView> {
+    private fun lineViewsOf(bomRevisionId: String, usage: BomUsage): List<BomLineView> {
         val rows = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(bomRevisionId)
-        val views = toLineViews(rows)
+        val views = toLineViews(rows, usage)
         return rows.map { views.getValue(it.id) }
     }
 
-    private fun toLineViews(rows: List<PdmBomLine>): Map<String, BomLineView> {
+    /** @param usage 행을 가진 BOM의 용도. 여러 BOM의 행이 섞였으면 null이다. */
+    private fun toLineViews(rows: List<PdmBomLine>, usage: BomUsage?): Map<String, BomLineView> {
         if (rows.isEmpty()) return emptyMap()
         val partsById = parts.findAllById(rows.map { it.childPartId }.toSet()).associateBy { it.id }
         val revisionIds = rows.map { it.childPartRevisionId }.toSet()
@@ -657,6 +702,11 @@ class BomService(
             emptyMap()
         } else {
             bomRevisions.findAllById(childBomRevisionIds).associate { it.id to it.bomId }
+        }
+        // EBOM의 하위는 언제나 EBOM이므로 용도를 읽지 않는다.
+        val childUsages = when {
+            usage == BomUsage.EBOM || childBomIds.isEmpty() -> emptyMap()
+            else -> boms.findAllById(childBomIds.values.toSet()).associate { it.id to it.usage }
         }
         return rows.associate { row ->
             val part = partsById[row.childPartId] ?: throw PlmException.notFound("자품목을 찾을 수 없습니다.")
@@ -673,6 +723,7 @@ class BomService(
                 childPartIteration = core.iteration,
                 childBomId = row.childBomRevisionId?.let { childBomIds[it] },
                 childBomRevisionId = row.childBomRevisionId,
+                childBomUsage = childBomIds[row.childBomRevisionId]?.let { if (usage == BomUsage.EBOM) BomUsage.EBOM else childUsages[it] },
                 quantity = PdmQuantity.format(row.quantity),
                 unit = row.unit,
                 note = row.note,
@@ -687,10 +738,14 @@ class BomService(
 
 @RestController
 @RequestMapping("/api/v1/pdm/scopes/{scopeId}/boms")
-class BomController(private val service: BomService) {
+class BomController(private val service: BomService, private val mboms: MbomService) {
     @GetMapping
-    fun list(@PathVariable scopeId: String, @RequestParam(required = false) partId: String?, actor: Actor) =
-        service.list(scopeId, partId, actor)
+    fun list(
+        @PathVariable scopeId: String,
+        @RequestParam(required = false) partId: String?,
+        @RequestParam(defaultValue = "EBOM") usage: BomUsageFilter,
+        actor: Actor,
+    ) = mboms.list(scopeId, partId, usage, actor)
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -699,7 +754,7 @@ class BomController(private val service: BomService) {
 
     @GetMapping("/{bomId}")
     fun get(@PathVariable scopeId: String, @PathVariable bomId: String, @RequestParam(required = false) revisionId: String?, actor: Actor) =
-        service.get(scopeId, bomId, revisionId, actor)
+        mboms.get(scopeId, bomId, revisionId, actor)
 
     @PutMapping("/{bomId}")
     fun put(
@@ -747,6 +802,7 @@ class WhereUsedController(private val service: BomService) {
         @PathVariable scopeId: String,
         @PathVariable partId: String,
         @RequestParam(required = false) revisionId: String?,
+        @RequestParam(defaultValue = "EBOM") usage: BomUsageFilter,
         actor: Actor,
-    ) = service.whereUsed(scopeId, partId, revisionId, actor)
+    ) = service.whereUsed(scopeId, partId, revisionId, actor, usage)
 }
