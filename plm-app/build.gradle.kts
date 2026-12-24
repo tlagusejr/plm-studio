@@ -1,4 +1,6 @@
+import org.springframework.boot.gradle.tasks.bundling.BootJar
 import org.springframework.boot.gradle.tasks.run.BootRun
+import java.util.zip.ZipInputStream
 
 plugins {
     alias(libs.plugins.spring.boot)
@@ -53,6 +55,37 @@ dependencies {
 
 tasks.named<Jar>("jar") {
     enabled = false
+}
+
+val verifyBootJarContents = tasks.register("verifyBootJarContents") {
+    group = "verification"
+    description = "배포 파일에 Swagger 화면, 계약 파일, webjar가 없는지 안에 든 라이브러리까지 열어 확인한다."
+    val bootJar = tasks.named<BootJar>("bootJar").flatMap { it.archiveFile }
+    inputs.file(bootJar)
+    doLast {
+        val forbidden = Regex("""(^|/)(webjars|swagger-ui[^/]*)(/|$)|(^|/)(openapi|pms|pdm)\.ya?ml$""", RegexOption.IGNORE_CASE)
+        val found = mutableListOf<String>()
+        var libraries = 0
+        ZipInputStream(bootJar.get().asFile.inputStream().buffered()).use { outer ->
+            generateSequence { outer.nextEntry }.forEach { entry ->
+                if (forbidden.containsMatchIn(entry.name)) found += entry.name
+                if (entry.name.endsWith(".jar")) {
+                    libraries++
+                    val inner = ZipInputStream(outer)
+                    generateSequence { inner.nextEntry }.map { it.name }.filter(forbidden::containsMatchIn).forEach { found += "${entry.name}!/$it" }
+                }
+            }
+        }
+        if (libraries == 0) throw GradleException("배포 파일에서 라이브러리를 찾지 못해 내용을 확인할 수 없습니다.")
+        if (found.isNotEmpty()) {
+            throw GradleException("배포 파일에 개발용 파일이 ${found.size}개 들어 있습니다:\n" + found.take(10).joinToString("\n") { "- $it" })
+        }
+    }
+}
+
+// 배포 파일을 만들 때마다 확인한다. 통합 게이트도 bootJar를 만들므로 함께 실행된다.
+tasks.named<BootJar>("bootJar") {
+    finalizedBy(verifyBootJarContents)
 }
 
 tasks.named<BootRun>("bootRun") {
