@@ -2,11 +2,13 @@ package studio.plm.pdm.vault
 
 import org.springframework.stereotype.Component
 import studio.plm.core.common.PlmException
+import studio.plm.core.common.StoredFileMismatchException
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.FileMetaView
 import studio.plm.pdm.api.PdmFileBody
 import studio.plm.pdm.shared.PdmVaultProperties
 import java.io.Closeable
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -77,13 +79,14 @@ class PdmVaultStorage(private val properties: PdmVaultProperties) {
      * 저장 파일을 한 번 열어 [verify]로 확인하고, **같은 파일**을 처음부터 읽는 본문을 돌려준다.
      *
      * 확인한 뒤 같은 경로에 다른 파일이 놓여도 확인한 내용이 나간다. 확인에 실패하면 파일을 닫고 예외를 그대로 던진다.
-     * 본문의 스트림은 받은 쪽이 닫는다.
+     * 본문의 스트림은 받은 쪽이 닫는다. 보내는 사이 파일이 짧아지면 조용히 끝나지 않고 [IOException]을 던진다.
      */
     fun openVerified(key: String, verify: (OpenedFile) -> Unit): PdmFileBody {
         val file = open(key)
         try {
             verify(file)
-            return PdmFileBody(file.size, file.stream())
+            val size = file.size
+            return PdmFileBody(size, WholeStream(file.stream(), size))
         } catch (error: Throwable) {
             runCatching { file.close() }.onFailure(error::addSuppressed)
             // 원인 메시지에 경로가 있을 수 있어 넘기지 않는다.
@@ -119,7 +122,7 @@ class PdmVaultStorage(private val properties: PdmVaultProperties) {
         fun requireRecorded(meta: FileMetaView) {
             val digest = MessageDigest.getInstance("SHA-256")
             DigestInputStream(stream(), digest).transferTo(OutputStream.nullOutputStream())
-            check(HexFormat.of().formatHex(digest.digest()) == meta.sha256) { "저장된 파일이 기록한 해시와 다릅니다: ${meta.id}" }
+            if (HexFormat.of().formatHex(digest.digest()) != meta.sha256) throw StoredFileMismatchException(meta.id)
         }
 
         /** 처음부터 읽는 스트림. 스트림을 닫으면 파일도 닫힌다. */
@@ -129,6 +132,20 @@ class PdmVaultStorage(private val properties: PdmVaultProperties) {
         }
 
         override fun close() = channel.close()
+    }
+
+    /** [left]바이트를 다 읽기 전에 끝나면 실패하는 스트림. 모자란 본문이 정상으로 끝난 것처럼 보이지 않게 한다. */
+    private class WholeStream(source: InputStream, private var left: Long) : FilterInputStream(source) {
+        override fun read(): Int = `in`.read().also { count(if (it < 0) -1 else 1) }
+
+        override fun read(target: ByteArray, offset: Int, length: Int): Int = `in`.read(target, offset, length).also(::count)
+
+        override fun skip(n: Long): Long = `in`.skip(n).also { left -= it }
+
+        private fun count(read: Int) {
+            if (read < 0 && left > 0) throw IOException("저장된 파일이 읽는 중에 짧아졌습니다.")
+            if (read > 0) left -= read
+        }
     }
 
     /** 실패·롤백 정리용. 없는 파일이나 잘못된 키는 조용히 무시한다. */
