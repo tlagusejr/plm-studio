@@ -14,17 +14,19 @@
 SQL은 `owner_change_rule` 열을 더하고, 이어서 값의 범위를 막는 CHECK 제약을 더한다. MySQL은 DDL을 한 문장씩 커밋하므로 두 번째가 실패해도 열은 남는다. 서버는 기동하지 못하고, 원인을 없앤 뒤 다시 띄워도 `Migrations have failed validation` 오류로 계속 멈춘다. SQL 파일은 고치지 않는다.
 
 1. 서버를 모두 내리고 DB를 백업한다.
-2. 상태를 확인한다. 아래와 같을 때만 다음으로 간다.
+2. 상태를 확인한다.
 
    ```sql
    -- success가 0인 202612230020 한 행
    SELECT version, success FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;
-   -- 한 행: 첫 문장은 적용됐다
+   -- 한 행이면 첫 문장은 적용됐다
    SHOW COLUMNS FROM pdm_scope LIKE 'owner_change_rule';
-   -- 0행: 두 번째 문장은 적용되지 않았다
+   -- 0행이면 두 번째 문장은 적용되지 않았다
    SELECT constraint_name FROM information_schema.table_constraints
    WHERE table_schema = DATABASE() AND table_name = 'pdm_scope' AND constraint_name = 'ck_pdm_scope_owner_change_rule';
    ```
+
+   `success`가 0이고 열만 있으면 다음으로 간다. 열도 없으면 첫 문장이 실패한 것이므로 4번에서 `DELETE`만 실행한다. 제약까지 있으면 이 문서의 경우가 아니므로 멈추고 원인을 따로 조사한다.
 
 3. 서버 로그의 `Error Code`와 `Message`로 원인을 찾아 없앤다.
 4. 절반만 적용된 열과 실패 기록을 지운다. 새 버전 서버가 뜬 적이 없으므로 열에는 기본값만 있다.
@@ -35,8 +37,6 @@ SQL은 `owner_change_rule` 열을 더하고, 이어서 값의 범위를 막는 C
    ```
 
 5. 서버를 띄운다. SQL이 처음부터 다시 적용된다. 2번의 조회에서 `success`가 1이고 열과 제약이 모두 있으면 끝났다.
-
-첫 문장이 실패했다면 열이 없으므로 4번에서 `DELETE`만 실행한다.
 
 ## 확인한 것
 

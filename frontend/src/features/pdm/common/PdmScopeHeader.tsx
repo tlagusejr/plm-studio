@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RefreshCw, Settings, Users } from 'lucide-react';
 import { PDM_OWNER_CHANGE_RULE_LABELS, PDM_ROLE_LABELS, formatUtcDateTime } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
@@ -21,6 +21,8 @@ import { PdmOwnerChange } from './PdmOwnerChange';
 import type { PdmScopeState } from './usePdmScope';
 
 const ROLE_OPTIONS: PdmRole[] = ['MANAGER', 'EDITOR', 'APPROVER', 'VIEWER'];
+const RULE_SELECT_ID = 'pdm-owner-change-rule';
+const SCOPE_RELOAD_ID = 'pdm-owner-change-rule-scope-reload';
 const RULE_OPTIONS: PdmOwnerChangeRule[] = ['MANAGER_ONLY', 'MANAGER_AND_OWNER'];
 
 /**
@@ -151,7 +153,7 @@ export const PdmScopeHeader: React.FC<{
           onClose={() => setManageOpen(false)}
           scope={scope}
           scopeStatus={scopeState.query.status}
-          onChanged={scopeState.reloadScopes}
+          onChanged={() => void scopeState.reloadScopes()}
         />
       )}
     </div>
@@ -248,8 +250,7 @@ const ScopeMembersModal: React.FC<{
   scope: PdmScope;
   /** 규칙과 If-Match는 범위 조회의 값이다. ready일 때만 규칙을 바꾼다. */
   scopeStatus: ScopedQuery<unknown>['status'];
-  /** 범위 목록을 다시 읽는다. 성공하든 실패하든 끝나면 이행된다. */
-  onChanged: () => Promise<void>;
+  onChanged: () => void;
 }> = ({ open, onClose, scope, scopeStatus, onChanged }) => {
   const { currentUser, demoUsers, userDisplayName, sessionEpoch } = useSession();
   const [tab, setTab] = useState<'members' | 'audit'>('members');
@@ -263,13 +264,25 @@ const ScopeMembersModal: React.FC<{
     setRuleDraft(null);
   }, [open, scope.id, scope.ownerChangeRule, sessionEpoch]);
 
+  /** 저장한 규칙은 범위를 다시 읽을 때까지만 보여 준다. 그사이 다른 관리자가 되돌렸으면 위의 값들은 저장 전과 같다. */
+  const ruleSavedRef = useRef(false);
+  useEffect(() => {
+    // scope는 범위를 다시 읽을 때마다 새 객체다.
+    if (!ruleSavedRef.current) return;
+    ruleSavedRef.current = false;
+    setRuleDraft(null);
+  }, [scope]);
+
   /** 저장하는 동안 잠긴 입력에서 빠진 초점을 돌려줄 요소의 id. */
   const [focusId, setFocusId] = useState<string | null>(null);
   useEffect(() => {
     if (focusId === null) return;
-    const target = document.getElementById(focusId);
-    // 아직 잠겨 있으면 풀리는 렌더에서 다시 확인한다.
-    if (target?.matches(':disabled')) return;
+    let target = document.getElementById(focusId);
+    if (target?.matches(':disabled')) {
+      // 아직 잠겨 있으면 풀리는 렌더에서 다시 확인한다. 범위를 읽지 못해 풀리지 않으면 다시 조회 버튼으로 보낸다.
+      if (scopeStatus !== 'error') return;
+      target = document.getElementById(SCOPE_RELOAD_ID);
+    }
     const active = document.activeElement;
     // 그동안 사용자가 다른 입력으로 옮겼으면 뺏지 않는다.
     if (!active || active === document.body || active.matches(':disabled')) target?.focus();
@@ -331,12 +344,12 @@ const ScopeMembersModal: React.FC<{
   const reloadMembers = () => {
     clearMemberErrors();
     void membersQuery.reload();
-    void onChanged();
+    onChanged();
   };
   /** 버전 충돌이면 목록과 버전만 새로 받는다. 거절된 변경은 다시 보내지 않고 안내를 남긴다. */
   const refreshIfStale = async (error: unknown) => {
     if (!isStaleVersion(error)) return;
-    void onChanged();
+    onChanged();
     await membersQuery.reload();
   };
 
@@ -346,13 +359,14 @@ const ScopeMembersModal: React.FC<{
     if (version === undefined) return;
     const outcome = await putMember.run({ userId, payload: { role } }, version);
     if (outcome.kind === 'applied') {
+      setFocusId(focusAfter);
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
-      void onChanged();
+      onChanged();
     } else if (outcome.kind === 'failed') {
+      setFocusId(focusAfter);
       await refreshIfStale(outcome.error);
     }
-    setFocusId(focusAfter);
   };
 
   const removeMember = async (userId: string) => {
@@ -363,7 +377,7 @@ const ScopeMembersModal: React.FC<{
     if (outcome.kind === 'applied') {
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
-      void onChanged();
+      onChanged();
     } else if (outcome.kind === 'failed') {
       await refreshIfStale(outcome.error);
     }
@@ -374,17 +388,16 @@ const ScopeMembersModal: React.FC<{
     // 멤버 목록의 버전이 아니라 화면의 규칙과 함께 받은 범위 버전이다. 못 본 규칙을 덮어쓰지 않는다.
     const outcome = await putRule.run({ rule: selectedRule }, scope.scopeVersion);
     if (outcome.kind === 'applied') {
+      setFocusId(RULE_SELECT_ID);
       // 범위부터 다시 읽어 그동안 규칙을 막는다.
-      const scopeReloaded = onChanged();
+      ruleSavedRef.current = true;
+      onChanged();
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
-      await scopeReloaded;
-      // 그사이 다른 관리자가 되돌렸으면 범위의 값은 저장 전과 같다. 고른 값을 지워야 서버의 값이 보인다.
-      setRuleDraft(null);
     } else if (outcome.kind === 'failed') {
+      setFocusId(RULE_SELECT_ID);
       await refreshIfStale(outcome.error);
     }
-    setFocusId('pdm-owner-change-rule');
   };
 
   const addMember = async () => {
@@ -516,7 +529,7 @@ const ScopeMembersModal: React.FC<{
                         version={membersQuery.data.scopeVersion}
                         inline
                         onChanged={async () => {
-                          void onChanged();
+                          onChanged();
                           await membersQuery.reload();
                           if (auditQuery.status !== 'idle') await auditQuery.reload();
                         }}
@@ -536,7 +549,7 @@ const ScopeMembersModal: React.FC<{
                     소유자 변경 권한
                   </label>
                   <select
-                    id="pdm-owner-change-rule"
+                    id={RULE_SELECT_ID}
                     data-testid="pdm-owner-change-rule"
                     aria-describedby="pdm-owner-change-rule-help"
                     value={selectedRule}
@@ -561,7 +574,15 @@ const ScopeMembersModal: React.FC<{
                   {putRule.pending ? '저장 중...' : '규칙 저장'}
                 </Button>
                 {scopeStatus === 'error' && (
-                  <Button variant="tertiary" size="sm" onClick={() => void onChanged()}>
+                  <Button
+                    variant="tertiary"
+                    size="sm"
+                    id={SCOPE_RELOAD_ID}
+                    onClick={() => {
+                      setFocusId(RULE_SELECT_ID);
+                      onChanged();
+                    }}
+                  >
                     <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                     범위 다시 조회
                   </Button>
