@@ -435,7 +435,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   // 파일은 저장된 서버 개정으로 만든다. 화면과 다를 수 있는 상태에서는 받지 않는다.
   const exportDisabledReason = treeLimit
-    ? `${treeLimit.maxDepth}단을 넘는 BOM은 내보낼 수 없습니다.`
+    ? `전체 구조를 볼 수 없어 내보낼 수 없습니다(제한 ${treeLimit.maxDepth}단).`
     : draft.dirty || conflict || save.pending
       ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.'
       : stale || dataQuery.status !== 'ready' || revisionMutation.pending

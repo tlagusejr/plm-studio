@@ -179,6 +179,27 @@ describe('BOM 트리 깊이 초과', () => {
     await waitFor(() => expect(screen.queryByTestId('bom-dirty-badge')).not.toBeInTheDocument());
   });
 
+  it('저장 뒤 트리 조회가 깊이와 무관하게 실패하면 이전 화면을 지키고 이유를 보여 준다', async () => {
+    let saved = false;
+    install({
+      treeError: () => (saved ? limitResponse(NODES_MESSAGE) : null),
+      onPut: () => {
+        saved = true;
+        return undefined;
+      },
+    });
+    open();
+    const user = userEvent.setup();
+    await screen.findByTestId('bom-row-/k1/c1');
+    await changeQuantity(user, '3');
+    await user.click(screen.getByTestId('bom-save-btn'));
+
+    expect((await screen.findAllByText(NODES_MESSAGE)).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('pdm-bom-tree-limit')).not.toBeInTheDocument();
+    expect(screen.getByTestId('bom-row-/k1/c1')).toBeInTheDocument();
+    expect(screen.getByTestId('pdm-bom-export-btn')).toBeDisabled();
+  });
+
   it('읽기 전용이면 고칠 수 있다고 안내하지 않는다', async () => {
     install({ treeError: limitResponse, myRole: 'VIEWER' });
     open();
