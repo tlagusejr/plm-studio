@@ -105,6 +105,8 @@ jobs:
         run: |
           npm ci
           npx --no-install playwright install --with-deps chromium
+      - name: Fail on purpose (temporary check)
+        run: exit 1
       - name: Run E2E gate
         # job 제한에 걸리면 job이 취소돼 아래 로그 단계가 돌지 않는다. 단계 제한이 먼저 걸리게 job보다 짧게 둔다.
         timeout-minutes: 15
