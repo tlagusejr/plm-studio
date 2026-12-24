@@ -966,6 +966,27 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecos/{ecoId}/impact:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecoId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: getEcoImpact
+      summary: ECO 대상별 영향
+      description: |-
+        저장된 대상을 기준으로 조회할 때마다 계산하며 아무것도 바꾸지 않는다. 대상 순서는 ECO와 같다.
+        품목은 변경 전 개정을 쓰는 같은 범위의 EBOM 경로(usedIn)를, BOM은 변경 전과 후의 직속 행 차이(lineChanges, 개정 비교와 같은 규칙)를 돌려준다. 경로는 각 BOM의 가장 나중에 발행된 개정만 따라간다. 상위가 과거에 발행된 하위 BOM을 고정하고 있으면 그 연결로는 나오지 않는다. 문서는 계산하지 않는다.
+        ECO 전체에서 전개한 단계가 5,000개를 넘거나 경로에 담은 단계의 합이 20,000개를 넘으면 거절하지 않고 200으로 일부만 돌려주며 partial이 true이고 걸린 대상과 그 뒤에 남은 경로가 있는 대상의 status가 PARTIAL이다.
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/EcoImpact'}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecns:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1640,6 +1661,25 @@ components:
         lastApprovalId: {nullable: true, type: string}
         ecnId: {nullable: true, type: string}
         ecrId: {nullable: true, type: string}
+    EcoImpactStatus:
+      type: string
+      description: 'CALCULATED는 모두 계산함(usedIn이 비면 가장 나중에 발행된 BOM 개정만 따라갔을 때 쓰는 곳이 없음), PARTIAL은 상한에 걸려 일부만 계산함, FIRST_RELEASE는 저장된 변경 전 개정이 없음(첫 발행. 발행된 대상을 비워 둔 초안도 같으며 상신할 때 거절됨), NOT_APPLICABLE은 계산하지 않는 유형(문서)이다.'
+      enum: [CALCULATED, PARTIAL, FIRST_RELEASE, NOT_APPLICABLE]
+    EcoImpactItem:
+      type: object
+      required: [target, status, usedIn, lineChanges]
+      properties:
+        target: {$ref: '#/components/schemas/EcoItemView'}
+        status: {$ref: '#/components/schemas/EcoImpactStatus'}
+        usedIn: {nullable: true, type: array, description: '품목 대상이 CALCULATED나 PARTIAL일 때만 있다.', items: {$ref: '#/components/schemas/WhereUsedPath'}}
+        lineChanges: {nullable: true, type: array, description: 'BOM 대상이 CALCULATED일 때만 있다.', items: {$ref: '#/components/schemas/BomDiffEntry'}}
+    EcoImpact:
+      type: object
+      required: [ecoId, partial, items]
+      properties:
+        ecoId: {type: string}
+        partial: {type: boolean}
+        items: {type: array, items: {$ref: '#/components/schemas/EcoImpactItem'}}
     EcoCreate:
       type: object
       required: [number, title]

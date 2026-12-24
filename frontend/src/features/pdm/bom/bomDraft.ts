@@ -1,4 +1,5 @@
 ﻿import type { BomDetail, BomLineInput, BomLineView, BomPut, BomTree, BomTreeNode, Part, Violation } from '../../../api/types';
+import { ApiError } from '../../../api/client';
 import {
   BOM_ROOT_KEY,
   bomPathKey,
@@ -45,8 +46,27 @@ export interface BomSaveInput extends BomPut {}
 export interface BomLoadData {
   detail: BomDetail;
   detailScopeVersion: number;
-  tree: BomTree;
+  /** 깊이 제한을 넘어 서버가 거절하면 null이고 이유는 treeLimit에 있다. */
+  tree: BomTree | null;
+  treeLimit: BomTreeLimit | null;
   rootPart: Part;
+}
+
+/** 전체 구조를 볼 수 없는 이유. maxDepth는 서버가 알려 준 제한 레벨이다. */
+export interface BomTreeLimit {
+  error: ApiError;
+  maxDepth: string;
+}
+
+/**
+ * 트리 조회가 깊이 때문에 거절됐는지. 노드 수 초과도 같은 코드와 필드(OUT_OF_RANGE, tree)로 오므로 문구의 레벨 제한으로 구분한다.
+ * 문구는 BomService의 트리 깊이 검사와 같아야 한다. 다르면 다른 오류처럼 처리된다.
+ */
+export function asBomTreeLimit(err: unknown): BomTreeLimit | null {
+  if (!(err instanceof ApiError) || err.status !== 400) return null;
+  const violation = err.violations.find((item) => item.code === 'OUT_OF_RANGE' && item.field === 'tree');
+  const maxDepth = /^BOM 레벨은 ([0-9]+)을 넘을 수 없습니다\.$/.exec(violation?.message ?? '')?.[1];
+  return maxDepth ? { error: err, maxDepth } : null;
 }
 
 export function toDraftValue(detail: BomDetail): BomDraftValue {
@@ -156,15 +176,16 @@ function lineChanged(line: BomDraftLine, base: BomLineView | undefined): boolean
 export function buildBomRows(
   value: BomDraftValue | null,
   detail: BomDetail,
-  tree: BomTree,
+  tree: BomTree | null,
   permission: BomPermission,
 ): BomViewRow[] {
   const draft = value ?? toDraftValue(detail);
   const baseLines = new Map(detail.lines.map((line) => [line.lineKey, line]));
 
+  const nodes = tree?.nodes ?? [];
   const nodesByRoot = new Map<string, BomTreeNode[]>();
   const parentPaths = new Set<string>();
-  for (const node of tree.nodes) {
+  for (const node of nodes) {
     if (node.path.length >= 2) {
       const rootKey = node.path[0];
       const list = nodesByRoot.get(rootKey) ?? [];
@@ -177,7 +198,7 @@ export function buildBomRows(
   const draftQuantity = new Map<string, string>();
   for (const line of draft.lines) draftQuantity.set(line.lineKey, line.quantity);
   const nodeQuantityByPath = new Map<string, string>();
-  for (const node of tree.nodes) nodeQuantityByPath.set(node.path.join('\u0000'), node.line.quantity);
+  for (const node of nodes) nodeQuantityByPath.set(node.path.join('\u0000'), node.line.quantity);
 
   const rows: BomViewRow[] = [];
   const editableDirect = permission.mode === 'edit';

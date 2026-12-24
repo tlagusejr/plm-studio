@@ -40,7 +40,7 @@ class PdmOpenApiContractTest {
             "post S/documents/{documentId}/checkout", "post S/documents/{documentId}/checkin", "post S/documents/{documentId}/cancel-checkout",
             "get S/documents/{documentId}/revisions", "post S/documents/{documentId}/revisions",
             "get S/documents/{documentId}/revisions/{revisionId}/content",
-            "get S/ecos", "post S/ecos", "get S/ecos/{ecoId}", "put S/ecos/{ecoId}", "post S/ecos/{ecoId}/submit",
+            "get S/ecos", "post S/ecos", "get S/ecos/{ecoId}", "put S/ecos/{ecoId}", "post S/ecos/{ecoId}/submit", "get S/ecos/{ecoId}/impact",
             "get S/ecns", "get S/ecns/{ecnId}",
             "get S/ecrs", "post S/ecrs", "get S/ecrs/{ecrId}", "put S/ecrs/{ecrId}", "post S/ecrs/{ecrId}/submit", "post S/ecrs/{ecrId}/eco",
             "get S/parts/{partId}/revisions/{revisionId}/attachments", "post S/parts/{partId}/revisions/{revisionId}/attachments",
@@ -83,7 +83,7 @@ class PdmOpenApiContractTest {
             "ErrorCode" to ErrorCode.entries, "ViolationCode" to ViolationCode.entries, "PdmRole" to PdmRole.entries, "BomUsage" to BomUsage.entries,
             "EcoStatus" to EcoStatus.entries, "BomDiffKind" to BomDiffKind.entries, "LifecycleState" to LifecycleState.entries,
             "RevisionChange" to RevisionChange.entries, "EcrStatus" to EcrStatus.entries,
-            "PdmOwnerChangeRule" to PdmOwnerChangeRule.entries,
+            "PdmOwnerChangeRule" to PdmOwnerChangeRule.entries, "EcoImpactStatus" to EcoImpactStatus.entries,
         ).forEach { (name, entries) -> assertThat(schemas.getValue(name)["enum"]).describedAs(name).isEqualTo(entries.map { it.name }) }
     }
 
@@ -97,6 +97,7 @@ class PdmOpenApiContractTest {
             BomTreeNode::class, BomTree::class, WhereUsedStep::class, WhereUsedPath::class, BomDiffEntry::class, BomDiff::class,
             DocumentFileView::class, DocumentCheckoutView::class, DocumentView::class, DocumentCreate::class, DocumentPut::class, DocumentVersionView::class,
             EcoItemInput::class, EcoRevisionRef::class, EcoItemView::class, EcoView::class, EcoCreate::class, EcoPut::class, EcoSubmit::class, EcnView::class,
+            EcoImpact::class, EcoImpactItem::class,
             PartAttachmentLink::class, PartAttachmentView::class,
             EcrItemInput::class, EcrItemView::class, EcrView::class, EcrCreate::class, EcrPut::class, EcrSubmit::class, EcrEcoCreate::class,
         )
