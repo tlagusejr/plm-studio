@@ -114,13 +114,7 @@ class GateBaselineHttpTest : ProjectFixture() {
         passGate()
         val known = get(url)["items"].single()
         val part = ExternalArtifactRef(ModuleCodes.PDM, "PART", UUID.randomUUID().toString())
-        val revisionId = tx.execute {
-            revisions.saveAndFlush(CoreRevision(part, RevisionNumber("A", 1), 1, uid(pm), null)).id
-        }!!
-        jdbc.update(
-            "insert into core_baseline_item (baseline_id, object_module, object_type, object_id, revision_id) values (?,?,?,?,?)",
-            get(url)["baselineId"].asText(), part.module, part.entityType, part.entityId, revisionId,
-        )
+        val revisionId = pin(part)
 
         val items = get(url)["items"]
 
@@ -145,6 +139,28 @@ class GateBaselineHttpTest : ProjectFixture() {
         assertThat(captured.statements.filter { !it.isSelect || it.isForUpdate }).isEmpty()
         assertThat(get(path)["projectVersion"].asLong()).isEqualTo(version)
         assertThat(get("$path/audit")).isEqualTo(audit)
+    }
+
+    @Test
+    fun `항목이 늘어도 조회 질의 수는 같다`() {
+        passGate()
+        get(url)
+        val one = sql.capture { get(url) }
+        repeat(3) { pin(PmsRefs.deliverable(UUID.randomUUID().toString())) }
+
+        val four = sql.capture { assertThat(get(url)["items"]).hasSize(4) }
+
+        assertThat(four.selectCount).describedAs(four.toString()).isEqualTo(one.selectCount)
+    }
+
+    /** 새 개정을 만들어 기준선에 항목으로 직접 넣는다. */
+    private fun pin(ref: ExternalArtifactRef): String {
+        val revisionId = tx.execute { revisions.saveAndFlush(CoreRevision(ref, RevisionNumber("A", 1), 1, uid(pm), null)).id }!!
+        jdbc.update(
+            "insert into core_baseline_item (baseline_id, object_module, object_type, object_id, revision_id) values (?,?,?,?,?)",
+            get(url)["baselineId"].asText(), ref.module, ref.entityType, ref.entityId, revisionId,
+        )
+        return revisionId
     }
 
     private fun passGate() {

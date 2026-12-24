@@ -9,6 +9,8 @@ interface GateBaselinePanelProps {
   projectId: string;
   gateId: string;
   gateLabel: string;
+  knownVersion: number;
+  onRemoteVersionDetected: (version: number) => void;
 }
 
 /** 화면이 이름을 아는 유형. 여기에 없는 유형은 서버가 준 유형 코드를 그대로 보여 준다. */
@@ -22,7 +24,13 @@ function typeLabel({ ref }: GateBaselineItem): string {
 }
 
 /** 통과한 게이트에 고정된 항목. 기준선은 바뀌지 않으므로 처음 펼칠 때 한 번만 읽는다. */
-export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({ projectId, gateId, gateLabel }) => {
+export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
+  projectId,
+  gateId,
+  gateLabel,
+  knownVersion,
+  onRemoteVersionDetected,
+}) => {
   const { getRequestContext, userDisplayName } = useSession();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -35,7 +43,9 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({ projectId,
     setLoading(true);
     setError(null);
     try {
-      setBaseline(await plmApi.getGateBaseline(projectId, gateId, getRequestContext()));
+      const loaded = await plmApi.getGateBaseline(projectId, gateId, getRequestContext());
+      if (loaded.projectVersion > knownVersion) onRemoteVersionDetected(loaded.projectVersion);
+      setBaseline(loaded);
     } catch (err) {
       if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err.message : String(err));

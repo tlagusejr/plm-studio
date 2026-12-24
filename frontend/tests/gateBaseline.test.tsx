@@ -150,6 +150,18 @@ describe('통과한 게이트의 기준선 보기', () => {
     expect(card.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('조회 응답의 버전이 더 새것이면 화면에 알린다', async () => {
+    const user = userEvent.setup();
+    baselineResponses = [() => Promise.resolve(jsonResponse({ ...BASELINE, projectVersion: 9 }))];
+    const card = await openGates();
+    expect(screen.queryByText('v9')).not.toBeInTheDocument();
+
+    await user.click(card.getByRole('button', { name: /고정된 항목 보기/ }));
+
+    expect(await screen.findByText('v9')).toBeInTheDocument();
+    expect(await card.findByText('요구사항서')).toBeInTheDocument();
+  });
+
   it('통과하지 않은 게이트에는 버튼이 없다', async () => {
     await openGates();
 
