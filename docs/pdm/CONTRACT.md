@@ -30,7 +30,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 
 ## 2. HTTP 규칙
 
-경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 50개 작업은 openapi.yaml에 있다.
+경로는 `/api/v1/pdm/scopes/{scopeId}/…`다. 전체 52개 작업은 openapi.yaml에 있다.
 
 | 종류 | 응답 |
 |---|---|
@@ -76,7 +76,8 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 | VIEWER | O | X | X | X |
 
 - 초안은 소유자만 고친다. MANAGER와 ADMIN도 예외가 아니다(`requireDraftOwner`). 문서 체크아웃은 편집 역할이면 누구나 할 수 있다.
-- 소유자는 MANAGER와 편집 역할인 현재 소유자가 `PUT …/owners/{entityType}/{entityId}`로 바꾼다(`requireOwnerChange`). 대상은 범위·품목·BOM·문서·ECO·ECR이다. 새 소유자는 활성 MANAGER·EDITOR여야 하고 범위는 MANAGER여야 한다. ECO·ECR은 DRAFT일 때만 바꾼다. 문서 체크아웃과 결재 상신자는 바뀌지 않는다. 감사 `PDM_OWNER_CHANGED`에 이전 소유자와 새 소유자를 남긴다. 유형별 구현은 `PdmOwnedTarget`이다.
+- 소유자는 `PUT …/owners/{entityType}/{entityId}`로 바꾼다(`requireOwnerChange`). MANAGER는 언제나 바꾸고, 편집 역할인 현재 소유자는 범위의 소유자 변경 규칙이 `MANAGER_AND_OWNER`일 때만 바꾼다. 대상은 범위·품목·BOM·문서·ECO·ECR이다. 새 소유자는 활성 MANAGER·EDITOR여야 하고 범위는 MANAGER여야 한다. ECO·ECR은 DRAFT일 때만 바꾼다. 문서 체크아웃과 결재 상신자는 바뀌지 않는다. 감사 `PDM_OWNER_CHANGED`에 이전 소유자와 새 소유자를 남긴다. 유형별 구현은 `PdmOwnedTarget`이다.
+- 소유자 변경 규칙은 범위마다 하나다. `MANAGER_AND_OWNER`(기본값, MANAGER와 편집 역할인 현재 소유자) 또는 `MANAGER_ONLY`다. 범위 소유자는 항상 MANAGER이므로 범위 자체의 소유자 변경은 두 규칙이 같다. 규칙은 그 범위의 MANAGER만 `PUT …/owner-change-rule`로 바꾸고, 멤버가 아닌 ADMIN은 범위 조회의 `ownerChangeRule`을 읽기만 한다. 서버는 잠근 범위 행의 값으로 판정하므로 규칙을 `MANAGER_ONLY`로 바꾼 뒤 낡은 화면에서 온 편집자 소유자의 요청은 409보다 먼저 403이다. 값이 바뀔 때만 감사 `PDM_OWNER_CHANGE_RULE_CHANGED`에 이전·새 값을 남긴다. PMS 프로젝트에는 이 규칙이 없다(소유자는 항상 PM이다).
 - ADMIN은 멤버가 아니어도 읽는다. 쓰기는 ADMIN도 멤버 역할을 따른다.
 - 결재는 지정된 APPROVER만, 회수는 편집 역할(MANAGER·EDITOR)을 유지한 상신자만 한다. 상신 뒤 강등된 상신자의 회수는 버전과 관계없이 403이다. 자기결재는 할 수 없다.
 - 진행 중인 업무가 남은 멤버는 해제하거나 편집 권한 없는 역할로 바꿀 수 없다(`PdmMembershipGuard`). 409 `REFERENCE_IN_USE`이며 위반 코드는 아래와 같다. EDITOR와 MANAGER 사이의 변경은 막지 않는다.
@@ -185,7 +186,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 ## 6. 데이터 계약
 
-**공통**: `pdm_scope`, `pdm_scope_member`는 `V202612230000__pdm_scope.sql`에 있다. ID는 `VARCHAR(36)`, 시각은 `DATETIME(6)`, enum 열은 `@Enumerated(STRING)`과 `@JdbcTypeCode(SqlTypes.VARCHAR)`를 함께 쓴다. 가변 엔티티는 `VersionedEntity`를 상속한다.
+**공통**: `pdm_scope`, `pdm_scope_member`는 `V202612230000__pdm_scope.sql`에 있고, `pdm_scope.owner_change_rule`(`MANAGER_ONLY`·`MANAGER_AND_OWNER`, 기본값 `MANAGER_AND_OWNER`)은 `V202612230020__pdm_scope_owner_change_rule.sql`이 더한다. ID는 `VARCHAR(36)`, 시각은 `DATETIME(6)`, enum 열은 `@Enumerated(STRING)`과 `@JdbcTypeCode(SqlTypes.VARCHAR)`를 함께 쓴다. 가변 엔티티는 `VersionedEntity`를 상속한다.
 
 **A**: `bom-schema-contract.sql`의 테이블·열·제약·인덱스를 같은 이름으로 만든다. 열은 더할 수 있고 빼거나 완화할 수 없다. 필수 사례 BOM-12가 실제 마이그레이션 결과를 이 파일과 대조한다.
 

@@ -15,19 +15,24 @@ const MEMBERS = [
   { userId: 'u-qa', displayName: '이품질', role: 'APPROVER' },
 ];
 
-function openPart(login: string, myRole: PdmRole, reject = false) {
-  const state = { ownerId: 'u-engineer', version: 5, puts: [] as unknown[] };
+const INELIGIBLE = () => apiErrorResponse(400, 'INVALID_INPUT', '이 범위의 활성 멤버가 아닙니다.');
+
+function openPart(login: string, myRole: PdmRole, reject = false, rejection = INELIGIBLE) {
+  const state = { ownerId: 'u-engineer', version: 5, puts: [] as unknown[], scopeLoads: 0 };
   installMockFetch((req) => {
     const base = '/api/v1/pdm/scopes/scope-1';
     const part = makePart({ id: 'part-1', ownerId: state.ownerId });
-    if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope({ id: 'scope-1', myRole, ownerId: 'u-pm' })] });
+    if (req.pathname === '/api/v1/pdm/scopes') {
+      state.scopeLoads += 1;
+      return jsonResponse({ items: [makeScope({ id: 'scope-1', myRole, ownerId: 'u-pm' })] });
+    }
     if (req.pathname === `${base}/members`) return jsonResponse({ scopeVersion: state.version, items: MEMBERS });
     if (req.pathname === `${base}/parts`) return jsonResponse({ scopeVersion: state.version, items: [part] });
     if (req.pathname === `${base}/parts/part-1`) return jsonResponse({ scopeVersion: state.version, item: part });
     if (req.pathname === `${base}/parts/part-1/revisions`) return jsonResponse({ scopeVersion: state.version, items: [part.revision] });
     if (req.pathname === `${base}/owners/PART/part-1` && req.method === 'PUT') {
       state.puts.push([req.headers.get('If-Match'), req.body]);
-      if (reject) return apiErrorResponse(400, 'INVALID_INPUT', '이 범위의 활성 멤버가 아닙니다.');
+      if (reject) return rejection();
       state.ownerId = req.body.ownerId;
       state.version += 1;
       return jsonResponse({ scopeId: 'scope-1', scopeVersion: state.version, result: { entityType: 'PART', entityId: 'part-1', ownerId: state.ownerId } });
@@ -106,6 +111,53 @@ describe('소유자 변경', () => {
     await user.selectOptions(within(modal).getByTestId('pdm-owner-change-select'), 'u-director');
     await user.click(within(modal).getByTestId('pdm-owner-change-submit'));
     expect(await within(modal).findByTestId('api-error-banner')).toHaveTextContent('이 범위의 활성 멤버가 아닙니다.');
+  });
+
+  it('규칙이 바뀐 뒤 403이면 창을 닫지 않고 이유를 보여 준다', async () => {
+    const reason = '이 범위에서는 MANAGER만 소유자를 바꿀 수 있습니다.';
+    const state = openPart('engineer', 'EDITOR', true, () => apiErrorResponse(403, 'FORBIDDEN', reason));
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('pdm-owner-change-btn'));
+    const modal = await screen.findByTestId('pdm-owner-change-modal');
+    await waitFor(() => expect(within(modal).getByRole('option', { name: /정임원/ })).toBeInTheDocument());
+    await user.selectOptions(within(modal).getByTestId('pdm-owner-change-select'), 'u-director');
+    const loads = state.scopeLoads;
+    await user.click(within(modal).getByTestId('pdm-owner-change-submit'));
+    expect(await within(modal).findByTestId('api-error-banner')).toHaveTextContent(reason);
+    // 범위를 다시 읽으면 버튼과 함께 이유가 사라진다.
+    expect(state.scopeLoads).toBe(loads);
+    expect(state.puts).toHaveLength(1);
+  });
+
+  it('프로젝트에는 규칙 선택이 없고 고정 안내만 있다', async () => {
+    installMockFetch(() => jsonResponse({ projectVersion: 7, items: [] }));
+    const project: Project = {
+      id: 'p-1', code: 'NPD-1', name: '모듈', ownerId: 'u-pm', status: 'ACTIVE', currentStage: 'PLAN', progress: 0,
+      startDate: '2027-01-01', endDate: '2027-06-30', myRole: 'PM', projectVersion: 7,
+    };
+    render(
+      <MemoryRouter>
+        <SessionProvider initialLogin="pm">
+          <OverviewTab
+            project={project}
+            members={[{ userId: 'u-pm', displayName: '박피엠', role: 'PM' }]}
+            membersVersion={7}
+            reloadToken={0}
+            explicitReloadToken={0}
+            isPm
+            canCancelProject
+            isReadOnly={false}
+            onRemoteVersionDetected={() => {}}
+            onReloadAll={async () => {}}
+            onNavigateViolation={() => {}}
+          />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId('project-owner-change-policy')).toHaveTextContent(
+      '소유자는 항상 PM이며 PM이면 누구나 바꿀 수 있습니다.',
+    );
+    expect(screen.queryByLabelText('소유자 변경 권한')).not.toBeInTheDocument();
   });
 
   it('프로젝트 소유자는 다른 PM에게만 확인을 거쳐 넘긴다', async () => {

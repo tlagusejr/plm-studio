@@ -25,6 +25,7 @@ import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
 import studio.plm.pdm.api.LockedPdmScope
 import studio.plm.pdm.api.PdmAccess
+import studio.plm.pdm.api.PdmOwnerChangeRule
 import studio.plm.pdm.api.PdmReadScope
 import studio.plm.pdm.api.PdmRole
 
@@ -41,6 +42,12 @@ class PdmScope(
     var ownerId: String = ownerId
         internal set
 
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "owner_change_rule", nullable = false, length = 32)
+    var ownerChangeRule: PdmOwnerChangeRule = PdmOwnerChangeRule.MANAGER_AND_OWNER
+        internal set
+
     @Column(name = "change_seq", nullable = false)
     var changeSeq: Long = 0
         protected set
@@ -53,7 +60,7 @@ class PdmScope(
         changeSeq++
     }
 
-    internal fun readScope(role: PdmRole?) = PdmReadScope(id, code, name, ownerId, role, version!!)
+    internal fun readScope(role: PdmRole?) = PdmReadScope(id, code, name, ownerId, role, version!!, ownerChangeRule)
 }
 
 @Entity
@@ -119,7 +126,7 @@ class PdmAccessService(
             ?: throw notFound()
         val role = members.findByScopeIdAndUserId(scopeId, actor.userId)?.role
         if (role == null || !isActive(actor)) throw PlmException.forbidden("이 PDM 범위의 활성 멤버가 아닙니다.")
-        val locked = LockedPdmScope(scope.id, scope.ownerId, role, scope.version!!)
+        val locked = LockedPdmScope(scope.id, scope.ownerId, role, scope.version!!, scope.ownerChangeRule)
         authorize(locked)
         if (locked.version != expectedVersion) throw PlmException.staleVersion()
         check(scope.lockedVersion == null) { "한 트랜잭션에서 같은 PDM 범위를 두 번 잠글 수 없습니다." }

@@ -8,6 +8,7 @@ import type {
   GateStage,
   GateStatus,
   LifecycleState,
+  PdmOwnerChangeRule,
   PdmRole,
   ProjectRole,
   ProjectStatus,
@@ -130,6 +131,11 @@ export const PDM_ROLE_LABELS: Record<PdmRole, string> = {
   EDITOR: '편집자 (EDITOR)',
   APPROVER: '결재자 (APPROVER)',
   VIEWER: '조회자 (VIEWER)',
+};
+
+export const PDM_OWNER_CHANGE_RULE_LABELS: Record<PdmOwnerChangeRule, string> = {
+  MANAGER_ONLY: '관리자만',
+  MANAGER_AND_OWNER: '관리자와 현재 소유자 (기본값)',
 };
 
 export const LIFECYCLE_LABELS: Record<LifecycleState, string> = {

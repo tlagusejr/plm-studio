@@ -9,7 +9,10 @@ import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError } from './pdmHelpers';
 import { pdmPermissions } from './usePdmScope';
 
-/** 소유자 변경 버튼과 창. MANAGER와 편집 역할인 현재 소유자에게만 보인다. 최종 판정은 서버가 한다. */
+/**
+ * 소유자 변경 버튼과 창. MANAGER에게, 그리고 범위 규칙이 MANAGER_ONLY가 아니면 편집 역할인 현재 소유자에게도 보인다.
+ * 최종 판정은 서버가 한다. 403에서는 범위를 다시 읽지 않는다. 다시 읽으면 버튼과 함께 거절 이유가 사라진다.
+ */
 export const PdmOwnerChange: React.FC<{
   scoped: PdmScope;
   entityType: PdmOwnedEntityType;
