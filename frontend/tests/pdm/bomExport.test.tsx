@@ -1,6 +1,6 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { pdmApi } from '../../src/api/pdm';
 import { PdmBomBrowser } from '../../src/features/pdm/bom/PdmBomBrowser';
 import {
@@ -14,7 +14,7 @@ import {
   makeRevision,
   makeScope,
   makeTreeNode,
-  removeBlobUrlMocks,
+  removeBlobUrlMocksAfterTest,
   renderWithProviders,
   TestBomView,
   type MockRequest,
@@ -39,11 +39,7 @@ beforeEach(() => {
   URL.revokeObjectURL = vi.fn((url: string) => {
     revoked.push(url);
   });
-});
-
-afterEach(async () => {
-  await removeBlobUrlMocks();
-  vi.restoreAllMocks();
+  removeBlobUrlMocksAfterTest();
 });
 
 function xlsxResponse(contentType = XLSX): Response {
