@@ -414,6 +414,8 @@ describe('상신 당시 영향 근거', () => {
     expect(notice).toHaveTextContent('일부만 계산됨');
     const approve = screen.getByTestId('approve-approval-btn');
     expect(notice.nextElementSibling).toContainElement(approve);
+    expect(approve).toHaveAccessibleDescription(/일부만 계산됨/);
+    expect(screen.getByTestId('reject-approval-btn')).toHaveAccessibleDescription(/일부만 계산됨/);
 
     await userEvent.setup().click(approve);
     await waitFor(() => expect(screen.queryByTestId('approve-approval-btn')).not.toBeInTheDocument());
@@ -447,6 +449,49 @@ describe('상신 당시 영향 근거', () => {
     expect(await evidenceRegion()).toHaveTextContent('영향이 없다는 뜻이 아닙니다');
     await userEvent.setup().click(screen.getByTestId('approve-approval-btn'));
     await waitFor(() => expect(screen.getByTestId('approval-detail')).toHaveTextContent('승인됨'));
+  });
+
+  it.each([
+    { where: '결재함', open: openInbox },
+    { where: 'ECN', open: openEcn },
+  ])('$where에서 불러오지 못한 근거를 다시 불러올 수 있다', async ({ open }) => {
+    let fail = true;
+    serveEvidence(() => (fail ? apiErrorResponse(500, 'INTERNAL', '조회 실패') : evidenceResponse([impactItem()])));
+    open();
+
+    const region = await evidenceRegion();
+    const retry = await within(region).findByRole('button', { name: '근거 다시 불러오기' });
+    fail = false;
+    await userEvent.setup().click(retry);
+
+    expect(await within(region).findByRole('listitem', { name: '품목 P-1001 영향' })).toBeInTheDocument();
+    expect(region).not.toHaveTextContent('조회 실패');
+    expect(within(region).queryByRole('button', { name: '근거 다시 불러오기' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('approval-impact-failed')).not.toBeInTheDocument();
+  });
+
+  it('다른 결재를 고른 뒤 늦게 온 이전 결재의 근거는 보이지 않는다', async () => {
+    let release!: (res: Response) => void;
+    const other = approval({ id: 'app-2', subjectTitle: '다른 변경', subjectRef: { module: 'PDM', entityType: 'ECO', entityId: 'eco-2', revisionId: null } });
+    installMockFetch((req) => {
+      if (req.pathname === EVIDENCE) return new Promise<Response>((resolve) => (release = resolve));
+      if (req.pathname === `${BASE}/ecos/eco-2/approvals/app-2/impact`) return evidenceResponse([impactItem({ target: target({ number: 'NEW' }) })]);
+      if (req.pathname === '/api/v1/approvals') return jsonResponse({ items: [approval(), other] });
+      if (req.pathname === '/api/v1/approvals/app-1') return jsonResponse(approval());
+      if (req.pathname === '/api/v1/approvals/app-2') return jsonResponse(other);
+      return req.method === 'GET' ? jsonResponse({ items: [] }) : undefined;
+    });
+    openInbox();
+
+    await waitFor(() => expect(release).toBeDefined());
+    await userEvent.setup().click(screen.getByTestId('approval-item-app-2'));
+    expect(await screen.findByRole('listitem', { name: '품목 NEW 영향' })).toBeInTheDocument();
+    release(evidenceResponse([impactItem({ target: target({ number: 'OLD' }), status: 'PARTIAL' })], true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(screen.queryByRole('listitem', { name: '품목 OLD 영향' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('approval-impact-partial')).not.toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: '품목 NEW 영향' })).toBeInTheDocument();
   });
 
   it.each([

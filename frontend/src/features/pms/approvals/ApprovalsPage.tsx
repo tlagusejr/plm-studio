@@ -601,6 +601,7 @@ export const ApprovalsPage: React.FC = () => {
                             size="md"
                             disabled={busy}
                             data-testid="reject-approval-btn"
+                            aria-describedby={evidence?.noticeId}
                             onClick={() => void handleAction('reject')}
                           >
                             <XCircle className="w-4 h-4" aria-hidden="true" />
@@ -611,6 +612,7 @@ export const ApprovalsPage: React.FC = () => {
                             size="md"
                             disabled={busy}
                             data-testid="approve-approval-btn"
+                            aria-describedby={evidence?.noticeId}
                             onClick={() => void handleAction('approve')}
                           >
                             <Check className="w-4 h-4" aria-hidden="true" />

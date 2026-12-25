@@ -1,8 +1,9 @@
 import React from 'react';
+import { RefreshCw } from 'lucide-react';
 import { formatUtcDateTime } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type { Approval, Ecn, EcoImpactEvidence, PdmItemResponse } from '../../../api/types';
-import { ErrorBanner, LoadingState } from '../../../components/CarbonUI';
+import { Button, ErrorBanner, LoadingState } from '../../../components/CarbonUI';
 import { useScopedQuery, type ScopedQuery } from '../../../hooks';
 import { toDisplayError } from '../common/pdmHelpers';
 import { EcoImpactResult } from './EcoImpactPanel';
@@ -11,8 +12,20 @@ type EvidenceQuery = ScopedQuery<PdmItemResponse<EcoImpactEvidence> | null>;
 
 const NOTICE = 'border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]';
 
+const NOTICE_ID = 'approval-impact-notice';
+
+function noticeOf(query: EvidenceQuery): 'partial' | 'failed' | null {
+  if (query.data?.item?.impact?.partial) return 'partial';
+  return query.status === 'error' ? 'failed' : null;
+}
+
 /** ECO 결재의 상신 당시 근거. 다른 결재에서는 요청하지 않고 null을 돌려준다. 저장된 값이라 결재가 진행돼도 다시 읽지 않는다. */
-export function useApprovalImpactEvidence(approval: Approval | null): { scopeId: string; query: EvidenceQuery } | null {
+export function useApprovalImpactEvidence(approval: Approval | null): {
+  scopeId: string;
+  query: EvidenceQuery;
+  /** 승인·반려 버튼의 aria-describedby. 알림이 있을 때만 값이 있다. */
+  noticeId: string | undefined;
+} | null {
   const eco = approval?.subjectRef.module === 'PDM' && approval.subjectRef.entityType === 'ECO' ? approval : null;
   const scopeId = eco?.projectId ?? '';
   const query: EvidenceQuery = useScopedQuery({
@@ -21,21 +34,22 @@ export function useApprovalImpactEvidence(approval: Approval | null): { scopeId:
     enabled: eco !== null,
     load: (ctx) => pdmApi.getEcoImpactEvidence(scopeId, eco!.subjectRef.entityId, eco!.id, ctx),
   });
-  return eco ? { scopeId, query } : null;
+  return eco ? { scopeId, query, noticeId: noticeOf(query) ? NOTICE_ID : undefined } : null;
 }
 
 /** 결재 버튼 옆의 짧은 알림. 자세한 내용은 위의 근거 영역에 있다. */
 export const ApprovalImpactNotice: React.FC<{ query: EvidenceQuery }> = ({ query }) => {
-  if (query.data?.item?.impact?.partial) {
+  const notice = noticeOf(query);
+  if (notice === 'partial') {
     return (
-      <p role="status" className={NOTICE} data-testid="approval-impact-partial">
+      <p id={NOTICE_ID} role="status" className={NOTICE} data-testid="approval-impact-partial">
         일부만 계산됨: 이 ECO의 영향은 경로가 너무 많아 일부만 계산된 채 상신됐습니다. 근거에 없는 상위 조립품도 영향을 받을 수 있습니다.
       </p>
     );
   }
-  if (query.status === 'error') {
+  if (notice === 'failed') {
     return (
-      <p role="status" className={NOTICE} data-testid="approval-impact-failed">
+      <p id={NOTICE_ID} role="status" className={NOTICE} data-testid="approval-impact-failed">
         상신 당시 영향을 불러오지 못했습니다. 결재는 그대로 할 수 있습니다.
       </p>
     );
@@ -60,10 +74,16 @@ export const EcoImpactEvidenceSection: React.FC<{ scopeId: string; query: Eviden
           )}
         </p>
       </div>
-      <ErrorBanner error={toDisplayError(query.error)} onReload={() => void query.reload()} />
+      <ErrorBanner error={toDisplayError(query.error)} />
       {(query.status === 'loading' || query.status === 'refreshing') && <LoadingState label="상신 당시 영향을 불러오는 중입니다..." />}
-      {query.status === 'error' && !evidence && (
-        <p className="text-xs text-[#525252]">상신 당시 영향을 불러오지 못했습니다. 영향이 없다는 뜻이 아닙니다.</p>
+      {query.status === 'error' && (
+        <div className="space-y-2">
+          <p className="text-xs text-[#525252]">상신 당시 영향을 불러오지 못했습니다. 영향이 없다는 뜻이 아닙니다.</p>
+          <Button variant="tertiary" size="sm" data-testid="eco-impact-evidence-retry" onClick={() => void query.reload()}>
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            근거 다시 불러오기
+          </Button>
+        </div>
       )}
       {query.status === 'ready' && !evidence?.impact && (
         <p className="text-xs text-[#525252]">근거 없음: 영향을 저장하는 기능이 생기기 전에 상신한 결재입니다. 영향이 없다는 뜻이 아닙니다.</p>
