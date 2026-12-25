@@ -31,6 +31,7 @@ import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequire
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
+import { EcoImpactPanel } from './EcoImpactPanel';
 
 function ecoTone(status: Eco['status']): BadgeTone {
   switch (status) {
@@ -746,6 +747,8 @@ const EcoDetailPanel: React.FC<{
               )}
             </section>
           )}
+
+          <EcoImpactPanel scopeId={scoped.id} eco={item} version={detailQuery.data.scopeVersion} dirty={draft.dirty} />
         </>
       ) : (
         <div className="space-y-3">
