@@ -13,6 +13,7 @@ import type {
   BomRevisionCreate,
   BomSummary,
   BomTree,
+  BomUsageFilter,
   MbomSourceDiff,
   DocumentCreate,
   DocumentDownload,
@@ -274,8 +275,14 @@ export const pdmApi = {
   },
 
   // BOMs (9)
-  listBoms(scopeId: string, partId: string | null | undefined, ctx: RequestContext): Promise<PdmItemsResponse<BomSummary>> {
-    return requestJson<PdmItemsResponse<BomSummary>>(withQuery(`${scopePath(scopeId)}/boms`, { partId }), { ctx });
+  /** usage를 생략하면 서버가 EBOM만 준다. */
+  listBoms(
+    scopeId: string,
+    partId: string | null | undefined,
+    ctx: RequestContext,
+    usage?: BomUsageFilter,
+  ): Promise<PdmItemsResponse<BomSummary>> {
+    return requestJson<PdmItemsResponse<BomSummary>>(withQuery(`${scopePath(scopeId)}/boms`, { partId, usage }), { ctx });
   },
   createBom(
     scopeId: string,

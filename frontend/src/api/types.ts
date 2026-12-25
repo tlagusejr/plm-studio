@@ -227,6 +227,44 @@ export interface GateBaseline {
   items: GateBaselineItem[];
 }
 
+/** PDM 대상도 고정한 기준선의 항목. usage는 BOM에만 값이 있다. */
+export interface GatePdmBaselineItem extends GateBaselineItem {
+  usage: BomUsage | null;
+}
+
+/** PDM 대상도 고정한 게이트의 기준선. 읽을 수 없는 항목은 몇 개든 hasRestrictedItems로만 알린다. */
+export interface GatePdmBaseline extends Omit<GateBaseline, 'items'> {
+  items: GatePdmBaselineItem[];
+  hasRestrictedItems: boolean;
+}
+
+/** 게이트에 지정한 PDM 개정. number는 품번이고 BOM은 루트 품목의 품번이다. */
+export interface GatePdmTarget {
+  id: string;
+  ref: ArtifactRef;
+  scopeId: string;
+  number: string;
+  name: string;
+  revisionLabel: string;
+  usage: BomUsage | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface GatePdmTargetList {
+  projectVersion: number;
+  items: GatePdmTarget[];
+  hasRestrictedItems: boolean;
+}
+
+export interface GatePdmTargetCreate {
+  entityType: 'PART' | 'BOM';
+  entityId: string;
+  revisionId: string;
+}
+
+export type GatePdmTargetWriteResult = WriteEnvelope<GatePdmTarget>;
+
 export interface SubmitRequest {
   approverIds: string[];
 }
@@ -483,6 +521,9 @@ export type TicketWriteResult = WriteEnvelope<Ticket>;
 
 export type PdmRole = 'MANAGER' | 'EDITOR' | 'APPROVER' | 'VIEWER';
 export type BomUsage = 'EBOM' | 'MBOM';
+
+/** 목록과 역조회에서 볼 용도. 생략하면 서버가 EBOM만 준다. */
+export type BomUsageFilter = BomUsage | 'ALL';
 export type EcoStatus = 'DRAFT' | 'IN_REVIEW' | 'RELEASED';
 export type BomDiffKind = 'ADDED' | 'REMOVED' | 'QUANTITY_CHANGED' | 'REVISION_CHANGED' | 'ATTRIBUTE_CHANGED';
 export type LifecycleState = 'IN_WORK' | 'IN_REVIEW' | 'RELEASED' | 'REJECTED' | 'OBSOLETE';
