@@ -761,7 +761,9 @@ const EcoDetailPanel: React.FC<{
                           {entry.usage === 'MBOM' && (
                             <tr className="border-b border-[#e0e0e0]">
                               <td colSpan={5} className="pb-2 px-3">
-                                <EcoTargetMbomWarnings scopeId={scoped.id} version={detailQuery.data!.scopeVersion} target={mbomTargetOf(entry)} />
+                                <div className="table-note">
+                                  <EcoTargetMbomWarnings scopeId={scoped.id} version={detailQuery.data!.scopeVersion} target={mbomTargetOf(entry)} />
+                                </div>
                               </td>
                             </tr>
                           )}

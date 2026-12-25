@@ -88,6 +88,17 @@
   min-width: 9rem;
 }
 
+.table-scroll {
+  container-type: inline-size;
+}
+
+/* 표 전체에 걸친 안내. 표가 스크롤 영역보다 넓어도 보이는 폭 안에서 줄을 바꾸고 스크롤해도 남는다. */
+.table-note {
+  position: sticky;
+  left: 0.75rem;
+  width: calc(100cqw - 1.5rem);
+}
+
 .carbon-input {
   width: 100%;
   background-color: #f4f4f4;

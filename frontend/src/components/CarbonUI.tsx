@@ -441,7 +441,7 @@ export const TableScroll: React.FC<{ label: string } & React.HTMLAttributes<HTML
   label,
   className = '',
   ...rest
-}) => <div role="region" aria-label={label} tabIndex={0} className={`relative overflow-x-auto ${className}`} {...rest} />;
+}) => <div role="region" aria-label={label} tabIndex={0} className={`table-scroll relative overflow-x-auto ${className}`} {...rest} />;
 
 export const LoadingState: React.FC<{ label?: string }> = ({ label = '데이터를 불러오는 중입니다...' }) => (
   <div className="border border-[#e0e0e0] bg-[#f4f4f4] px-4 py-8 text-center text-sm text-[#525252]" role="status">
