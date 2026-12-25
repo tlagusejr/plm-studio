@@ -119,6 +119,8 @@ def main():
     args = parser.parse_args()
     if args.part and (args.stage != "integration" or args.e2e):
         parser.error("--part는 --stage integration에서만 쓰고 --e2e와 함께 쓰지 않습니다.")
+    if args.part == "e2e" and args.base:
+        parser.error("--part e2e는 마이그레이션 게이트를 실행하지 않으므로 --base와 함께 쓰지 않습니다.")
     if not NPM or not NODE:
         parser.error("PATH에 node와 npm이 필요합니다.")
 
@@ -168,7 +170,8 @@ def main():
     (run / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     if dirty:
         print(f"주의: 커밋하지 않은 변경 {len(dirty)}건이 있어 {head[:12]}의 결과로 인정할 수 없습니다.")
-    print(f"{'통과' if ok else '실패'} · {args.stage} · {head} · {run / 'summary.json'} · MySQL 8.0 실런타임 미검증")
+    part_label = f" · part={args.part}" if args.part else ""
+    print(f"{'통과' if ok else '실패'} · {args.stage}{part_label} · {head} · {run / 'summary.json'} · MySQL 8.0 실런타임 미검증")
     return 0 if ok else 1
 
 

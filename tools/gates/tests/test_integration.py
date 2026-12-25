@@ -39,13 +39,15 @@ class IntegrationRunnerTest(unittest.TestCase):
             return "e2e" not in fail
 
         clean = subprocess.CompletedProcess([], 0, stdout="")
+        out = io.StringIO()
         with mock.patch.multiple(integration, REPO=repo, FRONTEND=repo / "frontend", NPM="npm", NODE="node", Runner=FakeRunner, end_to_end=end_to_end), \
                 mock.patch.object(integration.verify_results, "start"), \
                 mock.patch.object(integration.verify_results, "head_of", return_value="0" * 40), \
                 mock.patch.object(integration.subprocess, "run", return_value=clean), \
                 mock.patch.object(sys, "argv", ["integration.py", *argv]), \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(out):
             code = integration.main()
+        self.last_stdout = out.getvalue()
         return code, calls, json.loads(summary["file"].read_text(encoding="utf-8"))
 
     @staticmethod
@@ -110,6 +112,32 @@ class IntegrationRunnerTest(unittest.TestCase):
         for argv in (("--stage", "wave1", "--part", "server"), ("--stage", "integration", "--part", "e2e", "--e2e")):
             with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.run_gate(*argv)
+
+    def test_e2e_part_rejects_base(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            self.run_gate("--stage", "integration", "--part", "e2e", *BASES)
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("--base", err.getvalue())
+        self.assertIn("--part e2e", err.getvalue())
+
+    def test_summary_line_includes_part_only_for_partial_runs(self):
+        self.run_gate("--stage", "integration", *BASES)
+        full_line = self.last_stdout.strip().splitlines()[-1]
+        self.assertIn("통과 · integration · ", full_line)
+        self.assertNotIn("part=", full_line)
+
+        for part, extra in (("server", BASES), ("e2e", [])):
+            with self.subTest(part=part):
+                code, _, summary = self.run_gate("--stage", "integration", "--part", part, *extra)
+                self.assertEqual(0, code)
+                self.assertEqual(part, summary["part"])
+                line = self.last_stdout.strip().splitlines()[-1]
+                self.assertIn(f"통과 · integration · part={part} · ", line)
+
+        code, _, _ = self.run_gate("--stage", "integration", "--part", "e2e", fail=("e2e",))
+        self.assertEqual(1, code)
+        self.assertIn("실패 · integration · part=e2e · ", self.last_stdout.strip().splitlines()[-1])
 
 
 if __name__ == "__main__":
