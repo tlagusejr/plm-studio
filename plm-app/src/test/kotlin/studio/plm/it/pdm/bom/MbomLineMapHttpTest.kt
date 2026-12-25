@@ -82,6 +82,10 @@ class MbomLineMapHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomTreeDe
         assertThat(links(save(made.mbom, again)["bom"])).isEqualTo(links(bom))
         assertThat(get(scope, "/audit")["items"].count { it["action"].asText() == "MBOM_MAPPINGS_UPDATED" }).isEqualTo(1)
 
+        // 본문에 다른 원본 개정을 담아도 쓰지 않는다.
+        val other = mapOf("ebomRevisionId" to made.bomX.revisionId)
+        assertThat(save(made.mbom, again + other + ("source" to other))["bom"]["source"]).isEqualTo(made.mbom["source"])
+
         // 두 원본을 합친 행에서 하나만 끊으면 나머지 대응은 남는다.
         val cut = save(made.mbom, again + ("mappings" to links(bom).dropLast(1).map { (target, source) -> toKey(target, source) }))["bom"]
         assertThat(links(cut)).isEqualTo(links(bom).dropLast(1))
