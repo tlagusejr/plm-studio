@@ -6,6 +6,7 @@ import type { BomDetail, BomLineView, MbomLineMapping, MbomSourceView, PdmItemRe
 import { Button, ErrorBanner, LoadingState, StatusBadge } from '../../../components/CarbonUI';
 import { useScopedQuery } from '../../../hooks';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
+import { bomUrl } from '../common/pdmLinks';
 import { compareDraftQuantities, groupKeys, type BomDraftLine, type BomFieldErrorMap, type DraftComparison } from './bomDraft';
 
 /** 한 번에 그리는 원본 행의 수. 나머지는 찾거나 더 보기로 연다. */
@@ -138,7 +139,7 @@ export const MbomLineMapEditor: React.FC<{
         <p className="text-xs text-[#161616]">
           고정한 원본{' '}
           <Link
-            to={`/pdm/bom?scope=${encodeURIComponent(scopeId)}&bom=${encodeURIComponent(source.ebomBomId)}&bomRev=${encodeURIComponent(source.ebomRevisionId)}`}
+            to={bomUrl(scopeId, source.ebomBomId, source.ebomRevisionId)}
             className="text-[#0f62fe] hover:underline font-mono-num"
             data-testid="pdm-mbom-source-link"
           >

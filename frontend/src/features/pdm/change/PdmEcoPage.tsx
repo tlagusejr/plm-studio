@@ -5,35 +5,32 @@ import { ArrowRight, CheckSquare, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { ECO_STATUS_LABELS, LIFECYCLE_LABELS, PDM_READONLY_REASON_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
-  BomSummary,
   BomUsage,
   Eco,
   EcoCreate,
   EcoItemInput,
   EcoPut,
   EcoRevisionRef,
-  EcoSubmit,
-  Part,
-  PdmDocument,
   PdmItemsResponse,
-  PdmMember,
-  PdmRevisionView,
   PdmScope,
   PdmWriteResponse,
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useMemberChoices, useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
-import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
-import { draftConflict } from '../common/pdmDraftState';
+import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
+import { ecnUrl, ecrUrl } from '../common/pdmLinks';
+import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
+import { ChangeSubmitModal } from './ChangeSubmitModal';
 import { EcoImpactPanel } from './EcoImpactPanel';
 import { EcoTargetMbomWarnings, mbomTargetOf } from './MbomWarnings';
+import { useChangeTargets, type ChangeEntityType } from './useChangeTargets';
 
 function ecoTone(status: Eco['status']): BadgeTone {
   switch (status) {
@@ -373,13 +370,9 @@ const EcoDetailPanel: React.FC<{
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const targetId = `eco:${ecoId}`;
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [discardOpen, setDiscardOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
 
   useEffect(() => {
-    setValidationError(null);
-    setDiscardOpen(false);
     setSubmitOpen(false);
   }, [scoped.id, ecoId, sessionEpoch]);
 
@@ -401,51 +394,29 @@ const EcoDetailPanel: React.FC<{
         ? item.status
         : null;
 
-  const snapshot = editable && detailQuery.data ? { value: toDraftValue(detailQuery.data.item), version: detailQuery.data.scopeVersion } : null;
-  const draft = useVersionedDraft<EcoDraftValue>({ scopeId: scoped.id, targetId, snapshot });
-  const save = useScopedMutation<EcoPut, PdmWriteResponse<Eco>>({
+  const editor = usePdmDraftSave<Eco, EcoDraftValue, EcoPut>({
     scopeId: scoped.id,
     targetId,
+    detailQuery,
+    editable,
+    toValue: toDraftValue,
+    validate: (value) => validateRequiredText(value.title, '제목', TITLE_MAX) ?? validateReason(value.reason),
+    toPayload: (value) => ({
+      title: value.title.trim(),
+      reason: value.reason.trim() || null,
+      items: toEcoItemInputs(value.items),
+    }),
     send: (payload, version, ctx) => pdmApi.putEco(scoped.id, ecoId, payload, version, ctx),
+    reloadAfterSave: async () => {
+      await detailQuery.reload();
+      await listQuery.reload();
+    },
     onLateScopeChange: () => {
       void detailQuery.reload();
       void listQuery.reload();
     },
   });
-
-  const stale = isStaleVersion(save.error);
-  const conflict = draftConflict(stale, draft.remote);
-  const validationSummary = validationError ?? (save.error && !stale ? toDisplayError(save.error) : null);
-
-  const submitSave = async () => {
-    setValidationError(null);
-    if (!draft.value) return;
-    const error = validateRequiredText(draft.value.title, '제목', TITLE_MAX) ?? validateReason(draft.value.reason);
-    if (error) {
-      setValidationError(error);
-      return;
-    }
-    const submitted = draft.submission();
-    if (!submitted) return;
-    const outcome = await save.run(
-      {
-        title: submitted.value.title.trim(),
-        reason: submitted.value.reason.trim() || null,
-        items: toEcoItemInputs(submitted.value.items),
-      },
-      submitted.baseVersion,
-    );
-    if (outcome.kind === 'applied') {
-      draft.markSaved(submitted, {
-        value: toDraftValue(outcome.result.result),
-        version: outcome.result.scopeVersion,
-      });
-      await detailQuery.reload();
-      await listQuery.reload();
-    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
-      await detailQuery.reload();
-    }
-  };
+  const { draft, conflict } = editor;
 
   const addItem = (input: EcoDraftItem): string | null => {
     if (!draft.value) return '초안을 불러오는 중입니다.';
@@ -466,7 +437,7 @@ const EcoDetailPanel: React.FC<{
     !draft.dirty &&
     !conflict &&
     draft.value.items.length > 0 &&
-    !save.pending;
+    !editor.pending;
   const submitDisabledReason = !editable
     ? '소유자만 DRAFT ECO를 상신할 수 있습니다.'
     : draft.dirty
@@ -497,7 +468,7 @@ const EcoDetailPanel: React.FC<{
               <div className="flex flex-wrap items-center gap-3 mt-2 text-xs">
                 {item.ecrId && (
                   <Link
-                    to={`/pdm/ecr?scope=${encodeURIComponent(scoped.id)}&ecr=${encodeURIComponent(item.ecrId)}`}
+                    to={ecrUrl(scoped.id, item.ecrId)}
                     className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
                     data-testid="pdm-eco-ecr-link"
                   >
@@ -517,7 +488,7 @@ const EcoDetailPanel: React.FC<{
                 )}
                 {item.ecnId && (
                   <Link
-                    to={`/pdm/ecn?scope=${encodeURIComponent(scoped.id)}&ecn=${encodeURIComponent(item.ecnId)}`}
+                    to={ecnUrl(scoped.id, item.ecnId)}
                     className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
                     data-testid="pdm-eco-ecn-link"
                   >
@@ -582,7 +553,7 @@ const EcoDetailPanel: React.FC<{
               className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
               onSubmit={(e) => {
                 e.preventDefault();
-                void submitSave();
+                void editor.submit();
               }}
               data-testid="pdm-eco-edit-form"
             >
@@ -590,33 +561,11 @@ const EcoDetailPanel: React.FC<{
                 <h3 className="text-sm font-semibold text-[#161616]">ECO 초안 편집</h3>
                 <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
                   {draft.dirty && <span data-testid="pdm-eco-dirty-indicator">수정됨</span>}
-                  {save.pending && <span>저장 중...</span>}
+                  {editor.pending && <span>저장 중...</span>}
                   <span className="font-mono-num">기준 v{draft.baseVersion}</span>
                 </div>
               </div>
-              {conflict && (
-                <PdmDraftConflictNotice
-                  kind={conflict.kind}
-                  remoteVersion={conflict.remoteVersion}
-                  reloading={detailQuery.status === 'refreshing'}
-                  onReload={() => void detailQuery.reload()}
-                  onRebase={() => {
-                    draft.rebase();
-                    save.clearError();
-                    setValidationError(null);
-                  }}
-                  onDiscard={() => setDiscardOpen(true)}
-                />
-              )}
-              {validationSummary && !conflict && (
-                <ErrorBanner
-                  error={validationSummary}
-                  onDismiss={() => {
-                    setValidationError(null);
-                    save.clearError();
-                  }}
-                />
-              )}
+              <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
               <div>
                 <label htmlFor="pdm-eco-edit-title" className="block text-xs font-semibold text-[#161616] mb-1">
                   제목
@@ -710,17 +659,17 @@ const EcoDetailPanel: React.FC<{
                   size="sm"
                   type="submit"
                   data-testid="pdm-eco-save-btn"
-                  disabled={!draft.dirty || save.pending || !!conflict}
+                  disabled={!draft.dirty || editor.pending || !!conflict}
                   disabledReason={conflict ? '충돌을 먼저 해결하세요.' : !draft.dirty ? '변경된 내용이 없습니다.' : undefined}
                 >
-                  {save.pending ? '저장 중...' : '초안 저장'}
+                  {editor.pending ? '저장 중...' : '초안 저장'}
                 </Button>
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-eco-discard-btn"
-                  disabled={!draft.dirty || save.pending}
-                  onClick={() => setDiscardOpen(true)}
+                  disabled={!draft.dirty || editor.pending}
+                  onClick={() => editor.setDiscardOpen(true)}
                 >
                   변경 버리기
                 </Button>
@@ -788,36 +737,25 @@ const EcoDetailPanel: React.FC<{
         </div>
       )}
 
-      <Modal open={discardOpen} title="변경 내용을 버릴까요?" onClose={() => setDiscardOpen(false)} testId="pdm-eco-discard-modal">
-        <p className="text-sm text-[#161616]">저장하지 않은 ECO 초안 변경을 버리고 최신 서버 내용으로 되돌립니다.</p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={() => setDiscardOpen(false)}>
-            취소
-          </Button>
-          <Button
-            variant="danger"
-            size="md"
-            data-testid="pdm-eco-discard-confirm"
-            onClick={() => {
-              draft.discard();
-              save.clearError();
-              setValidationError(null);
-              setDiscardOpen(false);
-            }}
-          >
-            버리기
-          </Button>
-        </div>
-      </Modal>
+      <PdmDiscardDraftModal editor={editor} testIdPrefix="pdm-eco">
+        저장하지 않은 ECO 초안 변경을 버리고 최신 서버 내용으로 되돌립니다.
+      </PdmDiscardDraftModal>
 
-      <EcoSubmitModal
+      <ChangeSubmitModal
+        entity="ECO"
+        entityId={ecoId}
+        scopeId={scoped.id}
         open={submitOpen}
         onClose={() => setSubmitOpen(false)}
-        scoped={scoped}
-        ecoId={ecoId}
+        description="상신하면 모든 대상이 IN_REVIEW로 동결되며, 반려·회수되면 DRAFT와 IN_WORK로 돌아갑니다."
         baseVersion={detailQuery.data?.scopeVersion ?? null}
+        missingVersionMessage="ECO를 다시 조회한 뒤 시도하세요."
         reloading={detailQuery.status === 'refreshing'}
-        onStale={async () => {
+        showMemberDetail
+        listTestId="pdm-eco-approver-list"
+        send={(payload, version, ctx) => pdmApi.submitEco(scoped.id, ecoId, payload, version, ctx)}
+        onRejected={async (error) => {
+          if (!isStaleVersion(error)) return;
           await detailQuery.reload();
           await listQuery.reload();
         }}
@@ -835,47 +773,18 @@ const EcoItemPicker: React.FC<{
   scoped: PdmScope;
   onAdd: (input: EcoDraftItem) => string | null;
 }> = ({ scoped, onAdd }) => {
-  const [entityType, setEntityType] = useState<'PART' | 'BOM' | 'DOCUMENT'>('PART');
+  const [entityType, setEntityType] = useState<ChangeEntityType>('PART');
   const [entityId, setEntityId] = useState('');
   const [toRevisionId, setToRevisionId] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
 
-  const partsQuery = useScopedQuery<PdmItemsResponse<Part>>({
-    scopeId: scoped.id,
-    targetId: 'eco-picker-parts',
-    enabled: entityType === 'PART',
-    load: (ctx) => pdmApi.listParts(scoped.id, '', ctx),
-  });
-  const bomsQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
-    scopeId: scoped.id,
-    targetId: 'eco-picker-boms',
-    enabled: entityType === 'BOM',
-    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx, 'ALL'),
-  });
-  const docsQuery = useScopedQuery<PdmItemsResponse<PdmDocument>>({
-    scopeId: scoped.id,
-    targetId: 'eco-picker-docs',
-    enabled: entityType === 'DOCUMENT',
-    load: (ctx) => pdmApi.listDocuments(scoped.id, '', ctx),
-  });
+  const { targets, listLoading, listError, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
 
   useEffect(() => {
     setEntityId('');
     setToRevisionId('');
     setPickerError(null);
   }, [entityType]);
-
-  const revisionsQuery = useScopedQuery<PdmRevisionView[]>({
-    scopeId: scoped.id,
-    targetId: `eco-picker-rev:${entityType}:${entityId || 'none'}`,
-    enabled: !!entityId,
-    load: async (ctx): Promise<PdmRevisionView[]> => {
-      if (entityType === 'PART') return (await pdmApi.listPartRevisions(scoped.id, entityId, ctx)).items;
-      if (entityType === 'BOM') return (await pdmApi.listBomRevisions(scoped.id, entityId, ctx)).items;
-      const versions = await pdmApi.listDocumentVersions(scoped.id, entityId, ctx);
-      return versions.items.map((v) => v.revision);
-    },
-  });
 
   useEffect(() => {
     const list = revisionsQuery.data ?? [];
@@ -891,32 +800,10 @@ const EcoItemPicker: React.FC<{
       .filter((r) => r.state === 'RELEASED')
       .sort((a, b) => b.sequenceNo - a.sequenceNo)[0] ?? null;
 
-  const options: Array<{ id: string; label: string }> =
-    entityType === 'PART'
-      ? (partsQuery.data?.items ?? []).map((p) => ({
-          id: p.id,
-          label: `${p.number} — ${p.name} (${formatPdmRevisionLabel(p.revision.revisionLabel, p.revision.iteration)})`,
-        }))
-      : entityType === 'BOM'
-        ? (bomsQuery.data?.items ?? []).map((b) => ({
-            id: b.id,
-            label: `${b.usage} · ${b.rootPartNumber} ${b.rootPartName} · ${formatPdmRevisionLabel(b.revision.revisionLabel, b.revision.iteration)}`,
-          }))
-        : (docsQuery.data?.items ?? []).map((d) => ({
-            id: d.id,
-            label: `${d.number} — ${d.title} (${formatPdmRevisionLabel(d.revision.revisionLabel, d.revision.iteration)})`,
-          }));
-
-  const listLoading =
-    (entityType === 'PART' && partsQuery.status === 'loading') ||
-    (entityType === 'BOM' && bomsQuery.status === 'loading') ||
-    (entityType === 'DOCUMENT' && docsQuery.status === 'loading');
-  const listError =
-    entityType === 'PART'
-      ? partsQuery.error
-      : entityType === 'BOM'
-        ? bomsQuery.error
-        : docsQuery.error;
+  const options = targets.map(({ id, usage, number, name, revision }) => {
+    const label = formatPdmRevisionLabel(revision.revisionLabel, revision.iteration);
+    return { id, label: usage ? `${usage} · ${number} ${name} · ${label}` : `${number} — ${name} (${label})` };
+  });
 
   const add = () => {
     setPickerError(null);
@@ -927,11 +814,7 @@ const EcoItemPicker: React.FC<{
     const revisions = revisionsQuery.data ?? [];
     const toRev = revisions.find((rev) => rev.revisionId === toRevisionId);
     const fromRev = releasedRevision;
-    const selectedPart = entityType === 'PART' ? partsQuery.data?.items.find((p) => p.id === entityId) : undefined;
-    const selectedBom = entityType === 'BOM' ? bomsQuery.data?.items.find((b) => b.id === entityId) : undefined;
-    const selectedDoc = entityType === 'DOCUMENT' ? docsQuery.data?.items.find((d) => d.id === entityId) : undefined;
-    const number = selectedPart?.number ?? selectedBom?.rootPartNumber ?? selectedDoc?.number ?? entityId;
-    const name = selectedPart?.name ?? selectedBom?.rootPartName ?? selectedDoc?.title ?? entityType;
+    const target = targets.find((t) => t.id === entityId);
     if (!toRev) {
       setPickerError('고정할 개정 정보를 불러온 뒤 다시 선택하세요.');
       return;
@@ -942,9 +825,9 @@ const EcoItemPicker: React.FC<{
       fromRevisionId: fromRev?.revisionId ?? null,
       toRevisionId: toRev.revisionId,
       meta: {
-        usage: selectedBom?.usage ?? null,
-        number,
-        name,
+        usage: target?.usage ?? null,
+        number: target?.number ?? entityId,
+        name: target?.name ?? entityType,
         from: fromRev
           ? {
               revisionId: fromRev.revisionId,
@@ -982,7 +865,7 @@ const EcoItemPicker: React.FC<{
             id="pdm-eco-item-type"
             data-testid="pdm-eco-item-type"
             value={entityType}
-            onChange={(e) => setEntityType(e.target.value as 'PART' | 'BOM' | 'DOCUMENT')}
+            onChange={(e) => setEntityType(e.target.value as ChangeEntityType)}
             className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
           >
             <option value="PART">PART · 품목</option>
@@ -1068,139 +951,6 @@ const EcoItemPicker: React.FC<{
         </Button>
       </div>
     </div>
-  );
-};
-
-const EcoSubmitModal: React.FC<{
-  open: boolean;
-  onClose: () => void;
-  scoped: PdmScope;
-  ecoId: string;
-  baseVersion: number | null;
-  /** baseVersion을 다시 읽는 중. 낡은 버전으로 보내지 않게 상신을 막는다. */
-  reloading: boolean;
-  onStale: () => Promise<void>;
-  onSubmitted: () => Promise<void> | void;
-}> = ({ open, onClose, scoped, ecoId, baseVersion, reloading, onStale, onSubmitted }) => {
-  const { currentUser, userDisplayName, sessionEpoch } = useSession();
-  const { selectable, memberLabel, rechooseMessage, recheckAfter } = useMemberChoices();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const membersQuery = useScopedQuery<PdmItemsResponse<PdmMember>>({
-    scopeId: scoped.id,
-    targetId: 'eco-approvers',
-    enabled: open,
-    load: (ctx) => pdmApi.listScopeMembers(scoped.id, ctx),
-  });
-  const submitMutation = useScopedMutation<EcoSubmit, PdmWriteResponse<Eco>>({
-    scopeId: scoped.id,
-    targetId: `eco-submit:${ecoId}`,
-    send: (payload, version, ctx) => pdmApi.submitEco(scoped.id, ecoId, payload, version, ctx),
-  });
-
-  useEffect(() => {
-    setSelected([]);
-    setFormError(null);
-    if (!open) submitMutation.clearError();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, sessionEpoch, ecoId]);
-
-  const approvers = selectable(
-    (membersQuery.data?.items ?? []).filter((m) => m.role === 'APPROVER'),
-    ...selected,
-  );
-  const rechooseApprovers = rechooseMessage(selected);
-
-  const submit = async () => {
-    setFormError(null);
-    if (baseVersion === null) {
-      setFormError('ECO를 다시 조회한 뒤 시도하세요.');
-      return;
-    }
-    if (selected.length === 0) {
-      setFormError('결재자를 한 명 이상 선택하세요.');
-      return;
-    }
-    const outcome = await submitMutation.run({ approverIds: selected }, baseVersion);
-    if (outcome.kind === 'applied') {
-      await onSubmitted();
-    } else if (outcome.kind === 'failed') {
-      recheckAfter(outcome.error);
-      if (isStaleVersion(outcome.error)) await onStale();
-    }
-  };
-
-  return (
-    <Modal open={open} title="ECO 결재 상신" subtitle="지정된 APPROVER만 결재할 수 있으며 자기결재는 금지됩니다." onClose={onClose} testId="pdm-eco-submit-modal">
-      <div className="space-y-4">
-        <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
-        <ErrorBanner error={toDisplayError(submitMutation.error)} />
-        <ErrorBanner error={rechooseApprovers} />
-        {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-eco-submit-error">
-            {formError}
-          </p>
-        )}
-        <p className="text-xs text-[#525252]">
-          상신하면 모든 대상이 IN_REVIEW로 동결되며, 반려·회수되면 DRAFT와 IN_WORK로 돌아갑니다.
-        </p>
-        {membersQuery.status === 'loading' ? (
-          <LoadingState label="결재자 목록을 불러오는 중입니다..." />
-        ) : approvers.length === 0 ? (
-          <EmptyState title="지정 가능한 결재자가 없습니다." description="MANAGER가 범위 멤버를 APPROVER로 지정해야 합니다." />
-        ) : (
-          <ul className="border border-[#e0e0e0] divide-y divide-[#e0e0e0]" data-testid="pdm-eco-approver-list">
-            {approvers.map((member) => {
-              const self = member.userId === currentUser?.id;
-              const checked = selected.includes(member.userId);
-              return (
-                <li key={member.userId} className="p-2.5 flex items-center justify-between gap-2">
-                  <label htmlFor={`pdm-eco-approver-${member.userId}`} className="flex items-center gap-2 text-xs text-[#161616]">
-                    <input
-                      id={`pdm-eco-approver-${member.userId}`}
-                      type="checkbox"
-                      data-testid={`pdm-eco-approver-${member.userId}`}
-                      checked={checked}
-                      disabled={self}
-                      onChange={(e) =>
-                        setSelected((prev) =>
-                          e.target.checked ? [...prev, member.userId] : prev.filter((id) => id !== member.userId),
-                        )
-                      }
-                    />
-                    <span>
-                      {memberLabel(member)} ({member.userId})
-                      {self ? ' · 자기결재 불가' : ''}
-                    </span>
-                  </label>
-                  <span className="text-[11px] text-[#525252]">APPROVER</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <p className="text-[11px] text-[#525252]">
-          {selected.length > 0
-            ? `선택된 결재자: ${selected.map((id) => userDisplayName(id)).join(' → ')}`
-            : '선택한 순서대로 순차 결재가 진행됩니다.'}
-        </p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={onClose}>
-            취소
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            disabled={submitMutation.pending || reloading || baseVersion === null || rechooseApprovers !== null}
-            data-testid="pdm-eco-submit-confirm"
-            onClick={() => void submit()}
-          >
-            {submitMutation.pending ? '상신 중...' : '결재 상신'}
-          </Button>
-        </div>
-      </div>
-    </Modal>
   );
 };
 

@@ -22,9 +22,9 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
-import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
-import { draftConflict, revisionLockedReason } from '../common/pdmDraftState';
+import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
+import { revisionLockedReason } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { lifecycleTone, PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
@@ -36,6 +36,7 @@ import {
   triggerBrowserDownload,
   validateRequiredText,
 } from '../common/pdmHelpers';
+import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
@@ -361,8 +362,6 @@ const DocumentDetailPanel: React.FC<{
   const targetId = `doc:${documentId}:${revisionParam ?? 'latest'}`;
   const fileInputId = useId();
 
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [discardOpen, setDiscardOpen] = useState(false);
   const [checkinFile, setCheckinFile] = useState<File | null>(null);
   const [checkinNote, setCheckinNote] = useState('');
   const [fileInputKey, setFileInputKey] = useState(0);
@@ -374,8 +373,6 @@ const DocumentDetailPanel: React.FC<{
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setValidationError(null);
-    setDiscardOpen(false);
     setCheckinFile(null);
     setCheckinNote('');
     setDownloadMessage(null);
@@ -407,20 +404,26 @@ const DocumentDetailPanel: React.FC<{
     item.revision.state === 'IN_WORK' &&
     item.checkout?.baseRevisionId === item.revision.revisionId;
 
-  const snapshot =
-    editable && detailQuery.data
-      ? { value: { title: detailQuery.data.item.title }, version: detailQuery.data.scopeVersion }
-      : null;
-  const draft = useVersionedDraft<{ title: string }>({ scopeId: scoped.id, targetId, snapshot });
-  const save = useScopedMutation<DocumentPut, PdmWriteResponse<PdmDocument>>({
+  const editor = usePdmDraftSave<PdmDocument, { title: string }, DocumentPut>({
     scopeId: scoped.id,
     targetId,
+    detailQuery,
+    editable,
+    toValue: ({ title }) => ({ title }),
+    validate: (value) => validateRequiredText(value.title, '제목', 200),
+    toPayload: (value) => ({ title: value.title.trim() }),
     send: (payload, version, ctx) => pdmApi.putDocument(scoped.id, documentId, payload, version, ctx),
+    reloadAfterSave: async () => {
+      await detailQuery.reload();
+      await listQuery.reload();
+    },
     onLateScopeChange: () => {
       void detailQuery.reload();
       void listQuery.reload();
     },
   });
+  // 검사 오류 한 칸을 편집, 체크아웃, 체크인이 함께 쓴다.
+  const { draft, conflict, validationError, setValidationError } = editor;
   const checkoutMutation = useScopedMutation<void, PdmWriteResponse<PdmDocument>>({
     scopeId: scoped.id,
     targetId: `doc-checkout:${documentId}`,
@@ -451,17 +454,13 @@ const DocumentDetailPanel: React.FC<{
   const canRevise = !!item && permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED';
   const revisionBlocked = revisionOpen && (item?.revision.revisionId !== revisionBaseId || !canRevise);
 
-  const stale = isStaleVersion(save.error);
-  const conflict = draftConflict(stale, draft.remote);
   const actionError =
-    save.error && !stale
-      ? save.error
-      : checkoutMutation.error ??
-        cancelMutation.error ??
-        checkinMutation.error ??
-        revisionMutation.error ??
-        downloadMutation.error;
-  const validationSummary = validationError ?? (save.error && !stale ? toDisplayError(save.error) : null);
+    editor.saveError ??
+    checkoutMutation.error ??
+    cancelMutation.error ??
+    checkinMutation.error ??
+    revisionMutation.error ??
+    downloadMutation.error;
 
   const showRevision = (revisionId: string | null) => {
     const next = new URLSearchParams(searchParams);
@@ -493,29 +492,6 @@ const DocumentDetailPanel: React.FC<{
     } else if (outcome.kind === 'failed') {
       await detailQuery.reload();
       await listQuery.reload();
-    }
-  };
-
-  const submitTitle = async () => {
-    setValidationError(null);
-    if (!draft.value) return;
-    const titleError = validateRequiredText(draft.value.title, '제목', 200);
-    if (titleError) {
-      setValidationError(titleError);
-      return;
-    }
-    const submitted = draft.submission();
-    if (!submitted) return;
-    const outcome = await save.run({ title: submitted.value.title.trim() }, submitted.baseVersion);
-    if (outcome.kind === 'applied') {
-      draft.markSaved(submitted, {
-        value: { title: outcome.result.result.title },
-        version: outcome.result.scopeVersion,
-      });
-      await detailQuery.reload();
-      await listQuery.reload();
-    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
-      await detailQuery.reload();
     }
   };
 
@@ -648,7 +624,7 @@ const DocumentDetailPanel: React.FC<{
               className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
               onSubmit={(e) => {
                 e.preventDefault();
-                void submitTitle();
+                void editor.submit();
               }}
               data-testid="pdm-doc-edit-form"
             >
@@ -656,33 +632,11 @@ const DocumentDetailPanel: React.FC<{
                 <h3 className="text-sm font-semibold text-[#161616]">문서 정보 편집</h3>
                 <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
                   {draft.dirty && <span data-testid="pdm-doc-dirty-indicator">수정됨</span>}
-                  {save.pending && <span>저장 중...</span>}
+                  {editor.pending && <span>저장 중...</span>}
                   <span className="font-mono-num">기준 v{draft.baseVersion}</span>
                 </div>
               </div>
-              {conflict && (
-                <PdmDraftConflictNotice
-                  kind={conflict.kind}
-                  remoteVersion={conflict.remoteVersion}
-                  reloading={detailQuery.status === 'refreshing'}
-                  onReload={() => void detailQuery.reload()}
-                  onRebase={() => {
-                    draft.rebase();
-                    save.clearError();
-                    setValidationError(null);
-                  }}
-                  onDiscard={() => setDiscardOpen(true)}
-                />
-              )}
-              {validationSummary && !conflict && (
-                <ErrorBanner
-                  error={validationSummary}
-                  onDismiss={() => {
-                    setValidationError(null);
-                    save.clearError();
-                  }}
-                />
-              )}
+              <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
               <div>
                 <label htmlFor="pdm-doc-edit-title" className="block text-xs font-semibold text-[#161616] mb-1">
                   제목
@@ -704,17 +658,17 @@ const DocumentDetailPanel: React.FC<{
                   size="sm"
                   type="submit"
                   data-testid="pdm-doc-save-btn"
-                  disabled={!draft.dirty || save.pending || !!conflict}
+                  disabled={!draft.dirty || editor.pending || !!conflict}
                   disabledReason={conflict ? '충돌을 먼저 해결하세요.' : !draft.dirty ? '변경된 내용이 없습니다.' : undefined}
                 >
-                  {save.pending ? '저장 중...' : '저장'}
+                  {editor.pending ? '저장 중...' : '저장'}
                 </Button>
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-doc-discard-btn"
-                  disabled={!draft.dirty || save.pending}
-                  onClick={() => setDiscardOpen(true)}
+                  disabled={!draft.dirty || editor.pending}
+                  onClick={() => editor.setDiscardOpen(true)}
                 >
                   변경 버리기
                 </Button>
@@ -998,27 +952,9 @@ const DocumentDetailPanel: React.FC<{
         </div>
       )}
 
-      <Modal open={discardOpen} title="변경 내용을 버릴까요?" onClose={() => setDiscardOpen(false)} testId="pdm-doc-discard-modal">
-        <p className="text-sm text-[#161616]">저장하지 않은 제목 변경을 버리고 최신 서버 내용으로 되돌립니다.</p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={() => setDiscardOpen(false)}>
-            취소
-          </Button>
-          <Button
-            variant="danger"
-            size="md"
-            data-testid="pdm-doc-discard-confirm"
-            onClick={() => {
-              draft.discard();
-              save.clearError();
-              setValidationError(null);
-              setDiscardOpen(false);
-            }}
-          >
-            버리기
-          </Button>
-        </div>
-      </Modal>
+      <PdmDiscardDraftModal editor={editor} testIdPrefix="pdm-doc">
+        저장하지 않은 제목 변경을 버리고 최신 서버 내용으로 되돌립니다.
+      </PdmDiscardDraftModal>
 
       <Modal
         open={revisionOpen}

@@ -24,6 +24,7 @@ import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
+import { partUrl } from '../common/pdmLinks';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { BomContainer } from './BomContainer';
@@ -56,11 +57,7 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
           key={scopeState.scope.id}
           scope={scopeState.scope}
           View={View}
-          onOpenPart={(partId, revisionId) =>
-            navigate(
-              `/pdm/parts?scope=${encodeURIComponent(scopeState.scope!.id)}&part=${encodeURIComponent(partId)}&revision=${encodeURIComponent(revisionId)}`,
-            )
-          }
+          onOpenPart={(partId, revisionId) => navigate(partUrl(scopeState.scope!.id, partId, revisionId))}
         />
       ) : (
         <PdmNoScope scopeState={scopeState} />

@@ -7,7 +7,8 @@ import type { Approval, BomDetail, Eco, EcoImpactEvidence, EcoItem, PdmItemRespo
 import { Button, StatusBadge } from '../../../components/CarbonUI';
 import { useScopedQuery, type ScopedQuery } from '../../../hooks';
 import { formatPdmRevisionLabel } from '../common/pdmHelpers';
-import { bomUrl, LINK, WRAP } from './EcoImpactPanel';
+import { bomUrl } from '../common/pdmLinks';
+import { LINK, WRAP } from './EcoImpactPanel';
 
 /** 화면 전체에서 한꺼번에 보내는 MBOM 상세 조회의 최대 수. 나머지는 차례를 기다린다. */
 export const MBOM_WARNING_CONCURRENCY = 4;
