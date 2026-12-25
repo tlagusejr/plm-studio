@@ -129,13 +129,32 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
         assertThat(pdm.version).isEqualTo(pdmVersion)
     }
 
-    /** 두 프로젝트가 같은 두 범위를 반대 순서로 지정해도 범위를 ID 순으로 잠그므로 교착 없이 모두 통과한다. */
+    /** 두 프로젝트의 고정 목록(`target_id` 순)이 같은 두 범위를 반대 순서로 가리켜도 범위를 ID 순으로 잠그므로 교착 없이 모두 통과한다. */
     @Test
     fun mysqlTwoProjectsSharingScopesDoNotDeadlock() {
         val other = newPdmScope().also { it.member(pm, "EDITOR") }
         val (firstScope, secondScope) = listOf(pdm, other).sortedBy { it.id }
 
-        data class PendingApproval(val projectId: String, val gateId: String, val run: () -> Reply)
+        data class PendingApproval(
+            val projectId: String,
+            val gateId: String,
+            val items: List<Item>,
+            val sealedScopes: List<String>,
+            val run: () -> Reply,
+        )
+
+        /** 고정 목록(`target_id` 순)의 범위 순서가 각각 `[firstScope, secondScope]`와 `[secondScope, firstScope]`가 되는 서로 다른 품목 쌍. */
+        fun opposingPartPairs(): Pair<List<Item>, List<Item>> {
+            var forward: List<Item>? = null
+            var reverse: List<Item>? = null
+            while (forward == null || reverse == null) {
+                val firstPart = firstScope.releasedPart()
+                val secondPart = secondScope.releasedPart()
+                if (firstPart.id < secondPart.id && forward == null) forward = listOf(firstPart, secondPart)
+                else if (secondPart.id < firstPart.id && reverse == null) reverse = listOf(secondPart, firstPart)
+            }
+            return forward to reverse
+        }
 
         fun prepare(items: List<Item>): PendingApproval {
             newProject()
@@ -143,17 +162,21 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
             submit()
             val projectId = id
             val gateId = gate
+            val sealedScopes = evidenceOf(approval).map { it["pdm_scope_id"].toString() }
             val url = "/approvals/$approval/approve"
             val expected = version
-            return PendingApproval(projectId, gateId) { call("POST", url, qa, expected) }
+            return PendingApproval(projectId, gateId, items, sealedScopes) { call("POST", url, qa, expected) }
         }
 
+        val (forwardParts, reverseParts) = opposingPartPairs()
+
         // 두 번째 범위를 외부 연결이 잡고 있는 동안 선행 승인이 첫 번째 범위 잠금을 쥔 채 두 번째 범위에서 멈추고,
-        // 반대 순서로 지정한 후행 승인도 같은 ID 순 잠금으로 첫 번째 범위에서 대기하도록 동기화한다.
+        // 고정 목록(target_id 순)이 반대 범위 순서를 갖는 후행 승인도 같은 ID 순 잠금으로 첫 번째 범위에서 대기하도록 동기화한다.
         listOf(false, true).forEach { reverseFirst ->
-            val parts = listOf(firstScope.releasedPart(), secondScope.releasedPart())
-            val forward = prepare(parts)
-            val reverse = prepare(parts.reversed())
+            val forward = prepare(forwardParts)
+            val reverse = prepare(reverseParts)
+            assertThat(forward.sealedScopes).containsExactly(firstScope.id, secondScope.id)
+            assertThat(reverse.sealedScopes).containsExactly(secondScope.id, firstScope.id)
             val (leadingTarget, trailingTarget) = if (reverseFirst) reverse to forward else forward to reverse
 
             val (leadingReply, trailingReply) = MysqlLockWait.holdingConnection(dataSource) { holder ->
@@ -185,17 +208,20 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
             trailingReply.expect(200)
             listOf(leadingTarget, trailingTarget).forEach { target ->
                 assertThat(pinnedParts(target.projectId, target.gateId))
-                    .containsExactlyInAnyOrderElementsOf(parts.map { it.revisionId })
+                    .containsExactlyInAnyOrderElementsOf(target.items.map { it.revisionId })
             }
         }
 
-        val parts = listOf(firstScope.releasedPart(), secondScope.releasedPart())
-        val forward = prepare(parts)
-        val reverse = prepare(parts.reversed())
-        race(forward.run, reverse.run).forEach { it.expect(200) }
-        listOf(forward, reverse).forEach { target ->
-            assertThat(pinnedParts(target.projectId, target.gateId))
-                .containsExactlyInAnyOrderElementsOf(parts.map { it.revisionId })
+        repeat(3) {
+            val forward = prepare(forwardParts)
+            val reverse = prepare(reverseParts)
+            assertThat(forward.sealedScopes).containsExactly(firstScope.id, secondScope.id)
+            assertThat(reverse.sealedScopes).containsExactly(secondScope.id, firstScope.id)
+            race(forward.run, reverse.run).forEach { it.expect(200) }
+            listOf(forward, reverse).forEach { target ->
+                assertThat(pinnedParts(target.projectId, target.gateId))
+                    .containsExactlyInAnyOrderElementsOf(target.items.map { it.revisionId })
+            }
         }
     }
 
