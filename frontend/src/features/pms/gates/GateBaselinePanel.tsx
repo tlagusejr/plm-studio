@@ -1,9 +1,11 @@
 import React, { useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
 import { formatUtcDateTime } from '../../../api/labels';
-import type { GateBaseline, GateBaselineItem } from '../../../api/types';
+import type { GateBaseline, GateBaselineItem, GatePdmBaseline, GatePdmBaselineItem, GatePdmTarget } from '../../../api/types';
 import { Button } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { pdmTargetTypeLabel, pdmTargetUrl, RESTRICTED_ITEMS_TEXT } from './GatePdmTargets';
 
 interface GateBaselinePanelProps {
   projectId: string;
@@ -18,7 +20,14 @@ const TYPE_LABELS: Record<string, string> = {
   'PMS/DELIVERABLE': '산출물',
 };
 
-function typeLabel({ ref }: GateBaselineItem): string {
+/** 서버가 읽을 수 있다고 확인해 준 PDM 항목인지. usage는 PDM 대상이 있는 기준선에만 있다. */
+function isPdmItem(item: GateBaselineItem | GatePdmBaselineItem): item is GatePdmBaselineItem {
+  return 'usage' in item && item.ref.module === 'PDM';
+}
+
+function typeLabel(item: GateBaselineItem | GatePdmBaselineItem): string {
+  if (isPdmItem(item)) return pdmTargetTypeLabel(item);
+  const { ref } = item;
   const key = `${ref.module}/${ref.entityType}`;
   return TYPE_LABELS[key] ?? key;
 }
@@ -34,10 +43,20 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
   const { getRequestContext, userDisplayName } = useSession();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [baseline, setBaseline] = useState<GateBaseline | null>(null);
+  const [baseline, setBaseline] = useState<GateBaseline | GatePdmBaseline | null>(null);
+  const [targets, setTargets] = useState<GatePdmTarget[]>([]);
   const [error, setError] = useState<string | null>(null);
   const panelId = useId();
   const toggleLabel = open ? '고정된 항목 접기' : '고정된 항목 보기';
+
+  /** 기준선 항목에는 PDM 범위가 없어 지정 목록에서 찾는다. 실패하면 화면 연결만 빠진다. */
+  const loadTargets = async () => {
+    try {
+      setTargets((await plmApi.listGatePdmTargets(projectId, gateId, getRequestContext())).items);
+    } catch {
+      setTargets([]);
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -46,6 +65,7 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
       const loaded = await plmApi.getGateBaseline(projectId, gateId, getRequestContext());
       if (loaded.projectVersion > knownVersion) onRemoteVersionDetected(loaded.projectVersion);
       setBaseline(loaded);
+      if (loaded.items.some(isPdmItem)) void loadTargets();
     } catch (err) {
       if (isAbortError(err)) return;
       setError(err instanceof ApiError ? err.message : String(err));
@@ -87,19 +107,35 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
               {formatUtcDateTime(baseline.createdAt)} · {userDisplayName(baseline.createdBy)}
             </p>
             <ul className="space-y-1.5" aria-label={`${gateLabel} 기준선 항목`}>
-              {baseline.items.map((item) => (
-                <li
-                  key={`${item.ref.module}/${item.ref.entityType}/${item.ref.entityId}`}
-                  className="border border-[#e0e0e0] bg-white p-2"
-                >
-                  <p className="text-[11px] text-[#525252]">{typeLabel(item)}</p>
-                  <p className="text-[#161616] break-all">{item.name ?? item.ref.entityId}</p>
-                  <p className="font-mono-num text-[11px] text-[#525252] break-all">
-                    고정 개정 {item.revisionLabel ?? item.ref.revisionId}
-                  </p>
-                </li>
-              ))}
+              {baseline.items.map((item) => {
+                const target = isPdmItem(item)
+                  ? targets.find(({ ref }) => ref.entityType === item.ref.entityType && ref.entityId === item.ref.entityId)
+                  : undefined;
+                return (
+                  <li
+                    key={`${item.ref.module}/${item.ref.entityType}/${item.ref.entityId}`}
+                    className="border border-[#e0e0e0] bg-white p-2"
+                  >
+                    <p className="text-[11px] text-[#525252]">{typeLabel(item)}</p>
+                    <p className="text-[#161616] break-all">
+                      {target ? (
+                        <Link to={pdmTargetUrl(target)} className="text-[#0f62fe] hover:underline">
+                          {target.number} {item.name}
+                        </Link>
+                      ) : (
+                        (item.name ?? item.ref.entityId)
+                      )}
+                    </p>
+                    <p className="font-mono-num text-[11px] text-[#525252] break-all">
+                      고정 개정 {item.revisionLabel ?? item.ref.revisionId}
+                    </p>
+                  </li>
+                );
+              })}
             </ul>
+            {'hasRestrictedItems' in baseline && baseline.hasRestrictedItems && (
+              <p className="text-[#525252]">{RESTRICTED_ITEMS_TEXT}</p>
+            )}
           </>
         )}
       </div>
