@@ -73,7 +73,20 @@ class PdmBomLine(
     var unit: String,
     @Column(name = "note", length = 1000)
     var note: String?,
-) : VersionedEntity()
+) : VersionedEntity() {
+    /** 다른 개정에 넣을 새 행. 개정 사이에 라인을 옮길 때는 모두 이 함수를 쓰고, 열을 더하면 여기에도 더한다. */
+    internal fun copyTo(bomRevisionId: String, lineKey: String) = PdmBomLine(
+        bomRevisionId = bomRevisionId,
+        lineKey = lineKey,
+        sortNo = sortNo,
+        childPartId = childPartId,
+        childPartRevisionId = childPartRevisionId,
+        childBomRevisionId = childBomRevisionId,
+        quantity = quantity,
+        unit = unit,
+        note = note,
+    )
+}
 
 /** 순환 검사에 쓰는 라인의 연결만 담은 읽기 전용 투영. */
 data class BomEdge(
