@@ -26,11 +26,14 @@ export const IMPACT_MORE_ROWS = 50;
 export const IMPACT_COLLAPSE_TARGETS = 3;
 export const IMPACT_COLLAPSE_ROWS = 4;
 
-const LINK = 'text-[#0f62fe] underline underline-offset-2';
+export const LINK = 'text-[#0f62fe] underline underline-offset-2';
 /** 긴 번호·이름은 칸 안에서 줄을 바꾼다. */
-const WRAP = 'min-w-0 [overflow-wrap:anywhere]';
+export const WRAP = 'min-w-0 [overflow-wrap:anywhere]';
 
 const TYPE_LABELS: Record<string, string> = { PART: '품목', BOM: 'BOM', DOCUMENT: '문서' };
+
+/** BOM은 서버가 준 용도로 구분한다. 용도가 없는 저장된 근거는 추측하지 않고 BOM으로 둔다. */
+const typeLabel = ({ usage, entityType }: EcoItem) => usage ?? TYPE_LABELS[entityType] ?? entityType;
 
 type ViewState = 'NO_IMPACT' | 'IMPACT' | Exclude<EcoImpactStatus, 'CALCULATED'>;
 
@@ -51,7 +54,7 @@ function partUrl(scopeId: string, partId: string, revisionId: string): string {
   return `/pdm/parts?${new URLSearchParams({ scope: scopeId, part: partId, revision: revisionId })}`;
 }
 
-function bomUrl(scopeId: string, bomId: string, revisionId: string): string {
+export function bomUrl(scopeId: string, bomId: string, revisionId: string): string {
   return `/pdm/bom?${new URLSearchParams({ scope: scopeId, bom: bomId, bomRev: revisionId })}`;
 }
 
@@ -194,7 +197,7 @@ const TargetRevisions: React.FC<{ scopeId: string; target: EcoItem }> = ({ scope
 /** 대상 하나의 영향 내용. 펼친 카드와 접었다 편 요약이 같이 쓴다. */
 const TargetImpact: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNames: PartNames }> = ({ scopeId, item, rootPartNames }) => {
   const state = viewState(item);
-  const type = TYPE_LABELS[item.target.entityType] ?? item.target.entityType;
+  const type = typeLabel(item.target);
   return (
     <>
       {state === 'FIRST_RELEASE' && <p>변경 전 개정이 없어 비교할 영향이 없습니다.</p>}
@@ -249,7 +252,7 @@ const CollapsedTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPart
   const bodyId = useId();
   const { target } = item;
   const badge = STATE_BADGES[viewState(item)];
-  const type = TYPE_LABELS[target.entityType] ?? target.entityType;
+  const type = typeLabel(target);
   const count = countText(item);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
@@ -287,7 +290,7 @@ const ImpactTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNam
   const { target } = item;
   const state = viewState(item);
   const badge = STATE_BADGES[state];
-  const type = TYPE_LABELS[target.entityType] ?? target.entityType;
+  const type = typeLabel(target);
   return (
     <li className="border border-[#e0e0e0] min-w-0" aria-label={`${type} ${target.number} 영향`}>
       <div className="bg-[#f4f4f4] p-2.5 space-y-1 text-xs">
@@ -423,7 +426,7 @@ const LineSide: React.FC<{ scopeId: string; title: string; line: BomLineView | n
         {line.childBomId && line.childBomRevisionId && (
           <p>
             <Link className={LINK} to={bomUrl(scopeId, line.childBomId, line.childBomRevisionId)}>
-              하위 BOM{' '}
+              하위 {line.childBomUsage ?? 'BOM'}{' '}
               {line.childBomRevisionLabel && line.childBomIteration != null
                 ? `${formatPdmRevisionLabel(line.childBomRevisionLabel, line.childBomIteration)} `
                 : ''}
