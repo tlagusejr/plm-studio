@@ -442,13 +442,21 @@ describe('주소에 scope가 없을 때 범위 목록 재조회', () => {
       const match = /^\/api\/v1\/pdm\/scopes\/([^/]+)(\/.*)$/.exec(req.pathname);
       if (!match) return undefined;
       const [, scopeId, rest] = match;
+      const scopeParts: Record<string, string[]> = {
+        'scope-1': ['item-1', 'item-2'],
+        'scope-2': ['item-b1'],
+      };
       if (rest === '/parts') {
-        const items = scopeId === 'scope-1' ? [PART.item('item-1'), PART.item('item-2')] : [];
+        const items = (scopeParts[scopeId] ?? []).map((id) => PART.item(id));
         return jsonResponse({ scopeVersion: 5, items });
       }
-      if (rest === '/parts/item-1') {
-        if (scopeId !== 'scope-1') return apiErrorResponse(404, 'NOT_FOUND', '품목을 찾을 수 없습니다.');
-        return jsonResponse({ scopeVersion: 5, item: PART.item('item-1') });
+      const partMatch = /^\/parts\/([^/]+)$/.exec(rest);
+      if (partMatch) {
+        const partId = partMatch[1];
+        if (!(scopeParts[scopeId] ?? []).includes(partId)) {
+          return apiErrorResponse(404, 'NOT_FOUND', '품목을 찾을 수 없습니다.');
+        }
+        return jsonResponse({ scopeVersion: 5, item: PART.item(partId) });
       }
       if (rest === '/members') return jsonResponse({ scopeVersion: 5, items: [] });
       if (req.method === 'GET') return jsonResponse({ scopeVersion: 5, items: [] });
@@ -557,5 +565,68 @@ describe('주소에 scope가 없을 때 범위 목록 재조회', () => {
     server.setScopes('pm', []);
     await user.click(screen.getByTestId('pdm-scope-refresh-btn'));
     expect(await screen.findByText('접근 가능한 PDM 범위가 없습니다.')).toBeInTheDocument();
+  });
+
+  it('UNSAVED-16 다른 범위로 전환한 뒤 scope 없는 주소로 뒤로 가면 원래 범위와 대상을 보여 준다', async () => {
+    const scope1 = makeScope({ id: 'scope-1', code: 'PDM-001', name: '첫 범위', scopeVersion: 5 });
+    const scope2 = makeScope({ id: 'scope-2', code: 'PDM-002', name: '둘째 범위', scopeVersion: 5 });
+    setupScopeReloadServer({ pm: [scope1, scope2] });
+
+    window.history.replaceState(null, '', '/pdm/parts');
+    try {
+      render(
+        <BrowserRouter>
+          <SessionProvider initialLogin="pm">
+            <AppRoutes />
+            <Where />
+          </SessionProvider>
+        </BrowserRouter>,
+      );
+      const user = userEvent.setup();
+      await user.click(await screen.findByTestId('pdm-part-row-item-1'));
+      await waitFor(() => expect(screen.getByTestId('pdm-part-edit-name')).toHaveValue('처음 item-1'));
+      await user.click(screen.getByTestId('pdm-part-row-item-2'));
+      await waitFor(() => expect(screen.getByTestId('pdm-part-edit-name')).toHaveValue('처음 item-2'));
+
+      await user.selectOptions(screen.getByTestId('pdm-scope-select'), 'scope-2');
+      await waitFor(() => expect(where()).toBe('/pdm/parts?scope=scope-2'));
+      expect(await screen.findByTestId('pdm-part-row-item-b1')).toBeInTheDocument();
+
+      act(() => window.history.back());
+      await waitFor(() => expect(where()).toBe('/pdm/parts?part=item-1'));
+      await waitFor(() => expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1'));
+      expect(await screen.findByTestId('pdm-part-edit-name')).toHaveValue('처음 item-1');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('UNSAVED-17 주소로 다른 범위를 고른 뒤 같은 메뉴를 다시 누르면 첫 범위로 돌아가 새로고침해도 대상이 유지된다', async () => {
+    const scope1 = makeScope({ id: 'scope-1', code: 'PDM-001', name: '첫 범위', scopeVersion: 5 });
+    const scope2 = makeScope({ id: 'scope-2', code: 'PDM-002', name: '둘째 범위', scopeVersion: 5 });
+    setupScopeReloadServer({ pm: [scope1, scope2] });
+
+    const firstMount = renderWithProviders(<><AppRoutes /><Where /></>, {
+      entries: ['/pdm/parts?scope=scope-2'],
+      login: 'pm',
+    });
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-2'));
+    expect(await screen.findByTestId('pdm-part-row-item-b1')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: '품목' }));
+    await waitFor(() => expect(where()).toBe('/pdm/parts'));
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1'));
+
+    await user.click(await screen.findByTestId('pdm-part-row-item-1'));
+    await waitFor(() => expect(where()).toBe('/pdm/parts?part=item-1'));
+    expect(await screen.findByTestId('pdm-part-edit-name')).toHaveValue('처음 item-1');
+
+    // 새로고침을 흉내 내어 같은 주소(/pdm/parts?part=item-1)로 다시 열어도 같은 범위와 대상이 보인다.
+    const addressAfterSelect = where()!;
+    firstMount.unmount();
+    renderWithProviders(<><AppRoutes /><Where /></>, { entries: [addressAfterSelect], login: 'pm' });
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1'));
+    expect(await screen.findByTestId('pdm-part-edit-name')).toHaveValue('처음 item-1');
   });
 });

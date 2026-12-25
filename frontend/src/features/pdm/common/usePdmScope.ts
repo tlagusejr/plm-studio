@@ -60,7 +60,9 @@ export function usePdmScope(): PdmScopeState {
     [scopes, requested, lastScopeId],
   );
 
-  const nextScopeId = scope?.id ?? null;
+  // 주소의 scope로 고른 범위는 기억하지 않는다. scope 없는 기록으로 뒤로 가거나 메뉴를 다시 열었을 때
+  // 이전의 명시적 scope가 남지 않도록, fallback으로 보여 준 범위만 세션 안에서 유지한다.
+  const nextScopeId = scope !== null && scope.id === requested ? lastScopeId : (scope?.id ?? null);
   if (lastScope.sessionKey !== sessionKey || lastScope.scopeId !== nextScopeId) {
     setLastScope({ sessionKey, scopeId: nextScopeId });
   }
