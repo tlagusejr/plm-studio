@@ -13,6 +13,7 @@ import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import studio.plm.app.demo.DemoSeedService
+import studio.plm.core.testkit.UserDeactivator
 import studio.plm.core.user.UserService
 import studio.plm.pms.api.DemoContributor
 
@@ -24,6 +25,7 @@ class DemoModeTest(
     @Autowired private val mvc: MockMvc,
     @Autowired private val seeds: DemoSeedService,
     @Autowired private val users: UserService,
+    @Autowired private val deactivator: UserDeactivator,
     @Autowired private val jdbc: JdbcClient,
 ) {
     @Test
@@ -49,7 +51,7 @@ class DemoModeTest(
     @Test
     fun `me는 헤더 누락·중복·미존재·비활성이면 401이다`() {
         val inactive = users.create("inactive-demo", "비활성")
-        users.deactivate(inactive.id)
+        deactivator.deactivate(inactive.id)
 
         mvc.get("/api/v1/me").andExpect { status { isUnauthorized() } }
         mvc.get("/api/v1/me") { header("X-Demo-User", "pm", "admin") }.andExpect { status { isUnauthorized() } }
