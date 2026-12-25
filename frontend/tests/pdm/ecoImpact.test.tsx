@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link } from 'react-router-dom';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
-import type { Eco, EcoImpact, EcoImpactItem, EcoItem, WhereUsedStep } from '../../src/api/types';
+import type { BomLineView, Eco, EcoImpact, EcoImpactItem, EcoItem, WhereUsedStep } from '../../src/api/types';
 import { useSession } from '../../src/context/SessionContext';
 import {
   apiErrorResponse,
@@ -210,6 +210,40 @@ describe('ECO 변경 영향', () => {
       'href',
       '/pdm/parts?scope=scope-1&part=part-child&revision=rev-child-a1',
     );
+  });
+
+  it('shows the child BOM revision on each side and only the link when old evidence has none', async () => {
+    const pinned = (revisionId: string, revision: Partial<BomLineView> = {}) =>
+      makeLine({ childBomId: 'bom-sub', childBomRevisionId: revisionId, ...revision });
+    serve(() =>
+      impactResponse([
+        impactItem({
+          target: target({ entityType: 'BOM', entityId: 'bom-1', number: 'P-ROOT' }),
+          usedIn: null,
+          supersededBomRevisionIds: null,
+          lineChanges: [
+            {
+              lineKey: 'k1',
+              kinds: ['REVISION_CHANGED'],
+              before: pinned('sub-a1', { childBomRevisionLabel: 'A', childBomIteration: 1 }),
+              after: pinned('sub-b1', { childBomRevisionLabel: 'B', childBomIteration: 1 }),
+            },
+            { lineKey: 'k2', kinds: ['REMOVED'], before: pinned('sub-old'), after: null },
+            { lineKey: 'k3', kinds: ['ADDED'], before: null, after: makeLine() },
+          ],
+        }),
+      ]),
+    );
+    renderPage();
+
+    const list = await within(await panel()).findByRole('list', { name: 'BOM 행 차이' });
+    const links = within(list).getAllByRole('link', { name: /하위 BOM/ });
+    expect(links.map((link) => link.textContent)).toEqual([
+      '하위 BOM A.1 열기 (P-2001)',
+      '하위 BOM B.1 열기 (P-2001)',
+      '하위 BOM 열기 (P-2001)',
+    ]);
+    expect(links.map((link) => new URL(link.getAttribute('href')!, 'http://x').searchParams.get('bomRev'))).toEqual(['sub-a1', 'sub-b1', 'sub-old']);
   });
 
   it('renders hundreds of paths in steps and moves focus to the newly shown path', async () => {

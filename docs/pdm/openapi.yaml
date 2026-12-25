@@ -1586,6 +1586,8 @@ components:
         quantity: {type: string}
         unit: {type: string}
         note: {nullable: true, type: string}
+        childBomRevisionLabel: {nullable: true, description: '하위로 고정한 BOM 개정의 이름. 고정하지 않은 행과 이 필드가 생기기 전에 저장한 ECO 영향 근거에서는 null로 보내지 않고 뺀다.', type: string}
+        childBomIteration: {nullable: true, description: '하위로 고정한 BOM 개정의 반복 번호. childBomRevisionLabel과 함께 있거나 함께 빠진다.', type: integer}
     BomDetail:
       type: object
       required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision, latestRevisionId, lines, source, lineMappings, unmappedSourceLineKeys, unmappedLineKeys, quantityComparisons]

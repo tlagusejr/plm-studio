@@ -297,7 +297,11 @@ const LineSide: React.FC<{ scopeId: string; title: string; line: BomLineView | n
         {line.childBomId && line.childBomRevisionId && (
           <p>
             <Link className={LINK} to={bomUrl(scopeId, line.childBomId, line.childBomRevisionId)}>
-              하위 BOM 열기<span className="sr-only"> ({line.childPartNumber})</span>
+              하위 BOM{' '}
+              {line.childBomRevisionLabel && line.childBomIteration != null
+                ? `${formatPdmRevisionLabel(line.childBomRevisionLabel, line.childBomIteration)} `
+                : ''}
+              열기<span className="sr-only"> ({line.childPartNumber})</span>
             </Link>
           </p>
         )}
