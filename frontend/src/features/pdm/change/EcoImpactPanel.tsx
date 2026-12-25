@@ -106,6 +106,12 @@ export const EcoImpactPanel: React.FC<{
   });
   const impact = query.data?.item ?? null;
   const busy = query.status === 'loading' || query.status === 'refreshing';
+  // 다시 계산에 실패한 뒤 남은 결과. 다시 시도하는 동안에도 표시가 남고, 새 결과를 받으면 값이 달라져 사라진다.
+  const [staleImpact, setStaleImpact] = useState<EcoImpact | null>(null);
+  useEffect(() => {
+    if (query.status === 'error') setStaleImpact(impact);
+  }, [query.status, impact]);
+  const stale = impact !== null && impact === staleImpact;
 
   return (
     <section className="border border-[#e0e0e0] p-3 space-y-3 min-w-0" aria-label="변경 영향" data-testid="pdm-eco-impact">
@@ -129,6 +135,15 @@ export const EcoImpactPanel: React.FC<{
       <ErrorBanner error={toDisplayError(query.error)} onReload={() => void query.reload()} />
 
       {busy && <LoadingState label="변경 영향을 계산하는 중입니다..." />}
+
+      {/* 낭독기가 놓치지 않도록 영역은 늘 두고 글만 넣는다. 비었을 때는 자리를 차지하지 않는다. */}
+      <div role="status" className="!mt-0" data-testid="pdm-eco-impact-stale">
+        {stale && (
+          <p className="mt-3 border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
+            아래는 이전 계산 결과입니다. 지금의 영향과 다를 수 있습니다.
+          </p>
+        )}
+      </div>
 
       {!impact ? (
         query.status === 'error' && <p className="text-xs text-[#525252]">영향을 확인하지 못했습니다. 영향이 없다는 뜻이 아닙니다.</p>

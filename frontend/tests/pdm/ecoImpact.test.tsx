@@ -157,6 +157,60 @@ describe('ECO 변경 영향', () => {
     expect(await within(region).findByText('영향 없음')).toBeInTheDocument();
   });
 
+  it('keeps the last result after a failed recalculation, marks it as old and clears the mark on success', async () => {
+    let reply: () => Response | Promise<Response> = () => impactResponse([impactItem()]);
+    serve(() => reply());
+    renderPage();
+
+    const region = await panel();
+    await within(region).findByText('영향 없음');
+    const old = () => within(region).queryByText(/이전 계산 결과입니다/);
+    expect(old()).not.toBeInTheDocument();
+    // 낭독기가 놓치지 않도록 안내가 들어갈 영역은 처음부터 있다.
+    const status = within(region).getByTestId('pdm-eco-impact-stale');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status).toBeEmptyDOMElement();
+
+    const user = userEvent.setup();
+    const reload = within(region).getByTestId('pdm-eco-impact-reload');
+    reply = () => apiErrorResponse(500, 'INTERNAL', '계산 실패');
+    await user.click(reload);
+    await waitFor(() => expect(status).toHaveTextContent('이전 계산 결과입니다'));
+    expect(within(region).getByRole('alert')).toHaveTextContent('계산 실패');
+    expect(within(region).getByText('영향 없음')).toBeInTheDocument();
+
+    // 다시 계산하는 동안에도 보이는 값은 이전 결과다.
+    let release!: (res: Response) => void;
+    reply = () => new Promise<Response>((resolve) => (release = resolve));
+    await user.click(reload);
+    expect(within(region).getByText('변경 영향을 계산하는 중입니다...')).toBeInTheDocument();
+    expect(old()).toBeInTheDocument();
+    await waitFor(() => expect(release).toBeDefined());
+    release(impactResponse([impactItem({ status: 'PARTIAL' })]));
+    expect(await within(region).findByText('일부만 계산됨')).toBeInTheDocument();
+    expect(old()).not.toBeInTheDocument();
+  });
+
+  it('does not mark the result of another user as old after a failed recalculation', async () => {
+    let fail = false;
+    serve((req) => (req.demoUser === 'pm' && fail ? apiErrorResponse(500, 'INTERNAL') : impactResponse([impactItem()])));
+    const Switcher = () => {
+      const { switchUser } = useSession();
+      return <button onClick={() => switchUser('engineer')}>switch</button>;
+    };
+    renderPage(<Switcher />);
+
+    await within(await panel()).findByText('영향 없음');
+    fail = true;
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('pdm-eco-impact-reload'));
+    expect(await screen.findByText(/이전 계산 결과입니다/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'switch' }));
+    await user.click(await screen.findByTestId('pdm-eco-row-eco-1'));
+    expect(await within(await panel()).findByText('영향 없음')).toBeInTheDocument();
+    expect(screen.queryByText(/이전 계산 결과입니다/)).not.toBeInTheDocument();
+  });
+
   it('marks superseded steps, puts the latest revision first and links to the exact revisions', async () => {
     const latest = step();
     const older = step({ bomRevisionId: 'bomrev-b1', iteration: 1 });
