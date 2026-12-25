@@ -103,7 +103,10 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
   }, [busy]);
 
   /** 한 번만 보낸다. 409면 다시 보내지 않고 최신 목록을 읽는다. 그 밖의 오류는 부른 곳에 던진다. */
-  const write = async (send: (ctx: RequestContext) => Promise<unknown>, onAnswered?: () => void) => {
+  const write = async (
+    send: (ctx: RequestContext) => Promise<unknown>,
+    options?: { onAnswered?: () => void; reloadOn404?: boolean },
+  ) => {
     setBusy(true);
     setConflict(null);
     setError(null);
@@ -111,11 +114,17 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
       try {
         await send(getRequestContext());
       } catch (err) {
-        if (!(err instanceof ApiError && err.status === 409)) throw err;
-        setConflict(err);
-        if (mountedRef.current) void reload();
+        if (err instanceof ApiError && err.status === 409) {
+          setConflict(err);
+          if (mountedRef.current) void reload();
+        } else if (options?.reloadOn404 && err instanceof ApiError && err.status === 404) {
+          setError(err);
+          if (mountedRef.current) void reload();
+        } else {
+          throw err;
+        }
       }
-      onAnswered?.();
+      options?.onAnswered?.();
       restoreFocusRef.current = true;
       // 화면을 떠났어도 같은 프로젝트를 보고 있으면 버전이 올랐으므로 알린다. 다른 프로젝트면 받는 쪽이 무시한다.
       await onReloadAll();
@@ -125,14 +134,15 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
   };
 
   const add = (input: GatePdmTargetCreate, opened: { baseVersion: number }) =>
-    write(
-      (ctx) => plmApi.addGatePdmTarget(projectId, gate.id, input, opened.baseVersion, ctx),
-      () => setForm((current) => (current === opened ? null : current)),
-    );
+    write((ctx) => plmApi.addGatePdmTarget(projectId, gate.id, input, opened.baseVersion, ctx), {
+      onAnswered: () => setForm((current) => (current === opened ? null : current)),
+    });
 
   const remove = async (target: GatePdmTarget) => {
     try {
-      await write((ctx) => plmApi.deleteGatePdmTarget(projectId, gate.id, target.id, gatesVersion, ctx));
+      await write((ctx) => plmApi.deleteGatePdmTarget(projectId, gate.id, target.id, gatesVersion, ctx), {
+        reloadOn404: true,
+      });
     } catch (err) {
       if (!isAbortError(err)) setError(toApiError(err));
     }

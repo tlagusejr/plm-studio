@@ -261,11 +261,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="h-8 bg-[#f4f4f4] border border-[#161616] px-2 text-xs text-[#161616] max-w-[180px] sm:max-w-[230px]"
               >
                 {demoUsers.length > 0 ? (
-                  demoUsers.map((u) => (
-                    <option key={u.id} value={u.login}>
-                      {u.displayName} ({u.login})
-                    </option>
-                  ))
+                  <>
+                    {!demoUsers.some((u) => u.login.toLowerCase() === currentLogin.toLowerCase()) && (
+                      <option value={currentLogin}>{currentLogin} (비활성)</option>
+                    )}
+                    {demoUsers.map((u) => (
+                      <option key={u.id} value={u.login}>
+                        {u.displayName} ({u.login})
+                      </option>
+                    ))}
+                  </>
                 ) : (
                   <option value={currentLogin}>
                     {currentUser ? `${currentUser.displayName} (${currentUser.login})` : currentLogin}

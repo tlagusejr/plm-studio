@@ -221,6 +221,12 @@ export const ErrorBanner: React.FC<{
     );
   }
 
+  const singleViolation = error.violations.length === 1 ? error.violations[0] : null;
+  const collapseSingleViolation =
+    singleViolation !== null &&
+    singleViolation.message === error.message &&
+    !(onViolationClick && isNavigableViolation(singleViolation));
+
   return (
     <div
       role="alert"
@@ -233,9 +239,15 @@ export const ErrorBanner: React.FC<{
             <AlertOctagon className="w-4 h-4 text-[#da1e28] shrink-0" aria-hidden="true" />
             {/* 응답을 받지 못한 오류(status 0)에는 서버가 준 코드가 없다. */}
             {error.status > 0 && <span className="font-mono-num text-xs font-semibold text-[#da1e28]">{error.code}</span>}
+            {collapseSingleViolation && singleViolation.code && String(singleViolation.code) !== String(error.code) && (
+              <span className="font-mono-num text-xs text-[#da1e28]">{singleViolation.code}</span>
+            )}
+            {collapseSingleViolation && singleViolation.field && (
+              <span className="font-mono-num text-xs text-[#525252]">[{singleViolation.field}]</span>
+            )}
             <span className="font-medium text-[#161616]">{error.message}</span>
           </div>
-          {error.violations.length > 0 && (
+          {error.violations.length > 0 && !collapseSingleViolation && (
             <ul className="space-y-1 pl-6 list-disc text-xs text-[#161616]">
               {error.violations.map((v, idx) => (
                 <li key={`${v.code}-${v.entityId ?? idx}`}>
@@ -291,6 +303,47 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+// 모듈 레벨 열린 모달 스택과 배경 inert/aria-hidden 원래 상태.
+// 중첩 모달이 어떤 순서로 닫혀도 마지막 모달 종료 시 #root의 inert/aria-hidden이 완전히 복원된다.
+const openModalOverlays: HTMLElement[] = [];
+const originalBgState = new Map<HTMLElement, { hadInert: boolean; prevAriaHidden: string | null }>();
+let rootPreviousFocus: HTMLElement | null = null;
+
+function restoreElementBgState(el: HTMLElement) {
+  const orig = originalBgState.get(el);
+  if (!orig) return;
+  if (!orig.hadInert) el.removeAttribute('inert');
+  else el.setAttribute('inert', '');
+  if (orig.prevAriaHidden === null) el.removeAttribute('aria-hidden');
+  else el.setAttribute('aria-hidden', orig.prevAriaHidden);
+  originalBgState.delete(el);
+}
+
+function syncModalBackgroundInert() {
+  if (openModalOverlays.length === 0) {
+    for (const el of Array.from(originalBgState.keys())) {
+      restoreElementBgState(el);
+    }
+    return;
+  }
+  const topOverlay = openModalOverlays[openModalOverlays.length - 1];
+  for (const child of Array.from(document.body.children)) {
+    if (!(child instanceof HTMLElement)) continue;
+    if (child === topOverlay || child.contains(topOverlay)) {
+      restoreElementBgState(child);
+      continue;
+    }
+    if (!originalBgState.has(child)) {
+      originalBgState.set(child, {
+        hadInert: child.hasAttribute('inert'),
+        prevAriaHidden: child.getAttribute('aria-hidden'),
+      });
+    }
+    child.setAttribute('inert', '');
+    child.setAttribute('aria-hidden', 'true');
+  }
+}
+
 export const Modal: React.FC<{
   open: boolean;
   title: string;
@@ -312,22 +365,15 @@ export const Modal: React.FC<{
     // 1. Save previously focused element to restore on close
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (openModalOverlays.length === 0) {
+      rootPreviousFocus = previousFocusRef.current;
+    }
 
-    // 2. Mark background siblings in document.body as inert / aria-hidden (excluding this modal portal)
-    const modifiedSiblings: Array<{
-      el: HTMLElement;
-      hadInert: boolean;
-      prevAriaHidden: string | null;
-    }> = [];
+    // 2. Push this modal overlay onto the stack and sync inert / aria-hidden on background siblings
     const overlayEl = overlayRef.current;
-    for (const child of Array.from(document.body.children)) {
-      if (!(child instanceof HTMLElement)) continue;
-      if (overlayEl && (child === overlayEl || child.contains(overlayEl))) continue;
-      const hadInert = child.hasAttribute('inert');
-      const prevAriaHidden = child.getAttribute('aria-hidden');
-      child.setAttribute('inert', '');
-      child.setAttribute('aria-hidden', 'true');
-      modifiedSiblings.push({ el: child, hadInert, prevAriaHidden });
+    if (overlayEl) {
+      openModalOverlays.push(overlayEl);
+      syncModalBackgroundInert();
     }
 
     // 3. Move initial focus into the modal
@@ -341,8 +387,11 @@ export const Modal: React.FC<{
       }
     }
 
-    // 4. Keyboard handling: Escape to close + Tab / Shift+Tab focus trap
+    // 4. Keyboard handling: Escape to close + Tab / Shift+Tab focus trap (topmost modal only)
     const onKeyDown = (e: KeyboardEvent) => {
+      if (overlayEl && openModalOverlays[openModalOverlays.length - 1] !== overlayEl) {
+        return;
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
         onCloseRef.current();
@@ -377,16 +426,27 @@ export const Modal: React.FC<{
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      // Restore background inert/aria-hidden state
-      for (const item of modifiedSiblings) {
-        if (!item.hadInert) item.el.removeAttribute('inert');
-        if (item.prevAriaHidden === null) item.el.removeAttribute('aria-hidden');
-        else item.el.setAttribute('aria-hidden', item.prevAriaHidden);
+      if (overlayEl) {
+        const idx = openModalOverlays.indexOf(overlayEl);
+        if (idx >= 0) openModalOverlays.splice(idx, 1);
+        restoreElementBgState(overlayEl);
+        syncModalBackgroundInert();
       }
       // Restore focus to trigger element
       const prev = previousFocusRef.current;
-      if (prev && prev.isConnected) {
-        prev.focus();
+      if (openModalOverlays.length === 0) {
+        const fallback = rootPreviousFocus;
+        rootPreviousFocus = null;
+        if (prev && prev.isConnected) {
+          prev.focus();
+        } else if (fallback && fallback.isConnected) {
+          fallback.focus();
+        }
+      } else {
+        const topOverlay = openModalOverlays[openModalOverlays.length - 1];
+        if (prev && prev.isConnected && topOverlay.contains(prev)) {
+          prev.focus();
+        }
       }
     };
   }, [open]);

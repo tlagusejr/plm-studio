@@ -97,4 +97,68 @@ describe('Approval sequential steps & mandatory reject comment validation', () =
       body: { comment: '시험 조건 근거가 부족합니다.' },
     });
   });
+
+  it('wraps unbroken long English titles with min-w-0 and uses layout-neutral post-decision notice', async () => {
+    const user = userEvent.setup();
+    const longTitle = 'SUPERLONGUNBROKENAPPROVALTITLEWITHOUTANYSPACESFORNARROWVIEWPORTCHECK2026';
+    const longApproval: Approval = {
+      ...PENDING_APPROVAL,
+      subjectTitle: longTitle,
+    };
+    let decided = false;
+
+    stubFetch(
+      ({ url, method }) => {
+        if (url.includes('/api/v1/approvals?box=mine')) {
+          return jsonResponse({ items: decided ? [] : [longApproval] });
+        }
+        if (url.endsWith('/api/v1/approvals/app-1') && method === 'GET') {
+          return jsonResponse(longApproval);
+        }
+        if (url.endsWith('/api/v1/approvals/app-1/approve') && method === 'POST') {
+          decided = true;
+          return jsonResponse({
+            projectId: 'p-1',
+            projectVersion: 15,
+            result: {
+              ...longApproval,
+              projectVersion: 15,
+              status: 'APPROVED',
+              steps: [
+                { seq: 1, approverId: 'u-qa', status: 'APPROVED', comment: null, decidedAt: '2026-12-22T02:00:00Z' },
+                { seq: 2, approverId: 'u-dir', status: 'PENDING', comment: null, decidedAt: null },
+              ],
+            },
+          });
+        }
+        return undefined;
+      },
+      { users: USERS, defaultLogin: 'qa', emptyProjects: true },
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/approvals?box=mine']}>
+        <SessionProvider initialLogin="qa">
+          <AppRoutes />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    const listItem = await screen.findByTestId('approval-item-app-1');
+    const listTitle = listItem.querySelector('span.font-semibold')!;
+    expect(listTitle.className).toContain('min-w-0');
+    expect(listTitle.className).toContain('break-words');
+
+    const detailHeading = await screen.findByRole('heading', { level: 2, name: longTitle });
+    const detail = screen.getByTestId('approval-detail');
+    expect(detail.className).toContain('min-w-0');
+    expect(detailHeading).toHaveTextContent(longTitle);
+    expect(detailHeading.className).toContain('break-words');
+    expect(detailHeading.parentElement!.className).toContain('min-w-0');
+
+    // Approve the only pending item -> list becomes empty while decided result remains in detail
+    await user.click(screen.getByTestId('approve-approval-btn'));
+    expect(await screen.findByText('방금 처리한 결재 결과가 상세 영역에 유지됩니다.')).toBeInTheDocument();
+    expect(screen.queryByText(/오른쪽에 유지됩니다/)).not.toBeInTheDocument();
+  });
 });

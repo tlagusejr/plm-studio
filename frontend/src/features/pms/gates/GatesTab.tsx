@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle, ShieldAlert, Send, RefreshCw, BookmarkCheck } from 'lucide-react';
 import { isAbortError, plmApi, type ApiError } from '../../../api/client';
@@ -71,6 +71,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
   } = useApproverSelection(members, currentUser?.id);
   const [error, setError] = useState<ApiError | string | null>(null);
   const form = useProjectSave({ setError, reload: onReloadAll });
+  const gatesRef = useRef(gates);
+  gatesRef.current = gates;
 
   useEffect(() => {
     setSubmitGate(null);
@@ -79,7 +81,13 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     setError(null);
   }, [sessionEpoch]);
 
+  // 게이트 목록이 새로 읽히면(PDM 새 발행본 등으로 프로젝트 버전이 같더라도) 예전 점검 결과를 비운다.
+  useEffect(() => {
+    setCheckResults({});
+  }, [gates]);
+
   const handleCheckGate = async (gate: Gate) => {
+    const reqGates = gatesRef.current;
     setError(null);
     setCheckingGateId(gate.id);
     try {
@@ -88,7 +96,9 @@ export const GatesTab: React.FC<GatesTabProps> = ({
       if (res.projectVersion > gatesVersion) {
         onRemoteVersionDetected(res.projectVersion);
       }
-      setCheckResults((prev) => ({ ...prev, [gate.id]: res }));
+      if (gatesRef.current === reqGates) {
+        setCheckResults((prev) => ({ ...prev, [gate.id]: res }));
+      }
     } catch (err) {
       if (isAbortError(err)) return;
       setError(toBannerError(err));

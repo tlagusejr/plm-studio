@@ -77,6 +77,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
+  const [formError, setFormError] = useState<ApiError | string | null>(null);
 
   const [kindFilter, setKindFilter] = useState<TicketKind | ''>(initialFilter?.kind ?? '');
   const [statusFilter, setStatusFilter] = useState<TicketStatus | ''>(initialFilter?.status ?? '');
@@ -105,6 +106,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setModalOpen(false);
     setEditing(null);
     setError(null);
+    setFormError(null);
   }, [sessionEpoch]);
 
   useEffect(() => {
@@ -136,6 +138,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     reloadKey: JSON.stringify([project.projectVersion, activeFilter]),
     load: (ctx) => {
       setError(null);
+      setFormError(null);
       return plmApi.listTickets(project.id, activeFilter, ctx);
     },
     onLoaded: (res) => {
@@ -146,15 +149,13 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   });
   const tickets = ticketList?.items ?? [];
 
-  const saveOptions = {
-    setError,
-    reload: async () => {
-      await loadTickets();
-      await onReloadProject?.();
-    },
+  const reloadTicketsAndProject = async () => {
+    await loadTickets();
+    await onReloadProject?.();
   };
-  const form = useProjectSave(saveOptions);
-  const rowAction = useProjectSave(saveOptions);
+  // 행 빠른 변경의 오류와 모달 폼 오류를 분리해, 빠른 변경의 늦은 실패가 새로 연 모달 안에 나타나지 않게 한다.
+  const form = useProjectSave({ setError: setFormError, reload: reloadTicketsAndProject });
+  const rowAction = useProjectSave({ setError, reload: reloadTicketsAndProject });
 
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
@@ -367,6 +368,18 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         }}
       />
 
+      {!modalOpen && (
+        <ErrorBanner
+          error={formError}
+          onDismiss={() => setFormError(null)}
+          onReload={() => {
+            setFormError(null);
+            void loadTickets();
+            if (onReloadProject) void onReloadProject();
+          }}
+        />
+      )}
+
       {loading ? (
         <LoadingState label="이슈/리스크 목록을 불러오는 중입니다..." />
       ) : tickets.length === 0 ? (
@@ -503,7 +516,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         testId="ticket-modal"
       >
         <form onSubmit={handleSave} className="space-y-4">
-          <ErrorBanner error={error} onDismiss={() => setError(null)} />
+          <ErrorBanner error={formError} onDismiss={() => setFormError(null)} />
           <ErrorBanner error={rechooseOwner} />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -613,7 +626,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="ticket-owner-select" className="block text-xs font-semibold text-[#161616] mb-1">
                 담당자 *
@@ -668,29 +681,29 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                 className="carbon-input font-mono-num"
               />
             </div>
-          </div>
 
-          {editing && (
-            <div>
-              <label htmlFor="ticket-status-select" className="block text-xs font-semibold text-[#161616] mb-1">
-                상태 전이
-              </label>
-              <select
-                id="ticket-status-select"
-                data-testid="ticket-status-select"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as TicketStatus)}
-                className="carbon-input"
-              >
-                <option value={editing.status}>{TICKET_STATUS_LABELS[editing.status]} (현재)</option>
-                {(ALLOWED_TICKET_TRANSITIONS[editing.status] ?? []).map((st) => (
-                  <option key={st} value={st}>
-                    {TICKET_STATUS_LABELS[st]}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+            {editing && (
+              <div>
+                <label htmlFor="ticket-status-select" className="block text-xs font-semibold text-[#161616] mb-1">
+                  상태 전이
+                </label>
+                <select
+                  id="ticket-status-select"
+                  data-testid="ticket-status-select"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as TicketStatus)}
+                  className="carbon-input"
+                >
+                  <option value={editing.status}>{TICKET_STATUS_LABELS[editing.status]} (현재)</option>
+                  {(ALLOWED_TICKET_TRANSITIONS[editing.status] ?? []).map((st) => (
+                    <option key={st} value={st}>
+                      {TICKET_STATUS_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
 
           <label className="inline-flex items-center gap-2 text-xs text-[#161616]">
             <input

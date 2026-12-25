@@ -226,6 +226,52 @@ describe('PMS 선택지의 비활성 사용자', () => {
     await waitFor(() => expect(screen.getByTestId('deliverable-row-pa-d1')).toHaveTextContent('떠난 사람 (gone)'));
     expect(choices('demo-user-select')).toEqual(['박프로 PM (pm)', '이품질 QA (qa)']);
   });
+
+  it('CHOICE-12 개요: 멤버 추가가 비활성 사용자로 거절되면 사용자 목록을 다시 읽어 선택지에서 빼고 소유자 배지는 flex로 정렬한다', async () => {
+    const state = makeProjectState('pa', 'A', 5);
+    const backend = new FakeBackend(state).install();
+    const demo = serveDemoUsers([...USERS, GONE], []);
+    renderApp('/projects/pa?tab=overview', 'pm');
+    const user = userEvent.setup();
+
+    const ownerRow = await screen.findByTestId('member-row-u-pm');
+    const ownerCellWrap = ownerRow.querySelector('td span');
+    expect(ownerCellWrap?.className).toContain('inline-flex');
+    expect(ownerCellWrap?.className).toContain('flex-wrap');
+    expect(ownerCellWrap?.className).toContain('gap-1.5');
+
+    await waitFor(() => expect(choices('member-add-user-select')).toContain('떠난 사람 (gone)'));
+    await user.selectOptions(screen.getByTestId('member-add-user-select'), GONE.id);
+    demo.items = USERS;
+    demo.inactiveItems = [GONE];
+    const held = backend.hold('PUT', /\/members\/u-gone$/);
+    await user.click(screen.getByTestId('member-add-btn'));
+    await held.fail(400, 'INVALID_INPUT', '활성 사용자가 아닙니다.', ineligible('REFERENCE_NOT_FOUND', 'userId'));
+
+    await waitFor(() => expect(choices('member-add-user-select')).toEqual(['사용자 선택...']));
+    expect(screen.getByTestId('member-add-btn')).toBeDisabled();
+  });
+
+  it('CHOICE-13 전환 상자: 현재 사용자가 활성 demoUsers에 없으면 (비활성) 폴백 옵션을 표시한다', async () => {
+    const state = makeProjectState('pa', 'A', 5);
+    const backend = new FakeBackend(state).install();
+    const demo = serveDemoUsers([...USERS, GONE], []);
+    renderApp('/projects/pa?tab=overview', 'gone');
+    const user = userEvent.setup();
+
+    await screen.findByTestId('overview-tab');
+    expect(screen.getByTestId('demo-user-select')).toHaveValue('gone');
+
+    // 다른 관리자가 gone을 비활성화한 뒤 목록이 갱신돼도 PM으로 오표시되지 않고 gone (비활성)으로 남는다.
+    demo.items = USERS;
+    demo.inactiveItems = [GONE];
+    const held = backend.hold('PUT', /\/members\/u-qa$/);
+    await user.selectOptions(screen.getByTestId('member-role-select-u-qa'), 'MEMBER');
+    await held.fail(400, 'INVALID_INPUT', '비활성 사용자입니다.', ineligible('REFERENCE_NOT_FOUND', 'userId'));
+
+    await waitFor(() => expect(chosen('demo-user-select')).toBe('gone (비활성)'));
+    expect(screen.getByTestId('demo-user-select')).toHaveValue('gone');
+  });
 });
 
 const BASE = '/api/v1/pdm/scopes/scope-1';

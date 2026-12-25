@@ -87,7 +87,7 @@ export function usePdmDraftSave<Item, Value, Payload>({
     clearErrors();
     setDiscardOpen(false);
   };
-  useUnsavedGuard(editable && draft.dirty, discard);
+  useUnsavedGuard(editable && draft.dirty, discard, editable && !save.error);
 
   const submit = async () => {
     setValidationError(null);

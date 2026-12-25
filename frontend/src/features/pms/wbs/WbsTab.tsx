@@ -336,8 +336,10 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     });
   };
 
-  const handleDeleteTask = (task: Task) =>
-    rowAction.save((ctx) => plmApi.deleteTask(project.id, task.id, snapshotVersion(), ctx));
+  const handleDeleteTask = (task: Task) => {
+    if (rowAction.saving) return;
+    return rowAction.save((ctx) => plmApi.deleteTask(project.id, task.id, snapshotVersion(), ctx));
+  };
 
   const handleCreateDependency = (e: React.FormEvent) => {
     e.preventDefault();
@@ -358,8 +360,10 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     );
   };
 
-  const handleDeleteDependency = (dep: Dependency) =>
-    rowAction.save((ctx) => plmApi.deleteDependency(project.id, dep.id, snapshotVersion(), ctx));
+  const handleDeleteDependency = (dep: Dependency) => {
+    if (rowAction.saving) return;
+    return rowAction.save((ctx) => plmApi.deleteDependency(project.id, dep.id, snapshotVersion(), ctx));
+  };
 
   const rechooseAssignee = rechooseMessage([assigneeId], editingTask?.assigneeId);
   const isMemberOnlyEdit = Boolean(editingTask && !isPm && isMember);
@@ -545,8 +549,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                               type="button"
                               aria-label={`${task.title} 삭제`}
                               data-testid={`wbs-delete-${task.id}`}
+                              disabled={rowAction.saving}
                               onClick={() => void handleDeleteTask(task)}
-                              className="p-1 text-[#da1e28] hover:bg-[#e0e0e0]"
+                              className="p-1 text-[#da1e28] hover:bg-[#e0e0e0] disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -710,6 +715,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                         <Button
                           variant="ghost"
                           size="sm"
+                          disabled={rowAction.saving}
+                          data-testid={`wbs-delete-dep-${dep.id}`}
                           onClick={() => void handleDeleteDependency(dep)}
                           className="text-[#da1e28]"
                         >
