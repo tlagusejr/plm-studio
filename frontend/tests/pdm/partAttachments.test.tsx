@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../../src/App';
 import type { PartAttachment } from '../../src/api/types';
 import {
@@ -10,7 +10,7 @@ import {
   makePart,
   makeRevision,
   makeScope,
-  removeBlobUrlMocks,
+  removeBlobUrlMocksAfterTest,
   renderWithProviders,
   type MockRequest,
 } from './testUtils';
@@ -46,9 +46,8 @@ beforeEach(() => {
   URL.revokeObjectURL = vi.fn((url: string) => {
     revoked.push(url);
   });
+  removeBlobUrlMocksAfterTest();
 });
-
-afterEach(removeBlobUrlMocks);
 
 function pdfResponse(contentType = 'application/pdf'): Response {
   return new Response('%PDF-1.7\n', {
