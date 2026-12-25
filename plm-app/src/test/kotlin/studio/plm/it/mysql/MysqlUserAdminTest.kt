@@ -8,6 +8,10 @@ import org.junit.jupiter.api.Test
 import studio.plm.core.user.SystemRole
 import studio.plm.it.pdm.PdmReply
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** 사용자 관리의 동시 요청과 남은 일 개수를 실제 MySQL에서 확인한다. 경합은 각각 5회 반복한다. */
 @Tag("mysql")
@@ -125,6 +129,127 @@ class MysqlUserAdminTest : MysqlPdmFixture() {
             assertThat(audits(approverId)).isEqualTo(if (deactivated) 1 else 0)
             assertThat(totals(approverId)).isEqualTo(if (submitted) mapOf("DECISION CORE/APPROVAL" to 1L) else emptyMap<String, Long>())
             scope.version = saved["scopeVersion"].asLong()
+        }
+    }
+
+    /** 결재자 2명이 포함된 ECO 상신과 각 결재자 비활성화가 교차 실행돼도 데드락 없이 일관 상태를 유지한다. */
+    @Test
+    fun mysqlDeactivatingMultipleApproversDuringSubmissionStaysConsistentWithoutDeadlock() {
+        val otherAdmin = login(SystemRole.ADMIN)
+        repeat(5) { round ->
+            val target = part("MULTI-DEACT-$round")
+            val eco = eco("MULTI-ECO-$round", ecoItem("PART", target.id, target.revisionId))
+            val (firstId, secondId) = List(2) { uid(login()) }.sorted()
+            listOf(firstId, secondId).forEach { id ->
+                write(scope, "PUT", "/members/$id", mapOf("role" to "APPROVER"), scope.manager)
+            }
+            // 짝수·홀수 라운드마다 결재자 순서를 뒤집어 교차 실행한다.
+            val approverIds = if (round % 2 == 0) listOf(firstId, secondId) else listOf(secondId, firstId)
+            val version = scope.version
+
+            val (submission, deactivation1, deactivation2) = raceAll(
+                { call("POST", "${scope.path}/ecos/$eco/submit", scope.editor, version, mapOf("approverIds" to approverIds)) },
+                { putActive(admin, firstId, false) },
+                { putActive(otherAdmin, secondId, false) },
+            )
+
+            val described = "round $round ${submission.json} ${deactivation1.json} ${deactivation2.json}"
+            assertThat(submission.status to submission.json["code"]?.asText()).describedAs(described)
+                .isIn(200 to null, 400 to "INVALID_INPUT")
+            deactivation1.expect(200)
+            deactivation2.expect(200)
+            if (submission.status == 400) {
+                assertThat(submission.json["violations"].map { it["code"].asText() }).containsOnly("APPROVER_NOT_ELIGIBLE")
+                assertThat(submission.json["violations"].map { it["entityId"].asText() }).isNotEmpty().isSubsetOf(approverIds)
+            }
+
+            val submitted = submission.status == 200
+            assertThat(count("select count(*) from core_approval_request where subject_id = ? and status = 'PENDING'", eco))
+                .isEqualTo(if (submitted) 1 else 0)
+            assertThat(
+                count(
+                    "select count(*) from core_approval_step s join core_approval_request r on r.id = s.request_id where r.subject_id = ?",
+                    eco,
+                ),
+            ).isEqualTo(if (submitted) 2 else 0)
+            val saved = get(scope, "/ecos/$eco")
+            assertThat(saved["item"]["status"].asText()).isEqualTo(if (submitted) "IN_REVIEW" else "DRAFT")
+            assertThat(saved["scopeVersion"].asLong()).isEqualTo(if (submitted) version + 1 else version)
+            listOf(firstId, secondId).forEach { id ->
+                assertThat(saved(id)).describedAs("$described user=$id").isEqualTo(Saved("USER", false, 1))
+                assertThat(audits(id)).describedAs("$described user=$id").isEqualTo(1)
+                assertThat(totals(id)).describedAs("$described user=$id")
+                    .isEqualTo(if (submitted) mapOf("DECISION CORE/APPROVAL" to 1L) else emptyMap<String, Long>())
+            }
+            scope.version = saved["scopeVersion"].asLong()
+        }
+
+        // 결정적 교차 잠금: 상신이 1번 결재자 단계를 넣고 2번 결재자 행 잠금에서 대기하는 동안 1번 결재자 비활성화가 대기해도 데드락 없이 모두 커밋된다.
+        val target = part("MULTI-LOCK-${shortId()}")
+        val eco = eco("MULTI-LOCK-ECO-${shortId()}", ecoItem("PART", target.id, target.revisionId))
+        val approver1Id = uid(login())
+        val approver2Id = uid(login())
+        listOf(approver1Id, approver2Id).forEach { id ->
+            write(scope, "PUT", "/members/$id", mapOf("role" to "APPROVER"), scope.manager)
+        }
+        val version = scope.version
+        val executor = Executors.newFixedThreadPool(2)
+        val (submission, deactivation) = try {
+            MysqlLockWait.holdingConnection(dataSource) { holder ->
+                holder.prepareStatement("select id from core_user where id = ? for update").use {
+                    it.setString(1, approver2Id)
+                    it.executeQuery().use { rows -> check(rows.next()) { "core_user 행이 없습니다: $approver2Id" } }
+                }
+                val submitMark = sql.mark()
+                val submitted = executor.submit(
+                    Callable {
+                        call("POST", "${scope.path}/ecos/$eco/submit", scope.editor, version, mapOf("approverIds" to listOf(approver1Id, approver2Id)))
+                    },
+                )
+                MysqlLockWait.awaitBlocked(submitted) {
+                    sql.since(submitMark).statements.count { it.isInsert && it.touches("core_approval_step") } == 2
+                }
+                val deactMark = sql.mark()
+                val expectedUserLocks = if (uid(admin) < approver1Id) 2 else 1
+                val deactivated = executor.submit(Callable { putActive(admin, approver1Id, false) })
+                MysqlLockWait.awaitBlocked(deactivated) {
+                    sql.since(deactMark).statements.count { it.isForUpdate && it.touches("core_user") } == expectedUserLocks
+                }
+                assertThat(submitted.isDone).isFalse()
+                holder.rollback()
+                submitted.get(20, TimeUnit.SECONDS) to deactivated.get(20, TimeUnit.SECONDS)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        submission.expect(200)
+        deactivation.expect(200)
+        val saved = get(scope, "/ecos/$eco")
+        assertThat(saved["item"]["status"].asText()).isEqualTo("IN_REVIEW")
+        assertThat(saved["scopeVersion"].asLong()).isEqualTo(version + 1)
+        scope.version = version + 1
+        assertThat(
+            count(
+                "select count(*) from core_approval_step s join core_approval_request r on r.id = s.request_id where r.subject_id = ?",
+                eco,
+            ),
+        ).isEqualTo(2)
+        assertThat(saved(approver1Id)).isEqualTo(Saved("USER", false, 1))
+        assertThat(saved(approver2Id)).isEqualTo(Saved("USER", true, 0))
+        assertThat(audits(approver1Id)).isEqualTo(1)
+        assertThat(totals(approver1Id)).isEqualTo(mapOf("DECISION CORE/APPROVAL" to 1L))
+        assertThat(totals(approver2Id)).isEqualTo(mapOf("DECISION CORE/APPROVAL" to 1L))
+    }
+
+    private fun raceAll(vararg ops: () -> PdmReply): List<PdmReply> {
+        val barrier = CyclicBarrier(ops.size)
+        val pool = Executors.newFixedThreadPool(ops.size)
+        try {
+            return ops.map { op -> pool.submit(Callable { barrier.await(10, TimeUnit.SECONDS); op() }) }
+                .map { it.get(30, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
         }
     }
 

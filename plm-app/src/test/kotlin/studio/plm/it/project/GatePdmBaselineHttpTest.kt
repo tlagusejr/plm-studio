@@ -10,9 +10,12 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.core.annotation.Order
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.event.TransactionPhase
+import org.springframework.transaction.event.TransactionalEventListener
 import studio.plm.PlmStudioApplication
 import studio.plm.core.gate.GatePassContext
 import studio.plm.core.gate.GatePassParticipant
+import studio.plm.core.gate.GatePassedEvent
 import studio.plm.core.testkit.SqlCaptureConfiguration
 import studio.plm.core.user.SystemRole
 import studio.plm.pms.api.PmsRefs
@@ -27,20 +30,37 @@ class DuplicateTargetParticipant : GatePassParticipant {
         if (on) context.withAdditionalRevisionRefs(context.targets.map { it.ref }) else context
 }
 
+/** `BaselineGatePassParticipant`가 기준선과 항목을 저장하고 결재·감사까지 기록한 뒤 커밋 직전에 실패를 주입한다. */
+class PostBaselineFailureHook {
+    var failGate: String? = null
+    var seenBaselineId: String? = null
+
+    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+    fun beforeCommit(event: GatePassedEvent) {
+        if (event.gateId == failGate) {
+            seenBaselineId = event.baselineId
+            error("기준선 저장 이후 단계 실패")
+        }
+    }
+}
+
 /** PDM 대상이 있는 게이트의 최종 승인과 기준선. 품목·BOM은 실제 ECO로 발행한다. */
 @SpringBootTest(classes = [PlmStudioApplication::class], properties = ["plm.demo-mode.enabled=true"])
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @EnableApprovalScopeProbe
-@Import(GateObserver::class, SqlCaptureConfiguration::class, DuplicateTargetParticipant::class)
+@Import(GateObserver::class, SqlCaptureConfiguration::class, DuplicateTargetParticipant::class, PostBaselineFailureHook::class)
 class GatePdmBaselineHttpTest : GatePdmTargetFixture() {
     @Autowired lateinit var duplicate: DuplicateTargetParticipant
+    @Autowired lateinit var postBaselineFailure: PostBaselineFailureHook
     private val url get() = "$path/gates/$gate/baseline"
 
     @AfterEach
     fun reset() {
         duplicate.on = false
         events.failGate = null
+        postBaselineFailure.failGate = null
+        postBaselineFailure.seenBaselineId = null
     }
 
     private fun JsonNode.codes() = this["violations"].map { it["code"].asText() }
@@ -230,6 +250,32 @@ class GatePdmBaselineHttpTest : GatePdmTargetFixture() {
         assertRestricted(blocked(), part)
         duplicate.on = false
 
+        pass()
+        assertThat(get(url).pinned()).contains(part)
+    }
+
+    @Test
+    fun `BaselineGatePassParticipant 실행 이후 예외가 나면 기준선과 항목과 결재와 감사가 모두 롤백된다`() {
+        val part = pdm.releasedPart()
+        assign(part)
+        submit()
+        fun counts() = listOf("core_baseline", "core_baseline_item", "core_audit_log").map { table ->
+            jdbc.queryForObject("select count(*) from $table", Long::class.java)!!
+        }
+        val beforeCounts = counts()
+
+        postBaselineFailure.failGate = gate
+        val failed = blocked(status = 500)
+        assertThat(failed.toString()).doesNotContain(part.id, part.revisionId, pdm.id)
+        val rolledBackBaselineId = checkNotNull(postBaselineFailure.seenBaselineId) { "BaselineGatePassParticipant 이후 훅이 실행돼야 한다" }
+        assertThat(jdbc.queryForObject("select count(*) from core_baseline where id=?", Long::class.java, rolledBackBaselineId)).isZero()
+        assertThat(jdbc.queryForObject("select count(*) from core_baseline_item where baseline_id=?", Long::class.java, rolledBackBaselineId)).isZero()
+        assertThat(counts()).isEqualTo(beforeCounts)
+        assertThat(jdbc.queryForObject("select status from core_approval_request where id=?", String::class.java, approval)).isEqualTo("PENDING")
+        assertThat(jdbc.queryForObject("select status from core_approval_step where request_id=? and seq=1", String::class.java, approval)).isEqualTo("PENDING")
+
+        postBaselineFailure.failGate = null
+        postBaselineFailure.seenBaselineId = null
         pass()
         assertThat(get(url).pinned()).contains(part)
     }
