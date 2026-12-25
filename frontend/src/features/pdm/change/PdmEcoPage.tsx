@@ -186,6 +186,7 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         onClose={() => setCreateOpen(false)}
         scope={scope}
         baseVersion={listQuery.data?.scopeVersion ?? null}
+        onStale={() => void listQuery.reload()}
         onCreated={(eco) => {
           setCreateOpen(false);
           selectEco(eco.id);
@@ -201,8 +202,9 @@ const CreateEcoModal: React.FC<{
   onClose: () => void;
   scope: PdmScope;
   baseVersion: number | null;
+  onStale: () => void;
   onCreated: (eco: Eco) => void;
-}> = ({ open, onClose, scope, baseVersion, onCreated }) => {
+}> = ({ open, onClose, scope, baseVersion, onStale, onCreated }) => {
   const [number, setNumber] = useState('');
   const [title, setTitle] = useState('');
   const [reason, setReason] = useState('');
@@ -244,6 +246,8 @@ const CreateEcoModal: React.FC<{
       setTitle('');
       setReason('');
       onCreated(outcome.result.result);
+    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+      onStale();
     }
   };
 
@@ -812,6 +816,11 @@ const EcoDetailPanel: React.FC<{
         scoped={scoped}
         ecoId={ecoId}
         baseVersion={detailQuery.data?.scopeVersion ?? null}
+        reloading={detailQuery.status === 'refreshing'}
+        onStale={async () => {
+          await detailQuery.reload();
+          await listQuery.reload();
+        }}
         onSubmitted={async () => {
           setSubmitOpen(false);
           await detailQuery.reload();
@@ -1068,8 +1077,11 @@ const EcoSubmitModal: React.FC<{
   scoped: PdmScope;
   ecoId: string;
   baseVersion: number | null;
+  /** baseVersion을 다시 읽는 중. 낡은 버전으로 보내지 않게 상신을 막는다. */
+  reloading: boolean;
+  onStale: () => Promise<void>;
   onSubmitted: () => Promise<void> | void;
-}> = ({ open, onClose, scoped, ecoId, baseVersion, onSubmitted }) => {
+}> = ({ open, onClose, scoped, ecoId, baseVersion, reloading, onStale, onSubmitted }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const { selectable, memberLabel, rechooseMessage, recheckAfter } = useMemberChoices();
   const [selected, setSelected] = useState<string[]>([]);
@@ -1115,6 +1127,7 @@ const EcoSubmitModal: React.FC<{
       await onSubmitted();
     } else if (outcome.kind === 'failed') {
       recheckAfter(outcome.error);
+      if (isStaleVersion(outcome.error)) await onStale();
     }
   };
 
@@ -1179,7 +1192,7 @@ const EcoSubmitModal: React.FC<{
           <Button
             variant="primary"
             size="md"
-            disabled={submitMutation.pending || baseVersion === null || rechooseApprovers !== null}
+            disabled={submitMutation.pending || reloading || baseVersion === null || rechooseApprovers !== null}
             data-testid="pdm-eco-submit-confirm"
             onClick={() => void submit()}
           >
