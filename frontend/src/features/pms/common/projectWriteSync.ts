@@ -6,8 +6,6 @@ export interface ProjectWriteEvent {
   projectVersion?: number;
   /** 이벤트를 발행한 프로젝트 상세 방문 ID. 같은 방문 인스턴스는 자체 reload로 반영하므로 중복 재조회하지 않는다. */
   sourceId: number | null;
-  /** 모듈 전역 완료 순번. */
-  seq: number;
 }
 
 export type ProjectWriteListener = (event: ProjectWriteEvent) => void;
@@ -21,7 +19,6 @@ export interface ProjectWriteSyncScope {
 
 const listenersByKey = new Map<string, Set<ProjectWriteListener>>();
 let nextSourceId = 1;
-let nextEventSeq = 1;
 
 function makeKey(sessionEpoch: number, projectId: string): string {
   return `${sessionEpoch}:${projectId}`;
@@ -68,18 +65,14 @@ export function subscribeProjectWrite(
  * 완료된 프로젝트 쓰기를 같은 `(sessionEpoch, projectId)` 구독자에게 알린다.
  * `sessionEpoch`가 다른 화면(사용자 전환 후)에는 전달되지 않는다.
  */
-export function publishProjectWrite(event: Omit<ProjectWriteEvent, 'seq'>): void {
+export function publishProjectWrite(event: ProjectWriteEvent): void {
   if (!event.projectId) return;
   const key = makeKey(event.sessionEpoch, event.projectId);
   const current = listenersByKey.get(key);
   if (!current || current.size === 0) return;
 
-  const published: ProjectWriteEvent = {
-    ...event,
-    seq: nextEventSeq++,
-  };
   for (const listener of [...current]) {
-    listener(published);
+    listener(event);
   }
 }
 
@@ -93,6 +86,11 @@ export function getProjectWriteSubscriberCount(sessionEpoch?: number, projectId?
     total += set.size;
   }
   return total;
+}
+
+/** 현재 맵에 남아 있는 키 개수를 반환한다. 빈 Set 키 정리 누수 검증에 사용한다. */
+export function getProjectWriteKeyCount(): number {
+  return listenersByKey.size;
 }
 
 export const ProjectWriteSyncContext = createContext<ProjectWriteSyncScope | null>(null);

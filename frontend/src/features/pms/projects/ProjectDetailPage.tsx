@@ -85,7 +85,7 @@ export const ProjectDetailPage: React.FC = () => {
     if (!projectId) return;
     // Tabs also call this when a write completes; by then the user may have left this route, project, or session
     if (
-      mountedVisitRef.current !== activeVisitId ||
+      mountedVisitRef.current === null ||
       epochRef.current !== sessionEpoch ||
       projectIdRef.current !== projectId
     ) {
@@ -99,12 +99,13 @@ export const ProjectDetailPage: React.FC = () => {
     // Cancel any previous in-flight project detail load
     activeAbortRef.current?.();
 
+    const reqVisitId = mountedVisitRef.current;
     const reqEpoch = epochRef.current;
     const reqProjectId = projectId;
     const seq = ++loadSeqRef.current;
     const isCurrent = () =>
       loadSeqRef.current === seq &&
-      mountedVisitRef.current === activeVisitId &&
+      mountedVisitRef.current === reqVisitId &&
       epochRef.current === reqEpoch &&
       projectIdRef.current === reqProjectId;
     const baseCtx = getRequestContext();
@@ -153,17 +154,15 @@ export const ProjectDetailPage: React.FC = () => {
       cleanup();
       if (isCurrent()) setLoading(false);
     }
-  }, [projectId, sessionEpoch, getRequestContext, activeVisitId]);
+  }, [projectId, sessionEpoch, getRequestContext]);
 
   // Every tab reports a completed write here so all snapshots move to the new version together
   const reloadAll = useCallback(
     async (options?: { explicit?: boolean }) => {
-      if (mountedVisitRef.current !== activeVisitId) return;
       await loadAll(options);
-      if (mountedVisitRef.current !== activeVisitId) return;
       await refreshProjects();
     },
-    [loadAll, refreshProjects, activeVisitId],
+    [loadAll, refreshProjects],
   );
 
   // Immediately clear stale project data and permissions whenever user or projectId changes

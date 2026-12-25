@@ -42,7 +42,7 @@ function extractWriteMeta(result: unknown): { projectId?: string; projectVersion
  * useScopedMutation은 화면이 사라지면 결과를 버려, 저장하는 사이 탭을 옮기면 프로젝트를 다시 읽지 못한다. 그래서 따로 둔다.
  */
 export function useProjectSave({ setError, reload }: ProjectSaveOptions): ProjectSave {
-  const { sessionEpoch, getRequestContext } = useSession();
+  const { sessionEpoch, getRequestContext, refreshProjects } = useSession();
   const syncScope = useProjectWriteSyncScope();
   const [saving, setSaving] = useState(false);
   const formSeqRef = useRef(0);
@@ -78,9 +78,12 @@ export function useProjectSave({ setError, reload }: ProjectSaveOptions): Projec
         });
       }
       // 저장을 시작한 프로젝트 상세 화면이 이미 언마운트되었거나 다른 프로젝트·세션으로 떠난 경우
-      // 죽은 화면의 reload를 건너뛰고, 새로 복귀한 화면이 동기화 버스를 통해 재조회하도록 맡긴다.
+      // 죽은 화면의 상세 reload는 건너뛰고, 세션이 공유하는 상단 프로젝트 목록(refreshProjects)만 최신화한다.
+      // 새로 복귀한 프로젝트 상세 화면은 위 동기화 버스를 통해 최신 버전을 재조회한다.
       if (!startScope || startScope.isActive()) {
         await reload?.();
+      } else {
+        await refreshProjects();
       }
     } catch (err) {
       if (isAbortError(err) || !isSameForm()) return;

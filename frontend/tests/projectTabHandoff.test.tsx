@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import type { Revision } from '../src/api/types';
 import {
+  getProjectWriteKeyCount,
   getProjectWriteSubscriberCount,
   publishProjectWrite,
 } from '../src/features/pms/common/projectWriteSync';
@@ -479,6 +480,7 @@ describe('저장 중 타 메뉴 이탈 후 복귀 시 최신 버전 자동 동�
       await settle();
       expect(screen.queryByTestId('project-detail-page')).not.toBeInTheDocument();
       expect(getProjectWriteSubscriberCount()).toBe(0);
+      expect(getProjectWriteKeyCount()).toBe(0);
 
       // 저장이 커밋되기 전에 프로젝트로 복귀(새 ProjectDetailPage 마운트)한다.
       await app.go(`/projects/pa?tab=${to}`);
@@ -624,5 +626,173 @@ describe('저장 중 타 메뉴 이탈 후 복귀 시 최신 버전 자동 동�
     expect(reads()).toEqual([]);
     expect(version()).toHaveTextContent('v5');
     expect(screen.queryByText(/이탈 전 저장 실패/)).not.toBeInTheDocument();
+  });
+
+  it('M1: 저장 중 /pdm/parts 이탈 뒤 커밋되면 상단 프로젝트 목록이 새 이름으로 갱신되고 복귀 후에도 유지된다', async () => {
+    const held = backend.hold('PATCH', exact('/projects/pa'));
+    const app = await openTab('overview');
+    const nameInput = screen.getByTestId('overview-project-name');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'RENAMED');
+    await click('save-project-meta-btn');
+    expect(held.arrived()).toBe(true);
+
+    await app.go('/pdm/parts');
+    await settle();
+    expect(screen.getByTestId('global-project-select')).toHaveTextContent('CODE-pa — A');
+
+    const readsWhileAway = recordReads();
+    await held.succeed();
+    await waitFor(() =>
+      expect(screen.getByTestId('global-project-select')).toHaveTextContent('CODE-pa — RENAMED'),
+    );
+    expect(readsWhileAway().filter((p) => p === 'pa')).toEqual([]);
+
+    const readsOnReturn = recordReads();
+    await app.go('/projects/pa?tab=overview');
+    await screen.findByTestId('project-detail-page');
+    await settle();
+    expect(screen.getByRole('heading', { level: 1, name: 'RENAMED' })).toBeInTheDocument();
+    expect(screen.getByTestId('global-project-select')).toHaveTextContent('CODE-pa — RENAMED');
+    expect(readsOnReturn().filter((p) => p === 'pa')).toEqual(['pa']);
+  });
+
+  it('M1: 저장 직후 상세 재조회 진행 중에 /pdm/parts로 이탈해도 상단 프로젝트 목록은 새 이름으로 갱신된다', async () => {
+    const app = await openTab('overview');
+    const nameInput = screen.getByTestId('overview-project-name');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'RENAMED-RELOAD');
+
+    // PATCH는 즉시 성공하되, 직후 loadAll의 GET /projects/pa를 붙잡은 상태에서 이탈한다.
+    const slowDetailReload = backend.hold('GET', exact('/projects/pa'));
+    await click('save-project-meta-btn');
+    await waitFor(() => expect(slowDetailReload.arrived()).toBe(true));
+
+    await app.go('/pdm/parts');
+    await settle();
+    await slowDetailReload.succeed();
+    await settle();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('global-project-select')).toHaveTextContent('CODE-pa — RENAMED-RELOAD'),
+    );
+  });
+
+  it('M1: 저장 중 다른 프로젝트(B)로 전환 뒤 커밋돼도 B를 방해하지 않으면서 상단 프로젝트 목록을 새 이름으로 갱신한다', async () => {
+    backend.projects.pb = makeProjectState('pb', 'B', 3);
+    const held = backend.hold('PATCH', exact('/projects/pa'));
+    const app = await openTab('overview');
+    const nameInput = screen.getByTestId('overview-project-name');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'RENAMED-TO-B');
+    await click('save-project-meta-btn');
+    expect(held.arrived()).toBe(true);
+
+    await app.go('/projects/pb?tab=overview');
+    await screen.findByRole('heading', { level: 1, name: 'B' });
+    await settle();
+    expect(version()).toHaveTextContent('v3');
+
+    const readsOnB = recordReads();
+    await held.succeed();
+    await waitFor(() =>
+      expect(screen.getByTestId('global-project-select')).toHaveTextContent('CODE-pa — RENAMED-TO-B'),
+    );
+    expect(readsOnB().filter((p) => p === 'pa' || p === '/projects/pb')).toEqual([]);
+    expect(screen.getByRole('heading', { level: 1, name: 'B' })).toBeInTheDocument();
+    expect(version()).toHaveTextContent('v3');
+  });
+
+  it('M2: GatePdmTargets(onReloadAll 직접 호출) 저장 지연 중 A -> B -> A 복귀 시 최신 버전으로 갱신돼 다음 저장이 409 없이 성공한다', async () => {
+    backend.projects.pb = makeProjectState('pb', 'B', 3);
+    let targets = [
+      {
+        id: 'tgt-1',
+        ref: { module: 'PDM', entityType: 'PART', entityId: 'part-1', revisionId: 'rev-1' },
+        scopeId: 'scope-1',
+        number: 'PART-001',
+        name: '모터 하우징',
+        revisionLabel: 'A.1',
+        usage: null,
+        createdBy: 'u-pm',
+        createdAt: '2026-12-22T01:00:00Z',
+      },
+    ];
+    const prevFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.endsWith('/projects/pa/gates/pa-g/pdm-targets')) {
+        const res = await prevFetch(input, init);
+        const body = await res.json();
+        return jsonResponse({ ...body, items: targets }, res.status);
+      }
+      if (method === 'DELETE' && url.endsWith('/projects/pa/gates/pa-g/pdm-targets/tgt-1')) {
+        const res = await prevFetch(input, init);
+        if (res.ok) {
+          targets = [];
+        }
+        return res;
+      }
+      return prevFetch(input, init);
+    });
+
+    const held = backend.hold('DELETE', exact('/projects/pa/gates/pa-g/pdm-targets/tgt-1'));
+    const app = await openTab('gates');
+    const removeBtn = await screen.findByRole('button', { name: '품목 PART-001 제거' });
+    await user.click(removeBtn);
+    expect(held.arrived()).toBe(true);
+
+    // 같은 ProjectDetailPage 인스턴스 안에서 A -> B -> A 왕복
+    await app.go('/projects/pb?tab=gates');
+    await screen.findByRole('heading', { level: 1, name: 'B' });
+    await settle();
+    expect(version()).toHaveTextContent('v3');
+
+    await app.go('/projects/pa?tab=gates');
+    await screen.findByRole('heading', { level: 1, name: 'A' });
+    await settle();
+    expect(version()).toHaveTextContent('v5');
+
+    await held.succeed();
+    await waitFor(() => expect(version()).toHaveTextContent('v6'));
+    await settle();
+    expect(screen.queryByRole('button', { name: '품목 PART-001 제거' })).not.toBeInTheDocument();
+
+    // 복귀한 A 화면에서 이어지는 게이트 상신이 v6으로 409 없이 성공한다.
+    await NEXT_WRITE.gates.write();
+    await waitFor(() => expect(version()).toHaveTextContent('v7'));
+    expect(backend.writes()).toEqual([
+      { method: 'DELETE', path: '/projects/pa/gates/pa-g/pdm-targets/tgt-1', ifMatch: '"5"' },
+      { method: 'POST', path: '/projects/pa/gates/pa-g/submit', ifMatch: '"6"' },
+    ]);
+    expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+  });
+
+  it('useProjectSave 저장 지연 중 A -> B -> A 복귀 시에도 중복 상세 재조회 없이 1회만 갱신된다', async () => {
+    backend.projects.pb = makeProjectState('pb', 'B', 3);
+    const held = backend.hold('PATCH', exact('/projects/pa'));
+    const app = await openTab('overview');
+    await click('save-project-meta-btn');
+    expect(held.arrived()).toBe(true);
+
+    await app.go('/projects/pb?tab=overview');
+    await screen.findByRole('heading', { level: 1, name: 'B' });
+    await settle();
+
+    await app.go('/projects/pa?tab=overview');
+    await screen.findByRole('heading', { level: 1, name: 'A' });
+    await settle();
+    expect(version()).toHaveTextContent('v5');
+
+    const reads = recordReads();
+    await held.succeed();
+    await waitFor(() => expect(version()).toHaveTextContent('v6'));
+    await settle();
+
+    expect(reads().filter((p) => p === 'pa')).toEqual(['pa']);
+    await NEXT_WRITE.overview.write();
+    await waitFor(() => expect(version()).toHaveTextContent('v7'));
+    expect(backend.writes().map((w) => w.ifMatch)).toEqual(['"5"', '"6"']);
   });
 });
