@@ -5,7 +5,7 @@ import { Button, ErrorBanner } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
 
 export const LoginPage: React.FC = () => {
-  const { loginWithPassword, meError } = useSession();
+  const { loginWithPassword, meError, authNotice, clearAuthNotice } = useSession();
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -24,6 +24,7 @@ export const LoginPage: React.FC = () => {
     }
     setSubmitting(true);
     setError(null);
+    clearAuthNotice();
     try {
       await loginWithPassword(trimmedLogin, password);
       setPassword('');
@@ -52,6 +53,15 @@ export const LoginPage: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5" noValidate>
+          {authNotice && (
+            <div
+              role="status"
+              data-testid="auth-expired-notice"
+              className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3.5 py-2.5 text-xs text-[#161616]"
+            >
+              {authNotice}
+            </div>
+          )}
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
           <div className="space-y-1.5">
@@ -88,7 +98,7 @@ export const LoginPage: React.FC = () => {
               data-testid="login-password-input"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="비밀번호를 입력하세요"
+              placeholder="비밀번호를 입력하세요 (8~72바이트 영문·숫자)"
               className="w-full h-10 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-sm text-[#161616] focus:outline-none focus:ring-2 focus:ring-[#0f62fe]"
             />
           </div>

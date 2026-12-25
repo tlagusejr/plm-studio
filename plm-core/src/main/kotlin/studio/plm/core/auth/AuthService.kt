@@ -108,7 +108,7 @@ class AuthService(
         if (snapshot.locked) {
             passwordHasher.dummyVerify(rawPassword)
             recordFailureStandalone(snapshot.userId, "ACCOUNT_LOCKED")
-            throw PlmException.unauthenticated(ACCOUNT_LOCKED_MESSAGE)
+            throw PlmException.unauthenticated(INVALID_CREDENTIALS_MESSAGE)
         }
 
         // 비용이 큰 BCrypt 검증은 행 잠금 밖에서 수행한다.
@@ -135,7 +135,7 @@ class AuthService(
                         action = ACTION_LOGIN_FAILED,
                         afterState = "reason=ACCOUNT_LOCKED",
                     )
-                    return@execute LoginOutcome.Failure(PlmException.unauthenticated(ACCOUNT_LOCKED_MESSAGE))
+                    return@execute LoginOutcome.Failure(PlmException.unauthenticated(INVALID_CREDENTIALS_MESSAGE))
                 }
 
                 val matched = if (lockedCred.passwordHash == snapshot.passwordHash) {
@@ -228,15 +228,23 @@ class AuthService(
     }
 
     /**
-     * 로그아웃. 활성 세션이 있으면 CSRF 토큰을 상수 시간 비교로 확인한 뒤 세션을 폐기한다.
+     * 로그아웃. 활성 세션이 있으면 core_user를 먼저 잠근 뒤(UserAdminService·전체 폐기와 동일 잠금 순서)
+     * CSRF 토큰을 상수 시간 비교로 확인하고 세션을 폐기한다.
      * 세션이 없거나 이미 만료·폐기된 경우에는 멱등하게 종료한다.
      */
     fun logout(rawSessionToken: String?, csrfHeader: String?) {
         if (rawSessionToken.isNullOrBlank()) return
         TransactionGuard.requireInactive("로그아웃")
         val tokenHash = PasswordHasher.sha256Hex(rawSessionToken)
+        val sessionOwnerId = readOnlyTx.execute {
+            val session = sessions.findByTokenHash(tokenHash) ?: return@execute null
+            if (!session.isActive(clock.nowUtc())) return@execute null
+            session.userId
+        } ?: return
+
         tx.executeWithoutResult {
             val now = clock.nowUtc()
+            users.findByIdForUpdate(sessionOwnerId)
             val session = sessions.findByTokenHash(tokenHash) ?: return@executeWithoutResult
             if (!session.isActive(now)) return@executeWithoutResult
             if (!PasswordHasher.constantTimeEquals(csrfHeader, session.csrfToken)) {
@@ -403,8 +411,7 @@ class AuthService(
     private fun userSubject(userId: String) = ExternalArtifactRef(ModuleCodes.CORE, "USER", userId)
 
     companion object {
-        const val INVALID_CREDENTIALS_MESSAGE = "아이디 또는 비밀번호가 올바르지 않습니다."
-        const val ACCOUNT_LOCKED_MESSAGE = "로그인 실패 횟수 초과로 계정이 일시 잠겼습니다. 잠시 후 다시 시도하세요."
+        const val INVALID_CREDENTIALS_MESSAGE = "아이디 또는 비밀번호가 올바르지 않습니다. 여러 번 실패하면 계정이 일시 잠길 수 있습니다."
         const val ACTION_LOGIN_SUCCESS = "AUTH_LOGIN_SUCCESS"
         const val ACTION_LOGIN_FAILED = "AUTH_LOGIN_FAILED"
         const val ACTION_LOGOUT = "AUTH_LOGOUT"

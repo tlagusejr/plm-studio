@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, UserPlus } from 'lucide-react';
+import { KeyRound, Search, UserPlus } from 'lucide-react';
 import { adminApi } from '../../api/admin';
+import { authApi, PASSWORD_POLICY_HELP, validatePasswordPolicy } from '../../api/auth';
 import { ApiError, isAbortError } from '../../api/client';
 import { SYSTEM_ROLE_LABELS } from '../../api/labels';
 import type { AdminUser, AdminUserCreate, AdminUserList, User } from '../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, TableScroll } from '../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
 import { useScopedMutation, useScopedQuery } from '../../hooks';
 import { toDisplayError } from '../pdm/common/pdmHelpers';
@@ -34,7 +35,7 @@ function changeNotice(user: AdminUser, change: UserChange): string {
 }
 
 export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me, onForbidden }) => {
-  const { sessionEpoch, refreshDemoUsers } = useSession();
+  const { sessionEpoch, refreshDemoUsers, getRequestContext } = useSession();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [saved, setSaved] = useState<Record<string, AdminUser>>({});
@@ -43,6 +44,11 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
   /** 관리 창이 보여 주는 값. 목록을 다시 읽어도 사용자가 최신 상태를 부르기 전에는 바꾸지 않는다. */
   const [managed, setManaged] = useState<AdminUser | null>(null);
   const [manageSeq, setManageSeq] = useState(0);
+  const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [resetPending, setResetPending] = useState(false);
+  const [resetError, setResetError] = useState<ApiError | string | null>(null);
   const [latestWanted, setLatestWanted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [lateSaveError, setLateSaveError] = useState<ApiError | string | null>(null);
@@ -69,6 +75,7 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
 
   useEffect(() => {
     setLateSaveError(null);
+    setResetTarget(null);
   }, [sessionEpoch]);
 
   const sendWithLateError = async <T,>(
@@ -162,6 +169,60 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
     setManaged(null);
     setLatestWanted(false);
     clearChangeError();
+  };
+
+  const openResetPassword = (user: AdminUser) => {
+    setNotice(null);
+    setLateSaveError(null);
+    setResetTarget(user);
+    setResetPassword('');
+    setResetConfirm('');
+    setResetError(null);
+    setResetPending(false);
+  };
+
+  const closeResetPassword = () => {
+    setResetTarget(null);
+    setResetPassword('');
+    setResetConfirm('');
+    setResetError(null);
+    setResetPending(false);
+  };
+
+  const submitResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    const policyError = validatePasswordPolicy(resetPassword);
+    if (policyError) {
+      setResetError(policyError);
+      return;
+    }
+    if (resetPassword !== resetConfirm) {
+      setResetError('새 비밀번호 확인이 일치하지 않습니다.');
+      return;
+    }
+    setResetPending(true);
+    setResetError(null);
+    const reqEpoch = epochRef.current;
+    const target = resetTarget;
+    try {
+      await authApi.resetUserPassword(target.id, { newPassword: resetPassword }, getRequestContext());
+      if (!mountedRef.current || epochRef.current !== reqEpoch) return;
+      closeResetPassword();
+      setNotice(`${target.displayName} (${target.login})의 비밀번호를 초기화했습니다. 기존 세션은 즉시 종료되었습니다.`);
+    } catch (err) {
+      if (!mountedRef.current || epochRef.current !== reqEpoch || isAbortError(err)) return;
+      if (err instanceof ApiError && err.status === 403) {
+        closeResetPassword();
+        onForbidden();
+      } else {
+        setResetError(toDisplayError(err));
+      }
+    } finally {
+      if (mountedRef.current && epochRef.current === reqEpoch) {
+        setResetPending(false);
+      }
+    }
   };
 
   /** 저장은 이미 끝났다. 전환 목록을 못 읽어도 성공으로 알리고 그 사실만 덧붙인다. */
@@ -306,16 +367,28 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
                     <td className="py-3 px-4">
                       <ActiveBadge active={u.active} />
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <Button
-                        variant="tertiary"
-                        size="sm"
-                        aria-label={`${u.displayName} (${u.login}) 관리`}
-                        data-testid={`admin-user-manage-${u.login}`}
-                        onClick={() => openManage(u)}
-                      >
-                        관리
-                      </Button>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5 flex-nowrap">
+                        <Button
+                          variant="tertiary"
+                          size="sm"
+                          aria-label={`${u.displayName} (${u.login}) 비밀번호 초기화`}
+                          data-testid={`admin-user-reset-password-${u.login}`}
+                          onClick={() => openResetPassword(u)}
+                        >
+                          <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          비밀번호 초기화
+                        </Button>
+                        <Button
+                          variant="tertiary"
+                          size="sm"
+                          aria-label={`${u.displayName} (${u.login}) 관리`}
+                          data-testid={`admin-user-manage-${u.login}`}
+                          onClick={() => openManage(u)}
+                        >
+                          관리
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -355,6 +428,65 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
           onClose={closeManage}
           onForbidden={onForbidden}
         />
+      )}
+      {resetTarget && (
+        <Modal
+          open
+          title="비밀번호 초기화"
+          subtitle={`${resetTarget.displayName} (${resetTarget.login})의 새 비밀번호(${PASSWORD_POLICY_HELP})를 설정합니다. 저장 시 기존 활성 세션은 즉시 종료됩니다.`}
+          onClose={closeResetPassword}
+          maxWidthClass="max-w-md"
+          testId="admin-password-reset-modal"
+        >
+          <form onSubmit={(e) => void submitResetPassword(e)} className="space-y-4" noValidate>
+            <ErrorBanner error={resetError} onDismiss={() => setResetError(null)} />
+            <div>
+              <label htmlFor="admin-reset-password-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                새 비밀번호 *
+              </label>
+              <input
+                id="admin-reset-password-input"
+                data-testid="admin-reset-password-input"
+                type="password"
+                autoComplete="new-password"
+                disabled={resetPending}
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                placeholder={PASSWORD_POLICY_HELP}
+                className="carbon-input"
+              />
+            </div>
+            <div>
+              <label htmlFor="admin-reset-password-confirm" className="block text-xs font-semibold text-[#161616] mb-1">
+                새 비밀번호 확인 *
+              </label>
+              <input
+                id="admin-reset-password-confirm"
+                data-testid="admin-reset-password-confirm"
+                type="password"
+                autoComplete="new-password"
+                disabled={resetPending}
+                value={resetConfirm}
+                onChange={(e) => setResetConfirm(e.target.value)}
+                className="carbon-input"
+              />
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+              <Button variant="tertiary" size="sm" onClick={closeResetPassword} disabled={resetPending}>
+                취소
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={resetPending}
+                data-testid="admin-reset-password-submit"
+              >
+                {resetPending ? '초기화 중...' : '비밀번호 초기화'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

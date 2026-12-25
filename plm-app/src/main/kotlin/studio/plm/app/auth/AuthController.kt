@@ -12,11 +12,13 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import studio.plm.app.config.DemoModeProperties
+import studio.plm.app.demo.DemoUsersResponse
 import studio.plm.app.web.ActorInterceptor
 import studio.plm.core.auth.AuthService
 import studio.plm.core.common.PlmException
 import studio.plm.core.user.Actor
 import studio.plm.core.user.SystemRole
+import studio.plm.core.user.UserService
 
 data class AuthModeResponse(
     val demoEnabled: Boolean,
@@ -63,6 +65,7 @@ class AuthController(
     private val demo: DemoModeProperties,
     private val authService: AuthService,
     private val cookies: AuthCookieSupport,
+    private val users: UserService,
 ) {
 
     @GetMapping("/auth/mode")
@@ -110,6 +113,13 @@ class AuthController(
             mustChangePassword = mustChange,
             authMode = authMode,
         )
+    }
+
+    /** 실로그인 모드에서 프로젝트·PDM 멤버 및 담당자 선택 후보를 조회한다. 인증된 사용자 전용이다. */
+    @GetMapping("/auth/users")
+    fun listUsers(): DemoUsersResponse {
+        val (active, inactive) = users.listByActive()
+        return DemoUsersResponse(active, inactive)
     }
 
     @PutMapping("/auth/password")

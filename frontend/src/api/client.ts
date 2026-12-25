@@ -53,6 +53,14 @@ import type {
 
 const API_BASE = '/api/v1';
 
+type UnauthenticatedListener = (path: string) => void;
+let unauthenticatedListener: UnauthenticatedListener | null = null;
+
+/** 실로그인 모드에서 보호 API가 401을 반환할 때 세션 컨텍스트에 즉시 알린다. */
+export function setUnauthenticatedListener(listener: UnauthenticatedListener | null): void {
+  unauthenticatedListener = listener;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: ApiErrorBody['code'];
@@ -158,7 +166,7 @@ async function explainNetworkFailure<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-async function parseJsonOrThrow<T>(res: Response): Promise<T> {
+async function parseJsonOrThrow<T>(res: Response, path = ''): Promise<T> {
   const text = await explainNetworkFailure(res.text());
   let parsed: unknown = undefined;
   if (text) {
@@ -170,6 +178,9 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   }
 
   if (!res.ok) {
+    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/logout') {
+      unauthenticatedListener?.(path);
+    }
     if (parsed && typeof parsed === 'object' && 'code' in parsed && 'message' in parsed) {
       const errBody = parsed as ApiErrorBody;
       throw new ApiError(res.status, {
@@ -217,7 +228,7 @@ export async function requestJson<T>(
       signal: ctx?.signal,
     }),
   );
-  return parseJsonOrThrow<T>(res);
+  return parseJsonOrThrow<T>(res, path);
 }
 
 /** multipart/form-data 요청. Content-Type은 브라우저가 boundary와 함께 설정한다. */
@@ -241,7 +252,7 @@ export async function requestForm<T>(
       signal: ctx?.signal,
     }),
   );
-  return parseJsonOrThrow<T>(res);
+  return parseJsonOrThrow<T>(res, path);
 }
 
 /** 파일 본문 응답(기본 application/octet-stream). 오류는 다른 요청과 같은 ApiError로 던진다. */
@@ -261,7 +272,7 @@ export async function requestBlob(
   );
   if (!res.ok) {
     // 오류 본문은 JSON(Error)이므로 공통 파서로 상태와 traceId를 보존한다.
-    await parseJsonOrThrow<unknown>(res);
+    await parseJsonOrThrow<unknown>(res, path);
     throw new ApiError(res.status, {
       code: 'INTERNAL_ERROR',
       message: `다운로드에 실패했습니다. (HTTP ${res.status})`,

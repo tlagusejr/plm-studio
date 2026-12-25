@@ -194,15 +194,21 @@ class AuthHttpTest(
         assertThat(failedCount).isEqualTo(5)
         assertThat(lockedUntil).isAfter(now.plus(14, ChronoUnit.MINUTES))
 
-        // 잠금 중에는 올바른 비밀번호도 거부한다.
+        // 잠금 중에는 올바른 비밀번호도 일반 실패와 완전히 동일한 401 메시지로 거부하고 감사 로그에만 잠금 사유를 남긴다.
         mvc.post("/api/v1/auth/login") {
             contentType = MediaType.APPLICATION_JSON
             content = mapper.writeValueAsString(mapOf("login" to login, "password" to password))
         }.andExpect {
             status { isUnauthorized() }
             jsonPath("$.code") { value("UNAUTHENTICATED") }
-            jsonPath("$.message") { value(AuthService.ACCOUNT_LOCKED_MESSAGE) }
+            jsonPath("$.message") { value(AuthService.INVALID_CREDENTIALS_MESSAGE) }
         }
+        val lockedAudits = jdbc.sql("select after_state from core_audit_log where action = ? and subject_id = ?")
+            .param(AuthService.ACTION_LOGIN_FAILED)
+            .param(userId)
+            .query(String::class.java)
+            .list()
+        assertThat(lockedAudits).anyMatch { it.contains("ACCOUNT_LOCKED") }
 
         // 잠금 시각이 지나면 올바른 비밀번호로 로그인되며 failed_attempts가 0으로 초기화된다.
         jdbc.sql("update core_user_credential set locked_until = ? where user_id = ?")
@@ -289,16 +295,23 @@ class AuthHttpTest(
             jsonPath("$.code") { value("FORBIDDEN") }
         }
 
-        val logoutRes = mvc.post("/api/v1/auth/logout") {
-            cookie(cookies.sessionCookie())
-            header(AuthCookieSupport.CSRF_HEADER, cookies.csrfToken)
-        }.andExpect {
-            status { isNoContent() }
-        }.andReturn().response
+        val logoutSql = capture.capture {
+            val logoutRes = mvc.post("/api/v1/auth/logout") {
+                cookie(cookies.sessionCookie())
+                header(AuthCookieSupport.CSRF_HEADER, cookies.csrfToken)
+            }.andExpect {
+                status { isNoContent() }
+            }.andReturn().response
 
-        val cleared = logoutRes.getHeaders(HttpHeaders.SET_COOKIE)
-        assertThat(cleared.single { it.startsWith("${AuthCookieSupport.SESSION_COOKIE}=") }).contains("Max-Age=0")
-        assertThat(cleared.single { it.startsWith("${AuthCookieSupport.CSRF_COOKIE}=") }).contains("Max-Age=0")
+            val cleared = logoutRes.getHeaders(HttpHeaders.SET_COOKIE)
+            assertThat(cleared.single { it.startsWith("${AuthCookieSupport.SESSION_COOKIE}=") }).contains("Max-Age=0")
+            assertThat(cleared.single { it.startsWith("${AuthCookieSupport.CSRF_COOKIE}=") }).contains("Max-Age=0")
+        }
+        val writeTx = logoutSql.transactions().last()
+        val userLockIdx = writeTx.indexOfFirst { it.isForUpdate && it.touches("core_user") }
+        val sessionUpdateIdx = writeTx.indexOfFirst { it.isUpdate && it.touches("core_auth_session") }
+        assertThat(userLockIdx).describedAs("로그아웃 쓰기 트랜잭션은 core_user를 먼저 잠가야 한다").isGreaterThanOrEqualTo(0)
+        assertThat(sessionUpdateIdx).isGreaterThan(userLockIdx)
 
         mvc.get("/api/v1/auth/me") { cookie(cookies.sessionCookie()) }.andExpect {
             status { isUnauthorized() }
@@ -489,7 +502,8 @@ class AuthHttpTest(
             props.forEach { (k, v) -> setProperty(k, v) }
         }
 
-        assertThatCode { StartupSafetyGuard.verify(prodEnv("plm.auth.bcrypt-strength" to "10")) }.doesNotThrowAnyException()
+        assertThatCode { StartupSafetyGuard.verify(prodEnv("plm.auth.bcrypt-strength" to "10", "plm.auth.cookie-secure" to "true")) }
+            .doesNotThrowAnyException()
         assertThatCode { StartupSafetyGuard.verify(prodEnv("plm.auth.bcrypt-strength" to "12")) }.doesNotThrowAnyException()
         assertThatThrownBy { StartupSafetyGuard.verify(prodEnv("plm.auth.bcrypt-strength" to "9")) }
             .isInstanceOf(IllegalStateException::class.java)
@@ -497,5 +511,167 @@ class AuthHttpTest(
         assertThatThrownBy { StartupSafetyGuard.verify(prodEnv("plm.auth.bcrypt-strength" to "4")) }
             .isInstanceOf(IllegalStateException::class.java)
             .hasMessageContaining("BCrypt strength")
+        assertThatThrownBy { StartupSafetyGuard.verify(prodEnv("plm.auth.cookie-secure" to "false")) }
+            .isInstanceOf(IllegalStateException::class.java)
+            .hasMessageContaining("cookie-secure")
+    }
+
+    @Test
+    fun `UTF-8 72바이트 비밀번호는 허용하고 73바이트 이상은 변경·초기화·생성에서 400이며 로그인은 401이다`() {
+        val (_, adminLogin, adminPassword) = createUserWithPassword("b72-adm", SystemRole.ADMIN)
+        val (targetId, targetLogin, targetPassword) = createUserWithPassword("b72-usr", SystemRole.USER)
+        val adminCookies = login(adminLogin, adminPassword)
+        val targetCookies = login(targetLogin, targetPassword)
+
+        val ascii72 = "a".repeat(70) + "1b"
+        val ascii73 = "a".repeat(71) + "1b"
+        val korean72 = "가".repeat(22) + "ab1234" // 66 + 6 = 72 bytes
+        val korean73 = "가".repeat(23) + "ab12" // 69 + 4 = 73 bytes
+        assertThat(ascii72.toByteArray(Charsets.UTF_8)).hasSize(72)
+        assertThat(ascii73.toByteArray(Charsets.UTF_8)).hasSize(73)
+        assertThat(korean72.toByteArray(Charsets.UTF_8)).hasSize(72)
+        assertThat(korean73.toByteArray(Charsets.UTF_8)).hasSize(73)
+
+        // 73바이트 이상은 비밀번호 변경·관리자 초기화·관리자 사용자 생성 모두 400 INVALID_INPUT(500 금지).
+        listOf(ascii73, korean73).forEach { tooLong ->
+            mvc.put("/api/v1/auth/password") {
+                cookie(targetCookies.sessionCookie())
+                header(AuthCookieSupport.CSRF_HEADER, targetCookies.csrfToken)
+                contentType = MediaType.APPLICATION_JSON
+                content = mapper.writeValueAsString(mapOf("currentPassword" to targetPassword, "newPassword" to tooLong))
+            }.andExpect {
+                status { isBadRequest() }
+                jsonPath("$.code") { value("INVALID_INPUT") }
+            }
+
+            mvc.post("/api/v1/admin/users/$targetId/password-reset") {
+                cookie(adminCookies.sessionCookie())
+                header(AuthCookieSupport.CSRF_HEADER, adminCookies.csrfToken)
+                contentType = MediaType.APPLICATION_JSON
+                content = mapper.writeValueAsString(mapOf("newPassword" to tooLong))
+            }.andExpect {
+                status { isBadRequest() }
+                jsonPath("$.code") { value("INVALID_INPUT") }
+            }
+
+            mvc.post("/api/v1/admin/users") {
+                cookie(adminCookies.sessionCookie())
+                header(AuthCookieSupport.CSRF_HEADER, adminCookies.csrfToken)
+                contentType = MediaType.APPLICATION_JSON
+                content = mapper.writeValueAsString(
+                    mapOf("login" to uniqueLogin("badpw"), "displayName" to "긴비번", "systemRole" to "USER", "initialPassword" to tooLong),
+                )
+            }.andExpect {
+                status { isBadRequest() }
+                jsonPath("$.code") { value("INVALID_INPUT") }
+            }
+
+            // 로그인 시에도 73바이트 이상 입력이 500이 아니라 401이다.
+            mvc.post("/api/v1/auth/login") {
+                contentType = MediaType.APPLICATION_JSON
+                content = mapper.writeValueAsString(mapOf("login" to targetLogin, "password" to tooLong))
+            }.andExpect {
+                status { isUnauthorized() }
+                jsonPath("$.code") { value("UNAUTHENTICATED") }
+            }
+        }
+
+        // 정확히 72바이트(영문 및 한글 포함)는 정상 허용된다.
+        val changeRes = mvc.put("/api/v1/auth/password") {
+            cookie(targetCookies.sessionCookie())
+            header(AuthCookieSupport.CSRF_HEADER, targetCookies.csrfToken)
+            contentType = MediaType.APPLICATION_JSON
+            content = mapper.writeValueAsString(mapOf("currentPassword" to targetPassword, "newPassword" to korean72))
+        }.andExpect { status { isOk() } }.andReturn().response
+        assertThat(changeRes.getHeaders(HttpHeaders.SET_COOKIE)).isNotEmpty()
+        login(targetLogin, korean72)
+
+        mvc.post("/api/v1/admin/users/$targetId/password-reset") {
+            cookie(adminCookies.sessionCookie())
+            header(AuthCookieSupport.CSRF_HEADER, adminCookies.csrfToken)
+            contentType = MediaType.APPLICATION_JSON
+            content = mapper.writeValueAsString(mapOf("newPassword" to ascii72))
+        }.andExpect { status { isNoContent() } }
+        login(targetLogin, ascii72)
+    }
+
+    @Test
+    fun `인증된 사용자만 GET auth users로 활성 후보를 조회하고 관리자는 초기 비밀번호로 새 사용자를 생성할 수 있다`() {
+        val (_, adminLogin, adminPassword) = createUserWithPassword("usr-adm", SystemRole.ADMIN)
+        val adminCookies = login(adminLogin, adminPassword)
+
+        // 미인증 요청은 401, /demo/users는 demo=false에서 여전히 404다.
+        mvc.get("/api/v1/auth/users").andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.code") { value("UNAUTHENTICATED") }
+        }
+        mvc.get("/api/v1/demo/users").andExpect {
+            status { isNotFound() }
+            jsonPath("$.code") { value("NOT_FOUND") }
+        }
+
+        // 초기 비밀번호로 새 사용자를 생성하면 즉시 로그인되고 mustChangePassword=true다.
+        val newLogin = uniqueLogin("initpw")
+        val initialPassword = syntheticPassword()
+        val createdBody = mvc.post("/api/v1/admin/users") {
+            cookie(adminCookies.sessionCookie())
+            header(AuthCookieSupport.CSRF_HEADER, adminCookies.csrfToken)
+            contentType = MediaType.APPLICATION_JSON
+            content = mapper.writeValueAsString(
+                mapOf("login" to newLogin, "displayName" to "초기비번 사용자", "systemRole" to "USER", "initialPassword" to initialPassword),
+            )
+        }.andExpect {
+            status { isCreated() }
+            jsonPath("$.login") { value(newLogin) }
+        }.andReturn().response.contentAsString
+        val newUserId = mapper.readTree(createdBody)["id"].asText()
+
+        val newUserCookies = login(newLogin, initialPassword)
+        mvc.get("/api/v1/auth/me") { cookie(newUserCookies.sessionCookie()) }.andExpect {
+            status { isOk() }
+            jsonPath("$.mustChangePassword") { value(true) }
+        }
+
+        // 일반 사용자도 인증 세션으로 GET /api/v1/auth/users를 조회해 멤버 후보를 받을 수 있다.
+        val candidatesJson = mvc.get("/api/v1/auth/users") { cookie(newUserCookies.sessionCookie()) }.andExpect {
+            status { isOk() }
+        }.andReturn().response.contentAsString
+        val logins = mapper.readTree(candidatesJson)["items"].map { it["login"].asText() }
+        assertThat(logins).contains(adminLogin, newLogin)
+
+        // 감사 로그에 초기 비밀번호 원문이나 해시가 남지 않는다.
+        val auditStates = jdbc.sql("select after_state from core_audit_log where subject_id = ?")
+            .param(newUserId).query(String::class.java).list()
+        assertThat(auditStates.joinToString("\n")).doesNotContain(initialPassword).doesNotContain("\$2a\$")
+    }
+}
+
+/** 데모 모드 ON에서 이전 실로그인 모드의 만료·무효 세션 쿠키가 GET /demo/users에서 자동 정리되는지 검증한다. */
+@CoreIntegrationTest
+@TestPropertySource(properties = ["plm.demo-mode.enabled=true", "plm.demo-mode.seed=true"])
+class DemoStaleCookieCleanupHttpTest(
+    @Autowired private val mvc: MockMvc,
+) {
+    @Test
+    fun `데모 모드 GET demo users는 무효 실세션 쿠키를 자동 삭제하지만 보호 API는 무효 쿠키를 X-Demo-User로 우회하지 않는다`() {
+        // 쿠키가 없으면 삭제 쿠키를 내리지 않는다.
+        val cleanRes = mvc.get("/api/v1/demo/users").andExpect { status { isOk() } }.andReturn().response
+        assertThat(cleanRes.getHeaders(HttpHeaders.SET_COOKIE)).isEmpty()
+
+        // 무효 PLM_SESSION 쿠키가 들어오면 GET /demo/users가 삭제 쿠키를 내려 준다.
+        val staleCookie = Cookie(AuthCookieSupport.SESSION_COOKIE, "stale-session-from-previous-mode")
+        val clearedRes = mvc.get("/api/v1/demo/users") { cookie(staleCookie) }.andExpect { status { isOk() } }.andReturn().response
+        val setCookies = clearedRes.getHeaders(HttpHeaders.SET_COOKIE)
+        assertThat(setCookies.single { it.startsWith("${AuthCookieSupport.SESSION_COOKIE}=") }).contains("Max-Age=0")
+        assertThat(setCookies.single { it.startsWith("${AuthCookieSupport.CSRF_COOKIE}=") }).contains("Max-Age=0")
+
+        // 보호 API는 무효 쿠키가 있을 때 X-Demo-User로 우회하지 않고 401을 유지한다.
+        mvc.get("/api/v1/me") {
+            cookie(staleCookie)
+            header("X-Demo-User", "admin")
+        }.andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.code") { value("UNAUTHENTICATED") }
+        }
     }
 }

@@ -20,7 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import { STAGE_LABELS } from '../api/labels';
-import { Button, StatusBadge } from '../components/CarbonUI';
+import { ApiError } from '../api/client';
+import { Button, ErrorBanner, StatusBadge } from '../components/CarbonUI';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
 import { ChangePasswordModal } from '../features/auth/ChangePasswordModal';
@@ -59,6 +60,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
+  const [logoutError, setLogoutError] = useState<ApiError | string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // Close mobile drawer on route change or user switch
   useEffect(() => {
@@ -315,11 +318,24 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 size="sm"
                 aria-label="로그아웃"
                 data-testid="logout-btn"
-                onClick={() => confirmLeave(() => { void logout(); })}
+                disabled={loggingOut}
+                onClick={() =>
+                  confirmLeave(() => {
+                    setLogoutError(null);
+                    setLoggingOut(true);
+                    void logout()
+                      .catch((err) => {
+                        setLogoutError(err instanceof ApiError ? err : '로그아웃하지 못했습니다. 다시 시도하세요.');
+                      })
+                      .finally(() => {
+                        setLoggingOut(false);
+                      });
+                  })
+                }
                 className="h-8 px-2 sm:px-3"
               >
                 <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">로그아웃</span>
+                <span className="hidden sm:inline">{loggingOut ? '로그아웃 중...' : '로그아웃'}</span>
               </Button>
             </div>
           ) : (
@@ -368,6 +384,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <Button variant="primary" size="sm" onClick={() => setPasswordModalOpen(true)}>
                   지금 변경
                 </Button>
+              </div>
+            )}
+            {logoutError && (
+              <div data-testid="logout-error-banner">
+                <ErrorBanner error={logoutError} onDismiss={() => setLogoutError(null)} />
               </div>
             )}
             {passwordNotice && (

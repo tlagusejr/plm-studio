@@ -30,6 +30,8 @@ class StartupSafetyGuard : EnvironmentPostProcessor, Ordered {
                 check(!environment.acceptsProfiles(Profiles.of("local | test"))) { "prod는 local·test 프로파일과 함께 켤 수 없습니다." }
                 val bcryptStrength = environment.getProperty("plm.auth.bcrypt-strength", Int::class.java, 10)
                 check(bcryptStrength >= 10) { "prod 프로파일에서는 BCrypt strength가 10 이상이어야 합니다." }
+                val cookieSecure = environment.getProperty("plm.auth.cookie-secure", Boolean::class.java, true)
+                check(cookieSecure) { "prod 프로파일에서는 plm.auth.cookie-secure를 켜야 합니다." }
             }
             check(!demo || environment.acceptsProfiles(Profiles.of("local | test"))) {
                 "데모 모드와 시드는 local 또는 test 프로파일에서만 켤 수 있습니다."

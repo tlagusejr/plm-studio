@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { authApi } from '../../api/auth';
+import { authApi, PASSWORD_POLICY_HELP, validatePasswordPolicy } from '../../api/auth';
 import { ApiError, toApiError } from '../../api/client';
 import { Button, ErrorBanner, Modal } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
@@ -32,8 +32,9 @@ export const ChangePasswordModal: React.FC<{
       setError('현재 비밀번호를 입력하세요.');
       return;
     }
-    if (!newPassword) {
-      setError('새 비밀번호를 입력하세요.');
+    const policyError = validatePasswordPolicy(newPassword);
+    if (policyError) {
+      setError(policyError);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -61,7 +62,7 @@ export const ChangePasswordModal: React.FC<{
     <Modal
       open={open}
       title="비밀번호 변경"
-      subtitle="영문과 숫자를 포함한 8~128자 새 비밀번호를 입력하세요. 변경 시 다른 기기의 세션은 즉시 종료됩니다."
+      subtitle={`${PASSWORD_POLICY_HELP} 새 비밀번호를 입력하세요. 변경 시 다른 기기의 세션은 즉시 종료됩니다.`}
       onClose={onClose}
       maxWidthClass="max-w-md"
       testId="change-password-modal"

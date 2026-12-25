@@ -7,6 +7,9 @@ import org.springframework.transaction.support.TransactionTemplate
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.audit.AuditView
 import studio.plm.core.auth.CoreAuthSessionRepository
+import studio.plm.core.auth.CoreUserCredential
+import studio.plm.core.auth.CoreUserCredentialRepository
+import studio.plm.core.auth.PasswordHasher
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ExternalArtifactRef
 import studio.plm.core.common.ModuleCodes
@@ -38,6 +41,8 @@ class UserAdminService(
     private val creator: UserService,
     private val audit: AuditLogService,
     private val authSessions: CoreAuthSessionRepository,
+    private val credentials: CoreUserCredentialRepository,
+    private val passwordHasher: PasswordHasher,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -56,12 +61,35 @@ class UserAdminService(
         return audit.list(SCOPE)
     }
 
-    fun create(actor: Actor, login: String, displayName: String, systemRole: SystemRole): AdminUser {
+    fun create(
+        actor: Actor,
+        login: String,
+        displayName: String,
+        systemRole: SystemRole,
+        initialPassword: String? = null,
+    ): AdminUser {
         UserService.requireValid(login, displayName)
+        val rawPassword = initialPassword?.takeIf { it.isNotEmpty() }
+        val passwordHash = if (rawPassword != null) {
+            passwordHasher.validatePolicy(rawPassword, "initialPassword")
+            passwordHasher.encode(rawPassword)
+        } else {
+            null
+        }
         return write(actor) {
             lock(actor)
             val id = creator.create(login, displayName, systemRole).id
             val user = users.findById(id).orElseThrow()
+            if (passwordHash != null) {
+                credentials.saveAndFlush(
+                    CoreUserCredential(
+                        userId = user.id,
+                        passwordHash = passwordHash,
+                        mustChangePassword = true,
+                        passwordUpdatedAt = clock.nowUtc(),
+                    ),
+                )
+            }
             record(actor, user, "USER_CREATED", null, "login=${user.login}, role=${user.systemRole}")
             user
         }

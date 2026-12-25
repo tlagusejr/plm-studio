@@ -18,23 +18,31 @@ class PasswordHasher(props: AuthProperties) {
 
     fun encode(rawPassword: String): String = encoder.encode(rawPassword)
 
-    fun matches(rawPassword: String, encodedHash: String): Boolean = encoder.matches(rawPassword, encodedHash)
+    fun matches(rawPassword: String, encodedHash: String): Boolean {
+        if (rawPassword.toByteArray(Charsets.UTF_8).size > MAX_UTF8_BYTES) {
+            encoder.matches(TIMING_PLACEHOLDER, dummyHash)
+            return false
+        }
+        return encoder.matches(rawPassword, encodedHash)
+    }
 
     /** 미존재·비활성·자격증명 없음 경로에서도 BCrypt 비용을 동일하게 소비해 타이밍 기반 계정 열거를 방어한다. */
     fun dummyVerify(rawPassword: String) {
-        encoder.matches(rawPassword, dummyHash)
+        val candidate = if (rawPassword.toByteArray(Charsets.UTF_8).size <= MAX_UTF8_BYTES) rawPassword else TIMING_PLACEHOLDER
+        encoder.matches(candidate, dummyHash)
     }
 
-    /** 비밀번호 정책 검증: 8~128자, 영문과 숫자를 모두 포함해야 한다. */
+    /** 비밀번호 정책 검증: 최소 8자, UTF-8 최대 72바이트(BCrypt 상한), 영문과 숫자를 모두 포함해야 한다. */
     fun validatePolicy(password: String, field: String = "newPassword") {
         if (password.isBlank()) {
             throw PlmException.invalidInput(ViolationCode.REQUIRED, field, "비밀번호를 입력하세요.")
         }
-        if (password.length !in MIN_LENGTH..MAX_LENGTH) {
+        val utf8Bytes = password.toByteArray(Charsets.UTF_8).size
+        if (password.length < MIN_LENGTH || utf8Bytes > MAX_UTF8_BYTES) {
             throw PlmException.invalidInput(
                 ViolationCode.OUT_OF_RANGE,
                 field,
-                "비밀번호는 영문과 숫자를 포함한 ${MIN_LENGTH}~${MAX_LENGTH}자여야 합니다.",
+                "비밀번호는 영문과 숫자를 포함한 ${MIN_LENGTH}~${MAX_UTF8_BYTES}바이트여야 합니다.",
             )
         }
         val hasLetter = password.any { it in 'a'..'z' || it in 'A'..'Z' }
@@ -43,14 +51,15 @@ class PasswordHasher(props: AuthProperties) {
             throw PlmException.invalidInput(
                 ViolationCode.INVALID_FORMAT,
                 field,
-                "비밀번호는 영문과 숫자를 포함한 ${MIN_LENGTH}~${MAX_LENGTH}자여야 합니다.",
+                "비밀번호는 영문과 숫자를 포함한 ${MIN_LENGTH}~${MAX_UTF8_BYTES}바이트여야 합니다.",
             )
         }
     }
 
     companion object {
         const val MIN_LENGTH = 8
-        const val MAX_LENGTH = 128
+        const val MAX_UTF8_BYTES = 72
+        private const val TIMING_PLACEHOLDER = "plm-studio-timing-defense-placeholder"
         private const val TOKEN_BYTES = 32
         private val RANDOM = SecureRandom()
 
