@@ -2,10 +2,13 @@ package studio.plm.pms.wbs
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import jakarta.persistence.*
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
 import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
 import studio.plm.core.persistence.VersionedEntity
+import studio.plm.core.user.UserWorkRow
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode.HALF_UP
@@ -29,7 +32,7 @@ class Task(
 ) : VersionedEntity() {
     val completed: Boolean get() = progress == COMPLETE_PROGRESS
 
-    private companion object {
+    internal companion object {
         const val COMPLETE_PROGRESS = 10_000
     }
 }
@@ -47,6 +50,26 @@ interface TaskRepository : JpaRepository<Task, String> {
     fun findAllByProjectId(projectId: String): List<Task>
     fun findAllByProjectIdIn(ids: Set<String>): List<Task>
     fun existsByProjectIdAndAssigneeId(projectId: String, assigneeId: String): Boolean
+
+    /** 진행 중인 프로젝트에서 [assigneeId]가 맡은 끝나지 않은 작업. 상위 작업은 progress가 null이라 비교에서 빠진다. */
+    @Query(
+        """
+        select count(t) from Task t, Project p
+        where t.projectId = p.id and t.assigneeId = :assigneeId and t.progress < :complete
+          and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE
+        """,
+    )
+    fun countUnfinished(assigneeId: String, complete: Int): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(t.id, p.id, t.title, p.code) from Task t, Project p
+        where t.projectId = p.id and t.assigneeId = :assigneeId and t.progress < :complete
+          and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE
+        order by p.code, t.title, t.id
+        """,
+    )
+    fun findUnfinished(assigneeId: String, complete: Int, limit: Limit): List<UserWorkRow>
 }
 
 interface DependencyRepository : JpaRepository<Dependency, String> {

@@ -3,10 +3,13 @@ package studio.plm.pms.delivery
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.Table
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
 import studio.plm.core.persistence.VersionedEntity
+import studio.plm.core.user.UserWorkRow
 
 /**
  * 게이트 산출물 슬롯. 최신 개정은 `current_revision_id`, 대기 결재는 `active_request_id`로 가리킨다.
@@ -42,6 +45,26 @@ interface DeliverableRepository : JpaRepository<Deliverable, String> {
     fun findAllByProjectIdAndGateIdAndRequiredTrueOrderByCreatedAtAscIdAsc(projectId: String, gateId: String): List<Deliverable>
 
     fun existsByProjectIdAndOwnerId(projectId: String, ownerId: String): Boolean
+
+    /** 진행 중인 프로젝트에서 아직 통과하지 않은 게이트의 산출물. */
+    @Query(
+        """
+        select count(d) from Deliverable d, Gate g, Project p
+        where d.projectId = p.id and d.gateId = g.id and d.ownerId = :ownerId
+          and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE and g.status <> studio.plm.pms.api.GateStatus.PASSED
+        """,
+    )
+    fun countOpenOwned(ownerId: String): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(d.id, p.id, d.title, p.code) from Deliverable d, Gate g, Project p
+        where d.projectId = p.id and d.gateId = g.id and d.ownerId = :ownerId
+          and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE and g.status <> studio.plm.pms.api.GateStatus.PASSED
+        order by p.code, d.title, d.id
+        """,
+    )
+    fun findOpenOwned(ownerId: String, limit: Limit): List<UserWorkRow>
 }
 
 /** 요청으로 받은 ID의 산출물. 정규 형식이 아니거나 다른 프로젝트의 산출물이면 404다. */

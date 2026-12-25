@@ -3,7 +3,9 @@ package studio.plm.pms.project
 import jakarta.persistence.*
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
@@ -11,6 +13,7 @@ import studio.plm.core.common.*
 import studio.plm.core.persistence.VersionedEntity
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
+import studio.plm.core.user.UserWorkRow
 import studio.plm.pms.api.*
 import studio.plm.pms.gate.GateRepository
 import java.time.LocalDate
@@ -52,6 +55,47 @@ class ProjectMember(
 interface ProjectRepository : JpaRepository<Project, String> {
     fun existsByCode(code: String): Boolean
     fun findAllByOrderByCode(): List<Project>
+
+    /** 진행 중인 프로젝트 가운데 [userId] 말고는 활성 PM이 없는 것. */
+    @Query(
+        """
+        select count(p) from Project p, ProjectMember m
+        where m.projectId = p.id and m.userId = :userId and m.memberRole = studio.plm.pms.api.ProjectRole.PM
+          and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE
+          and not exists (
+            select 1 from ProjectMember x, CoreUser u
+            where x.userId = u.id and x.projectId = p.id and x.userId <> :userId
+              and x.memberRole = studio.plm.pms.api.ProjectRole.PM and u.active = true
+          )
+        """,
+    )
+    fun countSolelyManaged(userId: String): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(p.id, p.id, p.name, p.code) from Project p, ProjectMember m
+        where m.projectId = p.id and m.userId = :userId and m.memberRole = studio.plm.pms.api.ProjectRole.PM
+          and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE
+          and not exists (
+            select 1 from ProjectMember x, CoreUser u
+            where x.userId = u.id and x.projectId = p.id and x.userId <> :userId
+              and x.memberRole = studio.plm.pms.api.ProjectRole.PM and u.active = true
+          )
+        order by p.code
+        """,
+    )
+    fun findSolelyManaged(userId: String, limit: Limit): List<UserWorkRow>
+
+    fun countByOwnerIdAndStatus(ownerId: String, status: ProjectStatus): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(p.id, p.id, p.name, p.code) from Project p
+        where p.ownerId = :ownerId and p.status = :status
+        order by p.code
+        """,
+    )
+    fun findOwned(ownerId: String, status: ProjectStatus, limit: Limit): List<UserWorkRow>
 }
 
 interface MemberRepository : JpaRepository<ProjectMember, String> {

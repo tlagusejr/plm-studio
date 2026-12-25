@@ -10,6 +10,7 @@ import jakarta.persistence.Table
 import jakarta.persistence.Transient
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Service
@@ -24,6 +25,7 @@ import studio.plm.core.common.ViolationCode
 import studio.plm.core.persistence.VersionedEntity
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
+import studio.plm.core.user.UserWorkRow
 import studio.plm.pdm.api.LockedPdmScope
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmOwnerChangeRule
@@ -84,6 +86,39 @@ interface PdmScopeRepository : JpaRepository<PdmScope, String> {
     fun existsByCode(code: String): Boolean
     fun findByCode(code: String): PdmScope?
     fun findAllByOrderByCode(): List<PdmScope>
+
+    /** [userId] 말고는 활성 MANAGER가 없는 범위. */
+    @Query(
+        """
+        select count(s) from PdmScope s, PdmScopeMember m
+        where m.scopeId = s.id and m.userId = :userId and m.role = studio.plm.pdm.api.PdmRole.MANAGER
+          and not exists (
+            select 1 from PdmScopeMember x, CoreUser u
+            where x.userId = u.id and x.scopeId = s.id and x.userId <> :userId
+              and x.role = studio.plm.pdm.api.PdmRole.MANAGER and u.active = true
+          )
+        """,
+    )
+    fun countSolelyManaged(userId: String): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(s.id, s.id, s.name, s.code) from PdmScope s, PdmScopeMember m
+        where m.scopeId = s.id and m.userId = :userId and m.role = studio.plm.pdm.api.PdmRole.MANAGER
+          and not exists (
+            select 1 from PdmScopeMember x, CoreUser u
+            where x.userId = u.id and x.scopeId = s.id and x.userId <> :userId
+              and x.role = studio.plm.pdm.api.PdmRole.MANAGER and u.active = true
+          )
+        order by s.code
+        """,
+    )
+    fun findSolelyManaged(userId: String, limit: Limit): List<UserWorkRow>
+
+    fun countByOwnerId(ownerId: String): Long
+
+    @Query("select new studio.plm.core.user.UserWorkRow(s.id, s.id, s.name, s.code) from PdmScope s where s.ownerId = :ownerId order by s.code")
+    fun findOwned(ownerId: String, limit: Limit): List<UserWorkRow>
 
     /**
      * 범위 행을 ID 오름차순으로 잠근다. 값을 바꾸지 않는 게이트 검증 전용이며 범위 쓰기는 [PdmAccess.lockForWrite]만 쓴다.

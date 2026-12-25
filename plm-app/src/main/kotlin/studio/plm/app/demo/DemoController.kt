@@ -8,7 +8,9 @@ import studio.plm.core.common.PlmException
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
 import studio.plm.core.user.UserView
-import studio.plm.pms.api.ItemsResponse
+
+/** [items]는 전환과 멤버 선택에 쓰는 활성 사용자다. [inactiveItems]는 비활성 사용자의 이름을 표시할 때만 쓴다. */
+data class DemoUsersResponse(val items: List<UserView>, val inactiveItems: List<UserView>)
 
 @RestController
 @RequestMapping("/api/v1")
@@ -16,9 +18,10 @@ class DemoController(private val demo: DemoModeProperties, private val users: Us
 
     /** 데모 모드에서만 공개한다. 꺼져 있으면 존재를 드러내지 않고 404다. */
     @GetMapping("/demo/users")
-    fun demoUsers(): ItemsResponse<UserView> {
+    fun demoUsers(): DemoUsersResponse {
         if (!demo.enabled) throw PlmException.notFound("요청한 경로를 찾을 수 없습니다.")
-        return ItemsResponse(users.listActive())
+        val (active, inactive) = users.listByActive()
+        return DemoUsersResponse(active, inactive)
     }
 
     @GetMapping("/me")

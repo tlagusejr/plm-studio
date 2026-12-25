@@ -83,11 +83,17 @@ Kotlin JVM·spring·jpa·allopen 플러그인 적용. allOpen 대상으로 jakar
 - ADMIN은 생성·전체 조회, 일반 활성 사용자도 프로젝트를 생성하면 해당 PM이 된다. 기존 프로젝트 쓰기는 ADMIN 포함 멤버 역할을 따른다. PM은 프로젝트·멤버·WBS·산출물·티켓 관리와 게이트 상신을 한다. PM은 소유자를 다른 PM에게 넘길 수 있다. 프로젝트 취소는 소유 PM만 가능하며, 소유자가 아닌 PM이 소유자를 바꾸면 취소 권한은 원래 가진 사람에게 남는다. 취소 권한은 그 사람이 직접 넘길 때만 옮겨 간다. MEMBER는 담당 리프의 진척, 본인 산출물 개정·상신, 티켓 등록과 본인 티켓 상태·내용만 수정한다. APPROVER는 자신에게 배정된 현재 단계만 결정, VIEWER는 조회만 가능하다. 상신자는 자신이 올린 대기 요청만 회수한다. 자기결재와 중복 결재자 금지. 대기 결재자·담당자·소유자의 역할 해제는 참조 정리 전 409다. 프로젝트 목록·집계·감사·결재함도 접근 범위로 제한한다.
 - 게이트와 산출물의 `submit`은 프로젝트 잠금 후 각 `approverIds`가 활성 사용자이고 해당 프로젝트의 활성 멤버이며 `role=APPROVER`인지 서버에서 확인한다. 한 명이라도 미충족이면 `400 INVALID_INPUT`, `violations[].code=APPROVER_NOT_ELIGIBLE`, `field=approverIds`를 반환한다. 요청·단계·감사 생성과 대상 상태·버전 변경은 없다.
 
+**사용자 관리** — ADMIN은 데모 모드에서 사용자를 추가하고 역할과 활성 여부를 바꾼다. login과 표시 이름 수정, 삭제는 없다. 데모 모드가 꺼지면 다른 보호 API처럼 401이다.
+
+- 쓰기의 첫 SQL은 요청자와 대상의 `core_user` PK 한 건씩을 ID 순서로 잠그는 FOR UPDATE다. 그 앞에 일반 SELECT를 두지 않는다. 잠근 요청자가 활성 ADMIN인지 다시 확인하고(아니면 403) 대상 없음 404 → 버전 409 → 같은 값이면 변경 없이 200 → 자기 자신 409 INVALID_TRANSITION 순으로 확인한다. 자신은 내리거나 비활성화할 수 없으므로 두 ADMIN이 동시에 서로를 내려도 활성 ADMIN이 남는다.
+- 403은 대상을 읽기 전에 결정하므로 대상이 있는지 알리지 않는다. 버전은 사용자마다 따로이며 성공한 변경마다 1 오르고, 같은 트랜잭션에서 범위 `CORE/USERS`, 대상 `CORE/USER/{id}`의 감사 USER_CREATED, USER_ROLE_CHANGED, USER_DEACTIVATED, USER_REACTIVATED를 1건 남긴다. 시드가 만든 사용자는 기록하지 않는다.
+- 남은 일이 있어도 비활성화를 막지 않는다. `UserWorkService`가 core의 포트 `UserWorkSource`를 구현한 모듈별 빈을 모아 한 REPEATABLE READ 읽기 트랜잭션에서 센다. 건수는 DB가 세고 예시는 묶음마다 최대 5건이다. 한 모듈이라도 실패하면 전체가 500이다.
+
 **공통 형식** — 아래는 /api/v1 기준, P = /projects/{projectId}. JSON camelCase, UUID 문자열, 날짜 YYYY-MM-DD, 시각 UTC ISO-8601. 단건은 객체, 목록은 {items:[...]}. GET 200, 리소스 생성 201, PATCH/PUT/액션/DELETE 200. 프로젝트 내부 조회와 결재함 항목은 projectVersion을 포함한다. 해당 프로젝트의 모든 쓰기(최초 생성 제외)는 If-Match: "숫자"에 그 값을 넣는다. 성공 시 {projectId,projectVersion,result}를 반환하고 삭제의 result는 {id}다. 버전 불일치 시 자동 재시도 없이 새로고침을 안내한다.
 
 | 경로와 메서드 | 입력과 반환 핵심 필드 |
 |---|---|
-| GET /demo/users, /me, /dashboard | 사용자 id,login,displayName,systemRole. 대시보드 activeCount,overdueTaskCount,blockingCount,pendingMyCount,projects. 지연은 §1의 today보다 종료일이 이른 미완료 리프 |
+| GET /demo/users, /me, /dashboard | 사용자 id,login,displayName,systemRole. /demo/users의 items는 활성 사용자만이고 inactiveItems는 비활성 사용자의 이름 표시용이다. 대시보드 activeCount,overdueTaskCount,blockingCount,pendingMyCount,projects. 지연은 §1의 today보다 종료일이 이른 미완료 리프 |
 | GET/POST /projects, GET/PATCH P, POST P/cancel | 생성 code,name,startDate,endDate,members[{userId,role}]. 생성자가 owner로 자동 등록, code는 영숫자·하이픈 2~32자, 대문자 정규화 후 저장·반환. PATCH는 이름·기간, 취소는 {reason}. 응답 id,code,name,ownerId,status,currentStage,progress,startDate,endDate,myRole,projectVersion |
 | GET P/members, PUT/DELETE P/members/{userId} | PUT {role}, 역할 PM/MEMBER/APPROVER/VIEWER. 멤버에 userId,displayName,role 포함 |
 | GET P/gates, GET P/gates/{g}/check, POST P/gates/{g}/submit | gate에 id,seq,stage(PLAN/DESIGN/VERIFY/LAUNCH),status,dueDate,activeRequestId,violations. 초기 dueDate는 프로젝트 기간 4등분의 각 구간 끝 날짜. check는 {eligible,violations:[{code,entityId,message}]}. submit은 {approverIds:[…]} 순서대로 1~3명, 결과는 결재 요청 |
@@ -97,6 +103,8 @@ Kotlin JVM·spring·jpa·allopen 플러그인 적용. allOpen 대상으로 jakar
 | POST P/deliverables/{d}/revisions/{r}/submit, GET /approvals?box=mine 또는 sent, GET /approvals/{a} | submit은 게이트와 같은 본문. mine은 현재 담당 대기, sent는 본인 상신 전체. 요청 id,projectId,projectVersion,subjectRef,subjectTitle,requesterId,status,currentSeq,steps[{seq,approverId,status,comment,decidedAt}] |
 | POST /approvals/{a}/approve, /reject, /withdraw (동일 접두 경로) | {comment} 반려만 공백 불가. 결과는 최신 요청과 단계. GET 상세는 프로젝트 접근권한과 요청 참여 여부 또는 PM/ADMIN 확인 |
 | GET/POST P/tickets, PATCH P/tickets/{id} | 목록 필터 kind,status,gateId,blocking. 등록 kind,title,description,ownerId,gateId?,severity(LOW/MEDIUM/HIGH),blocking,dueDate,probability?,impact?. 초기 OPEN. PATCH는 kind 외 변경 필드와 status. 반환에 id,status,score 추가. MEMBER 등록은 자신 담당, blocking=false |
+| GET/POST /admin/users, PUT /admin/users/{u}/role, PUT /admin/users/{u}/active | ADMIN 전용. 생성 login,displayName,systemRole. PUT은 {systemRole}, {active}와 If-Match(그 사용자의 version). 응답 id,login,displayName,systemRole,active,version |
+| GET /admin/users/{u}/work, GET /admin/audit | ADMIN 전용. 남은 일은 userId,groups[{kind,module,entityType,total,samples(최대 5)}]. 변경 기록은 최신순 200건이며 항목은 P/audit과 같다 |
 | GET P/audit, GET P/links | 감사 최신순 id,actorId,action,subjectRef,beforeState,afterState,occurredAt,traceId. 링크는 접근 가능한 source,target,relation 목록. PDM 미등록 시 빈 목록 허용 |
 
 **오류** — {code,message,traceId,violations:[{code,field?,entityId?,message}]}로 통일한다. 400 INVALID_INPUT은 필수값·범위·날짜·If-Match 누락/형식 오류, 401 UNAUTHENTICATED는 미인증·비활성, 403 FORBIDDEN은 역할·소유자·결재 순번 위반, 404 NOT_FOUND는 미존재·타 프로젝트 하위 ID, 405 METHOD_NOT_ALLOWED는 Allow 포함. 409는 STALE_VERSION, DUPLICATE, INVALID_TRANSITION, WBS_CYCLE, FS_CONFLICT, GATE_BLOCKED 등 현재 상태 충돌이다. 500 INTERNAL_ERROR는 traceId와 서버 예외 로그를 연결하며 SQL·스택을 응답에 노출하지 않는다. 인증 후 프로젝트 접근 → 하위 소속 → 행위 권한 → 버전 → 전이·불변식 순으로 확인한다.
