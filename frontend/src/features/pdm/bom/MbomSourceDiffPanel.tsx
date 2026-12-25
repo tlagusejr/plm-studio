@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { BOM_DIFF_KIND_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
@@ -15,6 +15,8 @@ import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../.
 import { useScopedQuery } from '../../../hooks';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
 
+const PAGE_SIZE = 20;
+
 const label = (view: MbomSourceView) => formatPdmRevisionLabel(view.revisionLabel, view.iteration);
 
 const lineText = (line: BomLineView) =>
@@ -30,11 +32,14 @@ export const MbomSourceDiffPanel: React.FC<{
   mbomRevisionId: string;
   /** 보고 있는 MBOM 상세의 범위 버전. 저장하면 올라가 바뀐 대응으로 다시 비교한다. */
   scopeVersion: number;
+  /** 부모의 "다시 조회" 시 올라가 범위 버전이 그대로여도 비교를 다시 불러온다. */
+  reloadSeq?: number;
   /** 보고 있는 MBOM 개정의 저장된 행. */
   lines: BomLineView[];
-}> = ({ scopeId, bomId, mbomRevisionId, scopeVersion, lines }) => {
+}> = ({ scopeId, bomId, mbomRevisionId, scopeVersion, reloadSeq = 0, lines }) => {
   /** 빈 값이면 최신 발행본이다. */
   const [target, setTarget] = useState('');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const latestQuery = useScopedQuery<{ diff: MbomSourceDiff; revisions: PdmRevisionView[] }>({
     scopeId,
@@ -52,9 +57,23 @@ export const MbomSourceDiffPanel: React.FC<{
     load: (ctx) => pdmApi.getMbomSourceDiff(scopeId, bomId, mbomRevisionId, target, ctx),
   });
 
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [scopeId, bomId, mbomRevisionId, scopeVersion, reloadSeq, target]);
+
+  const prevReloadSeqRef = useRef(reloadSeq);
+  useEffect(() => {
+    if (prevReloadSeqRef.current === reloadSeq) return;
+    prevReloadSeqRef.current = reloadSeq;
+    void latestQuery.reload();
+    void selectedQuery.reload();
+  }, [reloadSeq, latestQuery.reload, selectedQuery.reload]);
+
   const base = latestQuery.data;
   const query = target ? selectedQuery : latestQuery;
   const shown = target ? (selectedQuery.data?.item ?? null) : (base?.diff ?? null);
+  const visibleEntries = shown ? shown.entries.slice(0, visibleCount) : [];
+  const remainingCount = shown ? Math.max(0, shown.entries.length - visibleEntries.length) : 0;
   const candidates = base
     ? base.revisions.filter((rev) => rev.state === 'RELEASED' && rev.revisionId !== base.diff.source.ebomRevisionId)
     : [];
@@ -81,6 +100,7 @@ export const MbomSourceDiffPanel: React.FC<{
           size="sm"
           data-testid="pdm-mbom-source-diff-reload"
           onClick={() => {
+            setVisibleCount(PAGE_SIZE);
             void latestQuery.reload();
             void selectedQuery.reload();
           }}
@@ -99,7 +119,10 @@ export const MbomSourceDiffPanel: React.FC<{
             id="pdm-mbom-source-diff-target"
             data-testid="pdm-mbom-source-diff-target"
             value={target}
-            onChange={(e) => setTarget(e.target.value)}
+            onChange={(e) => {
+              setTarget(e.target.value);
+              setVisibleCount(PAGE_SIZE);
+            }}
             className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
           >
             <option value="">최신 발행본</option>
@@ -136,11 +159,28 @@ export const MbomSourceDiffPanel: React.FC<{
           ) : shown.status === 'NO_CHANGE' ? (
             <EmptyState title="차이 없음" description="비교 대상의 직접 행이 고정한 원본과 같습니다." />
           ) : (
-            <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]">
-              {shown.entries.map((entry) => (
-                <SourceChange key={entry.sourceLineKey} entry={entry} older={older} lineByKey={lineByKey} />
-              ))}
-            </ul>
+            <div className="space-y-2">
+              <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]">
+                {visibleEntries.map((entry) => (
+                  <SourceChange key={entry.sourceLineKey} entry={entry} older={older} lineByKey={lineByKey} />
+                ))}
+              </ul>
+              {remainingCount > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-[#525252]" data-testid="pdm-mbom-source-diff-pagination-summary">
+                    {visibleEntries.length} / {shown.entries.length}건 표시 중
+                  </p>
+                  <Button
+                    variant="tertiary"
+                    size="sm"
+                    data-testid="pdm-mbom-source-diff-load-more"
+                    onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+                  >
+                    더 보기 ({remainingCount}건 남음)
+                  </Button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       ) : null}
@@ -212,7 +252,17 @@ const SourceChange: React.FC<{
           <ul className="list-disc pl-5 font-mono-num break-all">
             {lineKeys.map((key) => {
               const line = lineByKey.get(key);
-              return <li key={key}>{line ? `${lineText(line)} (정렬 ${line.sortNo})` : key}</li>;
+              return (
+                <li key={key}>
+                  {line ? (
+                    <>
+                      {lineText(line)} <span className="whitespace-nowrap">(정렬 {line.sortNo})</span>
+                    </>
+                  ) : (
+                    key
+                  )}
+                </li>
+              );
             })}
           </ul>
         </div>

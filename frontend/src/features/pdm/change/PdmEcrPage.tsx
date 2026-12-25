@@ -152,7 +152,7 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{ecr.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{ecr.number}</span>
                       <StatusBadge tone={ecrTone(ecr.status)} label={ECR_STATUS_LABELS[ecr.status]} />
                     </div>
                     <p className="text-xs text-[#161616]">{ecr.title}</p>
@@ -428,7 +428,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{item.number}</span>
+            <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{item.number}</span>
             <StatusBadge tone={ecrTone(item.status)} label={ECR_STATUS_LABELS[item.status]} />
             <span className="text-xs text-[#525252]" data-testid="pdm-ecr-draft-revision">
               초안 개정 {item.draftRevision}
