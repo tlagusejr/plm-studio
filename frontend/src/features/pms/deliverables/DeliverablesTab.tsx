@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, History, Plus, Send, Edit2, RefreshCw } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { plmApi, type ApiError, type RequestContext } from '../../../api/client';
 import {
   formatBytes,
   formatUtcDateTime,
@@ -13,6 +13,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
 import { useApproverSelection } from '../common/useApproverSelection';
 import { useProjectQuery } from '../common/useProjectQuery';
+import { useProjectSave } from '../common/useProjectSave';
 
 interface DeliverablesTabProps {
   project: Project;
@@ -69,7 +70,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   onRemoteVersionDetected,
   onReloadProject,
 }) => {
-  const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
+  const { currentUser, sessionEpoch, userDisplayName } = useSession();
 
   const [listVersion, setListVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
@@ -85,7 +86,6 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const [slotTitle, setSlotTitle] = useState('');
   const [slotOwnerId, setSlotOwnerId] = useState('');
   const [slotRequired, setSlotRequired] = useState(true);
-  const [savingSlot, setSavingSlot] = useState(false);
 
   // Create Revision Modal
   const [revModalDeliverable, setRevModalDeliverable] = useState<Deliverable | null>(null);
@@ -94,7 +94,6 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const [revFileName, setRevFileName] = useState('');
   const [revSizeBytes, setRevSizeBytes] = useState('102400');
   const [revSha256, setRevSha256] = useState('');
-  const [savingRev, setSavingRev] = useState(false);
 
   // Submit Revision Modal
   const [submitTarget, setSubmitTarget] = useState<{ deliverable: Deliverable; revision: Revision } | null>(null);
@@ -102,11 +101,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const { approverIds, setApproverIds, eligibleApprovers, toggleApprover, approverLabel, rechooseApprovers } =
     useApproverSelection(members, currentUser?.id);
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
-  const [submittingRev, setSubmittingRev] = useState(false);
 
   const selectedIdRef = useRef(selectedDeliverableId);
-  // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
-  const formSeqRef = useRef(0);
 
   selectedIdRef.current = selectedDeliverableId;
 
@@ -174,6 +170,16 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   // 다시 읽지 못한 이력은 최신인지 알 수 없으므로 보이지 않는다.
   const revisions = revisionsQuery.status === 'ready' ? (revisionsQuery.data?.items ?? []) : [];
 
+  // 등록, 개정, 상신 창은 함께 열리지 않으므로 하나를 같이 쓴다.
+  const form = useProjectSave({
+    setError,
+    reload: async () => {
+      // The new listVersion already re-fetches the selected deliverable's revisions
+      await loadDeliverables();
+      await onReloadProject();
+    },
+  });
+
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
     for (const g of gates) map.set(g.id, g);
@@ -199,55 +205,30 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   };
 
   const openCreateSlot = () => {
-    setError(null);
     setEditingSlot(null);
     setSlotBaseVersion(listVersion);
     setSlotGateId((gateFilter !== 'ALL' && openGates.some((g) => g.id === gateFilter) ? gateFilter : openGates[0]?.id) ?? '');
     setSlotTitle('');
     setSlotOwnerId(selectable(owners)[0]?.userId ?? currentUser?.id ?? '');
     setSlotRequired(true);
-    formSeqRef.current += 1;
-    setSavingSlot(false);
+    form.startForm();
     setSlotModalOpen(true);
   };
 
   const openEditSlot = (d: Deliverable) => {
-    setError(null);
     setEditingSlot(d);
     setSlotBaseVersion(listVersion);
     setSlotGateId(d.gateId);
     setSlotTitle(d.title);
     setSlotOwnerId(d.ownerId);
     setSlotRequired(d.required);
-    formSeqRef.current += 1;
-    setSavingSlot(false);
+    form.startForm();
     setSlotModalOpen(true);
   };
 
-  const handleSaveSlot = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSavingSlot(true);
-    const formSeq = formSeqRef.current;
-    const isSameForm = () => formSeqRef.current === formSeq;
-    const selectedAtStart = selectedIdRef.current;
-    try {
-      if (!editingSlot) {
-        const res = await plmApi.createDeliverable(
-          project.id,
-          {
-            gateId: slotGateId,
-            title: slotTitle.trim(),
-            ownerId: slotOwnerId,
-            required: slotRequired,
-          },
-          slotBaseVersion,
-          getRequestContext(),
-        );
-        setListVersion(res.projectVersion);
-        if (isSameForm() && selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(res.result.id);
-      } else {
-        const res = await plmApi.updateDeliverable(
+  const sendSlot = (ctx: RequestContext) =>
+    editingSlot
+      ? plmApi.updateDeliverable(
           project.id,
           editingSlot.id,
           {
@@ -256,28 +237,38 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             required: slotRequired,
           },
           slotBaseVersion,
-          getRequestContext(),
+          ctx,
+        )
+      : plmApi.createDeliverable(
+          project.id,
+          {
+            gateId: slotGateId,
+            title: slotTitle.trim(),
+            ownerId: slotOwnerId,
+            required: slotRequired,
+          },
+          slotBaseVersion,
+          ctx,
         );
+
+  const handleSaveSlot = (e: React.FormEvent) => {
+    e.preventDefault();
+    const selectedAtStart = selectedIdRef.current;
+    void form.save(sendSlot, {
+      onSaved: (res, isSameForm) => {
         setListVersion(res.projectVersion);
-      }
-      if (isSameForm()) setSlotModalOpen(false);
-      await loadDeliverables();
-      await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
-      recheckAfter(err);
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (isSameForm()) setSavingSlot(false);
-    }
+        if (!isSameForm) return;
+        if (!editingSlot && selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(res.result.id);
+        setSlotModalOpen(false);
+      },
+      onFailed: recheckAfter,
+    });
   };
 
   const openCreateRevision = (d: Deliverable) => {
-    setError(null);
     const nextNo = (d.currentRevision?.revNo ?? 0) + 1;
     const defaultName = `${d.title.replace(/\s+/g, '_')}_v${nextNo}.pdf`;
-    formSeqRef.current += 1;
-    setSavingRev(false);
+    form.startForm();
     setRevBaseVersion(listVersion);
     setRevModalDeliverable(d);
     setRevNote('');
@@ -286,73 +277,58 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setRevSha256(makeDeterministicSha256(`${d.id}-${defaultName}-${Date.now()}`));
   };
 
-  const handleSaveRevision = async (e: React.FormEvent) => {
+  const handleSaveRevision = (e: React.FormEvent) => {
     e.preventDefault();
     if (!revModalDeliverable) return;
-    setError(null);
-    setSavingRev(true);
-    const formSeq = formSeqRef.current;
-    const isSameForm = () => formSeqRef.current === formSeq;
     const selectedAtStart = selectedIdRef.current;
-    try {
-      const res = await plmApi.createRevision(
-        project.id,
-        revModalDeliverable.id,
-        {
-          note: revNote.trim() || null,
-          fileName: revFileName.trim(),
-          sizeBytes: Number(revSizeBytes),
-          sha256: revSha256.trim().toLowerCase(),
+    void form.save(
+      (ctx) =>
+        plmApi.createRevision(
+          project.id,
+          revModalDeliverable.id,
+          {
+            note: revNote.trim() || null,
+            fileName: revFileName.trim(),
+            sizeBytes: Number(revSizeBytes),
+            sha256: revSha256.trim().toLowerCase(),
+          },
+          revBaseVersion,
+          ctx,
+        ),
+      {
+        onSaved: (res, isSameForm) => {
+          setListVersion(res.projectVersion);
+          if (!isSameForm) return;
+          setRevModalDeliverable(null);
+          if (selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(revModalDeliverable.id);
         },
-        revBaseVersion,
-        getRequestContext(),
-      );
-      setListVersion(res.projectVersion);
-      if (isSameForm()) {
-        setRevModalDeliverable(null);
-        if (selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(revModalDeliverable.id);
-      }
-      // The new listVersion already re-fetches the selected deliverable's revisions
-      await loadDeliverables();
-      await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (isSameForm()) setSavingRev(false);
-    }
+      },
+    );
   };
 
-  const handleSubmitRevision = async (e: React.FormEvent) => {
+  const handleSubmitRevision = (e: React.FormEvent) => {
     e.preventDefault();
     if (!submitTarget || approverIds.length === 0) return;
-    setError(null);
-    setSubmittingRev(true);
-    const formSeq = formSeqRef.current;
-    const isSameForm = () => formSeqRef.current === formSeq;
-    try {
-      const res = await plmApi.submitRevision(
-        project.id,
-        submitTarget.deliverable.id,
-        submitTarget.revision.id,
-        { approverIds },
-        submitBaseVersion,
-        getRequestContext(),
-      );
-      setListVersion(res.projectVersion);
-      if (isSameForm()) {
-        setSubmitTarget(null);
-        setApproverIds([]);
-      }
-      await loadDeliverables();
-      await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
-      recheckAfter(err);
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (isSameForm()) setSubmittingRev(false);
-    }
+    void form.save(
+      (ctx) =>
+        plmApi.submitRevision(
+          project.id,
+          submitTarget.deliverable.id,
+          submitTarget.revision.id,
+          { approverIds },
+          submitBaseVersion,
+          ctx,
+        ),
+      {
+        onSaved: (res, isSameForm) => {
+          setListVersion(res.projectVersion);
+          if (!isSameForm) return;
+          setSubmitTarget(null);
+          setApproverIds([]);
+        },
+        onFailed: recheckAfter,
+      },
+    );
   };
 
   return (
@@ -513,10 +489,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                               disabled={!canSubmitRev}
                               disabledReason="최신 DRAFT 개정만 상신할 수 있습니다."
                               onClick={() => {
-                                setError(null);
+                                form.startForm();
                                 setApproverIds([]);
-                                formSeqRef.current += 1;
-                                setSubmittingRev(false);
                                 setSubmitBaseVersion(listVersion);
                                 setSubmitTarget({ deliverable: d, revision: rev });
                               }}
@@ -695,8 +669,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             <Button variant="tertiary" onClick={() => setSlotModalOpen(false)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={savingSlot || rechooseOwner !== null} data-testid="save-slot-btn">
-              {savingSlot ? '저장 중...' : editingSlot ? '수정 저장' : '슬롯 등록'}
+            <Button type="submit" variant="primary" disabled={form.saving || rechooseOwner !== null} data-testid="save-slot-btn">
+              {form.saving ? '저장 중...' : editingSlot ? '수정 저장' : '슬롯 등록'}
             </Button>
           </div>
         </form>
@@ -780,8 +754,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             <Button variant="tertiary" onClick={() => setRevModalDeliverable(null)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={savingRev} data-testid="save-revision-btn">
-              {savingRev ? '등록 중...' : '새 개정 저장'}
+            <Button type="submit" variant="primary" disabled={form.saving} data-testid="save-revision-btn">
+              {form.saving ? '등록 중...' : '새 개정 저장'}
             </Button>
           </div>
         </form>
@@ -838,10 +812,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             <Button
               type="submit"
               variant="primary"
-              disabled={submittingRev || approverIds.length === 0 || rechooseApprovers !== null}
+              disabled={form.saving || approverIds.length === 0 || rechooseApprovers !== null}
               data-testid="confirm-submit-revision-btn"
             >
-              {submittingRev ? '상신 중...' : '결재 상신'}
+              {form.saving ? '상신 중...' : '결재 상신'}
             </Button>
           </div>
         </form>
