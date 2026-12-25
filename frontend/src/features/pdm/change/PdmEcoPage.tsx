@@ -5,17 +5,13 @@ import { ArrowRight, CheckSquare, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { ECO_STATUS_LABELS, LIFECYCLE_LABELS, PDM_READONLY_REASON_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
-  BomSummary,
   BomUsage,
   Eco,
   EcoCreate,
   EcoItemInput,
   EcoPut,
   EcoRevisionRef,
-  Part,
-  PdmDocument,
   PdmItemsResponse,
-  PdmRevisionView,
   PdmScope,
   PdmWriteResponse,
 } from '../../../api/types';
@@ -33,6 +29,7 @@ import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { ChangeSubmitModal } from './ChangeSubmitModal';
 import { EcoImpactPanel } from './EcoImpactPanel';
 import { EcoTargetMbomWarnings, mbomTargetOf } from './MbomWarnings';
+import { useChangeTargets, type ChangeEntityType } from './useChangeTargets';
 
 function ecoTone(status: Eco['status']): BadgeTone {
   switch (status) {
@@ -841,47 +838,18 @@ const EcoItemPicker: React.FC<{
   scoped: PdmScope;
   onAdd: (input: EcoDraftItem) => string | null;
 }> = ({ scoped, onAdd }) => {
-  const [entityType, setEntityType] = useState<'PART' | 'BOM' | 'DOCUMENT'>('PART');
+  const [entityType, setEntityType] = useState<ChangeEntityType>('PART');
   const [entityId, setEntityId] = useState('');
   const [toRevisionId, setToRevisionId] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
 
-  const partsQuery = useScopedQuery<PdmItemsResponse<Part>>({
-    scopeId: scoped.id,
-    targetId: 'eco-picker-parts',
-    enabled: entityType === 'PART',
-    load: (ctx) => pdmApi.listParts(scoped.id, '', ctx),
-  });
-  const bomsQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
-    scopeId: scoped.id,
-    targetId: 'eco-picker-boms',
-    enabled: entityType === 'BOM',
-    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx, 'ALL'),
-  });
-  const docsQuery = useScopedQuery<PdmItemsResponse<PdmDocument>>({
-    scopeId: scoped.id,
-    targetId: 'eco-picker-docs',
-    enabled: entityType === 'DOCUMENT',
-    load: (ctx) => pdmApi.listDocuments(scoped.id, '', ctx),
-  });
+  const { targets, listLoading, listError, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
 
   useEffect(() => {
     setEntityId('');
     setToRevisionId('');
     setPickerError(null);
   }, [entityType]);
-
-  const revisionsQuery = useScopedQuery<PdmRevisionView[]>({
-    scopeId: scoped.id,
-    targetId: `eco-picker-rev:${entityType}:${entityId || 'none'}`,
-    enabled: !!entityId,
-    load: async (ctx): Promise<PdmRevisionView[]> => {
-      if (entityType === 'PART') return (await pdmApi.listPartRevisions(scoped.id, entityId, ctx)).items;
-      if (entityType === 'BOM') return (await pdmApi.listBomRevisions(scoped.id, entityId, ctx)).items;
-      const versions = await pdmApi.listDocumentVersions(scoped.id, entityId, ctx);
-      return versions.items.map((v) => v.revision);
-    },
-  });
 
   useEffect(() => {
     const list = revisionsQuery.data ?? [];
@@ -897,32 +865,10 @@ const EcoItemPicker: React.FC<{
       .filter((r) => r.state === 'RELEASED')
       .sort((a, b) => b.sequenceNo - a.sequenceNo)[0] ?? null;
 
-  const options: Array<{ id: string; label: string }> =
-    entityType === 'PART'
-      ? (partsQuery.data?.items ?? []).map((p) => ({
-          id: p.id,
-          label: `${p.number} — ${p.name} (${formatPdmRevisionLabel(p.revision.revisionLabel, p.revision.iteration)})`,
-        }))
-      : entityType === 'BOM'
-        ? (bomsQuery.data?.items ?? []).map((b) => ({
-            id: b.id,
-            label: `${b.usage} · ${b.rootPartNumber} ${b.rootPartName} · ${formatPdmRevisionLabel(b.revision.revisionLabel, b.revision.iteration)}`,
-          }))
-        : (docsQuery.data?.items ?? []).map((d) => ({
-            id: d.id,
-            label: `${d.number} — ${d.title} (${formatPdmRevisionLabel(d.revision.revisionLabel, d.revision.iteration)})`,
-          }));
-
-  const listLoading =
-    (entityType === 'PART' && partsQuery.status === 'loading') ||
-    (entityType === 'BOM' && bomsQuery.status === 'loading') ||
-    (entityType === 'DOCUMENT' && docsQuery.status === 'loading');
-  const listError =
-    entityType === 'PART'
-      ? partsQuery.error
-      : entityType === 'BOM'
-        ? bomsQuery.error
-        : docsQuery.error;
+  const options = targets.map(({ id, usage, number, name, revision }) => {
+    const label = formatPdmRevisionLabel(revision.revisionLabel, revision.iteration);
+    return { id, label: usage ? `${usage} · ${number} ${name} · ${label}` : `${number} — ${name} (${label})` };
+  });
 
   const add = () => {
     setPickerError(null);
@@ -933,11 +879,7 @@ const EcoItemPicker: React.FC<{
     const revisions = revisionsQuery.data ?? [];
     const toRev = revisions.find((rev) => rev.revisionId === toRevisionId);
     const fromRev = releasedRevision;
-    const selectedPart = entityType === 'PART' ? partsQuery.data?.items.find((p) => p.id === entityId) : undefined;
-    const selectedBom = entityType === 'BOM' ? bomsQuery.data?.items.find((b) => b.id === entityId) : undefined;
-    const selectedDoc = entityType === 'DOCUMENT' ? docsQuery.data?.items.find((d) => d.id === entityId) : undefined;
-    const number = selectedPart?.number ?? selectedBom?.rootPartNumber ?? selectedDoc?.number ?? entityId;
-    const name = selectedPart?.name ?? selectedBom?.rootPartName ?? selectedDoc?.title ?? entityType;
+    const target = targets.find((t) => t.id === entityId);
     if (!toRev) {
       setPickerError('고정할 개정 정보를 불러온 뒤 다시 선택하세요.');
       return;
@@ -948,9 +890,9 @@ const EcoItemPicker: React.FC<{
       fromRevisionId: fromRev?.revisionId ?? null,
       toRevisionId: toRev.revisionId,
       meta: {
-        usage: selectedBom?.usage ?? null,
-        number,
-        name,
+        usage: target?.usage ?? null,
+        number: target?.number ?? entityId,
+        name: target?.name ?? entityType,
         from: fromRev
           ? {
               revisionId: fromRev.revisionId,
@@ -988,7 +930,7 @@ const EcoItemPicker: React.FC<{
             id="pdm-eco-item-type"
             data-testid="pdm-eco-item-type"
             value={entityType}
-            onChange={(e) => setEntityType(e.target.value as 'PART' | 'BOM' | 'DOCUMENT')}
+            onChange={(e) => setEntityType(e.target.value as ChangeEntityType)}
             className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
           >
             <option value="PART">PART · 품목</option>

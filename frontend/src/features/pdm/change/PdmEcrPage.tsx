@@ -9,8 +9,6 @@ import {
 } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
-  BomSummary,
-  BomUsage,
   EcoRevisionRef,
   Eco,
   Ecr,
@@ -18,10 +16,7 @@ import type {
   EcrEcoCreate,
   EcrItem,
   EcrPut,
-  Part,
-  PdmDocument,
   PdmItemsResponse,
-  PdmRevisionView,
   PdmScope,
   PdmWriteResponse,
 } from '../../../api/types';
@@ -37,6 +32,7 @@ import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { ChangeSubmitModal } from './ChangeSubmitModal';
+import { useChangeTargets, type ChangeEntityType } from './useChangeTargets';
 
 const TITLE_MAX = 255;
 const REASON_MAX = 1000;
@@ -778,57 +774,21 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
 };
 
 const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => string | null }> = ({ scoped, onAdd }) => {
-  const [entityType, setEntityType] = useState<'PART' | 'BOM' | 'DOCUMENT'>('PART');
+  const [entityType, setEntityType] = useState<ChangeEntityType>('PART');
   const [entityId, setEntityId] = useState('');
   const [revisionId, setRevisionId] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
 
-  const partsQuery = useScopedQuery<PdmItemsResponse<Part>>({
-    scopeId: scoped.id,
-    targetId: 'ecr-picker-parts',
-    enabled: entityType === 'PART',
-    load: (ctx) => pdmApi.listParts(scoped.id, '', ctx),
-  });
-  const bomsQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
-    scopeId: scoped.id,
-    targetId: 'ecr-picker-boms',
-    enabled: entityType === 'BOM',
-    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx, 'ALL'),
-  });
-  const docsQuery = useScopedQuery<PdmItemsResponse<PdmDocument>>({
-    scopeId: scoped.id,
-    targetId: 'ecr-picker-docs',
-    enabled: entityType === 'DOCUMENT',
-    load: (ctx) => pdmApi.listDocuments(scoped.id, '', ctx),
-  });
-  const revisionsQuery = useScopedQuery<PdmRevisionView[]>({
-    scopeId: scoped.id,
-    targetId: `ecr-picker-rev:${entityType}:${entityId || 'none'}`,
-    enabled: !!entityId,
-    load: async (ctx): Promise<PdmRevisionView[]> => {
-      if (entityType === 'PART') return (await pdmApi.listPartRevisions(scoped.id, entityId, ctx)).items;
-      if (entityType === 'BOM') return (await pdmApi.listBomRevisions(scoped.id, entityId, ctx)).items;
-      return (await pdmApi.listDocumentVersions(scoped.id, entityId, ctx)).items.map((v) => v.revision);
-    },
-  });
+  const { targets, listLoading, listError, reloadList, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
   const released = useMemo(
     () => (revisionsQuery.data ?? []).filter((rev) => rev.state === 'RELEASED'),
     [revisionsQuery.data],
   );
   const selectedRevision = released.find((rev) => rev.revisionId === revisionId) ?? released[0] ?? null;
 
-  const listQuery = entityType === 'PART' ? partsQuery : entityType === 'BOM' ? bomsQuery : docsQuery;
-  const options: Array<{ id: string; number: string; name: string; usage?: BomUsage }> =
-    entityType === 'PART'
-      ? (partsQuery.data?.items ?? []).map((p) => ({ id: p.id, number: p.number, name: p.name }))
-      : entityType === 'BOM'
-        ? (bomsQuery.data?.items ?? []).map((b) => ({ id: b.id, number: b.rootPartNumber, name: b.rootPartName, usage: b.usage }))
-        : (docsQuery.data?.items ?? []).map((d) => ({ id: d.id, number: d.number, name: d.title }));
-  const listLoading = listQuery.status === 'loading';
-
   const add = () => {
     setPickerError(null);
-    const target = options.find((option) => option.id === entityId);
+    const target = targets.find((t) => t.id === entityId);
     if (!target || !selectedRevision) {
       setPickerError('대상과 발행된 개정을 선택하세요.');
       return;
@@ -836,7 +796,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
     const error = onAdd({
       entityType,
       entityId,
-      usage: target.usage ?? null,
+      usage: target.usage,
       number: target.number,
       name: target.name,
       revision: {
@@ -852,7 +812,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
   return (
     <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-2" data-testid="pdm-ecr-item-picker">
       <p className="text-xs font-semibold text-[#161616]">대상 추가</p>
-      <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
+      <ErrorBanner error={toDisplayError(listError)} onReload={() => void reloadList()} />
       {pickerError && (
         <p role="alert" data-testid="pdm-ecr-picker-error" className="text-xs text-[#da1e28]">
           {pickerError}
@@ -868,7 +828,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
             data-testid="pdm-ecr-item-type"
             value={entityType}
             onChange={(e) => {
-              setEntityType(e.target.value as 'PART' | 'BOM' | 'DOCUMENT');
+              setEntityType(e.target.value as ChangeEntityType);
               setEntityId('');
               setRevisionId('');
               setPickerError(null);
@@ -896,11 +856,11 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
             }}
             className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
           >
-            <option value="">{listLoading ? '불러오는 중...' : options.length === 0 ? '대상 없음' : '대상 선택'}</option>
-            {options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.usage && `${option.usage} · `}
-                {option.number} — {option.name}
+            <option value="">{listLoading ? '불러오는 중...' : targets.length === 0 ? '대상 없음' : '대상 선택'}</option>
+            {targets.map((target) => (
+              <option key={target.id} value={target.id}>
+                {target.usage && `${target.usage} · `}
+                {target.number} — {target.name}
               </option>
             ))}
           </select>
