@@ -23,6 +23,9 @@ data class GateTargetInfo(
     val usage: String?,
 )
 
+/** 잠근 뒤 확인한 결과. [readable]은 [problems] 가운데 행위자에게 상세를 알려도 되는 대상이다. */
+data class GateTargetCheck(val problems: Map<ExternalArtifactRef, ViolationCode>, val readable: Set<ExternalArtifactRef>)
+
 /**
  * 게이트 대상을 가진 모듈이 등록하는 포트. 모듈당 하나만 등록한다.
  *
@@ -41,6 +44,9 @@ interface GateTargetSource {
     /** [actor]가 읽을 수 있는 대상의 표시 정보. 키는 [GateTarget.ref]이며 읽을 수 없는 대상은 결과에서 빠진다. */
     fun describe(targets: List<GateTarget>, actor: Actor): Map<ExternalArtifactRef, GateTargetInfo>
 
+    /** [describe]와 같지만 소속 범위를 모르는 고정된 개정에 쓴다. 범위를 알 수 없는 참조도 결과에서 빠진다. */
+    fun describePinned(refs: Collection<ExternalArtifactRef>, actor: Actor): Map<ExternalArtifactRef, GateTargetInfo>
+
     /** 참조가 가리키는 객체를 [actor]가 읽을 수 있는 것만 남긴다. 어느 범위인지 알 수 없는 참조는 뺀다. */
     fun readable(refs: Collection<ExternalArtifactRef>, actor: Actor): Set<ExternalArtifactRef>
 
@@ -58,4 +64,12 @@ interface GateTargetSource {
      * 잠금을 얻은 뒤에도 [actor]가 모든 범위의 멤버가 아니면 null이다. 범위 버전은 바꾸지 않는다.
      */
     fun lock(targets: List<GateTarget>, actor: Actor): Map<ExternalArtifactRef, ViolationCode>?
+
+    /**
+     * 최종 승인에서 상신 때 고정한 [targets] 전체를 [lock]과 같은 순서로 잠그고 확인한다(MANDATORY).
+     *
+     * 결재자에게 그 모듈의 권한을 요구하지 않는다. 문제가 없으면 이 트랜잭션의 [GatePassParticipant]가 기준선에 더할 수 있다.
+     * 대상이 그 범위에 없으면 [studio.plm.core.common.PlmException]을 던지며, 호출자는 그 내용을 결재자에게 알리지 않는다.
+     */
+    fun lockSealed(targets: List<GateTarget>, actor: Actor): GateTargetCheck
 }
