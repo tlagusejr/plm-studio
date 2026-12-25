@@ -14,8 +14,9 @@ const NOTICE = 'border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f
 
 const NOTICE_ID = 'approval-impact-notice';
 
-function noticeOf(query: EvidenceQuery): 'partial' | 'failed' | null {
+function noticeOf(query: EvidenceQuery): 'partial' | 'failed' | 'loading' | null {
   if (query.data?.item?.impact?.partial) return 'partial';
+  if (query.status === 'loading' || query.status === 'refreshing') return 'loading';
   return query.status === 'error' ? 'failed' : null;
 }
 
@@ -54,6 +55,13 @@ export const ApprovalImpactNotice: React.FC<{ query: EvidenceQuery }> = ({ query
       </p>
     );
   }
+  if (notice === 'loading') {
+    return (
+      <p id={NOTICE_ID} role="status" className="text-xs text-[#525252]" data-testid="approval-impact-loading">
+        상신 당시 영향을 불러오는 중입니다.
+      </p>
+    );
+  }
   return null;
 };
 
@@ -88,7 +96,10 @@ export const EcoImpactEvidenceSection: React.FC<{ scopeId: string; query: Eviden
       {query.status === 'ready' && !evidence?.impact && (
         <p className="text-xs text-[#525252]">근거 없음: 영향을 저장하는 기능이 생기기 전에 상신한 결재입니다. 영향이 없다는 뜻이 아닙니다.</p>
       )}
-      {evidence?.impact && <EcoImpactResult scopeId={scopeId} impact={evidence.impact} rootPartNames={evidence.rootPartNames} />}
+      {evidence?.impact && (
+        // key: 다른 결재로 바뀌면 펼친 대상과 더 보기를 처음 상태로 되돌린다.
+        <EcoImpactResult key={evidence.approvalId} scopeId={scopeId} impact={evidence.impact} rootPartNames={evidence.rootPartNames} collapsible />
+      )}
     </section>
   );
 };

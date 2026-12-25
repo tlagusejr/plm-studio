@@ -69,7 +69,7 @@ async function seed(request: APIRequestContext) {
     const response = await request.get(base, { headers: { 'X-Demo-User': 'pm' } });
     version = ((await response.json()) as PdmScope).scopeVersion;
   };
-  return { users, scope, base, leaf, eco, part, releaseParent, sync };
+  return { users, scope, base, leaf, eco, part, releaseParent, sync, post, item, draft };
 }
 
 async function openAs(page: Page, login: string, url: string): Promise<void> {
@@ -129,6 +129,53 @@ test('E2E ECO 상신 당시 영향 → 결재함 두 단계에서 같은 근거 
   await page.getByTestId('pdm-eco-ecn-link').click();
   await expect(page.getByTestId('pdm-ecn-detail')).toContainText(data.eco.number);
   await expectEvidence();
+
+  tracker.assertClean();
+});
+
+test('E2E 대상이 여러 개인 ECO → 접힌 근거를 키보드로 펼쳐 보고 승인 → ECN에서도 접힌 근거', async ({ page, request }) => {
+  const tracker = attachRuntimeErrorTracker(page);
+  const data = await seed(request);
+  const items: unknown[] = [];
+  for (const n of [1, 2, 3, 4]) {
+    const leaf = await data.part(`M-${n}`, `부품 ${n}`);
+    await data.releaseParent(await data.part(`T-${n}`, `조립품 ${n}`), leaf, [data.item('PART', leaf)]);
+    items.push(data.item('PART', await data.post<Part>(`${data.base}/parts/${leaf.id}/revisions`, { change: 'NEW_REVISION' }), leaf));
+  }
+  const eco = await data.draft('부품 일괄 변경', items);
+  const submitted = await data.post<Eco>(`${data.base}/ecos/${eco.id}/submit`, { approverIds: [data.users.qa.id] });
+
+  const evidence = page.getByTestId('eco-impact-evidence');
+  const summary = (n: number) => evidence.getByRole('button', { name: new RegExp(`M-${n} .*영향 있음.*상위 경로 1건`) });
+  const expectCollapsed = async () => {
+    for (const n of [1, 2, 3, 4]) await expect(summary(n)).toHaveAttribute('aria-expanded', 'false');
+    await expect(evidence).not.toContainText('T-2');
+  };
+
+  await openAs(page, 'qa', `/approvals?box=mine&id=${submitted.lastApprovalId}`);
+  await expectCollapsed();
+  await summary(2).focus();
+  await page.keyboard.press('Enter');
+  await expect(summary(2)).toHaveAttribute('aria-expanded', 'true');
+  await expect(evidence).toContainText('T-2');
+  await expect(evidence).toContainText('조립품 2');
+  await expect(evidence).not.toContainText('T-3');
+  await page.keyboard.press('Space');
+  await expectCollapsed();
+
+  const [approved] = await Promise.all([
+    page.waitForResponse((res) => res.request().method() === 'POST' && /\/approvals\/[^/]+\/approve$/.test(new URL(res.url()).pathname)),
+    page.getByTestId('approve-approval-btn').click(),
+  ]);
+  expect(approved.status()).toBe(200);
+  await expect(page.getByTestId('approval-detail')).toContainText('승인됨');
+
+  await openAs(page, 'engineer', `/pdm/eco?scope=${data.scope.id}&eco=${eco.id}`);
+  await page.getByTestId('pdm-eco-ecn-link').click();
+  await expect(page.getByTestId('pdm-ecn-detail')).toContainText(eco.number);
+  await expectCollapsed();
+  await summary(3).click();
+  await expect(evidence).toContainText('T-3');
 
   tracker.assertClean();
 });

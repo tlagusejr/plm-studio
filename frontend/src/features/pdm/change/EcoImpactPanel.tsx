@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { BOM_DIFF_KIND_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
@@ -22,6 +22,8 @@ import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
 /** 처음 그리는 경로·행 수와 "더 보기" 한 번에 늘리는 수. 상한(20,000단계)까지의 응답을 한꺼번에 그리지 않는다. */
 export const IMPACT_FIRST_ROWS = 20;
 export const IMPACT_MORE_ROWS = 50;
+/** 저장된 근거의 대상이 이 수 이상이면 대상마다 한 줄 요약으로 접는다. */
+export const IMPACT_COLLAPSE_TARGETS = 3;
 
 const LINK = 'text-[#0f62fe] underline underline-offset-2';
 /** 긴 번호·이름은 칸 안에서 줄을 바꾼다. */
@@ -138,7 +140,9 @@ export const EcoImpactResult: React.FC<{
   impact: EcoImpact;
   /** 경로의 rootPartRevisionId → 품목 이름. 저장된 근거에만 있다. */
   rootPartNames?: Record<string, string> | null;
-}> = ({ scopeId, impact, rootPartNames = null }) => (
+  /** 대상이 여러 개면 한 줄 요약으로 접는다. 결재 버튼이 멀리 밀리지 않아야 하는 화면에서 쓴다. */
+  collapsible?: boolean;
+}> = ({ scopeId, impact, rootPartNames = null, collapsible = false }) => (
   <>
     {impact.partial && (
       <p role="status" className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
@@ -147,6 +151,8 @@ export const EcoImpactResult: React.FC<{
     )}
     {impact.items.length === 0 ? (
       <p className="text-xs text-[#525252]">저장된 변경 대상이 없어 계산할 영향이 없습니다.</p>
+    ) : collapsible && impact.items.length >= IMPACT_COLLAPSE_TARGETS ? (
+      <CollapsedTargets scopeId={scopeId} items={impact.items} rootPartNames={rootPartNames} />
     ) : (
       <ul className="space-y-3">
         {impact.items.map((item) => (
@@ -158,6 +164,113 @@ export const EcoImpactResult: React.FC<{
 );
 
 type PartNames = Record<string, string> | null;
+
+const TARGET_BODY = 'p-2.5 space-y-2 text-xs text-[#161616]';
+
+const TargetRevisions: React.FC<{ scopeId: string; target: EcoItem }> = ({ scopeId, target }) => (
+  <p className="flex flex-wrap gap-x-3 gap-y-1">
+    {target.from && (
+      <Link className={LINK} to={targetUrl(scopeId, target, target.from.revisionId)}>
+        변경 전 {formatPdmRevisionLabel(target.from.revisionLabel, target.from.iteration)}
+      </Link>
+    )}
+    <Link className={LINK} to={targetUrl(scopeId, target, target.to.revisionId)}>
+      변경 후 {formatPdmRevisionLabel(target.to.revisionLabel, target.to.iteration)}
+    </Link>
+  </p>
+);
+
+/** 대상 하나의 영향 내용. 펼친 카드와 접었다 편 요약이 같이 쓴다. */
+const TargetImpact: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNames: PartNames }> = ({ scopeId, item, rootPartNames }) => {
+  const state = viewState(item);
+  const type = TYPE_LABELS[item.target.entityType] ?? item.target.entityType;
+  return (
+    <>
+      {state === 'FIRST_RELEASE' && <p>변경 전 개정이 없어 비교할 영향이 없습니다.</p>}
+      {state === 'NOT_APPLICABLE' && <p>{type}는 영향을 계산하지 않습니다.</p>}
+      {state === 'NO_IMPACT' && (
+        <p>{item.lineChanges ? '변경 전과 후의 직속 BOM 행이 같습니다.' : '이 품목의 변경 전 개정을 쓰는 상위 조립품이 없습니다.'}</p>
+      )}
+      {state === 'PARTIAL' && <p>상한에 걸려 일부만 계산했습니다.{!item.usedIn?.length && ' 이 대상의 경로는 보여 줄 수 없습니다.'}</p>}
+      {!!item.usedIn?.length && (
+        <ImpactPaths scopeId={scopeId} paths={item.usedIn} superseded={item.supersededBomRevisionIds} rootPartNames={rootPartNames} />
+      )}
+      {!!item.lineChanges?.length && <ImpactLines scopeId={scopeId} entries={item.lineChanges} />}
+    </>
+  );
+};
+
+/** 접힌 요약의 건수. 일부만 계산된 값은 전체처럼 보이지 않게 한다. */
+function countText(item: EcoImpactItem): string | null {
+  if (item.status === 'PARTIAL') return item.usedIn?.length ? `상위 경로 ${item.usedIn.length}건 이상` : '상위 경로 확인 못 함';
+  if (item.lineChanges) return `BOM 행 차이 ${item.lineChanges.length}건`;
+  return item.usedIn ? `상위 경로 ${item.usedIn.length}건` : null;
+}
+
+const usesSuperseded = (item: EcoImpactItem) => !!item.supersededBomRevisionIds?.length;
+
+/** 대상마다 한 줄 요약만 보여 주고 누르면 펼친다. 아직 그리지 않은 대상의 상태도 맨 위 집계로 알린다. */
+const CollapsedTargets: React.FC<{ scopeId: string; items: EcoImpactItem[]; rootPartNames: PartNames }> = ({ scopeId, items, rootPartNames }) => {
+  const { limit, listRef, more } = useShowMore<HTMLUListElement>(items.length, '대상 더 보기');
+  const states = items.map(viewState);
+  const totals = (Object.keys(STATE_BADGES) as ViewState[])
+    .map((state) => ({ label: STATE_BADGES[state].label, count: states.filter((s) => s === state).length }))
+    .concat({ label: '이전 개정을 통해 사용 중', count: items.filter(usesSuperseded).length })
+    .filter(({ count }) => count > 0);
+  return (
+    <>
+      <p className="text-xs text-[#161616]" data-testid="eco-impact-totals">
+        <span className="font-semibold">대상 {items.length}개</span>
+        {totals.map(({ label, count }) => ` · ${label} ${count}개`).join('')}
+      </p>
+      <ul ref={listRef} className="space-y-1.5" aria-label="대상별 영향">
+        {items.slice(0, limit).map((item) => (
+          <CollapsedTarget key={`${item.target.entityType}:${item.target.entityId}`} scopeId={scopeId} item={item} rootPartNames={rootPartNames} />
+        ))}
+      </ul>
+      {more}
+    </>
+  );
+};
+
+const CollapsedTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNames: PartNames }> = ({ scopeId, item, rootPartNames }) => {
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const { target } = item;
+  const badge = STATE_BADGES[viewState(item)];
+  const type = TYPE_LABELS[target.entityType] ?? target.entityType;
+  const count = countText(item);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <li tabIndex={-1} className="border border-[#e0e0e0] min-w-0" aria-label={`${type} ${target.number} 영향`}>
+      <h4>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? bodyId : undefined}
+          onClick={() => setOpen(!open)}
+          className="w-full flex items-start gap-2 bg-[#f4f4f4] hover:bg-[#e8e8e8] p-2 text-left text-xs text-[#161616]"
+        >
+          <Chevron className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span className="flex flex-1 flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+            <span className={`font-semibold ${WRAP}`}>
+              {type} <span className="font-mono-num">{target.number}</span> {target.name}
+            </span>{' '}
+            <StatusBadge tone={badge.tone} label={badge.label} />{' '}
+            {usesSuperseded(item) && <StatusBadge tone="warning" label="이전 개정을 통해 사용 중" />}{' '}
+            {count && <span className="text-[#525252]">{count}</span>}
+          </span>
+        </button>
+      </h4>
+      {open && (
+        <div id={bodyId} className={TARGET_BODY}>
+          <TargetRevisions scopeId={scopeId} target={target} />
+          <TargetImpact scopeId={scopeId} item={item} rootPartNames={rootPartNames} />
+        </div>
+      )}
+    </li>
+  );
+};
 
 const ImpactTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNames: PartNames }> = ({ scopeId, item, rootPartNames }) => {
   const { target } = item;
@@ -173,37 +286,19 @@ const ImpactTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNam
             {type} <span className="font-mono-num">{target.number}</span> {target.name}
           </h4>
         </div>
-        <p className="flex flex-wrap gap-x-3 gap-y-1">
-          {target.from && (
-            <Link className={LINK} to={targetUrl(scopeId, target, target.from.revisionId)}>
-              변경 전 {formatPdmRevisionLabel(target.from.revisionLabel, target.from.iteration)}
-            </Link>
-          )}
-          <Link className={LINK} to={targetUrl(scopeId, target, target.to.revisionId)}>
-            변경 후 {formatPdmRevisionLabel(target.to.revisionLabel, target.to.iteration)}
-          </Link>
-        </p>
+        <TargetRevisions scopeId={scopeId} target={target} />
       </div>
-      <div className="p-2.5 space-y-2 text-xs text-[#161616]">
-        {state === 'FIRST_RELEASE' && <p>변경 전 개정이 없어 비교할 영향이 없습니다.</p>}
-        {state === 'NOT_APPLICABLE' && <p>{type}는 영향을 계산하지 않습니다.</p>}
-        {state === 'NO_IMPACT' && (
-          <p>{item.lineChanges ? '변경 전과 후의 직속 BOM 행이 같습니다.' : '이 품목의 변경 전 개정을 쓰는 상위 조립품이 없습니다.'}</p>
-        )}
-        {state === 'PARTIAL' && <p>상한에 걸려 일부만 계산했습니다.{!item.usedIn?.length && ' 이 대상의 경로는 보여 줄 수 없습니다.'}</p>}
-        {!!item.usedIn?.length && (
-          <ImpactPaths scopeId={scopeId} paths={item.usedIn} superseded={item.supersededBomRevisionIds} rootPartNames={rootPartNames} />
-        )}
-        {!!item.lineChanges?.length && <ImpactLines scopeId={scopeId} entries={item.lineChanges} />}
+      <div className={TARGET_BODY}>
+        <TargetImpact scopeId={scopeId} item={item} rootPartNames={rootPartNames} />
       </div>
     </li>
   );
 };
 
 /** 긴 목록을 나눠 그린다. 더 보기를 누르면 새로 나온 첫 항목으로 초점을 옮긴다. */
-function useShowMore(total: number) {
+function useShowMore<T extends HTMLElement = HTMLOListElement>(total: number, label = '더 보기') {
   const [limit, setLimit] = useState(IMPACT_FIRST_ROWS);
-  const listRef = useRef<HTMLOListElement>(null);
+  const listRef = useRef<T>(null);
   const focusRef = useRef<number | null>(null);
   useEffect(() => {
     if (focusRef.current === null) return;
@@ -220,7 +315,7 @@ function useShowMore(total: number) {
           setLimit(limit + IMPACT_MORE_ROWS);
         }}
       >
-        더 보기 ({limit} / {total})
+        {label} ({limit} / {total})
       </Button>
     ) : null;
   return { limit, listRef, more };
