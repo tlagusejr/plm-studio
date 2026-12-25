@@ -42,14 +42,13 @@ class EcoService(
     private val engine: ApprovalEngine,
     private val audit: AuditLogService,
     private val views: EcoViews,
+    private val evidence: EcoImpactEvidenceService,
 ) {
     @Transactional(readOnly = true)
     fun list(scopeId: String, actor: Actor): PdmItemsResponse<EcoView> {
         val scope = access.requireRead(scopeId, actor)
-        return PdmItemsResponse(
-            scope.version,
-            ecos.findAllByScopeIdOrderByNumberAsc(scopeId).map { views.ecoView(it, itemsOf(it.id)) },
-        )
+        val found = ecos.findAllByScopeIdOrderByNumberAsc(scopeId)
+        return PdmItemsResponse(scope.version, views.ecoViews(scopeId, found, itemsOf(found.map { it.id })))
     }
 
     @Transactional(readOnly = true)
@@ -119,7 +118,7 @@ class EcoService(
             throw PlmException.invalidInput(ViolationCode.SELF_APPROVAL, "approverIds", "자신을 결재자로 지정할 수 없습니다.")
         }
         access.requireApprovers(scopeId, input.approverIds)
-        engine.submit(
+        val approval = engine.submit(
             SubmitApprovalCommand(
                 subject = PdmRefs.ref(PdmRefs.ECO, eco.id),
                 scope = PdmRefs.scope(scopeId),
@@ -128,32 +127,30 @@ class EcoService(
                 requester = actor,
             ),
         )
-        val version = access.finishWrite(scopeId)
-        return PdmWriteResponse(scopeId, version, views.ecoView(eco, itemsOf(eco.id)))
+        val view = views.ecoView(eco, itemsOf(eco.id))
+        // 범위의 BOM을 많이 읽으므로 뒤에 남는 질의가 가장 적은 곳에서 한다.
+        evidence.record(eco, approval.id)
+        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), view)
     }
 
     @Transactional(readOnly = true)
     fun listEcns(scopeId: String, actor: Actor): PdmItemsResponse<EcnView> {
         val scope = access.requireRead(scopeId, actor)
-        return PdmItemsResponse(
-            scope.version,
-            ecns.findAllByScopeIdOrderByNumberAsc(scopeId).map { ecnView(it) },
-        )
+        val found = ecns.findAllByScopeIdOrderByNumberAsc(scopeId)
+        return PdmItemsResponse(scope.version, views.ecnViews(scopeId, found, itemsOf(found.map { it.ecoId })))
     }
 
     @Transactional(readOnly = true)
     fun getEcn(scopeId: String, ecnId: String, actor: Actor): PdmItemResponse<EcnView> {
         val scope = access.requireRead(scopeId, actor)
         val ecn = EntityIds.findCanonical(ecnId) { ecns.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECN을 찾을 수 없습니다.")
-        return PdmItemResponse(scope.version, ecnView(ecn))
-    }
-
-    private fun ecnView(ecn: PdmEcn): EcnView {
-        val eco = ecos.findById(ecn.ecoId).orElseThrow { PlmException.notFound("ECO를 찾을 수 없습니다.") }
-        return views.ecnView(ecn, eco, itemsOf(eco.id))
+        return PdmItemResponse(scope.version, views.ecnViews(scopeId, listOf(ecn), itemsOf(ecn.ecoId)).single())
     }
 
     internal fun itemsOf(ecoId: String): List<PdmEcoItem> = items.findAllByEcoIdOrderBySortNoAscIdAsc(ecoId)
+
+    private fun itemsOf(ecoIds: List<String>): List<PdmEcoItem> =
+        if (ecoIds.isEmpty()) emptyList() else items.findAllByEcoIdInOrderBySortNoAscIdAsc(ecoIds)
 
     private fun findEco(scopeId: String, ecoId: String): PdmEco =
         EntityIds.findCanonical(ecoId) { ecos.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")

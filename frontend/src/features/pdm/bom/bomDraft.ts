@@ -1,4 +1,18 @@
-﻿import type { BomDetail, BomLineInput, BomLineView, BomPut, BomTree, BomTreeNode, Part, Violation } from '../../../api/types';
+﻿import type {
+  BomDetail,
+  BomLineInput,
+  BomLineView,
+  BomPut,
+  BomTree,
+  BomTreeNode,
+  BomUsage,
+  MbomLineMapping,
+  MbomPut,
+  MbomQuantityState,
+  Part,
+  Violation,
+} from '../../../api/types';
+import { ApiError } from '../../../api/client';
 import {
   BOM_ROOT_KEY,
   bomPathKey,
@@ -26,6 +40,7 @@ export interface BomDraftLine {
   childPartRevisionId: string;
   childBomId: string | null;
   childBomRevisionId: string | null;
+  childBomUsage?: BomUsage | null;
   quantity: string;
   unit: string;
   note: string;
@@ -38,19 +53,49 @@ export interface BomDraftLine {
 export interface BomDraftValue {
   rootPartRevisionId: string;
   lines: BomDraftLine[];
+  /** 원본 대응. MBOM에만 있고 언제나 normalizeMappings의 순서다. */
+  mappings?: MbomLineMapping[];
 }
 
-export interface BomSaveInput extends BomPut {}
+export type BomSaveInput = { usage: 'EBOM'; body: BomPut } | { usage: 'MBOM'; body: MbomPut };
 
 export interface BomLoadData {
   detail: BomDetail;
   detailScopeVersion: number;
-  tree: BomTree;
+  /** 깊이 제한을 넘어 서버가 거절하면 null이고 이유는 treeLimit에 있다. */
+  tree: BomTree | null;
+  treeLimit: BomTreeLimit | null;
   rootPart: Part;
+}
+
+/** 전체 구조를 볼 수 없는 이유. maxDepth는 서버가 알려 준 제한 레벨이다. */
+export interface BomTreeLimit {
+  error: ApiError;
+  maxDepth: string;
+}
+
+/**
+ * 트리 조회가 깊이 때문에 거절됐는지. 노드 수 초과도 같은 코드와 필드(OUT_OF_RANGE, tree)로 오므로 문구의 레벨 제한으로 구분한다.
+ * 문구는 BomService의 트리 깊이 검사와 같아야 한다. 다르면 다른 오류처럼 처리된다.
+ */
+export function asBomTreeLimit(err: unknown): BomTreeLimit | null {
+  if (!(err instanceof ApiError) || err.status !== 400) return null;
+  const violation = err.violations.find((item) => item.code === 'OUT_OF_RANGE' && item.field === 'tree');
+  const maxDepth = /^BOM 레벨은 ([0-9]+)을 넘을 수 없습니다\.$/.exec(violation?.message ?? '')?.[1];
+  return maxDepth ? { error: err, maxDepth } : null;
+}
+
+/** 순서만 다른 대응을 변경으로 보지 않도록 행 키 순으로 놓는다. */
+export function normalizeMappings(mappings: readonly MbomLineMapping[]): MbomLineMapping[] {
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return mappings
+    .map(({ lineKey, sourceLineKey }) => ({ lineKey, sourceLineKey }))
+    .sort((a, b) => order(a.lineKey, b.lineKey) || order(a.sourceLineKey, b.sourceLineKey));
 }
 
 export function toDraftValue(detail: BomDetail): BomDraftValue {
   return {
+    ...(detail.usage === 'MBOM' ? { mappings: normalizeMappings(detail.lineMappings ?? []) } : {}),
     rootPartRevisionId: detail.rootPartRevisionId,
     lines: detail.lines.map((line) => ({
       lineKey: line.lineKey,
@@ -60,6 +105,7 @@ export function toDraftValue(detail: BomDetail): BomDraftValue {
       childPartRevisionId: line.childPartRevisionId,
       childBomId: line.childBomId,
       childBomRevisionId: line.childBomRevisionId,
+      childBomUsage: line.childBomUsage ?? null,
       quantity: line.quantity,
       unit: line.unit,
       note: line.note ?? '',
@@ -113,6 +159,128 @@ export function toBomPut(value: BomDraftValue): BomPut {
   return { rootPartRevisionId: value.rootPartRevisionId, lines };
 }
 
+/** 새 행은 초안의 임시 키를 clientLineId로 보내고, 대응도 같은 키로 가리킨다. */
+export function toMbomPut(value: BomDraftValue): MbomPut {
+  const put = toBomPut(value);
+  const temp = new Set(value.lines.filter((line) => line.temp).map((line) => line.lineKey));
+  return {
+    rootPartRevisionId: put.rootPartRevisionId,
+    lines: put.lines.map((line, index) => (line.lineKey ? line : { ...line, clientLineId: value.lines[index].lineKey })),
+    mappings: (value.mappings ?? []).map(({ lineKey, sourceLineKey }) =>
+      temp.has(lineKey) ? { clientLineId: lineKey, sourceLineKey } : { targetLineKey: lineKey, sourceLineKey },
+    ),
+  };
+}
+
+/** 행을 지우면 그 행의 대응도 지운다. */
+export function removeDraftLine(value: BomDraftValue, lineKey: string): BomDraftValue {
+  return {
+    ...value,
+    lines: value.lines.filter((line) => line.lineKey !== lineKey),
+    ...(value.mappings ? { mappings: value.mappings.filter((mapping) => mapping.lineKey !== lineKey) } : {}),
+  };
+}
+
+export function setMapping(value: BomDraftValue, lineKey: string, sourceLineKey: string, linked: boolean): BomDraftValue {
+  const others = (value.mappings ?? []).filter(
+    (mapping) => mapping.lineKey !== lineKey || mapping.sourceLineKey !== sourceLineKey,
+  );
+  return { ...value, mappings: linked ? normalizeMappings([...others, { lineKey, sourceLineKey }]) : others };
+}
+
+/** 자품목, 수량, 대응이 같은 새 행을 바로 아래에 넣는다. 수량은 사용자가 나눠 적는다. */
+export function splitDraftLine(value: BomDraftValue, lineKey: string, newKey: string): BomDraftValue {
+  const index = value.lines.findIndex((line) => line.lineKey === lineKey);
+  if (index < 0) return value;
+  const copy: BomDraftLine = { ...value.lines[index], lineKey: newKey, temp: true };
+  const links = (value.mappings ?? []).filter((mapping) => mapping.lineKey === lineKey);
+  return {
+    ...value,
+    lines: [...value.lines.slice(0, index + 1), copy, ...value.lines.slice(index + 1)],
+    mappings: normalizeMappings([
+      ...(value.mappings ?? []),
+      ...links.map(({ sourceLineKey }) => ({ lineKey: newKey, sourceLineKey })),
+    ]),
+  };
+}
+
+/** 10진 문자열의 합. 형식이 틀린 값이 하나라도 있으면 null이다. */
+export function sumDecimals(values: readonly string[]): string | null {
+  let total = 0n;
+  for (const value of values) {
+    const match = /^([0-9]{1,12})(?:\.([0-9]{1,6}))?$/.exec(value.trim());
+    if (!match) return null;
+    total += BigInt(match[1] + (match[2] ?? '').padEnd(6, '0'));
+  }
+  const digits = total.toString().padStart(7, '0');
+  const fraction = digits.slice(-6).replace(/0+$/, '');
+  return fraction ? `${digits.slice(0, -6)}.${fraction}` : digits.slice(0, -6);
+}
+
+export interface DraftComparison {
+  state: MbomQuantityState;
+  sourceTotal: string | null;
+  mbomTotal: string | null;
+}
+
+/**
+ * 저장 전 초안의 수량 비교. MBOM 행 키마다 그 행이 속한 묶음의 결과를 주며 대응이 없는 행은 없다.
+ *
+ * 규칙은 서버의 quantityComparisons와 같다. 대응으로 이어진 행을 한 묶음으로 보고, 묶음 전체의 품목 개정과 단위가
+ * 하나일 때만 양쪽을 한 번씩 더해 비교한다. 아직 틀린 수량이 있으면 비교하지 않는다.
+ */
+export function compareDraftQuantities(
+  lines: readonly BomDraftLine[],
+  mappings: readonly MbomLineMapping[],
+  sourceLines: readonly BomLineView[],
+): Map<string, DraftComparison> {
+  const lineByKey = new Map(lines.map((line) => [line.lineKey, line]));
+  const sourceByKey = new Map(sourceLines.map((line) => [line.lineKey, line]));
+  const toSource = groupKeys(mappings, 'lineKey', 'sourceLineKey');
+  const toLine = groupKeys(mappings, 'sourceLineKey', 'lineKey');
+  const result = new Map<string, DraftComparison>();
+  for (const start of toSource.keys()) {
+    if (result.has(start)) continue;
+    const keys = new Set([start]);
+    const sourceKeys = new Set<string>();
+    // Set은 도는 동안 더한 값도 이어서 돈다.
+    for (const key of keys) {
+      for (const sourceKey of toSource.get(key) ?? []) {
+        if (sourceKeys.has(sourceKey)) continue;
+        sourceKeys.add(sourceKey);
+        for (const next of toLine.get(sourceKey) ?? []) keys.add(next);
+      }
+    }
+    const own = [...keys].flatMap((key) => lineByKey.get(key) ?? []);
+    const source = [...sourceKeys].flatMap((key) => sourceByKey.get(key) ?? []);
+    const kinds = new Set([...own, ...source].map((line) => JSON.stringify([line.childPartRevisionId, line.unit.trim()])));
+    const mbomTotal = kinds.size === 1 ? sumDecimals(own.map((line) => line.quantity)) : null;
+    const sourceTotal = mbomTotal === null ? null : sumDecimals(source.map((line) => line.quantity));
+    const comparison: DraftComparison = {
+      state: mbomTotal === null || sourceTotal === null ? 'NOT_COMPARABLE' : mbomTotal === sourceTotal ? 'EQUAL' : 'DIFFERENT',
+      sourceTotal,
+      mbomTotal,
+    };
+    for (const key of keys) result.set(key, comparison);
+  }
+  return result;
+}
+
+/** 대응을 한쪽 키로 묶는다. */
+export function groupKeys(
+  mappings: readonly MbomLineMapping[],
+  by: keyof MbomLineMapping,
+  pick: keyof MbomLineMapping,
+): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const mapping of mappings) {
+    const group = groups.get(mapping[by]);
+    if (group) group.push(mapping[pick]);
+    else groups.set(mapping[by], [mapping[pick]]);
+  }
+  return groups;
+}
+
 /** 정밀한 10진 곱셈. D는 숫자로 바꾸지 않으며 C도 정밀도를 잃지 않는다. */
 export function multiplyDecimal(a: string, b: string): string | null {
   const pattern = /^([0-9]{1,12})(?:\.([0-9]{1,6}))?$/;
@@ -156,15 +324,16 @@ function lineChanged(line: BomDraftLine, base: BomLineView | undefined): boolean
 export function buildBomRows(
   value: BomDraftValue | null,
   detail: BomDetail,
-  tree: BomTree,
+  tree: BomTree | null,
   permission: BomPermission,
 ): BomViewRow[] {
   const draft = value ?? toDraftValue(detail);
   const baseLines = new Map(detail.lines.map((line) => [line.lineKey, line]));
 
+  const nodes = tree?.nodes ?? [];
   const nodesByRoot = new Map<string, BomTreeNode[]>();
   const parentPaths = new Set<string>();
-  for (const node of tree.nodes) {
+  for (const node of nodes) {
     if (node.path.length >= 2) {
       const rootKey = node.path[0];
       const list = nodesByRoot.get(rootKey) ?? [];
@@ -177,7 +346,7 @@ export function buildBomRows(
   const draftQuantity = new Map<string, string>();
   for (const line of draft.lines) draftQuantity.set(line.lineKey, line.quantity);
   const nodeQuantityByPath = new Map<string, string>();
-  for (const node of tree.nodes) nodeQuantityByPath.set(node.path.join('\u0000'), node.line.quantity);
+  for (const node of nodes) nodeQuantityByPath.set(node.path.join('\u0000'), node.line.quantity);
 
   const rows: BomViewRow[] = [];
   const editableDirect = permission.mode === 'edit';
@@ -367,6 +536,23 @@ export function remapDraftLineKeys(lines: BomDraftLine[], map: Map<string, strin
     return { ...line, lineKey: mapped, temp: false };
   });
   return changed ? next : lines;
+}
+
+/** 저장 중 편집한 초안의 임시 키를 행과 대응에서 함께 서버 키로 바꾼다. */
+export function remapDraftKeys(value: BomDraftValue, map: Map<string, string>): BomDraftValue {
+  const lines = remapDraftLineKeys(value.lines, map);
+  if (!value.mappings) return { ...value, lines };
+  const mappings = value.mappings.map((mapping) => ({ ...mapping, lineKey: map.get(mapping.lineKey) ?? mapping.lineKey }));
+  return { ...value, lines, mappings: normalizeMappings(mappings) };
+}
+
+/** 대응에 대한 서버 오류(`mappings[n]…`)를 보낸 순서로 찾아 그 MBOM 행의 오류로 바꾼다. */
+export function locateMappingViolations(violations: readonly Violation[] | undefined, value: BomDraftValue): Violation[] {
+  return (violations ?? []).map((violation) => {
+    const index = /^mappings\[(\d+)\]/.exec(violation.field ?? '')?.[1];
+    const lineKey = index === undefined ? undefined : value.mappings?.[Number(index)]?.lineKey;
+    return lineKey ? { ...violation, entityId: lineKey } : violation;
+  });
 }
 
 export function sortLinesForDisplay(lines: BomDraftLine[]): BomDraftLine[] {

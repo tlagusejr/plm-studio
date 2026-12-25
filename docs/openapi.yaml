@@ -291,6 +291,10 @@ paths:
       tags: [gates]
       operationId: checkGate
       summary: 게이트 통과 조건 확인
+      description: |
+        PDM 대상의 위반은 그 대상을 읽을 수 있는 사람에게만 field=pdmTargets와 entityId를 붙여 준다. 읽을 수 없는 대상의
+        위반은 몇 개든 entityId 없는 `HOOK_VIOLATION` 하나다. 결재 중인 게이트는 상신 때 고정한 대상을 확인한다.
+        잠그지 않고 읽은 참고 값이며 게이트 보드의 violations도 같다.
       responses:
         '200':
           description: 통과 가능 여부와 사유
@@ -300,6 +304,102 @@ paths:
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/gates/{gateId}/baseline:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/GateId'}
+    get:
+      tags: [gates]
+      operationId: getGateBaseline
+      summary: 통과한 게이트의 기준선
+      description: |
+        게이트를 통과할 때 고정한 개정 목록이다. 이후 산출물에 새 개정이 생겨도 값이 바뀌지 않는다.
+        프로젝트를 읽을 수 있으면 볼 수 있다. 아직 통과하지 않은 게이트는 404다.
+
+        PDM 대상도 고정한 게이트는 GatePdmBaseline 형식이다. PDM 범위까지 읽을 수 있는 항목만 items에 담고(ADMIN은 모두 읽는다),
+        읽을 수 없는 항목은 몇 개든 `hasRestrictedItems: true` 하나로만 알린다. PDM 대상이 없으면 GateBaseline 형식이다.
+      responses:
+        '200':
+          description: 기준선과 고정된 항목
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: '#/components/schemas/GateBaseline'}
+                  - {$ref: '#/components/schemas/GatePdmBaseline'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/gates/{gateId}/pdm-targets:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/GateId'}
+    get:
+      tags: [gates]
+      operationId: listGatePdmTargets
+      summary: 게이트가 기준으로 지정한 PDM 품목·BOM 개정
+      description: |
+        프로젝트를 읽을 수 있으면 부를 수 있고, 그 가운데 PDM 범위까지 읽을 수 있는 대상만 items에 담는다(ADMIN은 모두 읽는다).
+        읽을 수 없는 대상은 몇 개든 `hasRestrictedItems: true` 하나로만 알린다.
+      responses:
+        '200':
+          description: 지정한 대상
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GatePdmTargetList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [gates]
+      operationId: addGatePdmTarget
+      summary: PDM 대상 지정
+      description: |
+        프로젝트 PM이면서 그 PDM 범위의 멤버인 사람만 현재 OPEN 게이트에 지정한다. ADMIN도 멤버가 아니면 할 수 없다.
+        - 없는 대상, 다른 객체의 개정, 멤버가 아닌 범위의 대상은 구분하지 않고 404다.
+        - 발행 전 개정은 400 `COMPONENT_NOT_RELEASED`, 최신이 아닌 발행본은 400 `REVISION_NOT_LATEST`, revisionId가 없으면 400 `PIN_REVISION_REQUIRED`다.
+        - 같은 객체는 개정이 달라도 한 번만 지정한다(409 `DUPLICATE`). 결재 중이거나 현재 단계가 아닌 게이트는 409 `INVALID_TRANSITION`이다.
+
+        감사에 GATE_PDM_TARGET_ADDED를 남긴다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GatePdmTargetCreate'}
+      responses:
+        '201':
+          description: 지정한 대상
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GatePdmTargetWriteResult'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /projects/{projectId}/gates/{gateId}/pdm-targets/{targetId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/GateId'}
+      - {$ref: '#/components/parameters/TargetId'}
+    delete:
+      tags: [gates]
+      operationId: deleteGatePdmTarget
+      summary: PDM 대상 해제
+      description: |
+        지정할 때와 같은 사람만 현재 OPEN 게이트에서 해제한다. 그 PDM 범위의 멤버가 아니면 없는 대상과 같은 404다.
+        이미 상신한 요청에 고정된 목록은 바뀌지 않는다. 감사에 GATE_PDM_TARGET_REMOVED를 남긴다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /projects/{projectId}/gates/{gateId}/submit:
     parameters:
       - {$ref: '#/components/parameters/ProjectId'}
@@ -312,6 +412,10 @@ paths:
         PM만 현재 OPEN 게이트를 상신할 수 있다. 결재자는 활성 사용자이면서 role=APPROVER인 멤버여야 하고, 아니면
         400 INVALID_INPUT과 `APPROVER_NOT_ELIGIBLE`(field=approverIds)이며 아무것도 바뀌지 않는다.
         통과 조건을 충족하지 못하면 409 GATE_BLOCKED다.
+
+        지정한 PDM 대상이 있으면 상신자는 그 PDM 범위 모두의 멤버여야 하고, 아니면 버전을 보기 전에 403 FORBIDDEN이며 위반
+        목록은 비어 있다. 대상을 잠그고 그때의 최신 발행본인지 확인해, 아니면 409 GATE_BLOCKED와 `EVIDENCE_CHANGED`
+        (field=pdmTargets)다. 목록은 결재 요청과 함께 고정되며, 마지막 승인에서 다시 확인해 기준선에 산출물과 함께 고정한다.
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody: {$ref: '#/components/requestBodies/Submit'}
@@ -611,7 +715,12 @@ paths:
       tags: [approvals]
       operationId: approveApproval
       summary: 현재 단계 승인
-      description: 현재 순번의 결재자만 가능하다. 게이트의 마지막 승인에서 조건이 깨졌으면 409 GATE_BLOCKED이고 결재는 PENDING으로 남는다.
+      description: |
+        현재 순번의 결재자만 가능하다. 게이트의 마지막 승인에서 조건이 깨졌으면 409 GATE_BLOCKED이고 결재는 PENDING으로 남는다.
+
+        상신 때 고정한 PDM 대상에 새 발행본이 나왔으면 마지막 승인이 409 GATE_BLOCKED다. 결재자에게 PDM 권한을 요구하지 않으며,
+        읽을 수 있는 대상은 `EVIDENCE_CHANGED`(field=pdmTargets)로, 읽을 수 없는 대상은 몇 개든 entityId 없는 `HOOK_VIOLATION`
+        하나로 알린다. 중간 승인, 반려, 회수는 막지 않는다.
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody: {$ref: '#/components/requestBodies/OptionalComment'}
@@ -739,7 +848,9 @@ paths:
       tags: [trace]
       operationId: listAudit
       summary: 감사 기록
-      description: 최신순 최대 200건이다.
+      description: |
+        최신순 최대 200건이다. 다른 모듈(PDM)의 객체를 가리키는 기록은 그 객체를 읽을 수 있는 사람에게만 주고, 나머지에게는
+        몇 건이든 `hasRestrictedItems: true` 하나로만 알린다. 뺀 자리는 더 오래된 기록으로 채운다.
       responses:
         '200':
           description: 감사 기록
@@ -785,6 +896,7 @@ components:
     RevisionId: {name: revisionId, in: path, required: true, schema: {type: string, format: uuid}}
     ApprovalId: {name: approvalId, in: path, required: true, schema: {type: string, format: uuid}}
     TicketId: {name: ticketId, in: path, required: true, schema: {type: string, format: uuid}}
+    TargetId: {name: targetId, in: path, required: true, schema: {type: string, format: uuid}}
     IfMatch:
       name: If-Match
       in: header
@@ -996,8 +1108,8 @@ components:
       type: string
       description: |
         게이트 사유: REQUIRED_DELIVERABLE_MISSING(필수 슬롯 누락), DELIVERABLE_NOT_APPROVED(미승인),
-        DELIVERABLE_APPROVAL_PENDING(산출물 결재 대기), BLOCKING_TICKET_OPEN(차단 티켓), EVIDENCE_CHANGED(상신 근거 변경),
-        HOOK_VIOLATION(훅 위반), GATE_NOT_CURRENT(현재 단계 아님).
+        DELIVERABLE_APPROVAL_PENDING(산출물 결재 대기), BLOCKING_TICKET_OPEN(차단 티켓), EVIDENCE_CHANGED(상신 근거 변경.
+        PDM 대상은 지정 뒤 새 발행본이 나온 경우), HOOK_VIOLATION(훅 위반. PDM 대상은 상세를 알릴 수 없는 위반), GATE_NOT_CURRENT(현재 단계 아님).
       enum:
         - REQUIRED
         - INVALID_FORMAT
@@ -1266,6 +1378,96 @@ components:
         eligible: {type: boolean}
         violations: {type: array, items: {$ref: '#/components/schemas/Violation'}}
       example: {projectVersion: 12, eligible: true, violations: []}
+    GateBaseline:
+      type: object
+      description: PDM 대상이 없는 게이트의 기준선
+      required: [projectVersion, baselineId, gateId, createdBy, createdAt, items]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        baselineId: {type: string, format: uuid}
+        gateId: {type: string, format: uuid}
+        createdBy: {type: string, format: uuid, description: 최종 승인한 사용자}
+        createdAt: {type: string, format: date-time}
+        items: {type: array, description: 'ref의 module, entityType, entityId 순', items: {$ref: '#/components/schemas/GateBaselineItem'}}
+      example:
+        projectVersion: 21
+        baselineId: 5c1e7f20-3333-4c53-9a39-2c1d7f3a4001
+        gateId: 3a9d5b1e-1111-4c53-9a39-2c1d7f3a2001
+        createdBy: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d05
+        createdAt: '2027-01-20T05:00:00Z'
+        items:
+          - ref: {module: PMS, entityType: DELIVERABLE, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f01, revisionId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f02}
+            name: 요구사항서
+            revisionLabel: v2
+    GateBaselineItem:
+      type: object
+      description: 고정된 PMS 산출물
+      required: [ref, name, revisionLabel]
+      properties:
+        ref: {$ref: '#/components/schemas/ArtifactRef'}
+        name: {type: string, nullable: true}
+        revisionLabel: {type: string, nullable: true, description: 고정된 개정, example: v2}
+    GatePdmBaseline:
+      type: object
+      description: PDM 대상도 고정한 게이트의 기준선
+      required: [projectVersion, baselineId, gateId, createdBy, createdAt, items, hasRestrictedItems]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        baselineId: {type: string, format: uuid}
+        gateId: {type: string, format: uuid}
+        createdBy: {type: string, format: uuid, description: 최종 승인한 사용자}
+        createdAt: {type: string, format: date-time}
+        items: {type: array, description: '읽을 수 있는 항목. ref의 module, entityType, entityId 순', items: {$ref: '#/components/schemas/GatePdmBaselineItem'}}
+        hasRestrictedItems: {type: boolean, description: 읽을 수 없는 항목이 하나라도 있으면 true. 개수는 알리지 않는다.}
+    GatePdmBaselineItem:
+      type: object
+      description: 고정된 PMS 산출물이나 PDM 품목·BOM
+      required: [ref, name, revisionLabel, usage]
+      properties:
+        ref: {$ref: '#/components/schemas/ArtifactRef'}
+        name: {type: string, nullable: true}
+        revisionLabel: {type: string, nullable: true, description: 고정된 개정, example: A}
+        usage: {type: string, enum: [EBOM, MBOM], nullable: true, description: BOM이 아니면 null}
+    GatePdmTarget:
+      type: object
+      description: 게이트에 지정한 PDM 개정. 지정할 때의 최신 발행본이며 저절로 바뀌지 않는다.
+      required: [id, ref, scopeId, number, name, revisionLabel, usage, createdBy, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        ref: {$ref: '#/components/schemas/ArtifactRef'}
+        scopeId: {type: string, format: uuid, description: 대상이 속한 PDM 범위}
+        number: {type: string, description: 품번. BOM은 루트 품목의 품번}
+        name: {type: string}
+        revisionLabel: {type: string, example: A}
+        usage: {type: string, enum: [EBOM, MBOM], nullable: true, description: 품목이면 null}
+        createdBy: {type: string, format: uuid}
+        createdAt: {type: string, format: date-time}
+      example:
+        id: 6d2f8a31-4444-4c53-9a39-2c1d7f3a5001
+        ref: {module: PDM, entityType: BOM, entityId: 6d2f8a31-4444-4c53-9a39-2c1d7f3a5002, revisionId: 6d2f8a31-4444-4c53-9a39-2c1d7f3a5003}
+        scopeId: 6d2f8a31-4444-4c53-9a39-2c1d7f3a5004
+        number: ACT-100
+        name: 구동 모듈
+        revisionLabel: A
+        usage: EBOM
+        createdBy: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d01
+        createdAt: '2027-01-10T05:00:00Z'
+    GatePdmTargetList:
+      type: object
+      required: [projectVersion, items, hasRestrictedItems]
+      properties:
+        projectVersion: {type: integer, format: int64}
+        items: {type: array, description: 지정한 순, items: {$ref: '#/components/schemas/GatePdmTarget'}}
+        hasRestrictedItems: {type: boolean, description: 읽을 수 없는 대상이 하나라도 있으면 true. 개수는 알리지 않는다.}
+      example: {projectVersion: 14, items: [], hasRestrictedItems: true}
+    GatePdmTargetCreate:
+      type: object
+      required: [entityType, entityId, revisionId]
+      properties:
+        entityType: {type: string, enum: [PART, BOM]}
+        entityId: {type: string, format: uuid}
+        revisionId: {type: string, format: uuid, description: 지금의 최신 발행 개정}
+      example: {entityType: BOM, entityId: 6d2f8a31-4444-4c53-9a39-2c1d7f3a5002, revisionId: 6d2f8a31-4444-4c53-9a39-2c1d7f3a5003}
     SubmitRequest:
       type: object
       required: [approverIds]
@@ -1579,10 +1781,11 @@ components:
         traceId: {type: string, nullable: true, description: 시드처럼 HTTP 요청이 아닌 변경은 null이다.}
     AuditList:
       type: object
-      required: [projectVersion, items]
+      required: [projectVersion, items, hasRestrictedItems]
       properties:
         projectVersion: {type: integer, format: int64}
         items: {type: array, items: {$ref: '#/components/schemas/Audit'}}
+        hasRestrictedItems: {type: boolean, description: 읽을 수 없어 뺀 기록이 있으면 true. 개수는 알리지 않는다.}
     Link:
       type: object
       required: [id, source, target, relation, pinPolicy]
@@ -1619,6 +1822,10 @@ components:
       allOf:
         - {$ref: '#/components/schemas/WriteEnvelope'}
         - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Project'}}}
+    GatePdmTargetWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/GatePdmTarget'}}}
     MemberWriteResult:
       allOf:
         - {$ref: '#/components/schemas/WriteEnvelope'}

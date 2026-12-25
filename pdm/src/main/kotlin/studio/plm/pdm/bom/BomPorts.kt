@@ -31,7 +31,7 @@ import studio.plm.pdm.part.PdmPartRevisionRepository
 import studio.plm.pdm.shared.PdmScopeRepository
 import studio.plm.pdm.shared.displayLabel
 
-/** ECO 릴리스 대상 BOM. 유형 고유 검증은 고정한 루트·자품목·하위 BOM 개정의 발행 여부다. */
+/** ECO 릴리스 대상 BOM. 유형 고유 검증은 고정한 루트·자품목·하위 BOM 개정의 발행 여부다. MBOM에는 [MbomStructure]의 조건을 더한다. */
 @Component
 class BomReleaseTarget(
     private val boms: PdmBomViewRepository,
@@ -40,7 +40,10 @@ class BomReleaseTarget(
     private val parts: PdmPartRepository,
     private val partRevisions: PdmPartRevisionRepository,
     private val revisions: RevisionService,
+    mbomSources: PdmMbomSourceRepository,
 ) : PdmReleaseTarget {
+    private val mboms = MbomStructure(boms, bomRevisions, lines, mbomSources, revisions)
+
     override val entityType: String = PdmRefs.BOM
 
     override fun lockAll(scopeId: String, entityIds: List<String>) {
@@ -55,6 +58,7 @@ class BomReleaseTarget(
         val coreRevisions = revisions.findAll(rows.map { it.id })
         val partsById = parts.findAllById(rows.map { it.rootPartId }.toSet()).associateBy { it.id }
         val attributes = partRevisions.findAllById(rows.map { it.rootPartRevisionId }.toSet()).associateBy { it.id }
+        val usages = boms.findAllById(rows.map { it.bomId }.toSet()).associate { it.id to it.usage }
         return rows.mapNotNull { row ->
             val core = coreRevisions[row.id] ?: return@mapNotNull null
             val part = partsById[row.rootPartId] ?: return@mapNotNull null
@@ -67,6 +71,7 @@ class BomReleaseTarget(
                 revisionLabel = core.revisionLabel,
                 iteration = core.iteration,
                 state = core.lifecycleState,
+                usage = usages[row.bomId],
             )
         }.toMap()
     }
@@ -76,7 +81,7 @@ class BomReleaseTarget(
         items.forEach { item ->
             val bom = boms.findByIdAndScopeId(item.entityId, scopeId)
             val row = if (bom == null) null else bomRevisions.findByIdAndBomId(item.toRevisionId, item.entityId)
-            if (row == null) {
+            if (bom == null || row == null) {
                 violations += Violation(
                     ViolationCode.REFERENCE_NOT_FOUND,
                     "릴리스할 BOM 개정을 찾을 수 없습니다.",
@@ -86,7 +91,8 @@ class BomReleaseTarget(
                 return@forEach
             }
             val references = linkedSetOf(row.rootPartRevisionId)
-            lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(row.id).forEach { line ->
+            val rows = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(row.id)
+            rows.forEach { line ->
                 references += line.childPartRevisionId
                 line.childBomRevisionId?.let { references += it }
             }
@@ -102,6 +108,7 @@ class BomReleaseTarget(
                     )
                 }
             }
+            if (bom.usage == BomUsage.MBOM) violations += mboms.releaseViolations(bom, row, rows, plannedRevisionIds)
         }
         return violations
     }
@@ -130,10 +137,12 @@ class BomReferenceReader(
         val rootPart = parts.findById(bom.rootPartId).orElse(null)
         return PdmReference(
             scopeId = bom.scopeId,
-            displayName = "${rootPart?.number ?: bom.rootPartId} BOM ${selected.displayLabel}",
+            displayName = "${rootPart?.number ?: bom.rootPartId} ${if (bom.usage == BomUsage.MBOM) "MBOM" else "BOM"} ${selected.displayLabel}",
             revisionId = selected.id,
         )
     }
+
+    override fun findScopeIds(entityIds: Set<String>): Map<String, String> = boms.findAllById(entityIds).associate { it.id to it.scopeId }
 }
 
 /** A의 남은 초안(품목·BOM 최신 IN_WORK 개정)이 있는 멤버의 해제·편집 권한 없는 역할 변경을 막는다. */

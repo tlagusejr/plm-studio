@@ -8,8 +8,11 @@ import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoC
 import org.springframework.boot.autoconfigure.web.servlet.ServletWebServerFactoryAutoConfiguration
 import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration
 import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.test.context.FilteredClassLoader
 import org.springframework.context.annotation.Import
 import org.springframework.core.io.ClassPathResource
+import org.springframework.core.io.DefaultResourceLoader
+import org.springframework.core.io.ResourceLoader
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import studio.plm.app.config.SwaggerUiConfiguration
@@ -45,12 +48,19 @@ class SwaggerUiTest(@Autowired private val mvc: MockMvc) {
         listOf("prod", "mysql", "default").forEach { assertThat(statuses(it)).describedAs(it).containsOnly(404) }
     }
 
+    @Test
+    fun `화면 파일이 없는 배포 파일에서는 local이어도 없는 화면으로 넘기지 않고 404다`() {
+        val withoutUi = DefaultResourceLoader(FilteredClassLoader(ClassPathResource("swagger-ui/index.html")))
+
+        assertThat(statuses("local", withoutUi)).containsOnly(404)
+    }
+
     /**
      * 실제 프로파일 설정과 내장 톰캣으로 웹 계층만 띄운다. DB 빈이 없어 prod도 MySQL 없이 확인할 수 있다.
      * MockMvc는 서블릿 컨텍스트 루트를 클래스패스로 읽어 닫힌 파일도 200으로 보이므로 쓰지 않는다.
      */
-    private fun statuses(profile: String): List<Int> =
-        SpringApplicationBuilder(SwaggerUiWebOnly::class.java).profiles(profile).run(
+    private fun statuses(profile: String, resources: ResourceLoader = DefaultResourceLoader()): List<Int> =
+        SpringApplicationBuilder(SwaggerUiWebOnly::class.java).resourceLoader(resources).profiles(profile).run(
             "--server.port=0", "--server.address=127.0.0.1", "--logging.level.root=WARN",
             "--DB_URL=jdbc:mysql://127.0.0.1:1/none", "--DB_USER=u", "--DB_PASSWORD=x",
         ).use { context ->

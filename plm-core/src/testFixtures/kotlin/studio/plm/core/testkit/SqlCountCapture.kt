@@ -8,7 +8,7 @@ import java.sql.CallableStatement
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.Statement
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 
@@ -71,7 +71,9 @@ class SqlCaptureResult(val events: List<SqlEvent>) {
 class SqlCountCapture {
     private val sequence = AtomicLong()
     private val connectionIds = AtomicLong()
-    private val log = CopyOnWriteArrayList<SqlEvent>()
+
+    // 컨텍스트를 함께 쓰는 테스트의 기록이 계속 쌓인다. 추가할 때 앞의 기록을 복사하면 할당량을 재는 테스트의 값이 실행 순서에 따라 커진다.
+    private val log = ConcurrentLinkedQueue<SqlEvent>()
 
     fun wrap(target: DataSource): DataSource = proxy(DataSource::class.java) { method, args ->
         val result = method.call(target, args)

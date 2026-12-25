@@ -341,7 +341,7 @@ paths:
     get:
       tags: [parts]
       operationId: listPartAttachments
-      summary: 품목 개정의 PDF 첨부
+      summary: 품목 개정의 PDF·STEP 첨부
       description: '문서번호 순. 활성 멤버와 ADMIN이 읽는다. 저장소가 꺼져 있어도 조회된다. 표준 표기가 아닌 ID, 다른 범위·다른 부모의 ID는 404다.'
       responses:
         '200':
@@ -355,8 +355,8 @@ paths:
     post:
       tags: [parts]
       operationId: linkPartAttachment
-      summary: Vault 문서의 PDF 개정 연결
-      description: '품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에만 연결한다. 파일을 새로 올리지 않고 문서 개정·파일·SHA-256을 고정한다. 같은 품목 개정에 같은 문서는 409 DUPLICATE. .pdf 이름, MIME(빈 값·application/pdf·application/octet-stream), %PDF- 시작을 만족하지 않으면 400 INVALID_INPUT + INVALID_FORMAT, 20MB 초과는 FILE_TOO_LARGE다. 범위 밖 문서, 다른 문서의 개정, 파일 없는 개정, 저장소 비활성은 404다. 형식 검사는 악성 코드 검사가 아니다. 문서의 발행 여부는 품목 발행 조건이 아니다.'
+      summary: Vault 문서의 PDF·STEP 개정 연결
+      description: '품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에만 연결한다. 파일을 새로 올리지 않고 문서 개정·파일·SHA-256을 고정한다. 같은 품목 개정에 같은 문서는 409 DUPLICATE. 형식은 파일 이름의 확장자로 정한다. PDF는 .pdf 이름, MIME(빈 값·application/pdf·application/octet-stream), %PDF- 시작을, STEP은 .step·.stp 이름, MIME(빈 값·model/step·application/step·application/x-step·application/octet-stream), ISO-10303-21; 시작을 만족하지 않으면 400 INVALID_INPUT + INVALID_FORMAT, 20MB 초과는 FILE_TOO_LARGE다. 범위 밖 문서, 다른 문서의 개정, 파일 없는 개정, 저장소 비활성은 404다. 형식 검사는 악성 코드 검사가 아니다. 문서의 발행 여부는 품목 발행 조건이 아니다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -384,7 +384,7 @@ paths:
     delete:
       tags: [parts]
       operationId: unlinkPartAttachment
-      summary: PDF 연결 해제
+      summary: PDF·STEP 연결 해제
       description: '연결과 같은 권한·상태 조건. 연결 행만 지우며 문서·개정·파일은 남는다. 저장소가 꺼져 있어도 된다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
@@ -408,8 +408,8 @@ paths:
     get:
       tags: [parts]
       operationId: getPartAttachmentContent
-      summary: 첨부 PDF 본문
-      description: '연결 당시의 파일을 그대로 돌려준다. Content-Disposition은 disposition 값(기본 attachment)과 UTF-8 파일명이며 X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다. 저장소 비활성은 404, 형식 조건을 만족하지 않으면 400이다. disposition 값은 404·403 확인 뒤에 검사한다.'
+      summary: 첨부 PDF·STEP 본문
+      description: '연결 당시의 파일을 그대로 돌려준다. PDF는 application/pdf, STEP은 application/octet-stream이다. Content-Disposition은 disposition 값(기본 attachment)과 UTF-8 파일명이며, STEP은 inline을 요청해도 attachment다. 두 형식 모두 X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다. 저장소 비활성은 404, 형식 조건을 만족하지 않으면 400이다. 저장된 파일이 기록한 해시와 다르면 본문을 보내지 않고 500. disposition 값은 404·403 확인 뒤에 검사한다.'
       parameters:
         - {name: disposition, in: query, required: false, schema: {type: string, enum: [inline, attachment]}}
       responses:
@@ -417,6 +417,8 @@ paths:
           description: 성공
           content:
             application/pdf:
+              schema: {type: string, format: binary}
+            application/octet-stream:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
@@ -430,9 +432,10 @@ paths:
       tags: [parts]
       operationId: listWhereUsed
       summary: 경로별 역조회
-      description: '직접 상위부터 최상위까지의 경로 하나가 한 항목이다. revisionId가 없으면 최신 개정 기준이다. 전개하며 방문한 단계가 5,000개를 넘으면 일부만 돌려주지 않고 400 INVALID_INPUT + OUT_OF_RANGE(field=where-used)다.'
+      description: '직접 상위부터 최상위까지의 경로 하나가 한 항목이다. revisionId가 없으면 최신 개정 기준이다. 전개하며 방문한 단계가 5,000개를 넘으면 일부만 돌려주지 않고 400 INVALID_INPUT + OUT_OF_RANGE(field=where-used)다. usage=MBOM은 최상위가 MBOM인 실제 고정 경로만 주고, ALL은 EBOM 경로 뒤에 MBOM 경로를 이어 주며 상한 하나를 함께 쓴다.'
       parameters:
         - {name: revisionId, in: query, required: false, schema: {type: string}}
+        - {$ref: '#/components/parameters/BomUsageFilter'}
       responses:
         '200':
           description: 성공
@@ -452,6 +455,7 @@ paths:
       summary: BOM 목록
       parameters:
         - {name: partId, in: query, required: false, schema: {type: string}}
+        - {$ref: '#/components/parameters/BomUsageFilter'}
       responses:
         '200':
           description: 성공
@@ -466,7 +470,7 @@ paths:
       tags: [boms]
       operationId: createBom
       summary: BOM 생성
-      description: '편집 역할만. usage=MBOM은 400 INVALID_INPUT. 같은 루트·용도는 409 DUPLICATE.'
+      description: '편집 역할만. EBOM만 만든다. usage=MBOM은 400 INVALID_INPUT이며 MBOM은 createMbom으로 만든다. 같은 루트·용도는 409 DUPLICATE.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -474,6 +478,32 @@ paths:
         content:
           application/json:
             schema: {$ref: '#/components/schemas/BomCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/mbom:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [boms]
+      operationId: createMbom
+      summary: 발행된 EBOM 개정을 원본으로 MBOM 생성
+      description: '편집 역할만. 원본과 같은 루트 품목의 MBOM을 만들고 원본의 직접 라인을 새 lineKey로 복사해 1:1로 대응시킨다. 하위로 고정한 EBOM 개정은 그대로 둔다. 원본이 없거나 다른 범위면 404, EBOM이 아니면 400 COMPONENT_MISMATCH, 발행되지 않았으면 400 COMPONENT_NOT_RELEASED, 같은 루트의 MBOM이 있으면 409 DUPLICATE, 복사한 라인이 MBOM 순환을 만들면 409 BOM_CYCLE다. 실패하면 아무것도 저장하지 않는다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MbomCreate'}
       responses:
         '201':
           description: 성공
@@ -493,7 +523,7 @@ paths:
       tags: [boms]
       operationId: getBom
       summary: BOM 상세와 직접 라인
-      description: '라인은 sortNo, lineKey 순.'
+      description: '라인은 sortNo, lineKey 순. source부터 quantityComparisons까지는 MBOM만 값이 있고 EBOM은 null이다. 수량 비교는 알림이며 저장과 발행을 막지 않는다.'
       parameters:
         - {name: revisionId, in: query, required: false, schema: {type: string}}
       responses:
@@ -510,7 +540,7 @@ paths:
       tags: [boms]
       operationId: putBom
       summary: 초안 라인 전체 저장
-      description: '소유자만 최신 IN_WORK 개정을 바꾼다. 순환은 409 BOM_CYCLE + COMPONENT_CYCLE, 하위 참조와 품목 불일치는 400 + COMPONENT_MISMATCH. 실패하면 아무 라인도 바뀌지 않는다.'
+      description: '소유자만 최신 IN_WORK 개정을 바꾼다. 순환은 409 BOM_CYCLE + COMPONENT_CYCLE, 하위 참조와 품목 불일치, 하위로 고정한 MBOM은 400 + COMPONENT_MISMATCH. MBOM에는 쓸 수 없고 400 + OUT_OF_RANGE(field=usage)이며 putMbom을 쓴다. 실패하면 아무 라인도 바뀌지 않는다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -524,6 +554,33 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/mbom:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [boms]
+      operationId: putMbom
+      summary: MBOM 초안의 라인과 원본 대응 전체 저장
+      description: '소유자만 최신 IN_WORK MBOM 개정을 바꾼다. 라인과 대응을 함께 교체하며 실패하면 아무것도 바뀌지 않는다. 기존 라인은 lineKey, 새 라인은 clientLineId 중 하나만 갖는다. 라인 하나에 원본 라인 여럿, 원본 라인 하나에 라인 여럿을 대응시킬 수 있고 대응이 없어도 된다. 저장할 라인에 없는 대상과 원본 개정에 없는 라인은 400 REFERENCE_NOT_FOUND, 같은 대응이나 임시 ID를 두 번 보내면 400 DUPLICATE_VALUE, 발행되지 않은 EBOM을 하위로 고정하면 400 COMPONENT_NOT_RELEASED, EBOM이면 400 + OUT_OF_RANGE(field=usage)다. 순환은 409 BOM_CYCLE이며 이 개정을 고정한 상위 MBOM까지 본다. 원본 개정은 바꿀 수 없고 본문에 담아도 쓰지 않는다. 수량 차이와 대응이 없는 라인은 저장을 막지 않고 응답의 bom으로 알린다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MbomPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/MbomSaveResult'}}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -550,7 +607,7 @@ paths:
       tags: [boms]
       operationId: createBomRevision
       summary: 새 반복·개정
-      description: '조건은 품목과 같다. 라인을 lineKey까지 복사하고 루트 개정은 본문 값으로 고정한다.'
+      description: '조건은 품목과 같다. 라인을 lineKey까지 복사하고 루트 개정은 본문 값으로 고정한다. MBOM은 원본 개정과 라인 대응도 복사하며 이전 개정의 대응은 바뀌지 않는다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -605,7 +662,7 @@ paths:
         revisionId가 있으면 그 개정, 없으면 최신 개정이다. 없는 개정은 404이며 최신본으로 대체하지 않는다. 권한은 트리와 같다.
         시트 하나(BOM)에 머리글, 루트(레벨 0, 수량 1), 트리 순서의 전개 행을 담는다. 열은 레벨, 상위 품번, 순번, 품번, 품명, 품목 개정, 수량, 누계 수량, 단위, 비고, 하위 BOM(Y/N)이며 모든 셀은 수식이 아닌 inline text다.
         전개 라인은 5,000개(루트 포함 5,001행), 레벨은 100, 셀은 32,767자까지다. 넘으면 일부만 돌려주지 않고 400 INVALID_INPUT + OUT_OF_RANGE다.
-        Content-Disposition은 attachment이며 파일 이름은 <루트 품번>_BOM_<개정>.<반복>_<상태>.xlsx다. X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다.
+        Content-Disposition은 attachment이며 파일 이름은 <루트 품번>_BOM_<개정>.<반복>_<상태>.xlsx다. MBOM은 _BOM_ 대신 _MBOM_이다. X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다.
       parameters:
         - {name: revisionId, in: query, required: false, schema: {type: string}}
       responses:
@@ -636,6 +693,28 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/BomDiff'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/source-diff:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: getMbomSourceDiff
+      summary: MBOM 원본과 새 EBOM 발행본 비교
+      description: 'MBOM 개정이 고정한 원본과 같은 EBOM의 다른 발행 개정의 직접 행을 개정 비교와 같은 규칙으로 비교하고, 바뀐 원본 행마다 대응된 MBOM 행을 준다. 읽기만 한다. 대상의 최신 발행본이 원본과 같으면 NO_NEW_REVISION, 다른 개정인데 차이가 없으면 NO_CHANGE, 아니면 CHANGES다. EBOM의 bomId처럼 원본이 없으면 404다. 다른 EBOM의 개정은 400 COMPONENT_MISMATCH, 발행되지 않은 개정은 400 COMPONENT_NOT_RELEASED, 새 발행본이 있는데 원본 자신을 고르면 400 OUT_OF_RANGE다(field=targetEbomRevisionId). 없거나 다른 범위의 개정은 404다.'
+      parameters:
+        - {name: mbomRevisionId, in: query, required: false, description: '생략하면 MBOM의 최신 개정', schema: {type: string}}
+        - {name: targetEbomRevisionId, in: query, required: false, description: '생략하면 원본 EBOM의 최신 발행 개정', schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/MbomSourceDiff'}}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -850,7 +929,7 @@ paths:
       tags: [documents]
       operationId: downloadDocument
       summary: 버전별 다운로드
-      description: 'Content-Disposition: attachment. 파일이 없거나 다른 문서의 개정이면 404.'
+      description: 'Content-Disposition: attachment. 파일이 없거나 다른 문서의 개정이면 404. 저장된 파일이 기록한 해시와 다르면 본문을 보내지 않고 500.'
       responses:
         '200':
           description: 성공
@@ -966,6 +1045,48 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecos/{ecoId}/impact:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecoId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: getEcoImpact
+      summary: ECO 대상별 영향
+      description: |-
+        저장된 대상을 기준으로 조회할 때마다 계산하며 아무것도 바꾸지 않는다. 대상 순서는 ECO와 같다.
+        품목은 변경 전 개정을 쓰는 같은 범위의 EBOM 경로(usedIn)를, BOM은 변경 전과 후의 직속 행 차이(lineChanges, 개정 비교와 같은 규칙)를 돌려준다. 경로는 각 BOM의 최신 발행본에서 출발해 그 구조가 실제로 고정한 하위 BOM 개정까지 본다. 맨 위는 언제나 최신 발행본이다. 상위가 아직 고정하고 있는 이전 개정은 supersededBomRevisionIds로 구분하며, 아무도 고정하지 않은 이전 개정은 나오지 않는다. 문서는 계산하지 않는다.
+        ECO 전체에서 전개한 단계가 5,000개를 넘거나 경로에 담은 단계의 합이 20,000개를 넘으면 거절하지 않고 200으로 일부만 돌려주며 partial이 true이고 걸린 대상과 그 뒤에 남은 경로가 있는 대상의 status가 PARTIAL이다.
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/EcoImpact'}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecos/{ecoId}/approvals/{approvalId}/impact:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecoId, in: path, required: true, schema: {type: string}}
+      - {name: approvalId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: getEcoImpactEvidence
+      summary: 상신할 때 저장한 영향 근거
+      description: |-
+        그 결재를 상신한 순간의 영향이다. 뒤에 BOM이나 이름이 바뀌어도 그대로이며 고치거나 지우는 API가 없다. 다시 상신하면 새 결재에 새 근거가 생기고 이전 근거도 남는다.
+        이 기능이 생기기 전에 상신한 결재는 200이며 impact와 rootPartNames가 null이다("근거 없음"). 다른 ECO나 다른 범위의 결재 ID는 404다.
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/EcoImpactEvidence'}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecns:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1143,6 +1264,12 @@ components:
       required: true
       description: 큰따옴표로 감싼 마지막 scopeVersion
       schema: {type: string, pattern: '^"(0|[1-9][0-9]{0,18})"$'}
+    BomUsageFilter:
+      name: usage
+      in: query
+      required: false
+      description: 조회할 용도. 모르는 값은 400이다.
+      schema: {type: string, enum: [EBOM, MBOM, ALL], default: EBOM}
   responses:
     Error:
       description: 공통 오류. 내부 정보는 담지 않고 traceId로 로그를 찾는다.
@@ -1430,7 +1557,7 @@ components:
         linkedAt: {type: string, format: date-time}
     BomSummary:
       type: object
-      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision]
+      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision, source]
       properties:
         id: {type: string}
         usage: {$ref: '#/components/schemas/BomUsage'}
@@ -1440,9 +1567,10 @@ components:
         rootPartName: {type: string}
         rootPartRevisionId: {type: string}
         revision: {$ref: '#/components/schemas/PdmRevisionView'}
+        source: {nullable: true, description: 'MBOM만 값이 있다.', allOf: [{$ref: '#/components/schemas/MbomSourceView'}]}
     BomLineView:
       type: object
-      required: [lineKey, sortNo, childPartId, childPartNumber, childPartName, childPartRevisionId, childPartRevisionLabel, childPartIteration, childBomId, childBomRevisionId, quantity, unit, note]
+      required: [lineKey, sortNo, childPartId, childPartNumber, childPartName, childPartRevisionId, childPartRevisionLabel, childPartIteration, childBomId, childBomRevisionId, childBomUsage, quantity, unit, note]
       properties:
         lineKey: {type: string}
         sortNo: {type: integer}
@@ -1454,12 +1582,15 @@ components:
         childPartIteration: {type: integer}
         childBomId: {nullable: true, type: string}
         childBomRevisionId: {nullable: true, type: string}
+        childBomUsage: {nullable: true, description: '하위로 고정한 BOM의 용도.', allOf: [{$ref: '#/components/schemas/BomUsage'}]}
         quantity: {type: string}
         unit: {type: string}
         note: {nullable: true, type: string}
+        childBomRevisionLabel: {nullable: true, description: '하위로 고정한 BOM 개정의 이름. 고정하지 않은 행과 이 필드가 생기기 전에 저장한 ECO 영향 근거에서는 null로 보내지 않고 뺀다.', type: string}
+        childBomIteration: {nullable: true, description: '하위로 고정한 BOM 개정의 반복 번호. childBomRevisionLabel과 함께 있거나 함께 빠진다.', type: integer}
     BomDetail:
       type: object
-      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision, latestRevisionId, lines]
+      required: [id, usage, ownerId, rootPartId, rootPartNumber, rootPartName, rootPartRevisionId, revision, latestRevisionId, lines, source, lineMappings, unmappedSourceLineKeys, unmappedLineKeys, quantityComparisons]
       properties:
         id: {type: string}
         usage: {$ref: '#/components/schemas/BomUsage'}
@@ -1471,6 +1602,88 @@ components:
         revision: {$ref: '#/components/schemas/PdmRevisionView'}
         latestRevisionId: {type: string}
         lines: {type: array, items: {$ref: '#/components/schemas/BomLineView'}}
+        source: {nullable: true, allOf: [{$ref: '#/components/schemas/MbomSourceView'}]}
+        lineMappings: {nullable: true, type: array, items: {$ref: '#/components/schemas/MbomLineMapping'}}
+        unmappedSourceLineKeys: {nullable: true, description: '이 MBOM의 어느 행과도 연결되지 않은 원본 행.', type: array, items: {type: string}}
+        unmappedLineKeys: {nullable: true, description: '원본 없음. 제조 전용 품목과 아직 연결하지 않은 행을 구분하지 않는다.', type: array, items: {type: string}}
+        quantityComparisons: {nullable: true, type: array, items: {$ref: '#/components/schemas/MbomQuantityComparison'}}
+    MbomSourceView:
+      type: object
+      required: [ebomBomId, ebomRevisionId, revisionLabel, iteration]
+      properties:
+        ebomBomId: {type: string}
+        ebomRevisionId: {type: string}
+        revisionLabel: {type: string}
+        iteration: {type: integer}
+    MbomLineMapping:
+      type: object
+      required: [lineKey, sourceLineKey]
+      properties:
+        lineKey: {type: string}
+        sourceLineKey: {type: string}
+    MbomQuantityState:
+      type: string
+      enum:
+        - EQUAL
+        - DIFFERENT
+        - NOT_COMPARABLE
+    MbomQuantityComparison:
+      type: object
+      description: '대응으로 이어진 행 묶음 하나. 묶음 전체의 품목 개정과 단위가 하나일 때만 합계를 낸다.'
+      required: [sourceLineKeys, lineKeys, state, sourceTotal, mbomTotal]
+      properties:
+        sourceLineKeys: {type: array, items: {type: string}}
+        lineKeys: {type: array, items: {type: string}}
+        state: {$ref: '#/components/schemas/MbomQuantityState'}
+        sourceTotal: {nullable: true, type: string}
+        mbomTotal: {nullable: true, type: string}
+    MbomCreate:
+      type: object
+      required: [sourceBomId, sourceRevisionId]
+      properties:
+        sourceBomId: {type: string}
+        sourceRevisionId: {type: string}
+    MbomLineInput:
+      type: object
+      description: 'lineKey와 clientLineId 중 하나만 있어야 한다.'
+      required: [sortNo, childPartId, childPartRevisionId, quantity, unit]
+      properties:
+        lineKey: {nullable: true, type: string}
+        clientLineId: {nullable: true, description: '새 라인의 임시 ID. 요청 안에서 유일하다.', type: string, minLength: 1, maxLength: 36}
+        sortNo: {type: integer}
+        childPartId: {type: string}
+        childPartRevisionId: {type: string}
+        childBomRevisionId: {nullable: true, type: string}
+        quantity: {type: string}
+        unit: {type: string}
+        note: {nullable: true, type: string}
+    MbomMappingInput:
+      type: object
+      description: '저장할 라인 하나와 원본 라인 하나의 대응. 기존 라인은 targetLineKey, 새 라인은 clientLineId로 가리키며 둘 중 하나만 있어야 한다.'
+      required: [sourceLineKey]
+      properties:
+        targetLineKey: {nullable: true, type: string}
+        clientLineId: {nullable: true, type: string}
+        sourceLineKey: {type: string}
+    MbomPut:
+      type: object
+      required: [rootPartRevisionId, lines, mappings]
+      properties:
+        rootPartRevisionId: {type: string}
+        lines: {type: array, items: {$ref: '#/components/schemas/MbomLineInput'}}
+        mappings: {type: array, items: {$ref: '#/components/schemas/MbomMappingInput'}}
+    MbomCreatedLine:
+      type: object
+      required: [clientLineId, lineKey]
+      properties:
+        clientLineId: {type: string}
+        lineKey: {type: string}
+    MbomSaveResult:
+      type: object
+      required: [bom, createdLines]
+      properties:
+        bom: {$ref: '#/components/schemas/BomDetail'}
+        createdLines: {description: '새 라인마다 요청의 임시 ID와 서버가 발급한 lineKey.', type: array, items: {$ref: '#/components/schemas/MbomCreatedLine'}}
     BomCreate:
       type: object
       required: [rootPartId, rootPartRevisionId]
@@ -1556,6 +1769,31 @@ components:
         fromRevisionId: {type: string}
         toRevisionId: {type: string}
         entries: {type: array, items: {$ref: '#/components/schemas/BomDiffEntry'}}
+    MbomSourceDiffStatus:
+      type: string
+      enum:
+        - NO_NEW_REVISION
+        - NO_CHANGE
+        - CHANGES
+    MbomSourceDiffEntry:
+      type: object
+      required: [sourceLineKey, kinds, before, after, lineKeys]
+      properties:
+        sourceLineKey: {type: string}
+        kinds: {type: array, items: {$ref: '#/components/schemas/BomDiffKind'}}
+        before: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
+        after: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
+        lineKeys: {description: '영향받는 MBOM 행. 대응이 없으면 비어 있고 새 원본 행은 언제나 비어 있다.', type: array, items: {type: string}}
+    MbomSourceDiff:
+      type: object
+      required: [bomId, mbomRevisionId, source, target, status, entries]
+      properties:
+        bomId: {type: string}
+        mbomRevisionId: {type: string}
+        source: {$ref: '#/components/schemas/MbomSourceView'}
+        target: {$ref: '#/components/schemas/MbomSourceView'}
+        status: {$ref: '#/components/schemas/MbomSourceDiffStatus'}
+        entries: {type: array, items: {$ref: '#/components/schemas/MbomSourceDiffEntry'}}
     DocumentFileView:
       type: object
       required: [fileName, sizeBytes, sha256, mimeType]
@@ -1618,12 +1856,13 @@ components:
         state: {$ref: '#/components/schemas/LifecycleState'}
     EcoItemView:
       type: object
-      required: [entityType, entityId, number, name, from, to]
+      required: [entityType, entityId, number, name, usage, from, to]
       properties:
         entityType: {type: string}
         entityId: {type: string}
         number: {type: string}
         name: {type: string}
+        usage: {nullable: true, description: 'BOM만 값이 있다.', allOf: [{$ref: '#/components/schemas/BomUsage'}]}
         from: {nullable: true, allOf: [{$ref: '#/components/schemas/EcoRevisionRef'}]}
         to: {$ref: '#/components/schemas/EcoRevisionRef'}
     EcoView:
@@ -1640,6 +1879,35 @@ components:
         lastApprovalId: {nullable: true, type: string}
         ecnId: {nullable: true, type: string}
         ecrId: {nullable: true, type: string}
+    EcoImpactStatus:
+      type: string
+      description: 'CALCULATED는 모두 계산함(usedIn이 비면 어떤 BOM의 최신 발행본도 직접이나 하위를 거쳐 쓰지 않음), PARTIAL은 상한에 걸려 일부만 계산함, FIRST_RELEASE는 저장된 변경 전 개정이 없음(첫 발행. 발행된 대상을 비워 둔 초안도 같으며 상신할 때 거절됨), NOT_APPLICABLE은 계산하지 않는 유형(문서)이다.'
+      enum: [CALCULATED, PARTIAL, FIRST_RELEASE, NOT_APPLICABLE]
+    EcoImpactItem:
+      type: object
+      required: [target, status, usedIn, supersededBomRevisionIds, lineChanges]
+      properties:
+        target: {$ref: '#/components/schemas/EcoItemView'}
+        status: {$ref: '#/components/schemas/EcoImpactStatus'}
+        usedIn: {nullable: true, type: array, description: '품목 대상이 CALCULATED나 PARTIAL일 때만 있다.', items: {$ref: '#/components/schemas/WhereUsedPath'}}
+        supersededBomRevisionIds: {nullable: true, type: array, description: 'usedIn의 단계에 나오는 BOM 개정(bomRevisionId) 가운데 그 BOM의 최신 발행본이 아닌 것. 그 단계는 이전 개정을 통해 쓰는 중이다. usedIn이 null이면 null이다.', items: {type: string}}
+        lineChanges: {nullable: true, type: array, description: 'BOM 대상이 CALCULATED일 때만 있다.', items: {$ref: '#/components/schemas/BomDiffEntry'}}
+    EcoImpact:
+      type: object
+      required: [ecoId, partial, items]
+      properties:
+        ecoId: {type: string}
+        partial: {type: boolean}
+        items: {type: array, items: {$ref: '#/components/schemas/EcoImpactItem'}}
+    EcoImpactEvidence:
+      type: object
+      required: [approvalId, ecoId, submittedAt, impact, rootPartNames]
+      properties:
+        approvalId: {type: string}
+        ecoId: {type: string}
+        submittedAt: {type: string, format: date-time}
+        impact: {nullable: true, description: '상신 당시의 값. null이면 영향이 없는 것이 아니라 저장된 근거가 없는 것이다.', allOf: [{$ref: '#/components/schemas/EcoImpact'}]}
+        rootPartNames: {nullable: true, type: object, description: '경로의 rootPartRevisionId마다 상신 당시의 품목 이름.', additionalProperties: {type: string}}
     EcoCreate:
       type: object
       required: [number, title]
@@ -1680,12 +1948,13 @@ components:
         revisionId: {type: string}
     EcrItemView:
       type: object
-      required: [entityType, entityId, number, name, revision]
+      required: [entityType, entityId, number, name, usage, revision]
       properties:
         entityType: {type: string}
         entityId: {type: string}
         number: {type: string}
         name: {type: string}
+        usage: {nullable: true, description: 'BOM만 값이 있다.', allOf: [{$ref: '#/components/schemas/BomUsage'}]}
         revision: {$ref: '#/components/schemas/EcoRevisionRef'}
     EcrView:
       type: object

@@ -156,7 +156,7 @@ Kotlin JVM·spring·jpa·allopen 플러그인 적용. allOpen 대상으로 jakar
 **MySQL 필수 게이트 이전 및 실행**
 
 - 오너의 기동 보류가 해제되면 PM은 로컬 검증을 마친 깨끗한 통합 커밋의 전체 SHA-1을 기록한다. 해당 커밋을 `git bundle`로 `oracle-orca` 전용 검증 디렉터리에 이전한다. 원격 push·PR 없이 번들을 검증하고 별도 체크아웃에서 `git rev-parse HEAD`의 전체 SHA-1을 로컬 값과 대조한다. 불일치나 미커밋 변경이 있으면 실행 결과를 인정하지 않는다.
-- `oracle-orca`의 Docker `mysql:8.0.40` 전용 빈 스키마 `plm_test`만 사용한다. DB_URL/DB_USER/DB_PASSWORD는 환경에서 주입한다. 같은 커밋에서 `./gradlew :plm-app:testMysql`로 아래 5건을 실행하고 커밋·DB 버전·JUnit XML을 함께 기록한다. 머지·릴리스 전 전부 통과해야 한다.
+- `oracle-orca`의 Docker `mysql:8.0.40` 전용 빈 스키마 `plm_test`만 사용한다. DB_URL/DB_USER/DB_PASSWORD는 환경에서 주입한다. 같은 커밋에서 `./gradlew :plm-app:testMysql`로 아래 필수 5건을 포함한 전체를 실행하고 커밋·DB 버전·JUnit XML을 함께 기록한다. 머지·릴리스 전 전부 통과해야 한다.
 - W1이 Flyway MySQL 지원과 JDBC 드라이버를 포함한다. 기본 check는 `@Tag("mysql")`을 제외한다. testMysql은 실제 빈으로 실행하며 연결 부재·다른 DB·테스트 미발견은 실패다. 경합은 InnoDB REPEATABLE READ, 별도 커넥션과 제어 가능한 장벽을 사용한다. 새 트랜잭션에서 최종 상태를 확인한다.
 
 | 담당·테스트 경로 | 고정 메서드명 | 합격 기준 |
@@ -171,7 +171,7 @@ Kotlin JVM·spring·jpa·allopen 플러그인 적용. allOpen 대상으로 jakar
 
 **결재함 경합의 판정** — 승인 요청 A가 쓰기 밖에서 scope를 읽은 직후 멈춘다. B가 프로젝트 잠금을 잡고 해당 게이트에 blocking 티켓을 등록·커밋한다. A를 재개해 첫 쓰기 트랜잭션 SQL이 프로젝트 FOR UPDATE인지 기록한다. 기존 If-Match로는 409 STALE_VERSION이어야 한다. 별도 초기 상태에서 같은 순서를 반복하되 A에 B 커밋 후 예상 버전(v+1)을 미리 넣어 버전 검사를 통과시킨다. 이때 409 GATE_BLOCKED와 B의 티켓 ID가 필수다. 두 경우 모두 결재 PENDING, 게이트 IN_REVIEW, Baseline·통과 이벤트 0건이어야 한다. 단순히 임의의 409만 확인하면 실패다.
 
-**JUnit XML 게이트** — W1이 전체 실행 기준의 태스크별 최소 실행 수와 허용 스킵 목록을 `docs/test-baseline.json`에 고정한다. 기본 허용 목록은 비어 있다. 최초 기준은 계획한 필수 사례를 포함하고 이후 임의 하향하지 않는다. 각 모듈의 신규 `build/test-results/<task>/TEST-*.xml`만 읽고 실행 수(tests − skipped) ≥ 기준선, 실패·오류·허용 외 스킵 각 0건을 강제한다. testMysql은 최소 5건에 위 다섯 이름이 각각 실제 성공해야 한다. XML 부재·이전 실행 재사용·필수 이름 누락·중복 집계는 실패다. 워커별 필터 실행과 전체 검증 결과를 구분한다.
+**JUnit XML 게이트** — W1이 전체 실행 기준의 태스크별 최소 실행 수와 허용 스킵 목록을 `docs/test-baseline.json`에 고정한다. 기본 허용 목록은 비어 있다. 최초 기준은 계획한 필수 사례를 포함하고 이후 임의 하향하지 않는다. 각 모듈의 신규 `build/test-results/<task>/TEST-*.xml`만 읽고 실행 수(tests − skipped) ≥ 기준선, 실패·오류·허용 외 스킵 각 0건을 강제한다. testMysql은 기준선의 최소 수(`docs/test-baseline.json`)에 더해 위 다섯 이름이 각각 실제 성공해야 한다. XML 부재·이전 실행 재사용·필수 이름 누락·중복 집계는 실패다. 워커별 필터 실행과 전체 검증 결과를 구분한다.
 
 **Playwright 필수 경로** — 실제 API로 아래 결과를 단언한다. 정적 목 데이터로 통과 처리하지 않는다.
 

@@ -109,11 +109,12 @@ interface PdmEcoRepository : JpaRepository<PdmEco, String> {
 
 interface PdmEcoItemRepository : JpaRepository<PdmEcoItem, String> {
     fun findAllByEcoIdOrderBySortNoAscIdAsc(ecoId: String): List<PdmEcoItem>
+    fun findAllByEcoIdInOrderBySortNoAscIdAsc(ecoIds: Collection<String>): List<PdmEcoItem>
     fun deleteAllByEcoId(ecoId: String)
 }
 
 interface PdmEcnRepository : JpaRepository<PdmEcn, String> {
-    fun findByEcoId(ecoId: String): PdmEcn?
+    fun findAllByEcoIdIn(ecoIds: Collection<String>): List<PdmEcn>
     fun existsByEcoId(ecoId: String): Boolean
     fun findByIdAndScopeId(id: String, scopeId: String): PdmEcn?
     fun findAllByScopeIdOrderByNumberAsc(scopeId: String): List<PdmEcn>

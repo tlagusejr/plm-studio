@@ -1,4 +1,6 @@
+import org.springframework.boot.gradle.tasks.bundling.BootJar
 import org.springframework.boot.gradle.tasks.run.BootRun
+import java.util.zip.ZipInputStream
 
 plugins {
     alias(libs.plugins.spring.boot)
@@ -55,6 +57,37 @@ tasks.named<Jar>("jar") {
     enabled = false
 }
 
+val verifyBootJarContents = tasks.register("verifyBootJarContents") {
+    group = "verification"
+    description = "배포 파일에 Swagger 화면, 계약 파일, webjar가 없는지 안에 든 라이브러리까지 열어 확인한다."
+    val bootJar = tasks.named<BootJar>("bootJar").flatMap { it.archiveFile }
+    inputs.file(bootJar)
+    doLast {
+        val forbidden = Regex("""(^|/)(webjars|swagger-ui[^/]*)(/|$)|(^|/)(openapi|pms|pdm)\.ya?ml$""", RegexOption.IGNORE_CASE)
+        val found = mutableListOf<String>()
+        var libraries = 0
+        ZipInputStream(bootJar.get().asFile.inputStream().buffered()).use { outer ->
+            generateSequence { outer.nextEntry }.forEach { entry ->
+                if (forbidden.containsMatchIn(entry.name)) found += entry.name
+                if (entry.name.endsWith(".jar")) {
+                    libraries++
+                    val inner = ZipInputStream(outer)
+                    generateSequence { inner.nextEntry }.map { it.name }.filter(forbidden::containsMatchIn).forEach { found += "${entry.name}!/$it" }
+                }
+            }
+        }
+        if (libraries == 0) throw GradleException("배포 파일에서 라이브러리를 찾지 못해 내용을 확인할 수 없습니다.")
+        if (found.isNotEmpty()) {
+            throw GradleException("배포 파일에 개발용 파일이 ${found.size}개 들어 있습니다:\n" + found.take(10).joinToString("\n") { "- $it" })
+        }
+    }
+}
+
+// 배포 파일을 만들 때마다 확인한다. 통합 게이트도 bootJar를 만들므로 함께 실행된다.
+tasks.named<BootJar>("bootJar") {
+    finalizedBy(verifyBootJarContents)
+}
+
 tasks.named<BootRun>("bootRun") {
     // 로컬 파일 H2(.local/)가 항상 저장소 루트 기준으로 생기게 한다.
     workingDir = rootProject.projectDir
@@ -64,7 +97,8 @@ tasks.withType<Test>().configureEach {
     // 계약 테스트가 docs/openapi.yaml을 읽는다.
     systemProperty("plm.repo.root", rootProject.projectDir.absolutePath)
     // 개발자 셸의 데모 스위치와 트리 깊이가 "기본값" 검증을 바꾸지 않게 한다.
-    listOf("PLM_DEMO", "PLM_SEED", "PLM_PDM_BOM_MAX_TREE_DEPTH").forEach { environment.remove(it) }
+    // 마지막 이름은 문서에 없지만 Spring Boot가 plm.pdm.bom.max-tree-depth로 받아들인다.
+    listOf("PLM_DEMO", "PLM_SEED", "PLM_PDM_BOM_MAX_TREE_DEPTH", "PLM_PDM_BOM_MAXTREEDEPTH").forEach { environment.remove(it) }
 }
 
 tasks.named<Test>("test") {
@@ -78,7 +112,7 @@ tasks.register<Test>("testMysql") {
     testClassesDirs = testSourceSet.output.classesDirs
     classpath = testSourceSet.runtimeClasspath
     useJUnitPlatform { includeTags("mysql") }
-    // 단독 실행이나 --tests 부분 실행도 필수 5건·스킵 0건 기준선을 통과해야 성공한다. check에는 연결하지 않는다.
+    // 단독 실행이나 --tests 부분 실행도 기준선(최소 수·필수 5건·스킵 0건)을 통과해야 성공한다. check에는 연결하지 않는다.
     finalizedBy(rootProject.tasks.named("verifyMysqlTestXml"))
 
     val executed = intArrayOf(0)

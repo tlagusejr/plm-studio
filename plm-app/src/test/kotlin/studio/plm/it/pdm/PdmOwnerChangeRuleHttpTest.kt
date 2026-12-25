@@ -4,12 +4,16 @@ import com.fasterxml.jackson.databind.JsonNode
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import studio.plm.core.user.SystemRole
 import java.util.UUID
+import javax.sql.DataSource
 
 /** 범위별 소유자 변경 규칙: 누가 바꿀 수 있는지, 바꾼 규칙이 소유자 변경에 어떻게 적용되는지 확인한다. */
 @PdmIntegrationTest
 class PdmOwnerChangeRuleHttpTest : PdmFixture() {
+    @Autowired private lateinit var dataSource: DataSource
+
     private lateinit var scope: Scope
 
     @BeforeEach
@@ -92,11 +96,45 @@ class PdmOwnerChangeRuleHttpTest : PdmFixture() {
         }
 
         call("PUT", path, scope.manager, before - 1, body).expect(409, "STALE_VERSION")
-        // 409 LOCK_CONFLICT는 MysqlPdmOwnerChangeRuleTest가 확인한다. H2의 대기 초과는 커넥션 풀이 연결을 버려 다른 응답이 된다.
 
         assertThat(get(scope).path("ownerChangeRule").asText()).isEqualTo(DEFAULT)
         assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(before)
         assertThat(ruleAudits()).isEmpty()
+    }
+
+    @Test
+    fun `숫자로 온 enum 값은 400이고 규칙·역할·감사가 그대로다`() {
+        val path = "${scope.path}/owner-change-rule"
+        val audits = get(scope, "/audit")["items"].size()
+
+        // 숫자를 순서로 읽으면 0은 MANAGER_ONLY다. 문자열로 감싼 숫자도 같다.
+        listOf<Any>(0, 1, "0", "1", 0.0).forEach { value ->
+            val error = call("PUT", path, scope.manager, scope.version, mapOf("rule" to value)).expect(400, "INVALID_INPUT")
+            assertThat(error["violations"].single()["field"].asText()).describedAs("$value").isEqualTo("rule")
+        }
+        call("PUT", "${scope.path}/members/${uid(scope.viewer)}", scope.manager, scope.version, mapOf("role" to 0)).expect(400, "INVALID_INPUT")
+
+        assertThat(get(scope)["ownerChangeRule"].asText()).isEqualTo(DEFAULT)
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(scope.version)
+        assertThat(get(scope, "/audit")["items"]).hasSize(audits)
+        rule(MANAGER_ONLY)
+    }
+
+    @Test
+    fun `범위 잠금 대기를 넘기면 409 LOCK_CONFLICT이고 잠금이 풀리면 같은 요청이 성공한다`() {
+        val path = "${scope.path}/owner-change-rule"
+        dataSource.connection.use { holder ->
+            holder.autoCommit = false
+            try {
+                holder.prepareStatement("select id from pdm_scope where id = ? for update").use { it.setString(1, scope.id); it.executeQuery().close() }
+                call("PUT", path, scope.manager, scope.version, mapOf("rule" to MANAGER_ONLY)).expect(409, "LOCK_CONFLICT")
+            } finally {
+                holder.rollback()
+            }
+        }
+        assertThat(get(scope)["ownerChangeRule"].asText()).isEqualTo(DEFAULT)
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(scope.version)
+        rule(MANAGER_ONLY)
     }
 
     @Test

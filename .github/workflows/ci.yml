@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  integration-gate:
-    name: integration-gate
+  build-test:
+    name: build-test
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -37,17 +37,31 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      # package-lock에 고정된 Playwright 버전의 chromium을 설치한다.
-      - name: Install Playwright chromium
-        working-directory: frontend
+      # Gradle 의존성 캐시는 가장 많이 받는 이 작업만 저장한다. PR 실행의 캐시는 그 PR 범위에만 남는다.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # 내려받은 배포판과 라이브러리만 담는다. 빌드 캐시·transforms·build 디렉터리는 넣지 않는다.
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: gradle-deps-${{ runner.os }}-
+      - name: Test gate runner and CI result check
         run: |
-          npm ci
-          npx --no-install playwright install --with-deps chromium
-      - name: Run integration gate
+          python tools/gates/tests/test_integration.py -v
+          python tools/gates/tests/test_ci_workflow.py -v
+      - name: Run server and frontend gate
+        # job 제한에 걸리면 job이 취소돼 아래 로그 단계가 돌지 않는다. 단계 제한이 먼저 걸리게 job보다 짧게 둔다.
+        timeout-minutes: 25
         run: >-
-          python tools/gates/integration.py --stage integration
+          python tools/gates/integration.py --stage integration --part server
           --base a62b1291a1de1f081bf6b52a0f4458b26f96220b
           --base 8f974bace9ad2842f960da4d4008bbf75dd177e3
+          --base f8c51047dc7374521215f53371a5be7149b39264
+          --base 9a5c7523247e689b9d4e5b8f86a08e984727e43a
+          --base 3f3193e2b730ec38db55a667af07099334a081fb
       - name: Show gate log tails
         if: failure()
         run: |
@@ -58,13 +72,80 @@ jobs:
             echo "::endgroup::"
           done
 
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      # Gradle 의존성 캐시는 읽기만 한다(저장은 build-test).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # 내려받은 배포판과 라이브러리만 담는다. 빌드 캐시·transforms·build 디렉터리는 넣지 않는다.
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: gradle-deps-${{ runner.os }}-
+      # package-lock에 고정된 Playwright 버전의 chromium을 설치한다.
+      - name: Install Playwright chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npx --no-install playwright install --with-deps chromium
+      - name: Run E2E gate
+        # job 제한에 걸리면 job이 취소돼 아래 로그 단계가 돌지 않는다. 단계 제한이 먼저 걸리게 job보다 짧게 둔다.
+        timeout-minutes: 15
+        run: python tools/gates/integration.py --stage integration --part e2e
+      - name: Show gate log tails
+        if: failure()
+        run: |
+          shopt -s nullglob
+          for log in .local/gates/*/*.log; do
+            echo "::group::$log"
+            tail -n 200 "$log"
+            echo "::endgroup::"
+          done
+
+  # 필수 검사. GitHub는 건너뛴 필수 검사를 통과로 보므로 항상 실행하고 나눈 작업의 결과를 직접 확인한다.
+  integration-gate:
+    name: integration-gate
+    needs: [build-test, e2e]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every split job to succeed
+        env:
+          BUILD_TEST_RESULT: ${{ needs.build-test.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          echo "build-test=$BUILD_TEST_RESULT e2e=$E2E_RESULT"
+          [ "$BUILD_TEST_RESULT" = success ] && [ "$E2E_RESULT" = success ]
+
   mysql:
     name: mysql-8.0
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       mysql:
-        image: mysql:8.0.40
+        # 태그가 다른 이미지로 바뀌어도 같은 내용으로 검증하도록 digest까지 고정한다. 버전을 올릴 때 둘을 함께 바꾼다.
+        image: mysql:8.0.40@sha256:d58ac93387f644e4e040c636b8f50494e78e5afc27ca0a87348b2f577da2b7ff
         env:
           MYSQL_DATABASE: plm_test
           MYSQL_USER: plm
@@ -87,6 +168,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      # Gradle 의존성 캐시는 읽기만 한다(저장은 build-test).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # 내려받은 배포판과 라이브러리만 담는다. 빌드 캐시·transforms·build 디렉터리는 넣지 않는다.
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: gradle-deps-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
+          restore-keys: gradle-deps-${{ runner.os }}-
       - name: Run MySQL contract tests
         env:
           DB_URL: jdbc:mysql://127.0.0.1:3306/plm_test

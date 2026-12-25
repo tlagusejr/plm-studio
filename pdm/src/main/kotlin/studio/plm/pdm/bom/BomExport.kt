@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController
 import studio.plm.core.common.PlmException
 import studio.plm.core.revision.RevisionService
 import studio.plm.core.user.Actor
+import studio.plm.pdm.api.BomUsage
 import studio.plm.pdm.part.PdmPartRevisionRepository
 import studio.plm.pdm.shared.displayLabel
 
@@ -76,7 +77,8 @@ class BomExportService(
         }
 
         val revision = detail.revision
-        val fileName = "${detail.rootPartNumber}_BOM_${revision.revisionLabel}.${revision.iteration}_${revision.state}.xlsx"
+        val kind = if (detail.usage == BomUsage.MBOM) "MBOM" else "BOM"
+        val fileName = "${detail.rootPartNumber}_${kind}_${revision.revisionLabel}.${revision.iteration}_${revision.state}.xlsx"
         return BomExport(fileName.replace(UNSAFE_FILE_CHARS, "_"), rows)
     }
 

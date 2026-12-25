@@ -311,4 +311,85 @@ describe('품목 PDF 첨부', () => {
     await user.click(screen.getByRole('button', { name: '모달 닫기' }));
     await waitFor(() => expect(revoked).toContain('blob:preview-1'));
   });
+
+  describe('STEP 파일', () => {
+    const STEP: PartAttachment = {
+      ...ATTACHMENT,
+      id: 'att-step',
+      documentId: 'doc-3',
+      documentNumber: 'DOC-003',
+      file: { ...FILE, fileName: '받침대.STEP', mimeType: 'model/step' },
+    };
+    const stepResponse = (contentType: string) =>
+      new Response('ISO-10303-21;\n', {
+        status: 200,
+        headers: { 'Content-Type': contentType, 'Content-Disposition': 'attachment; filename="model.step"' },
+      });
+    const installStep = (contentType = 'application/octet-stream') =>
+      install((req, state) => {
+        if (!state.items.includes(STEP)) state.items = [...state.items, STEP];
+        return req.pathname === `${ATTACHMENTS}/att-step/content` ? stepResponse(contentType) : undefined;
+      });
+
+    it('PDF와 구분해 보여 주고 미리보기 없이 내려받기만 한다', async () => {
+      const server = installStep();
+      const user = await openSection();
+      const row = screen.getByTestId('pdm-part-attachment-att-step');
+      expect(row).toHaveTextContent('STEP 미발행');
+      expect(row).not.toHaveTextContent('PDF');
+      expect(screen.getByTestId('pdm-part-attachment-att-1')).toHaveTextContent('PDF 미발행');
+      expect(screen.getByTestId('pdm-part-attachment-preview-att-1')).toBeInTheDocument();
+      expect(screen.queryByTestId('pdm-part-attachment-preview-att-step')).not.toBeInTheDocument();
+
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      await user.click(screen.getByTestId('pdm-part-attachment-download-att-step'));
+      await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+      expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('model.step');
+      expect(created[0].type).toBe('application/octet-stream');
+      const content = sent(server, 'GET', `${ATTACHMENTS}/att-step/content`)[0];
+      expect(content.params.get('disposition')).toBe('attachment');
+      expect(content.headers.get('Accept')).toBe('application/octet-stream, application/json');
+      expect(screen.queryByTestId('pdm-part-attachment-preview-frame')).not.toBeInTheDocument();
+    });
+
+    it('다른 형식의 응답은 내려받지 않는다', async () => {
+      installStep('text/html');
+      const user = await openSection();
+      await user.click(screen.getByTestId('pdm-part-attachment-download-att-step'));
+      expect(await screen.findByText('STEP 파일이 아닌 응답이라 내려받지 않았습니다.')).toBeInTheDocument();
+      expect(created).toEqual([]);
+    });
+
+    it('문서의 STEP 개정도 골라 연결할 수 있다', async () => {
+      const server = install((req, state) => {
+        if (req.pathname === `${BASE}/documents/doc-2/revisions`) {
+          const files = ['a.step', 'b.STP', 'c.igs', 'd.step.zip'];
+          return jsonResponse({
+            scopeVersion: state.version,
+            items: files.map((fileName, index) => ({
+              revision: makeRevision({ revisionId: `doc2-rev-${index}`, iteration: index + 1 }),
+              file: { ...FILE, fileName },
+            })),
+          });
+        }
+        if (req.pathname === ATTACHMENTS && req.method === 'POST') {
+          state.version += 1;
+          state.items = [...state.items, { ...STEP, documentId: 'doc-2' }];
+          return jsonResponse({ scopeId: 'scope-1', scopeVersion: state.version, result: STEP }, 201);
+        }
+        return undefined;
+      });
+      const user = await openSection();
+      const form = screen.getByTestId('pdm-part-attachment-link-form');
+      await within(form).findByRole('option', { name: /DOC-002/ });
+      await user.selectOptions(within(form).getByTestId('pdm-part-attachment-document'), 'doc-2');
+      await within(form).findByRole('option', { name: /a\.step/ });
+      expect(within(form).getByRole('option', { name: /b\.STP/ })).toBeInTheDocument();
+      expect(within(form).queryByRole('option', { name: /c\.igs|d\.step\.zip/ })).not.toBeInTheDocument();
+      await user.selectOptions(within(form).getByTestId('pdm-part-attachment-revision'), 'doc2-rev-1');
+      await user.click(within(form).getByTestId('pdm-part-attachment-link-btn'));
+      await screen.findByTestId('pdm-part-attachment-att-step');
+      expect(sent(server, 'POST', ATTACHMENTS)[0].body).toEqual({ documentId: 'doc-2', documentRevisionId: 'doc2-rev-1' });
+    });
+  });
 });

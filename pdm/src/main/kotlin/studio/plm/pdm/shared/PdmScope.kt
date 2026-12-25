@@ -11,6 +11,7 @@ import jakarta.persistence.Transient
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
@@ -83,6 +84,14 @@ interface PdmScopeRepository : JpaRepository<PdmScope, String> {
     fun existsByCode(code: String): Boolean
     fun findByCode(code: String): PdmScope?
     fun findAllByOrderByCode(): List<PdmScope>
+
+    /**
+     * 범위 행을 ID 오름차순으로 잠근다. 값을 바꾸지 않는 게이트 검증 전용이며 범위 쓰기는 [PdmAccess.lockForWrite]만 쓴다.
+     *
+     * 엔티티로 읽지 않는다. 이미 읽어 둔 범위의 버전이 기다리는 사이에 올랐어도 버전 충돌로 끝나지 않는다.
+     */
+    @Query(nativeQuery = true, value = "select id from pdm_scope where id in (:ids) order by id for update")
+    fun lockIds(ids: Collection<String>): List<String>
 }
 
 interface PdmScopeMemberRepository : JpaRepository<PdmScopeMember, String> {
@@ -90,6 +99,10 @@ interface PdmScopeMemberRepository : JpaRepository<PdmScopeMember, String> {
     fun findAllByScopeId(scopeId: String): List<PdmScopeMember>
     fun findAllByUserId(userId: String): List<PdmScopeMember>
     fun findAllByUserIdAndScopeIdIn(userId: String, scopeIds: Set<String>): List<PdmScopeMember>
+
+    /** 지금 커밋된 값으로 이 사용자가 멤버인 범위를 고른다. 범위 루트를 잠근 뒤 부른다. */
+    @Query(nativeQuery = true, value = "select scope_id from pdm_scope_member where user_id = :userId and scope_id in (:scopeIds) order by scope_id for update")
+    fun lockScopeIds(userId: String, scopeIds: Collection<String>): List<String>
 }
 
 @Service

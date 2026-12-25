@@ -3,14 +3,17 @@ package studio.plm.pms.project
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.Nulls
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.approval.ApprovalQueryService
 import studio.plm.core.approval.ApprovalRequestRepository
 import studio.plm.core.approval.ApprovalStatus
 import studio.plm.core.audit.AuditLogService
+import studio.plm.core.audit.AuditView
 import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
+import studio.plm.core.gate.GateTargetSource
 import studio.plm.core.link.ModuleLinkService
 import studio.plm.core.time.BusinessCalendar
 import studio.plm.core.user.Actor
@@ -43,6 +46,7 @@ data class ProjectView(
     /** 취소할 수 있는 PM이 소유자와 다를 때만 값이 있다. */
     val cancelOwnerId: String?,
 )
+data class ProjectAuditResponse(val projectVersion: Long, val items: List<AuditView>, val hasRestrictedItems: Boolean)
 data class DashboardProject(@get:JsonUnwrapped val project: ProjectView, val overdueTaskCount: Int, val blockingCount: Int)
 data class Dashboard(
     val activeCount: Int, val overdueTaskCount: Int, val blockingCount: Int, val pendingMyCount: Int,
@@ -77,6 +81,7 @@ class ProjectService(
     private val audit: AuditLogService,
     private val links: ModuleLinkService,
     private val calendar: BusinessCalendar,
+    private val gateTargets: ObjectProvider<GateTargetSource>,
 ) {
     private fun Project.view(role: ProjectRole?, rows: List<Task>) =
         ProjectView(id, code, name, ownerId, status, GateStage.entries.getOrNull(currentSeq - 1),
@@ -286,7 +291,15 @@ class ProjectService(
             it.scopeRef == PmsRefs.scope(projectId) && it.status == ApprovalStatus.PENDING
         }
 
-    fun audit(id: String, actor: Actor) = ProjectItemsResponse(access.requireRead(id, actor).version, audit.list(PmsRefs.scope(id)))
+    /** 다른 모듈의 객체를 가리키는 기록은 그 객체를 읽을 수 있는 사람에게만 준다. 나머지에게는 몇 건이든 접근 제한 표시 하나만 준다. */
+    fun audit(id: String, actor: Actor): ProjectAuditResponse {
+        val project = access.requireRead(id, actor)
+        val scope = PmsRefs.scope(id)
+        val foreign = audit.foreignSubjects(scope)
+        val readable = if (foreign.isEmpty()) emptySet() else gateTargets.orderedStream().toList().flatMap { it.readable(foreign, actor) }.toSet()
+        val hidden = foreign - readable
+        return ProjectAuditResponse(project.version, audit.listExcept(scope, hidden), hidden.isNotEmpty())
+    }
 
     fun links(id: String, actor: Actor) = ProjectItemsResponse(access.requireRead(id, actor).version,
         links.listFrom(ModuleCodes.PMS, PmsRefs.PROJECT, listOf(id), actor) +

@@ -22,7 +22,7 @@ git worktree add --no-track -b feature/<scope> ../plm-studio-<scope> origin/main
 
 1. PR로 올린다.
 2. CI의 `integration-gate`와 `mysql-8.0`이 모두 성공한다.
-3. 구현과 다른 모델인 Opus가 읽기 전용으로 검토하고, Critical/High/Medium 지적의 미해결이 0건이다. 오너가 처리를 결정한 지적은 예외이며 PR에 남은 위험으로 적는다. 낮은(Low) 지적은 백로그에 남긴다.
+3. 구현에 참여하지 않은 별도 Opus 세션이 읽기 전용으로 검토하고, Critical/High/Medium 지적의 미해결이 0건이다. 오너가 처리를 결정한 지적은 예외이며 PR에 남은 위험으로 적는다. 낮은(Low) 지적은 백로그에 남긴다.
 
 ## 병합 방법
 

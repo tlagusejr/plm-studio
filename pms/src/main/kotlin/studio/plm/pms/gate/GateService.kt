@@ -9,6 +9,7 @@ import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
 import studio.plm.core.gate.*
 import studio.plm.core.link.ModuleLinkService
+import studio.plm.core.revision.RevisionService
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
 import studio.plm.pms.api.*
@@ -19,13 +20,34 @@ import java.time.LocalDate
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class GateViolation(val code: ViolationCode, val message: String, val field: String?, val entityId: String?)
 
-private fun Verification.response() = violations.map { GateViolation(it.code, it.message, it.field, it.entityId) }
+private fun List<Violation>.response() = map { GateViolation(it.code, it.message, it.field, it.entityId) }
 
 data class GateResponse(
     val id: String, val seq: Int, val stage: GateStage, val status: GateStatus, val dueDate: LocalDate,
     val activeRequestId: String?, val passedAt: Instant?, val baselineId: String?, val violations: List<GateViolation>,
 )
 data class GateCheck(val projectVersion: Long, val eligible: Boolean, val violations: List<GateViolation>)
+
+/** 통과한 게이트의 기준선. 통과할 때 고정한 개정만 담고 최신 개정은 보지 않는다. */
+sealed interface GateBaselineResult
+
+/** PMS 산출물만 고정한 기준선. */
+data class GateBaselineResponse(
+    val projectVersion: Long, val baselineId: String, val gateId: String, val createdBy: String, val createdAt: Instant,
+    val items: List<GateBaselineItem>,
+) : GateBaselineResult
+
+data class GateBaselineItem(val ref: ExternalArtifactRef, val name: String?, val revisionLabel: String?)
+
+/** PDM 대상도 고정한 기준선. 읽을 수 없는 항목은 몇 개든 [hasRestrictedItems]로만 알린다. */
+data class GatePdmBaselineResponse(
+    val projectVersion: Long, val baselineId: String, val gateId: String, val createdBy: String, val createdAt: Instant,
+    val items: List<GatePdmBaselineItem>, val hasRestrictedItems: Boolean,
+) : GateBaselineResult
+
+/** [usage]는 BOM만 값이 있다. */
+data class GatePdmBaselineItem(val ref: ExternalArtifactRef, val name: String?, val revisionLabel: String?, val usage: String?)
+
 data class GateSubmit(val approverIds: List<String>)
 data class Verification(val refs: List<ExternalArtifactRef>, val violations: List<Violation>) {
     fun requireEligible(): List<ExternalArtifactRef> {
@@ -93,20 +115,47 @@ class GateService(
     private val rules: GateRules,
     private val engine: ApprovalEngine,
     private val evidence: EvidenceRepository,
+    private val baselines: BaselineQueryService,
+    private val quality: QualityRead,
+    private val revisions: RevisionService,
+    private val pdmTargets: GatePdmTargetService,
 ) {
     fun list(id: String, actor: Actor): ProjectItemsResponse<GateResponse> {
         val scope = projects.requireRead(id, actor)
         return ProjectItemsResponse(scope.version, gates.findAllByProjectIdOrderBySeq(id).map {
             val issues = if (it.status == GateStatus.OPEN || it.status == GateStatus.IN_REVIEW)
-                rules.verify(it, actor).response() else emptyList()
+                (rules.verify(it, actor).violations + pdmTargets.violations(it, actor)).response() else emptyList()
             GateResponse(it.id, it.seq, it.stage, it.status, it.dueDate, it.activeRequestId, it.passedAt, it.baselineId, issues)
         })
     }
 
     fun check(id: String, gateId: String, actor: Actor): GateCheck {
         val scope = projects.requireRead(id, actor)
-        val issues = rules.verify(access.get(id, gateId), actor).response()
+        val gate = access.get(id, gateId)
+        val pdm = if (gate.status == GateStatus.PASSED) emptyList() else pdmTargets.violations(gate, actor)
+        val issues = (rules.verify(gate, actor).violations + pdm).response()
         return GateCheck(scope.version, issues.isEmpty(), issues)
+    }
+
+    fun baseline(id: String, gateId: String, actor: Actor): GateBaselineResult {
+        val scope = projects.requireRead(id, actor)
+        val gate = access.get(id, gateId)
+        val baselineId = gate.baselineId ?: throw PlmException.notFound("아직 통과하지 않은 게이트입니다.")
+        val baseline = checkNotNull(baselines.find(baselineId)) { "게이트가 가리키는 기준선이 없습니다: $baselineId" }
+        val pinned = baseline.items.filter { it.module == ModuleCodes.PMS && it.entityType == PmsRefs.DELIVERABLE }
+        val titles = quality.deliverableTitles(id, pinned.map { it.entityId }.toSet())
+        val pinnedRevisions = revisions.findAll(pinned.mapNotNull { it.revisionId })
+        val deliverables = pinned.associateWith { GateBaselineItem(it, titles[it.entityId], pinnedRevisions[it.revisionId]?.revisionLabel) }
+        if (pinned.size == baseline.items.size)
+            return GateBaselineResponse(scope.version, baseline.id, gate.id, baseline.createdBy, baseline.createdAt, deliverables.values.toList())
+        // 산출물이 아닌 항목은 읽을 수 있다고 확인된 것만 담는다. 모르는 유형도 접근 제한으로 본다.
+        val pdm = pdmTargets.describePinned(baseline.items - pinned.toSet(), actor)
+        val items = baseline.items.mapNotNull { ref ->
+            deliverables[ref]?.let { GatePdmBaselineItem(ref, it.name, it.revisionLabel, null) }
+                ?: pdm[ref]?.let { GatePdmBaselineItem(ref, it.name, it.revisionLabel, it.usage) }
+        }
+        return GatePdmBaselineResponse(scope.version, baseline.id, gate.id, baseline.createdBy, baseline.createdAt, items,
+            hasRestrictedItems = items.size < baseline.items.size)
     }
 
     @Transactional
@@ -115,14 +164,19 @@ class GateService(
         val scope = projects.lockForWrite(id, actor, version) {
             gate = access.get(id, gateId)
             it.requirePm()
+            pdmTargets.requireSubmitter(gate, actor)
         }
         scope.requireActive()
         validateApprovers(id, actor, ids)
         if (gate.status == GateStatus.IN_REVIEW) throw PlmException(ErrorCode.APPROVAL_PENDING, "결재 중입니다.")
-        val refs = rules.verify(gate, actor).requireEligible()
+        // 링크 검증 훅이 PDM 객체를 읽기 전에 잠근다. 먼저 읽으면 잠금을 기다리는 사이의 변경이 오래된 값으로 보인다.
+        val pdm = pdmTargets.lockForSubmit(gate, actor)
+        val verified = rules.verify(gate, actor)
+        val refs = verified.copy(violations = verified.violations + pdm.violations).requireEligible()
         val approval = engine.submit(SubmitApprovalCommand(PmsRefs.gate(gate.id), PmsRefs.scope(id),
             projects.project(id).name + " · " + gate.stage.name, ids, actor))
         evidence.saveAll(refs.map { GateEvidence(approval.id, it.entityId, it.revisionId!!) })
+        pdmTargets.saveEvidence(approval.id, pdm)
         val next = projects.finishWrite(id)
         return ProjectWriteResponse(id, next, ApprovalResponse.of(approval, next))
     }
@@ -151,6 +205,9 @@ class GateController(private val service: GateService) {
 
     @GetMapping("/{gateId}/check")
     fun check(@PathVariable id: String, @PathVariable gateId: String, actor: Actor) = service.check(id, gateId, actor)
+
+    @GetMapping("/{gateId}/baseline")
+    fun baseline(@PathVariable id: String, @PathVariable gateId: String, actor: Actor) = service.baseline(id, gateId, actor)
 
     @PostMapping("/{gateId}/submit")
     fun submit(@PathVariable id: String, @PathVariable gateId: String, actor: Actor, expected: ExpectedVersion,

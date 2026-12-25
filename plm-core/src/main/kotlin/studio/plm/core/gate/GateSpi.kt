@@ -41,26 +41,35 @@ class GatePassContext private constructor(
     val stage: String,
     val actorId: String,
     val revisionRefs: List<ExternalArtifactRef>,
+    /** 상신 때 고정한 다른 모듈의 대상. 그 모듈의 참여자가 확인한 뒤 [revisionRefs]에 더한다. */
+    val targets: List<GateTarget>,
     val baselineId: String?,
 ) {
-    constructor(scope: ScopeRef, gateId: String, stage: String, actorId: String, revisionRefs: Collection<ExternalArtifactRef>) :
-        this(scope, gateId, stage, actorId, java.util.List.copyOf(revisionRefs), null)
+    constructor(
+        scope: ScopeRef,
+        gateId: String,
+        stage: String,
+        actorId: String,
+        revisionRefs: Collection<ExternalArtifactRef>,
+        targets: Collection<GateTarget> = emptyList(),
+    ) : this(scope, gateId, stage, actorId, java.util.List.copyOf(revisionRefs), java.util.List.copyOf(targets), null)
 
     fun withAdditionalRevisionRefs(refs: Collection<ExternalArtifactRef>): GatePassContext {
         check(baselineId == null) { "Baseline이 저장된 뒤에는 항목을 추가할 수 없습니다." }
-        return GatePassContext(scope, gateId, stage, actorId, java.util.List.copyOf(revisionRefs + refs), null)
+        return GatePassContext(scope, gateId, stage, actorId, java.util.List.copyOf(revisionRefs + refs), targets, null)
     }
 
     internal fun withBaseline(id: String): GatePassContext {
         check(baselineId == null) { "게이트당 Baseline은 한 건입니다." }
-        return GatePassContext(scope, gateId, stage, actorId, revisionRefs, id)
+        return GatePassContext(scope, gateId, stage, actorId, revisionRefs, targets, id)
     }
 }
 
 /**
  * 최종 승인과 같은 쓰기 트랜잭션에서 @Order 순으로 실행되는 참여자. 예외는 통과 전체를 롤백한다.
  *
- * core의 기본 참여자는 마지막 순서다. PDM 참여자는 그보다 앞 순서로 등록해 BOM을 잠그고 리비전을 확정한다.
+ * core의 기본 참여자는 마지막 순서다. 다른 모듈의 참여자는 그보다 앞 순서로 등록해, 결재 요청을 잠그기 전에
+ * [GateTargetSource.lockSealed]로 확인해 둔 개정을 더하기만 한다. 여기서 처음 잠그지 않는다.
  */
 fun interface GatePassParticipant {
     fun participate(context: GatePassContext): GatePassContext

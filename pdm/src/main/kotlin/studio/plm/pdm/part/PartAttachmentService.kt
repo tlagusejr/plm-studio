@@ -25,22 +25,24 @@ import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionView
 import studio.plm.core.user.Actor
+import studio.plm.pdm.api.PartAttachmentFormat
 import studio.plm.pdm.api.PartAttachmentLink
 import studio.plm.pdm.api.PartAttachmentView
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmDeletedResult
 import studio.plm.pdm.api.PdmDocumentFile
+import studio.plm.pdm.api.PdmFileBody
 import studio.plm.pdm.api.PdmItemsResponse
 import studio.plm.pdm.api.PdmPdfSource
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireDraftOwner
-import java.io.InputStream
 
-class PartAttachmentContent(val fileName: String, val inline: Boolean, val size: Long, val open: () -> InputStream)
+/** [open]이 저장 파일을 한 번 열어 확인하고 그 파일을 그대로 돌려준다. */
+class PartAttachmentContent(val fileName: String, val contentType: MediaType, val inline: Boolean, val open: () -> PdmFileBody)
 
 /**
- * 품목 개정의 PDF 첨부. 읽기는 범위 읽기 권한, 쓰기는 품목 초안 소유자의 최신 IN_WORK 개정이다.
+ * 품목 개정의 PDF·STEP 첨부. 읽기는 범위 읽기 권한, 쓰기는 품목 초안 소유자의 최신 IN_WORK 개정이다.
  *
  * 문서는 [PdmPdfSource]로만 읽는다. 문서의 발행 여부는 표시만 하며 품목 발행 조건에 넣지 않는다.
  */
@@ -49,7 +51,7 @@ class PartAttachmentService(
     private val access: PdmAccess,
     private val parts: PartService,
     private val attachments: PdmPartAttachmentRepository,
-    private val pdfs: PdmPdfSource,
+    private val files: PdmPdfSource,
     private val audit: AuditLogService,
 ) {
     @Transactional(readOnly = true)
@@ -58,7 +60,7 @@ class PartAttachmentService(
         val part = parts.requirePart(scopeId, partId)
         val revision = parts.requireRevision(part, revisionId)
         val rows = attachments.findAllByPartRevisionId(revision.id)
-        val sources = pdfs.findAll(scopeId, rows.mapTo(mutableSetOf()) { it.documentRevisionId })
+        val sources = files.findAll(scopeId, rows.mapTo(mutableSetOf()) { it.documentRevisionId })
         val items = rows.map { row ->
             view(row, checkNotNull(sources[row.documentRevisionId]) { "첨부한 문서 개정이 없습니다: ${row.id}" })
         }.sortedBy { it.documentNumber }
@@ -78,18 +80,21 @@ class PartAttachmentService(
         access.lockForWrite(scopeId, actor, expected) { locked ->
             part = parts.requirePart(scopeId, partId)
             parts.requireRevision(part, revisionId)
-            pdfs.findAll(scopeId, setOf(input.documentRevisionId))[input.documentRevisionId]
+            files.findAll(scopeId, setOf(input.documentRevisionId))[input.documentRevisionId]
                 ?.takeIf { it.documentId == input.documentId }
                 ?: throw PlmException.notFound("문서 개정의 파일을 찾을 수 없습니다.")
             locked.requireDraftOwner(part.ownerId, actor)
         }
-        pdfs.requireAvailable()
+        files.requireAvailable()
         val latest = parts.lockLatest(part)
         requireWritable(latest, revisionId)
         if (attachments.existsByPartRevisionIdAndDocumentId(latest.id, input.documentId)) {
             throw PlmException.duplicate("이미 첨부한 문서입니다. 다른 개정을 붙이려면 먼저 해제하세요.")
         }
-        val source = pdfs.readPdf(scopeId, input.documentId, input.documentRevisionId).source
+        val file = files.read(scopeId, input.documentId, input.documentRevisionId)
+        // 연결할 때는 확인만 하고 본문은 쓰지 않는다.
+        file.open().stream.close()
+        val source = file.source
         val row = attachments.saveAndFlush(
             PdmPartAttachment(
                 partRevisionId = latest.id,
@@ -128,7 +133,7 @@ class PartAttachmentService(
         }
         val latest = parts.lockLatest(part)
         requireWritable(latest, revisionId)
-        val source = pdfs.findAll(scopeId, setOf(row.documentRevisionId))[row.documentRevisionId]
+        val source = files.findAll(scopeId, setOf(row.documentRevisionId))[row.documentRevisionId]
         attachments.delete(row)
         attachments.flush()
         audit.record(
@@ -141,7 +146,11 @@ class PartAttachmentService(
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), PdmDeletedResult(row.id))
     }
 
-    /** [disposition] 형식은 읽기 권한과 소속을 확인한 뒤에 본다(404 → 403 → 400). */
+    /**
+     * [disposition] 형식은 읽기 권한과 소속을 확인한 뒤에 본다(404 → 403 → 400).
+     *
+     * STEP은 `inline`을 요청해도 내려받기로 보내고 형식도 일반 바이트로 알려 브라우저가 열지 않게 한다.
+     */
     @Transactional(readOnly = true)
     fun content(
         scopeId: String,
@@ -154,15 +163,19 @@ class PartAttachmentService(
         access.requireRead(scopeId, actor)
         val part = parts.requirePart(scopeId, partId)
         val row = requireAttachment(parts.requireRevision(part, revisionId), attachmentId)
-        pdfs.requireAvailable()
+        files.requireAvailable()
         val inline = when (disposition) {
             null, "attachment" -> false
             "inline" -> true
             else -> throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "disposition", "inline 또는 attachment만 받습니다.")
         }
-        val pdf = pdfs.readPdf(scopeId, row.documentId, row.documentRevisionId)
-        check(pdf.source.fileId == row.fileId && pdf.source.file.sha256 == row.sha256) { "첨부가 고정한 파일과 다릅니다: ${row.id}" }
-        return PartAttachmentContent(pdf.source.file.fileName, inline, pdf.size, pdf.open)
+        val file = files.read(scopeId, row.documentId, row.documentRevisionId)
+        check(file.source.fileId == row.fileId && file.source.file.sha256 == row.sha256) { "첨부가 고정한 파일과 다릅니다: ${row.id}" }
+        val name = file.source.file.fileName
+        return when (file.format) {
+            PartAttachmentFormat.PDF -> PartAttachmentContent(name, MediaType.APPLICATION_PDF, inline, file.open)
+            PartAttachmentFormat.STEP -> PartAttachmentContent(name, MediaType.APPLICATION_OCTET_STREAM, inline = false, file.open)
+        }
     }
 
     private fun requireAttachment(revision: RevisionView, attachmentId: String): PdmPartAttachment =
@@ -231,13 +244,14 @@ class PartAttachmentController(private val service: PartAttachmentService) {
         actor: Actor,
     ): ResponseEntity<InputStreamResource> {
         val content = service.content(scopeId, partId, revisionId, attachmentId, actor, disposition)
+        val body = content.open()
         val builder = if (content.inline) ContentDisposition.inline() else ContentDisposition.attachment()
         return ResponseEntity.ok()
             .header(HttpHeaders.CONTENT_DISPOSITION, builder.filename(content.fileName, Charsets.UTF_8).build().toString())
             .header("X-Content-Type-Options", "nosniff")
             .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-            .contentType(MediaType.APPLICATION_PDF)
-            .contentLength(content.size)
-            .body(InputStreamResource(content.open()))
+            .contentType(content.contentType)
+            .contentLength(body.size)
+            .body(InputStreamResource(body.stream))
     }
 }

@@ -21,6 +21,7 @@ import studio.plm.it.pdm.PdmReply
 import studio.plm.pdm.api.PartAttachmentLink
 import studio.plm.pdm.part.PartAttachmentService
 import studio.plm.pdm.shared.PdmVaultProperties
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -222,7 +223,7 @@ class PartAttachmentHttpTest : PdmFixture() {
         assertThat(version()).isEqualTo(before)
         assertThat(actions()).doesNotContain("PART_ATTACHMENT_LINKED")
 
-        // 허용하는 선언 형식: 빈 값, application/pdf, application/octet-stream. 확장자 대소문자는 구분하지 않는다.
+        // 허용하는 선언 형식: 빈 값, application/pdf, application/octet-stream. 뒤에 붙은 파라미터는 무시한다(PDF-15). 확장자 대소문자는 구분하지 않는다.
         listOf(
             pdfDocument(mime = ""),
             pdfDocument(mime = "application/octet-stream"),
@@ -376,7 +377,9 @@ class PartAttachmentHttpTest : PdmFixture() {
             scope.version = result.scopeVersion
             return result.result.id
         }
-        fun open(part: Part, id: String) = attachments.content(scope.id, part.id, part.revisionId, id, actor)
+        // 본문은 열어야 읽히므로 응답처럼 끝까지 흘려보낸다.
+        fun open(part: Part, id: String): Long =
+            attachments.content(scope.id, part.id, part.revisionId, id, actor).open().stream.use { it.transferTo(OutputStream.nullOutputStream()) }
         // 첫 호출의 클래스 적재·질의 준비 비용은 재지 않는다.
         val warm = createPart()
         open(warm, link(warm, pdfDocument()))
@@ -385,7 +388,9 @@ class PartAttachmentHttpTest : PdmFixture() {
         val doc = pdfDocument(ByteArray(20 * 1024 * 1024).also { pdfBytes("limit").copyInto(it) })
         lateinit var attachmentId: String
         assertThat(allocatedBytes { attachmentId = link(part, doc) }).isLessThan(ALLOCATION_LIMIT)
-        assertThat(allocatedBytes { open(part, attachmentId) }).isLessThan(ALLOCATION_LIMIT)
+        var sent = 0L
+        assertThat(allocatedBytes { sent = open(part, attachmentId) }).isLessThan(ALLOCATION_LIMIT)
+        assertThat(sent).isEqualTo(20L * 1024 * 1024)
 
         // 기록보다 커진 저장 파일은 읽기 전에 크기로 거절한다.
         val before = storedNames()
@@ -408,6 +413,106 @@ class PartAttachmentHttpTest : PdmFixture() {
         val before = threads.getThreadAllocatedBytes(Thread.currentThread().threadId())
         block()
         return threads.getThreadAllocatedBytes(Thread.currentThread().threadId()) - before
+    }
+
+    @Test
+    fun `STEP 파일을 PDF와 함께 연결하고 하나만 해제할 수 있다`() {
+        val part = createPart()
+        val pdf = pdfDocument()
+        val step = stepDocument(name = "받침대.step")
+        val pdfLink = link(part, pdf)
+        val linked = link(part, step)
+        assertThat(linked["file"]["fileName"].asText()).isEqualTo("받침대.step")
+        assertThat(linked["file"]["sha256"].asText()).isEqualTo(sha256(stepBytes("default")))
+        assertThat(linked["documentRevision"]["revisionId"].asText()).isEqualTo(step.revisionId)
+        assertThat(linked.fieldNames().asSequence().toSet()).isEqualTo(pdfLink.fieldNames().asSequence().toSet())
+        assertThat(list(part)["items"].map { it["documentId"].asText() }).containsExactlyInAnyOrder(pdf.id, step.id)
+
+        // 하나만 풀어도 다른 연결, 두 문서와 저장된 파일은 그대로다.
+        val stored = storedNames()
+        write(scope, "DELETE", "${part.path}/${pdfLink["id"].asText()}", null)
+        assertThat(list(part)["items"].map { it["documentId"].asText() }).containsExactly(step.id)
+        content(part, linked["id"].asText()).expect(200)
+        assertThat(storedNames()).isEqualTo(stored)
+        assertThat(actions()).containsOnlyOnce("PART_ATTACHMENT_UNLINKED")
+    }
+
+    @Test
+    fun `STEP 본문은 inline을 요청해도 내려받기로만 보낸다`() {
+        val part = createPart()
+        val bytes = stepBytes("model")
+        val id = link(part, stepDocument(bytes, name = "bracket.stp", mime = "model/step"))["id"].asText()
+        val path = "${scope.path}${part.path}/$id/content"
+        listOf("", "?disposition=attachment", "?disposition=inline").forEach { query ->
+            val response = call("GET", path + query, scope.viewer)
+            response.expect(200)
+            assertThat(response.raw.contentAsByteArray).isEqualTo(bytes)
+            assertThat(response.raw.contentType).isEqualTo("application/octet-stream")
+            assertThat(response.raw.getHeader("Content-Disposition")).describedAs(query).startsWith("attachment;").contains("bracket.stp")
+            assertThat(response.raw.getHeader("X-Content-Type-Options")).isEqualTo("nosniff")
+            assertThat(response.raw.getHeader("Cache-Control")).contains("no-store").contains("private")
+        }
+        // PDF만 받겠다고 해도 PDF로 바꿔 보내지 않는다.
+        val asPdf = mvc.perform(
+            get("/api/v1$path?disposition=inline").header("X-Demo-User", scope.viewer).accept(MediaType.APPLICATION_PDF),
+        ).andReturn().response
+        assertThat(asPdf.contentType).isNotEqualTo("application/pdf")
+        assertThat(asPdf.getHeader("Content-Disposition").orEmpty()).doesNotStartWith("inline")
+        call("GET", "$path?disposition=open", scope.viewer).expect(400, "INVALID_INPUT")
+        call("GET", "$path?disposition=inline", scope.outsider).expect(403, "FORBIDDEN")
+    }
+
+    @Test
+    fun `STEP이 아닌 파일은 400이고 아무것도 남기지 않는다`() {
+        val part = createPart()
+        val rejected = listOf(
+            stepDocument(bytes = pdfBytes("이름만 STEP")),
+            stepDocument(bytes = "<html>ISO-10303-21;</html>".toByteArray()),
+            stepDocument(bytes = " ISO-10303-21;".toByteArray()),
+            stepDocument(bytes = "ISO-10303-21".toByteArray()),
+            stepDocument(bytes = ByteArray(0)),
+            stepDocument(name = "model.step.exe"),
+            stepDocument(name = "model.igs"),
+            stepDocument(mime = "text/html"),
+            stepDocument(mime = "application/pdf"),
+            // 확장자가 형식을 정하므로 내용이 STEP이어도 이름이 PDF면 PDF로 검사한다.
+            stepDocument(name = "model.pdf", mime = "application/octet-stream"),
+        )
+        val before = version()
+        rejected.forEach { doc ->
+            val error = call("POST", scope.path + part.path, scope.editor, scope.version, body(doc)).expect(400, "INVALID_INPUT")
+            assertThat(error["violations"].single()["code"].asText()).isEqualTo("INVALID_FORMAT")
+        }
+        assertThat(list(part)["items"]).isEmpty()
+        assertThat(rows(part)).isZero()
+        assertThat(version()).isEqualTo(before)
+        assertThat(actions()).doesNotContain("PART_ATTACHMENT_LINKED")
+
+        val accepted = listOf("", "model/step", "application/step", "application/x-step; charset=binary", "application/octet-stream")
+        accepted.forEach { link(part, stepDocument(mime = it)) }
+        link(part, stepDocument(name = "UPPER.STP"))
+        assertThat(list(part)["items"]).hasSize(accepted.size + 1)
+    }
+
+    @Test
+    fun `STEP 연결은 문서와 품목이 개정돼도 처음 파일을 가리키고 새 품목 개정에 복사된다`() {
+        val part = createPart()
+        val first = stepBytes("v1")
+        val doc = stepDocument(first)
+        val original = link(part, doc)
+        checkin(doc.id, "model.step", stepBytes("v2"), "model/step")
+
+        val next = newIteration(part)
+        val copied = list(next)["items"].single()
+        listOf(part to original, next to copied).forEach { (owner, attachment) ->
+            assertThat(attachment["documentRevision"]["revisionId"].asText()).isEqualTo(doc.revisionId)
+            assertThat(attachment["file"]["sha256"].asText()).isEqualTo(sha256(first))
+            assertThat(content(owner, attachment["id"].asText()).also { it.expect(200) }.raw.contentAsByteArray).isEqualTo(first)
+        }
+
+        write(scope, "DELETE", "${next.path}/${copied["id"].asText()}", null)
+        assertThat(list(next)["items"]).isEmpty()
+        assertThat(list(part)["items"].single()["id"].asText()).isEqualTo(original["id"].asText())
     }
 
     private fun createPart(): Part {
@@ -434,6 +539,9 @@ class PartAttachmentHttpTest : PdmFixture() {
         val id = write(target, "POST", "/documents", mapOf("number" to number, "title" to "도면"), target.editor, 201)["id"].asText()
         return Doc(id, checkin(id, name, bytes, mime, target))
     }
+
+    private fun stepDocument(bytes: ByteArray = stepBytes("default"), name: String = "model.step", mime: String = "model/step"): Doc =
+        pdfDocument(bytes, name, mime)
 
     private fun checkin(documentId: String, name: String, bytes: ByteArray, mime: String = "application/pdf", target: Scope = scope): String {
         write(target, "POST", "/documents/$documentId/checkout", null)
@@ -466,9 +574,15 @@ class PartAttachmentHttpTest : PdmFixture() {
 
     private fun pdfBytes(label: String): ByteArray = "%PDF-1.7\n% $label\n%%EOF\n".toByteArray()
 
+    /** 머리말만 있는 짧은 합성 STEP. 실제 모델이 아니다. */
+    private fun stepBytes(label: String): ByteArray =
+        "ISO-10303-21;\nHEADER;\n/* $label */\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n".toByteArray()
+
     private fun sha256(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
     private companion object {
         /** 20MB 파일을 다루는 호출의 할당 상한. 파일을 통째로 읽으면 넘는다. */
-        const val ALLOCATION_LIMIT = 8L * 1024 * 1024
+        // 앞서 돈 테스트에 따라 같은 코드의 할당량이 바뀌어 8MiB를 가끔 넘었다.
+        // 파일이 20MiB라 통째로 올리면 12MiB로도 여전히 실패한다.
+        const val ALLOCATION_LIMIT = 12L * 1024 * 1024
     }
 }

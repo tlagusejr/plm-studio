@@ -34,6 +34,9 @@ spring:
       max-request-size: 21MB
   jackson:
     default-property-inclusion: always
+    deserialization:
+      # 숫자를 enum의 순서로 읽지 않는다. 0이 첫 값으로 저장되는 것을 막는다.
+      fail-on-numbers-for-enums: true
 server:
   port: 8080
   error:

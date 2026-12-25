@@ -6,6 +6,7 @@ import { ECO_STATUS_LABELS, LIFECYCLE_LABELS, PDM_READONLY_REASON_LABELS } from 
 import { pdmApi } from '../../../api/pdm';
 import type {
   BomSummary,
+  BomUsage,
   Eco,
   EcoCreate,
   EcoItemInput,
@@ -31,6 +32,8 @@ import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequire
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
+import { EcoImpactPanel } from './EcoImpactPanel';
+import { EcoTargetMbomWarnings, mbomTargetOf } from './MbomWarnings';
 
 function ecoTone(status: Eco['status']): BadgeTone {
   switch (status) {
@@ -44,6 +47,14 @@ function ecoTone(status: Eco['status']): BadgeTone {
 }
 
 const ECO_SELECTION_KEYS = ['eco'] as const;
+
+/** 서버와 같은 길이 제한. */
+const TITLE_MAX = 255;
+const REASON_MAX = 1000;
+
+function validateReason(raw: string): string | null {
+  return raw.trim().length > REASON_MAX ? `변경 사유는 ${REASON_MAX}자 이하여야 합니다.` : null;
+}
 
 export const PdmEcoPage: React.FC = () => {
   const scopeState = usePdmScope();
@@ -218,9 +229,10 @@ const CreateEcoModal: React.FC<{
       return;
     }
     const numberError = validateRequiredText(number, 'ECO 번호', 60);
-    const titleError = validateRequiredText(title, '제목', 200);
-    if (numberError || titleError) {
-      setFormError(numberError ?? titleError);
+    const titleError = validateRequiredText(title, '제목', TITLE_MAX);
+    const error = numberError ?? titleError ?? validateReason(reason);
+    if (error) {
+      setFormError(error);
       return;
     }
     const outcome = await create.run(
@@ -302,6 +314,7 @@ const CreateEcoModal: React.FC<{
 interface EcoDraftItem extends EcoItemInput {
   /** 화면 표시용 식별 정보. 서버에 보낼 때는 toEcoItemInputs로 계약 필드만 추린다. */
   meta: {
+    usage: BomUsage | null;
     number: string;
     name: string;
     from: EcoRevisionRef | null;
@@ -325,6 +338,7 @@ function toDraftValue(eco: Eco): EcoDraftValue {
       fromRevisionId: item.from?.revisionId ?? null,
       toRevisionId: item.to.revisionId,
       meta: {
+        usage: item.usage ?? null,
         number: item.number,
         name: item.name,
         from: item.from,
@@ -402,13 +416,9 @@ const EcoDetailPanel: React.FC<{
   const submitSave = async () => {
     setValidationError(null);
     if (!draft.value) return;
-    const titleError = validateRequiredText(draft.value.title, '제목', 200);
-    if (titleError) {
-      setValidationError(titleError);
-      return;
-    }
-    if (draft.value.reason.length > 2000) {
-      setValidationError('변경 사유는 2000자 이하여야 합니다.');
+    const error = validateRequiredText(draft.value.title, '제목', TITLE_MAX) ?? validateReason(draft.value.reason);
+    if (error) {
+      setValidationError(error);
       return;
     }
     const submitted = draft.submission();
@@ -650,7 +660,7 @@ const EcoDetailPanel: React.FC<{
                         <li key={`${entry.entityType}:${entry.entityId}`} className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="space-y-0.5 min-w-0">
                             <p className="font-medium text-[#161616]">
-                              <span className="font-mono-num mr-1.5">{entry.entityType}</span>
+                              <span className="font-mono-num mr-1.5">{entry.meta.usage ?? entry.entityType}</span>
                               <span className="font-mono-num">{entry.meta.number}</span>{' '}
                               <span>{entry.meta.name}</span>
                             </p>
@@ -660,6 +670,19 @@ const EcoDetailPanel: React.FC<{
                                 ? `고정 ${formatEcoRevisionRef(entry.meta.to)} · ${entry.toRevisionId}`
                                 : `고정 개정 ${entry.toRevisionId}`}
                             </p>
+                            {entry.meta.usage === 'MBOM' && (
+                              <EcoTargetMbomWarnings
+                                scopeId={scoped.id}
+                                version={detailQuery.data!.scopeVersion}
+                                target={{
+                                  bomId: entry.entityId,
+                                  revisionId: entry.toRevisionId,
+                                  number: entry.meta.number,
+                                  name: entry.meta.name,
+                                  revision: entry.meta.to && formatPdmRevisionLabel(entry.meta.to.revisionLabel, entry.meta.to.iteration),
+                                }}
+                              />
+                            )}
                           </div>
                           <Button
                             variant="danger"
@@ -721,19 +744,28 @@ const EcoDetailPanel: React.FC<{
                     </thead>
                     <tbody>
                       {item.items.map((entry) => (
-                        <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
-                          <td className="py-2 px-3 font-mono-num">{entry.entityType}</td>
-                          <td className="py-2 px-3 font-mono-num">{entry.number}</td>
-                          <td className="py-2 px-3">{entry.name}</td>
-                          <td className="py-2 px-3">
-                            {entry.from
-                              ? formatEcoRevisionRef(entry.from)
-                              : '—'}
-                          </td>
-                          <td className="py-2 px-3">
-                            {formatEcoRevisionRef(entry.to)}
-                          </td>
-                        </tr>
+                        <React.Fragment key={`${entry.entityType}:${entry.entityId}`}>
+                          <tr className={entry.usage === 'MBOM' ? undefined : 'border-b border-[#e0e0e0]'}>
+                            <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
+                            <td className="py-2 px-3 font-mono-num">{entry.number}</td>
+                            <td className="py-2 px-3">{entry.name}</td>
+                            <td className="py-2 px-3">
+                              {entry.from
+                                ? formatEcoRevisionRef(entry.from)
+                                : '—'}
+                            </td>
+                            <td className="py-2 px-3">
+                              {formatEcoRevisionRef(entry.to)}
+                            </td>
+                          </tr>
+                          {entry.usage === 'MBOM' && (
+                            <tr className="border-b border-[#e0e0e0]">
+                              <td colSpan={5} className="pb-2 px-3">
+                                <EcoTargetMbomWarnings scopeId={scoped.id} version={detailQuery.data!.scopeVersion} target={mbomTargetOf(entry)} />
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -741,6 +773,8 @@ const EcoDetailPanel: React.FC<{
               )}
             </section>
           )}
+
+          <EcoImpactPanel scopeId={scoped.id} eco={item} version={detailQuery.data.scopeVersion} dirty={draft.dirty} />
         </>
       ) : (
         <div className="space-y-3">
@@ -805,7 +839,7 @@ const EcoItemPicker: React.FC<{
     scopeId: scoped.id,
     targetId: 'eco-picker-boms',
     enabled: entityType === 'BOM',
-    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx),
+    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx, 'ALL'),
   });
   const docsQuery = useScopedQuery<PdmItemsResponse<PdmDocument>>({
     scopeId: scoped.id,
@@ -855,7 +889,7 @@ const EcoItemPicker: React.FC<{
       : entityType === 'BOM'
         ? (bomsQuery.data?.items ?? []).map((b) => ({
             id: b.id,
-            label: `${b.rootPartNumber} ${b.rootPartName} · ${formatPdmRevisionLabel(b.revision.revisionLabel, b.revision.iteration)}`,
+            label: `${b.usage} · ${b.rootPartNumber} ${b.rootPartName} · ${formatPdmRevisionLabel(b.revision.revisionLabel, b.revision.iteration)}`,
           }))
         : (docsQuery.data?.items ?? []).map((d) => ({
             id: d.id,
@@ -897,6 +931,7 @@ const EcoItemPicker: React.FC<{
       fromRevisionId: fromRev?.revisionId ?? null,
       toRevisionId: toRev.revisionId,
       meta: {
+        usage: selectedBom?.usage ?? null,
         number,
         name,
         from: fromRev

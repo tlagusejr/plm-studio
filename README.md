@@ -1,12 +1,12 @@
 # plm-studio
 
-NPD 프로젝트의 WBS·게이트·산출물·결재·이슈를 다루는 PLM이다. 1차는 PMS이고 2차로 PDM(품목·BOM·문서·설계 변경)을 더하고 있다. 설계는 [docs/DESIGN-v1.2.md](docs/DESIGN-v1.2.md), HTTP 계약은 [docs/openapi.yaml](docs/openapi.yaml)이 기준이다. PDM은 [docs/pdm/CONTRACT.md](docs/pdm/CONTRACT.md)와 [docs/pdm/openapi.yaml](docs/pdm/openapi.yaml)을 따른다.
+NPD 프로젝트의 WBS·게이트·산출물·결재·이슈를 다루는 PLM이다. 1차는 PMS이고 2차로 PDM(품목·BOM·문서·설계 변경)을 더했다. 설계는 [docs/DESIGN-v1.2.md](docs/DESIGN-v1.2.md), HTTP 계약은 [docs/openapi.yaml](docs/openapi.yaml)이 기준이다. PDM은 [docs/pdm/CONTRACT.md](docs/pdm/CONTRACT.md)와 [docs/pdm/openapi.yaml](docs/pdm/openapi.yaml)을 따른다.
 
 | 모듈 | 책임 |
 |---|---|
 | `plm-core` | 사용자, 순차 결재 엔진, 리비전·파일 메타, Baseline, 모듈 링크, 감사, SPI |
 | `pms` | 공용 포트(`studio.plm.pms.api`)와 프로젝트·게이트·WBS·산출물·티켓 |
-| `pdm` | 공용 포트(`studio.plm.pdm.api`)와 PDM 접근 범위. 품목·BOM·문서·ECO는 Wave 2에서 추가한다 |
+| `pdm` | 공용 포트(`studio.plm.pdm.api`), PDM 접근 범위, 품목·BOM·문서·설계 변경(ECR/ECO) |
 | `plm-app` | 실행 진입점, 공통 결재함·오류·인증, 프로파일, 통합 테스트. `bootJar`는 여기만 만든다 |
 | `frontend` | React 화면 |
 
@@ -36,7 +36,7 @@ $env:PLM_DEMO='true'; $env:PLM_SEED='true'
 
 - 호출하려면 **Authorize**에 데모 계정 login(예: `pm`)을 넣는다.
 - 쓰기의 `If-Match`에는 마지막으로 조회한 `projectVersion`(PDM은 `scopeVersion`)을 큰따옴표까지 넣는다(예: `"12"`).
-- `bootRun`의 `local`·`test` 프로파일에서만 열린다. `bootJar`에는 화면과 명세를 넣지 않는다. 명세를 고치면 다시 띄워야 반영된다.
+- `bootRun`의 `local`·`test` 프로파일에서만 열린다. `bootJar`에는 화면과 명세를 넣지 않으며, 만들 때마다 자동으로 확인한다. 띄워서 확인하는 절차는 [docs/bootjar-smoke.md](docs/bootjar-smoke.md)에 있다. 명세를 고치면 다시 띄워야 반영된다.
 
 ## 검증
 
@@ -48,7 +48,7 @@ $env:PLM_DEMO='true'; $env:PLM_SEED='true'
 # 통합 커밋: 전체 테스트와 docs/test-baseline.json 기준선
 .\gradlew.bat clean check :plm-app:bootJar --warning-mode all
 
-# 2차 게이트 전체: SQL 불변, 결과 건수, 프런트 테스트·빌드 (통합 단계는 E2E 포함)
+# 2차 게이트 전체: SQL 불변, 결과 건수, 프런트 테스트·빌드 (통합 단계는 E2E 포함). Python 3.12 이상이 필요하다
 python tools/gates/integration.py --stage wave1
 
 # 실제 MySQL 8.0의 전용 스키마 plm_test (첫 테스트가 이 스키마를 비운다)
@@ -57,7 +57,7 @@ python tools/gates/integration.py --stage wave1
 
 `check`의 기본 기준선은 통합 커밋용이라 W2·W3 구현이 없는 커밋에서는 실패한다. H2 결과는 MySQL 검증을 대신하지 않는다.
 
-**MySQL 게이트 미실행·미검증 — 머지/릴리스 전 오라클 MySQL 8.0 기동 후 실행 필수**
+CI의 `mysql-8.0`이 PR과 `main`마다 MySQL 8.0.40의 빈 스키마에서 `:plm-app:testMysql`을 실행한다. 머지하려면 성공해야 한다. 실제 운영 DB와 운영 배포는 아직 확인하지 않았다.
 
 ## Wave 2 구현 계약
 

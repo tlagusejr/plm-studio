@@ -47,6 +47,24 @@ class AuditLogService(private val logs: CoreAuditLogRepository, private val cloc
         logs.findByScopeModuleAndScopeIdOrderByOccurredAtDescIdDesc(scope.module, scope.id, Limit.of(limit.coerceIn(1, MAX_LIMIT)))
             .map { it.toView() }
 
+    /**
+     * [hidden] 객체의 기록을 뺀 최신순 목록. 뺀 만큼 더 오래된 기록으로 [limit]까지 채우므로 행 수로 뺀 개수가 드러나지 않는다.
+     */
+    @Transactional(readOnly = true)
+    fun listExcept(scope: ScopeRef, hidden: Set<ExternalArtifactRef>, limit: Int = DEFAULT_LIMIT): List<AuditView> =
+        if (hidden.isEmpty()) {
+            list(scope, limit)
+        } else {
+            logs.findWithoutSubjects(scope.module, scope.id, hidden.map { it.entityId }.toSet(), Limit.of(limit.coerceIn(1, MAX_LIMIT)))
+                .map { it.toView() }
+        }
+
+    /** 이 범위의 기록에 나오는 다른 모듈의 객체. 읽기 권한이 따로 필요한 대상을 가려낼 때 쓴다. */
+    @Transactional(readOnly = true)
+    fun foreignSubjects(scope: ScopeRef): Set<ExternalArtifactRef> =
+        logs.findForeignSubjects(scope.module, scope.id)
+            .mapTo(mutableSetOf()) { (module, type, id) -> ExternalArtifactRef(module as String, type as String, id as String) }
+
     companion object {
         const val DEFAULT_LIMIT = 200
         const val MAX_LIMIT = 1000

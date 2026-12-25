@@ -9,19 +9,15 @@ import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.RevisionService
 import studio.plm.core.revision.RevisionView
 import studio.plm.pdm.api.DocumentFileView
+import studio.plm.pdm.api.PartAttachmentFile
+import studio.plm.pdm.api.PartAttachmentFormat
 import studio.plm.pdm.api.PdmDocumentFile
-import studio.plm.pdm.api.PdmPdfContent
 import studio.plm.pdm.api.PdmPdfSource
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmRevisionView
-import java.io.IOException
-import java.io.OutputStream
-import java.security.DigestInputStream
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.Locale
 
-/** 품목 첨부가 쓰는 문서 조회·PDF 읽기. 문서·개정·파일을 바꾸지 않는다. */
+/** 품목 첨부가 쓰는 문서 조회와 PDF·STEP 읽기. 문서·개정·파일을 바꾸지 않는다. */
 @Component
 class DocumentPdfSource(
     private val documents: PdmDocumentRepository,
@@ -35,34 +31,21 @@ class DocumentPdfSource(
     override fun requireAvailable() = vault.requireEnabled()
 
     @Transactional(readOnly = true)
-    override fun readPdf(scopeId: String, documentId: String, documentRevisionId: String): PdmPdfContent {
+    override fun read(scopeId: String, documentId: String, documentRevisionId: String): PartAttachmentFile {
         vault.requireEnabled()
         val (source, revision) = lookup(scopeId, setOf(documentRevisionId))[documentRevisionId]
             ?.takeIf { it.first.documentId == documentId }
             ?: throw PlmException.notFound("문서 개정의 파일을 찾을 수 없습니다.")
         val meta = checkNotNull(revision.file)
-        requirePdfMeta(source.file)
-        val stored = vault.locate(meta.storageKey ?: throw PlmException.notFound("파일이 없는 개정입니다."))
-        requireWithinLimit(stored.size)
-        // 저장본이 기록과 다르면 내보내지 않는다. 경로는 메시지에 넣지 않는다.
-        check(hashPdf(stored) == meta.sha256) { "저장된 파일이 기록한 해시와 다릅니다: ${meta.id}" }
-        return PdmPdfContent(source, stored.size, stored::open)
-    }
-
-    /** `%PDF-` 시작을 확인하고 파일을 통째로 올리지 않은 채 SHA-256을 계산한다. */
-    private fun hashPdf(stored: PdmVaultStorage.StoredFile): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        try {
-            stored.open().use { input ->
-                val head = input.readNBytes(MAGIC.size)
-                if (!head.contentEquals(MAGIC)) throw invalidFormat("PDF 파일이 아닙니다.")
-                digest.update(head)
-                DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+        val format = requireMeta(source.file)
+        val key = meta.storageKey ?: throw PlmException.notFound("파일이 없는 개정입니다.")
+        return PartAttachmentFile(format.format, source) {
+            vault.openVerified(key) { stored ->
+                requireWithinLimit(stored.size)
+                if (!stored.head(format.magic.size).contentEquals(format.magic)) throw invalidFormat("${format.format} 파일이 아닙니다.")
+                stored.requireRecorded(meta)
             }
-        } catch (_: IOException) {
-            throw PlmException.notFound("파일을 찾을 수 없습니다.")
         }
-        return HexFormat.of().formatHex(digest.digest())
     }
 
     private fun lookup(scopeId: String, revisionIds: Set<String>): Map<String, Pair<PdmDocumentFile, RevisionView>> {
@@ -86,13 +69,17 @@ class DocumentPdfSource(
         }.toMap()
     }
 
-    /** 본문을 읽기 전에 확인할 수 있는 조건: 확장자, 신고된 MIME, 기록한 크기. */
-    private fun requirePdfMeta(file: DocumentFileView) {
-        if (!file.fileName.lowercase(Locale.ROOT).endsWith(".pdf")) throw invalidFormat("파일명이 .pdf로 끝나야 합니다.")
+    /** 본문을 읽기 전에 확인할 수 있는 조건: 확장자, 신고된 MIME, 기록한 크기. 형식은 확장자로 정한다. */
+    private fun requireMeta(file: DocumentFileView): FileFormat {
+        val name = file.fileName.lowercase(Locale.ROOT)
+        val format = FORMATS.find { it.extensions.any(name::endsWith) } ?: throw invalidFormat("파일명이 .pdf, .step, .stp 중 하나로 끝나야 합니다.")
         // `; charset=binary` 같은 파라미터는 빼고 형식만 비교한다.
         val mime = file.mimeType?.trim().orEmpty()
-        if (mime.isNotEmpty() && mime.substringBefore(';').trim().lowercase(Locale.ROOT) !in MIME_TYPES) throw invalidFormat("PDF로 볼 수 없는 MIME 형식입니다.")
+        if (mime.isNotEmpty() && mime.substringBefore(';').trim().lowercase(Locale.ROOT) !in format.mimeTypes) {
+            throw invalidFormat("${format.format} 파일에 쓸 수 없는 MIME 형식입니다.")
+        }
         requireWithinLimit(file.sizeBytes)
+        return format
     }
 
     private fun requireWithinLimit(size: Long) {
@@ -103,9 +90,22 @@ class DocumentPdfSource(
 
     private fun invalidFormat(message: String) = PlmException.invalidInput(ViolationCode.INVALID_FORMAT, FIELD, message)
 
+    /** 형식을 가르는 확장자, 빈 값 말고 받는 MIME, 파일의 시작 바이트. */
+    private class FileFormat(val format: PartAttachmentFormat, val extensions: Set<String>, val mimeTypes: Set<String>, magic: String) {
+        val magic: ByteArray = magic.toByteArray(Charsets.US_ASCII)
+    }
+
     private companion object {
         const val FIELD = "documentRevisionId"
-        val MAGIC = "%PDF-".toByteArray(Charsets.US_ASCII)
-        val MIME_TYPES = setOf("application/pdf", "application/octet-stream")
+        val FORMATS = listOf(
+            FileFormat(PartAttachmentFormat.PDF, setOf(".pdf"), setOf("application/pdf", "application/octet-stream"), "%PDF-"),
+            // STEP은 등록된 형식(model/step) 말고도 운영체제와 CAD마다 다른 이름을 붙인다.
+            FileFormat(
+                PartAttachmentFormat.STEP,
+                setOf(".step", ".stp"),
+                setOf("model/step", "application/step", "application/x-step", "application/octet-stream"),
+                "ISO-10303-21;",
+            ),
+        )
     }
 }

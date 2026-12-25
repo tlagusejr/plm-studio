@@ -1,5 +1,6 @@
 package studio.plm.pdm.api
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionChange
 import studio.plm.core.revision.RevisionView
@@ -88,10 +89,10 @@ data class PartCreate(val number: String, val name: String, val description: Str
 /** 최신 IN_WORK 개정의 편집 필드 전체를 교체한다. */
 data class PartPut(val name: String, val description: String? = null, val unit: String)
 
-/** Vault 문서의 고정 개정을 품목 개정에 PDF로 붙인다. 파일을 새로 올리지 않는다. */
+/** Vault 문서의 고정 개정을 품목 개정에 붙인다. PDF와 STEP 파일만 받는다. 파일을 새로 올리지 않는다. */
 data class PartAttachmentLink(val documentId: String, val documentRevisionId: String)
 
-/** 품목 개정의 PDF 첨부. 문서가 더 개정돼도 연결할 때의 개정·파일·해시를 그대로 가리킨다. */
+/** 품목 개정의 PDF·STEP 첨부. 형식은 [file] 이름의 확장자로 구분한다. 문서가 더 개정돼도 연결할 때의 개정·파일·해시를 그대로 가리킨다. */
 data class PartAttachmentView(
     val id: String,
     val partRevisionId: String,
@@ -116,6 +117,8 @@ data class BomSummary(
     val rootPartName: String,
     val rootPartRevisionId: String,
     val revision: PdmRevisionView,
+    /** MBOM만 값이 있다. */
+    val source: MbomSourceView?,
 )
 
 data class BomLineView(
@@ -130,10 +133,17 @@ data class BomLineView(
     val childPartIteration: Int,
     val childBomId: String?,
     val childBomRevisionId: String?,
+    /** 하위로 고정한 BOM의 용도. 고정하지 않았으면 null이다. */
+    val childBomUsage: BomUsage?,
     /** [PdmQuantity]의 10진 문자열. */
     val quantity: String,
     val unit: String,
     val note: String?,
+    /** 하위로 고정한 BOM 개정의 이름과 반복 번호. 고정하지 않은 행과 이 필드가 없던 때 저장한 ECO 영향 근거에서는 필드를 뺀다. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val childBomRevisionLabel: String? = null,
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val childBomIteration: Int? = null,
 )
 
 data class BomDetail(
@@ -147,7 +157,61 @@ data class BomDetail(
     val revision: PdmRevisionView,
     val latestRevisionId: String,
     val lines: List<BomLineView>,
+    /** 여기부터는 MBOM만 값이 있고 EBOM은 null이다. */
+    val source: MbomSourceView?,
+    /** 행 하나가 여러 원본 행과, 원본 행 하나가 여러 행과 이어질 수 있다. */
+    val lineMappings: List<MbomLineMapping>?,
+    /** 이 MBOM의 어느 행과도 연결되지 않은 원본 행. */
+    val unmappedSourceLineKeys: List<String>?,
+    /** 원본 없음. 원본에 없는 제조 전용 품목과 아직 연결하지 않은 행을 구분하지 않는다. */
+    val unmappedLineKeys: List<String>?,
+    val quantityComparisons: List<MbomQuantityComparison>?,
 )
+
+/** MBOM 개정이 고정한 원본. 원본이 새로 개정돼도 바뀌지 않는다. */
+data class MbomSourceView(val ebomBomId: String, val ebomRevisionId: String, val revisionLabel: String, val iteration: Int)
+
+data class MbomLineMapping(val lineKey: String, val sourceLineKey: String)
+
+enum class MbomQuantityState { EQUAL, DIFFERENT, NOT_COMPARABLE }
+
+/** 대응으로 이어진 행 묶음 하나의 수량 비교. 알림일 뿐 저장과 발행을 막지 않는다. */
+data class MbomQuantityComparison(
+    val sourceLineKeys: List<String>,
+    val lineKeys: List<String>,
+    val state: MbomQuantityState,
+    /** 10진 문자열. 품목 개정이나 단위가 섞여 비교할 수 없으면 null이다. */
+    val sourceTotal: String?,
+    val mbomTotal: String?,
+)
+
+/** 원본으로 고정할 발행된 EBOM 개정. 루트 품목과 용도는 서버가 정한다. */
+data class MbomCreate(val sourceBomId: String, val sourceRevisionId: String)
+
+/** MBOM 라인. 기존 라인은 [lineKey]를, 새 라인은 [clientLineId]를 보낸다. 둘 중 하나만 있어야 한다. */
+data class MbomLineInput(
+    val lineKey: String? = null,
+    /** 요청 안에서만 쓰는 새 라인의 임시 ID. 서버가 발급한 키와 짝지어 돌려준다. */
+    val clientLineId: String? = null,
+    val sortNo: Int,
+    val childPartId: String,
+    val childPartRevisionId: String,
+    val childBomRevisionId: String? = null,
+    val quantity: String,
+    val unit: String,
+    val note: String? = null,
+)
+
+/** 요청에 담긴 라인 하나와 원본 라인 하나의 대응. 기존 라인은 [targetLineKey]로, 새 라인은 [clientLineId]로 가리킨다. */
+data class MbomMappingInput(val targetLineKey: String? = null, val clientLineId: String? = null, val sourceLineKey: String)
+
+/** 최신 IN_WORK MBOM 개정의 루트 개정과 라인과 대응 전체를 한 번에 교체한다. 원본 개정은 바꿀 수 없다. */
+data class MbomPut(val rootPartRevisionId: String, val lines: List<MbomLineInput>, val mappings: List<MbomMappingInput>)
+
+data class MbomCreatedLine(val clientLineId: String, val lineKey: String)
+
+/** 저장한 MBOM과, 새 라인마다 요청의 임시 ID와 서버가 발급한 라인 키. */
+data class MbomSaveResult(val bom: BomDetail, val createdLines: List<MbomCreatedLine>)
 
 data class BomCreate(val rootPartId: String, val rootPartRevisionId: String, val usage: BomUsage = BomUsage.EBOM)
 
@@ -212,6 +276,30 @@ data class BomDiffEntry(
 
 data class BomDiff(val bomId: String, val fromRevisionId: String, val toRevisionId: String, val entries: List<BomDiffEntry>)
 
+/** 원본 비교의 결과. 비교할 새 발행본이 없는 것과 발행본은 있는데 행 차이가 없는 것을 구분한다. */
+enum class MbomSourceDiffStatus { NO_NEW_REVISION, NO_CHANGE, CHANGES }
+
+/** 원본 EBOM의 바뀐 행 하나와, 그 행에 대응된 MBOM 행. */
+data class MbomSourceDiffEntry(
+    /** 원본 EBOM의 라인 키. EBOM 개정을 넘어 유지된다. */
+    val sourceLineKey: String,
+    val kinds: List<BomDiffKind>,
+    val before: BomLineView?,
+    val after: BomLineView?,
+    /** 영향받는 MBOM 행(MBOM의 행 순). 대응이 없으면 빈 목록이고, 새 원본 행은 언제나 비어 있다. */
+    val lineKeys: List<String>,
+)
+
+/** MBOM 개정이 고정한 원본 [source]와 같은 EBOM의 발행 개정 [target]의 직접 행 비교. */
+data class MbomSourceDiff(
+    val bomId: String,
+    val mbomRevisionId: String,
+    val source: MbomSourceView,
+    val target: MbomSourceView,
+    val status: MbomSourceDiffStatus,
+    val entries: List<MbomSourceDiffEntry>,
+)
+
 // ---- 문서 (B) ----
 
 /** 저장 경로(storageKey)는 노출하지 않는다. */
@@ -252,6 +340,8 @@ data class EcoItemView(
     val entityId: String,
     val number: String,
     val name: String,
+    /** BOM만 값이 있다. */
+    val usage: BomUsage?,
     val from: EcoRevisionRef?,
     val to: EcoRevisionRef,
 )
@@ -299,6 +389,8 @@ data class EcrItemView(
     val entityId: String,
     val number: String,
     val name: String,
+    /** BOM만 값이 있다. */
+    val usage: BomUsage?,
     val revision: EcoRevisionRef,
 )
 

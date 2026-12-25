@@ -211,6 +211,60 @@ export interface GateCheck {
   violations: Violation[];
 }
 
+/** 통과한 게이트에 고정된 항목. name과 revisionLabel은 서버가 아는 유형에만 있다. */
+export interface GateBaselineItem {
+  ref: ArtifactRef;
+  name: string | null;
+  revisionLabel: string | null;
+}
+
+export interface GateBaseline {
+  projectVersion: number;
+  baselineId: string;
+  gateId: string;
+  createdBy: string;
+  createdAt: string;
+  items: GateBaselineItem[];
+}
+
+/** PDM 대상도 고정한 기준선의 항목. usage는 BOM에만 값이 있다. */
+export interface GatePdmBaselineItem extends GateBaselineItem {
+  usage: BomUsage | null;
+}
+
+/** PDM 대상도 고정한 게이트의 기준선. 읽을 수 없는 항목은 몇 개든 hasRestrictedItems로만 알린다. */
+export interface GatePdmBaseline extends Omit<GateBaseline, 'items'> {
+  items: GatePdmBaselineItem[];
+  hasRestrictedItems: boolean;
+}
+
+/** 게이트에 지정한 PDM 개정. number는 품번이고 BOM은 루트 품목의 품번이다. */
+export interface GatePdmTarget {
+  id: string;
+  ref: ArtifactRef;
+  scopeId: string;
+  number: string;
+  name: string;
+  revisionLabel: string;
+  usage: BomUsage | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface GatePdmTargetList {
+  projectVersion: number;
+  items: GatePdmTarget[];
+  hasRestrictedItems: boolean;
+}
+
+export interface GatePdmTargetCreate {
+  entityType: 'PART' | 'BOM';
+  entityId: string;
+  revisionId: string;
+}
+
+export type GatePdmTargetWriteResult = WriteEnvelope<GatePdmTarget>;
+
 export interface SubmitRequest {
   approverIds: string[];
 }
@@ -467,6 +521,9 @@ export type TicketWriteResult = WriteEnvelope<Ticket>;
 
 export type PdmRole = 'MANAGER' | 'EDITOR' | 'APPROVER' | 'VIEWER';
 export type BomUsage = 'EBOM' | 'MBOM';
+
+/** 목록과 역조회에서 볼 용도. 생략하면 서버가 EBOM만 준다. */
+export type BomUsageFilter = BomUsage | 'ALL';
 export type EcoStatus = 'DRAFT' | 'IN_REVIEW' | 'RELEASED';
 export type BomDiffKind = 'ADDED' | 'REMOVED' | 'QUANTITY_CHANGED' | 'REVISION_CHANGED' | 'ATTRIBUTE_CHANGED';
 export type LifecycleState = 'IN_WORK' | 'IN_REVIEW' | 'RELEASED' | 'REJECTED' | 'OBSOLETE';
@@ -587,7 +644,7 @@ export interface PartAttachmentLink {
   documentRevisionId: string;
 }
 
-/** 품목 개정의 PDF 첨부. 문서 개정·파일·SHA-256은 연결할 때의 값으로 고정된다. */
+/** 품목 개정의 PDF·STEP 첨부. 형식은 파일 이름의 확장자로 구분한다. 문서 개정·파일·SHA-256은 연결할 때의 값으로 고정된다. */
 export interface PartAttachment {
   id: string;
   partRevisionId: string;
@@ -609,6 +666,8 @@ export interface BomSummary {
   rootPartName: string;
   rootPartRevisionId: string;
   revision: PdmRevisionView;
+  /** MBOM만 값이 있다. */
+  source?: MbomSourceView | null;
 }
 
 export interface BomLineView {
@@ -622,9 +681,14 @@ export interface BomLineView {
   childPartIteration: number;
   childBomId: string | null;
   childBomRevisionId: string | null;
+  /** 하위로 고정한 BOM의 용도. */
+  childBomUsage?: BomUsage | null;
   quantity: string;
   unit: string;
   note: string | null;
+  /** 하위 BOM을 고정하지 않은 행과 예전에 저장한 ECO 영향 근거에는 두 필드가 없다. */
+  childBomRevisionLabel?: string | null;
+  childBomIteration?: number | null;
 }
 
 export interface BomDetail {
@@ -638,6 +702,14 @@ export interface BomDetail {
   revision: PdmRevisionView;
   latestRevisionId: string;
   lines: BomLineView[];
+  /** 아래는 MBOM만 값이 있다. */
+  source?: MbomSourceView | null;
+  lineMappings?: MbomLineMapping[] | null;
+  /** 이 MBOM의 어느 행과도 연결되지 않은 원본 행. */
+  unmappedSourceLineKeys?: string[] | null;
+  /** 원본 없음. 제조 전용 품목과 아직 연결하지 않은 행을 구분하지 않는다. */
+  unmappedLineKeys?: string[] | null;
+  quantityComparisons?: MbomQuantityComparison[] | null;
 }
 
 export interface BomCreate {
@@ -715,6 +787,77 @@ export interface BomDiff {
   entries: BomDiffEntry[];
 }
 
+export interface MbomSourceView {
+  ebomBomId: string;
+  ebomRevisionId: string;
+  revisionLabel: string;
+  iteration: number;
+}
+
+export interface MbomLineMapping {
+  lineKey: string;
+  sourceLineKey: string;
+}
+
+export type MbomQuantityState = 'EQUAL' | 'DIFFERENT' | 'NOT_COMPARABLE';
+
+/** 대응으로 이어진 행 묶음 하나. 비교할 수 없으면 합계가 null이다. */
+export interface MbomQuantityComparison {
+  sourceLineKeys: string[];
+  lineKeys: string[];
+  state: MbomQuantityState;
+  sourceTotal: string | null;
+  mbomTotal: string | null;
+}
+
+export interface MbomCreate {
+  sourceBomId: string;
+  sourceRevisionId: string;
+}
+
+/** lineKey(기존 행)와 clientLineId(새 행의 임시 ID) 중 하나만 있어야 한다. */
+export interface MbomLineInput extends BomLineInput {
+  clientLineId?: string | null;
+}
+
+/** 기존 행은 targetLineKey, 새 행은 clientLineId로 가리킨다. */
+export interface MbomMappingInput {
+  targetLineKey?: string | null;
+  clientLineId?: string | null;
+  sourceLineKey: string;
+}
+
+export interface MbomPut {
+  rootPartRevisionId: string;
+  lines: MbomLineInput[];
+  mappings: MbomMappingInput[];
+}
+
+export interface MbomSaveResult {
+  bom: BomDetail;
+  createdLines: Array<{ clientLineId: string; lineKey: string }>;
+}
+
+export type MbomSourceDiffStatus = 'NO_NEW_REVISION' | 'NO_CHANGE' | 'CHANGES';
+
+export interface MbomSourceDiffEntry {
+  sourceLineKey: string;
+  kinds: BomDiffKind[];
+  before: BomLineView | null;
+  after: BomLineView | null;
+  /** 영향받는 MBOM 행. 대응이 없으면 비어 있다. */
+  lineKeys: string[];
+}
+
+export interface MbomSourceDiff {
+  bomId: string;
+  mbomRevisionId: string;
+  source: MbomSourceView;
+  target: MbomSourceView;
+  status: MbomSourceDiffStatus;
+  entries: MbomSourceDiffEntry[];
+}
+
 export interface DocumentFile {
   fileName: string;
   sizeBytes: number;
@@ -776,6 +919,8 @@ export interface EcoRevisionRef {
 export interface EcoItem {
   entityType: string;
   entityId: string;
+  /** BOM이 아니면 null이다. */
+  usage?: BomUsage | null;
   number: string;
   name: string;
   from: EcoRevisionRef | null;
@@ -807,6 +952,8 @@ export interface EcrItemInput {
 export interface EcrItem {
   entityType: string;
   entityId: string;
+  /** BOM이 아니면 null이다. */
+  usage?: BomUsage | null;
   number: string;
   name: string;
   revision: EcoRevisionRef;
@@ -872,4 +1019,32 @@ export interface Ecn {
   issuedBy: string;
   issuedAt: string;
   items: EcoItem[];
+}
+
+export type EcoImpactStatus = 'CALCULATED' | 'PARTIAL' | 'FIRST_RELEASE' | 'NOT_APPLICABLE';
+
+export interface EcoImpactItem {
+  target: EcoItem;
+  status: EcoImpactStatus;
+  usedIn: WhereUsedPath[] | null;
+  /** usedIn의 단계에 나오는 BOM 개정 가운데 그 BOM의 최신 발행본이 아닌 것. */
+  supersededBomRevisionIds: string[] | null;
+  lineChanges: BomDiffEntry[] | null;
+}
+
+export interface EcoImpact {
+  ecoId: string;
+  partial: boolean;
+  items: EcoImpactItem[];
+}
+
+/** 상신할 때 저장한 영향. */
+export interface EcoImpactEvidence {
+  approvalId: string;
+  ecoId: string;
+  submittedAt: string;
+  /** null이면 영향이 없는 것이 아니라 저장된 근거가 없는 것이다. */
+  impact: EcoImpact | null;
+  /** 경로의 rootPartRevisionId → 상신 당시 품목 이름. */
+  rootPartNames: Record<string, string> | null;
 }

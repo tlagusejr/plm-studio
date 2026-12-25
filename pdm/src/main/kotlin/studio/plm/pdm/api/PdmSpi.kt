@@ -28,6 +28,8 @@ data class ReleaseRevisionInfo(
     val revisionLabel: String,
     val iteration: Int,
     val state: LifecycleState,
+    /** BOM만 값이 있다. */
+    val usage: BomUsage? = null,
 )
 
 /**
@@ -90,6 +92,10 @@ interface PdmReferenceReader {
 
     /** 고정 개정이 없거나 다른 객체 소속이면 null이다. 최신본으로 대체하지 않는다. */
     fun find(entityId: String, revisionId: String?): PdmReference?
+
+    /** 객체 ID → 소속 범위. 없는 객체는 빠진다. 여러 건을 한 번에 가릴 때 쓰며 권한은 호출자가 확인한다. */
+    fun findScopeIds(entityIds: Set<String>): Map<String, String> =
+        entityIds.mapNotNull { id -> find(id, null)?.let { id to it.scopeId } }.toMap()
 }
 
 /** 소유자를 바꿀 수 있는 유형. 권한·버전·새 소유자의 자격은 `pdm.shared`가 확인하고 감사도 그쪽에서 남긴다. */
