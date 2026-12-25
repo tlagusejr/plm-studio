@@ -1,8 +1,8 @@
 import React from 'react';
 import { act, render } from '@testing-library/react';
-import { vi } from 'vitest';
 import { ApiError, type RequestContext } from '../../src/api/client';
 import { SessionProvider, useSession, type SessionContextValue } from '../../src/context/SessionContext';
+import { jsonResponse, stubFetch } from '../httpMocks';
 
 /** 응답 시점을 테스트가 정하는 요청. 취소 신호를 무시하므로 늦은 응답이 실제로 완료 경로까지 간다. */
 export interface Call<T> {
@@ -29,12 +29,8 @@ export function apiError(status: number, code: string): ApiError {
 }
 
 export function stubSessionApi(): void {
-  const users = ['pm', 'qa'].map((login) => ({ id: `u-${login}`, login, displayName: login, systemRole: 'USER' }));
-  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-    const login = new Headers(init?.headers).get('X-Demo-User');
-    const body = String(input).endsWith('/me') ? (users.find((u) => u.login === login) ?? users[0]) : { items: String(input).endsWith('/demo/users') ? users : [] };
-    return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
-  });
+  const users = ['pm', 'qa'].map((login) => ({ id: `u-${login}`, login, displayName: login, systemRole: 'USER' as const }));
+  stubFetch(() => jsonResponse({ items: [] }), { users });
 }
 
 /** 실제 SessionProvider 안에서 훅을 돌리고, 렌더마다의 결과를 모두 기록한다. */

@@ -1,11 +1,10 @@
-import { vi } from 'vitest';
 import type { AdminUser, Audit, UserWork } from '../../src/api/types';
+import { apiErrorResponse, jsonResponse, stubFetch } from '../httpMocks';
 import { settle } from '../lateWriteHarness';
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const json = jsonResponse;
 export const apiError = (status: number, code: string, message = code) =>
-  json({ code, message, traceId: 'trace-admin', violations: [] }, status);
+  apiErrorResponse(status, code, message, [], 'trace-admin');
 
 export function adminUser(login: string, over: Partial<AdminUser> = {}): AdminUser {
   return { id: `id-${login}`, login, displayName: `이름 ${login}`, systemRole: 'USER', active: true, version: 0, ...over };
@@ -34,21 +33,22 @@ export class FakeAdminServer {
   private overrides: Array<{ method: string; path: RegExp; take: (respond: () => Response) => Promise<Response> }> = [];
 
   install(): this {
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-      const path = String(input).replace('/api/v1', '');
-      const headers = new Headers(init?.headers);
-      const call: AdminCall = {
-        method: init?.method ?? 'GET',
-        path,
-        user: headers.get('X-Demo-User'),
-        ifMatch: headers.get('If-Match'),
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
-      };
-      this.calls.push(call);
-      const index = this.overrides.findIndex((o) => o.method === call.method && o.path.test(path));
-      if (index >= 0) return this.overrides.splice(index, 1)[0].take(() => this.respond(call));
-      return Promise.resolve(this.respond(call));
-    });
+    stubFetch(
+      (req) => {
+        const call: AdminCall = {
+          method: req.method,
+          path: req.apiPath,
+          user: req.demoUser,
+          ifMatch: req.ifMatch,
+          body: req.body,
+        };
+        this.calls.push(call);
+        const index = this.overrides.findIndex((o) => o.method === call.method && o.path.test(call.path));
+        if (index >= 0) return this.overrides.splice(index, 1)[0].take(() => this.respond(call));
+        return this.respond(call);
+      },
+      { users: false },
+    );
     return this;
   }
 

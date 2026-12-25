@@ -1,7 +1,7 @@
 import React from 'react';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { expect, onTestFinished, vi } from 'vitest';
+import { expect, onTestFinished } from 'vitest';
 import { SessionProvider } from '../../src/context/SessionContext';
 import type {
   BomDetail,
@@ -11,24 +11,19 @@ import type {
   Part,
   PdmRevisionView,
   PdmScope,
-  User,
 } from '../../src/api/types';
 import type { BomViewProps } from '../../src/features/pdm/contract/bomView';
+import {
+  apiErrorResponse as baseApiErrorResponse,
+  DEFAULT_DEMO_USERS,
+  jsonResponse,
+  stubFetch,
+  type MockHandler,
+  type MockRequest,
+} from '../httpMocks';
 
-export const DEMO_USERS: User[] = [
-  { id: 'u-pm', login: 'pm', displayName: '박피엠', systemRole: 'USER' },
-  { id: 'u-engineer', login: 'engineer', displayName: '김설계', systemRole: 'USER' },
-  { id: 'u-qa', login: 'qa', displayName: '이품질', systemRole: 'USER' },
-  { id: 'u-director', login: 'director', displayName: '정임원', systemRole: 'USER' },
-  { id: 'u-viewer', login: 'viewer', displayName: '최뷰어', systemRole: 'USER' },
-];
-
-export function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json', ...headers },
-  });
-}
+export { jsonResponse, type MockHandler, type MockRequest };
+export const DEMO_USERS = DEFAULT_DEMO_USERS;
 
 export function apiErrorResponse(
   status: number,
@@ -37,64 +32,15 @@ export function apiErrorResponse(
   violations: Array<{ code: string; message: string; field?: string; entityId?: string }> = [],
   traceId = 'trace-pdm-test',
 ): Response {
-  return jsonResponse({ code, message, traceId, violations }, status, { 'X-Trace-Id': traceId });
+  return baseApiErrorResponse(status, code, message, violations, traceId);
 }
-
-export interface MockRequest {
-  url: string;
-  path: string;
-  pathname: string;
-  params: URLSearchParams;
-  method: string;
-  headers: Headers;
-  bodyText: string | null;
-  body: any;
-  rawBody: BodyInit | null | undefined;
-  demoUser: string | null;
-}
-
-export type MockHandler = (req: MockRequest) => Response | Promise<Response | undefined> | undefined;
 
 export function installMockFetch(handler: MockHandler) {
-  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    const parsed = new URL(url, 'http://localhost');
-    const headers = new Headers(init?.headers);
-    const method = (init?.method ?? 'GET').toUpperCase();
-    const bodyText = typeof init?.body === 'string' ? init.body : null;
-    let body: any = undefined;
-    if (bodyText) {
-      try {
-        body = JSON.parse(bodyText);
-      } catch {
-        body = bodyText;
-      }
-    }
-    const demoUser = headers.get('X-Demo-User');
-
-    if (parsed.pathname === '/api/v1/demo/users') return jsonResponse({ items: DEMO_USERS });
-    if (parsed.pathname === '/api/v1/me') {
-      const user = DEMO_USERS.find((u) => u.login === (demoUser ?? '').toLowerCase()) ?? DEMO_USERS[0];
-      return jsonResponse(user);
-    }
-    if (parsed.pathname === '/api/v1/projects' && method === 'GET') return jsonResponse({ items: [] });
-
-    const result = await handler({
-      url,
-      path: parsed.pathname + parsed.search,
-      pathname: parsed.pathname,
-      params: parsed.searchParams,
-      method,
-      headers,
-      bodyText,
-      body,
-      rawBody: init?.body,
-      demoUser,
-    });
-    if (result !== undefined) return result;
-    return apiErrorResponse(404, 'NOT_FOUND', `unhandled ${method} ${parsed.pathname}`);
+  return stubFetch(handler, {
+    users: DEMO_USERS,
+    emptyProjects: true,
+    fallback: (req) => apiErrorResponse(404, 'NOT_FOUND', `unhandled ${req.method} ${req.pathname}`),
   });
-  return spy;
 }
 
 export function renderWithProviders(ui: React.ReactElement, options: { entries?: string[]; login?: string } = {}) {

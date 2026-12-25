@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Gate, Member, Project, Task, User } from '../src/api/types';
+import { jsonResponse, stubFetch } from './httpMocks';
 
 const USERS: User[] = [
   { id: 'u-pm', login: 'pm', displayName: '박프로 PM', systemRole: 'USER' },
@@ -60,13 +61,6 @@ const TASKS: Task[] = [
   },
 ];
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
-
 function setupRoleMock(role: Project['myRole']) {
   const project: Project = {
     id: 'p-1',
@@ -82,24 +76,21 @@ function setupRoleMock(role: Project['myRole']) {
     projectVersion: 5,
   };
 
-  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-    const url = typeof input === 'string' ? input : input.toString();
-    const demoUser = new Headers(init?.headers).get('X-Demo-User');
-    if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: USERS }));
-    if (url.endsWith('/api/v1/me')) {
-      return Promise.resolve(jsonResponse(USERS.find((u) => u.login === demoUser) ?? USERS[0]));
-    }
-    if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [project] }));
-    if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(project));
-    if (url.endsWith('/api/v1/projects/p-1/members')) return Promise.resolve(jsonResponse({ projectVersion: 5, items: MEMBERS }));
-    if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 5, items: GATES }));
-    if (url.endsWith('/api/v1/projects/p-1/wbs')) {
-      return Promise.resolve(jsonResponse({ projectVersion: 5, tasks: TASKS, dependencies: [], progress: 25 }));
-    }
-    if (url.endsWith('/api/v1/projects/p-1/audit')) return Promise.resolve(jsonResponse({ projectVersion: 5, items: [] }));
-    if (url.endsWith('/api/v1/projects/p-1/links')) return Promise.resolve(jsonResponse({ projectVersion: 5, items: [] }));
-    return Promise.resolve(jsonResponse({ projectVersion: 5, items: [] }));
-  });
+  stubFetch(
+    ({ url }) => {
+      if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [project] });
+      if (url.endsWith('/api/v1/projects/p-1')) return jsonResponse(project);
+      if (url.endsWith('/api/v1/projects/p-1/members')) return jsonResponse({ projectVersion: 5, items: MEMBERS });
+      if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 5, items: GATES });
+      if (url.endsWith('/api/v1/projects/p-1/wbs')) {
+        return jsonResponse({ projectVersion: 5, tasks: TASKS, dependencies: [], progress: 25 });
+      }
+      if (url.endsWith('/api/v1/projects/p-1/audit')) return jsonResponse({ projectVersion: 5, items: [] });
+      if (url.endsWith('/api/v1/projects/p-1/links')) return jsonResponse({ projectVersion: 5, items: [] });
+      return undefined;
+    },
+    { users: USERS, fallback: () => jsonResponse({ projectVersion: 5, items: [] }) },
+  );
 }
 
 describe('Role-based action gating (VIEWER / MEMBER / APPROVER / PM)', () => {

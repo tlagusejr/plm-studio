@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Project, Task, User } from '../src/api/types';
+import { jsonResponse, stubFetch } from './httpMocks';
 
 const PM_USER: User = { id: 'u-pm', login: 'pm', displayName: '박프로 PM', systemRole: 'USER' };
 
@@ -61,39 +62,30 @@ const TASKS: Task[] = [
   },
 ];
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
-
 describe('WBS tree & read-only Gantt 1:1 row alignment and rollup', () => {
   it('renders identical row order & 44px row heights in tree and Gantt, updating 1:1 on collapse/expand', async () => {
     const user = userEvent.setup();
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: [PM_USER] }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(PM_USER));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [PROJECT] }));
-      if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(PROJECT));
-      if (url.endsWith('/api/v1/projects/p-1/members')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 4, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 4, items: [] }));
-      if (url.endsWith('/api/v1/projects/p-1/wbs')) {
-        return Promise.resolve(
-          jsonResponse({
+    stubFetch(
+      ({ url }) => {
+        if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [PROJECT] });
+        if (url.endsWith('/api/v1/projects/p-1')) return jsonResponse(PROJECT);
+        if (url.endsWith('/api/v1/projects/p-1/members')) {
+          return jsonResponse({ projectVersion: 4, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 4, items: [] });
+        if (url.endsWith('/api/v1/projects/p-1/wbs')) {
+          return jsonResponse({
             projectVersion: 4,
             tasks: TASKS,
             dependencies: [{ id: 'd-1', predecessorId: 't-child-1', successorId: 't-child-2', type: 'FS' }],
             progress: 25,
-          }),
-        );
-      }
-      return Promise.resolve(jsonResponse({ items: [] }));
-    });
+          });
+        }
+        return undefined;
+      },
+      { users: [PM_USER] },
+    );
 
     render(
       <MemoryRouter initialEntries={['/projects/p-1?tab=wbs']}>

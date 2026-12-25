@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import type { Audit, Revision } from '../src/api/types';
+import { jsonResponse } from './httpMocks';
 import { FakeBackend, makeProjectState, renderApp, settle } from './lateWriteHarness';
 
 /** 프로젝트 탭의 조회가 실패하거나, 늦거나, 더 새 버전을 알려 줄 때의 화면. */
@@ -57,10 +58,7 @@ beforeEach(() => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const res = await inner(input, init);
     if (!String(input).endsWith('/projects/pa/audit') || !res.ok) return res;
-    return new Response(JSON.stringify({ ...(await res.json()), items: audits }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ ...(await res.json()), items: audits });
   });
 });
 
