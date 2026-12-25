@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
+import type { User } from '../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
 import { AdminAuditPage } from './AdminAuditPage';
@@ -16,18 +17,19 @@ const TABS = [
  */
 export const AdminPage: React.FC<{ tab: 'users' | 'audit' }> = ({ tab }) => {
   const { currentUser, currentLogin, sessionEpoch, meError, refreshMe } = useSession();
-  // 보는 중에 403을 받은 방문. 사용자나 탭을 바꾸면 다시 확인한다.
-  const visit = `${sessionEpoch}:${currentLogin}:${tab}`;
-  const [deniedVisit, setDeniedVisit] = useState<string | null>(null);
-  const deny = useCallback(() => {
-    setDeniedVisit(visit);
-    // 메뉴와 프로젝트 목록도 바뀐 역할을 따르게 한다.
-    refreshMe();
-  }, [visit, refreshMe]);
-
   // 로그인 이름이 다르면 아직 이전 사용자의 /me다.
   const me = currentUser?.login.toLowerCase() === currentLogin.toLowerCase() ? currentUser : null;
-  const denied = deniedVisit === visit || (me !== null && me.systemRole !== 'ADMIN');
+  const visit = `${sessionEpoch}:${currentLogin}:${tab}`;
+  // 보는 중에 받은 403. 그때의 /me는 낡았으므로 새로 읽을 때까지 어느 탭에서도 믿지 않는다.
+  // 새 /me가 ADMIN이어도 거절된 탭은 저절로 다시 부르지 않는다. 서버가 계속 거절하면 요청이 끝없이 되풀이된다.
+  const [rejection, setRejection] = useState<{ me: User | null; visit: string } | null>(null);
+  const deny = useCallback(() => {
+    setRejection({ me, visit });
+    // 메뉴와 프로젝트 목록도 바뀐 역할을 따르게 한다.
+    refreshMe();
+  }, [me, visit, refreshMe]);
+  const rejected = rejection !== null && (rejection.visit === visit || (me !== null && rejection.me === me));
+  const denied = rejected || (me !== null && me.systemRole !== 'ADMIN');
 
   let content: React.ReactNode;
   if (denied) {

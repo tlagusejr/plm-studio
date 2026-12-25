@@ -57,13 +57,16 @@ export class FakeAdminServer {
     this.overrides.push({ method, path, take: () => Promise.resolve(apiError(status, code)) });
   }
 
-  /** 다음 요청을 release()까지 붙잡는다. 취소 신호를 무시하므로 늦은 응답이 실제로 화면까지 간다. */
-  hold(method: string, path: RegExp) {
+  /** 다음 요청을 release()까지 붙잡는다. 취소 신호를 무시하므로 늦은 응답이 실제로 화면까지 간다. frozen이면 요청이 온 때의 값으로 답한다. */
+  hold(method: string, path: RegExp, { frozen = false } = {}) {
     let finish: (() => void) | null = null;
     this.overrides.push({
       method,
       path,
-      take: (respond) => new Promise((resolve) => (finish = () => resolve(respond()))),
+      take: (respond) => {
+        const early = frozen ? respond() : null;
+        return new Promise((resolve) => (finish = () => resolve(early ?? respond())));
+      },
     });
     return {
       arrived: () => finish !== null,

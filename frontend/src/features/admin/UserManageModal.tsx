@@ -31,7 +31,9 @@ export const UserManageModal: React.FC<{
   onClose: () => void;
   onForbidden: () => void;
 }> = ({ user, isSelf, pending, error, loadingLatest, latestError, onSave, onLoadLatest, onDismissError, onClose, onForbidden }) => {
-  const [role, setRole] = useState<SystemRole>(user.systemRole);
+  /** 직접 고른 역할. 고르지 않았으면 null이며, 최신 상태를 불러오면 그 역할을 따라간다. */
+  const [pickedRole, setPickedRole] = useState<SystemRole | null>(null);
+  const role = pickedRole ?? user.systemRole;
   const [grantConfirmed, setGrantConfirmed] = useState(false);
   const [latestAsked, setLatestAsked] = useState(false);
   const canDeactivate = user.active && !isSelf;
@@ -58,7 +60,7 @@ export const UserManageModal: React.FC<{
   }, [error, latestError, latestLoaded]);
 
   const chooseRole = (next: SystemRole) => {
-    setRole(next);
+    setPickedRole(next === user.systemRole ? null : next);
     setGrantConfirmed(false);
   };
   const loadLatest = () => {

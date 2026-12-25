@@ -108,6 +108,55 @@ describe('관리자 화면의 접근', () => {
     expect(await screen.findByRole('region', { name: '사용자 표' })).toBeInTheDocument();
   });
 
+  it('ADMIN-07 403 뒤 /me를 다시 읽는 동안 표가 바로 사라지고, 다른 관리자 메뉴를 눌러도 요청이 없다', async () => {
+    const { server, user } = await openUsers();
+    server.change('admin', { systemRole: 'USER' });
+    const me = server.hold('GET', /^\/me$/);
+    await user.click(screen.getByTestId('admin-user-manage-kim'));
+    expect(await screen.findByText('관리자만 볼 수 있습니다')).toBeInTheDocument();
+    await waitFor(() => expect(me.arrived()).toBe(true));
+    expect(screen.queryByRole('region', { name: '사용자 표' })).not.toBeInTheDocument();
+
+    const before = server.adminCalls().length;
+    await user.click(within(screen.getByTestId('admin-nav')).getByRole('link', { name: '변경 기록' }));
+    await settle();
+    expect(screen.getByText('관리자만 볼 수 있습니다')).toBeInTheDocument();
+    await me.release();
+    expect(screen.getByText('관리자만 볼 수 있습니다')).toBeInTheDocument();
+    expect(server.adminCalls()).toHaveLength(before);
+  });
+
+  it('ADMIN-08 403 뒤 새로 읽은 /me가 ADMIN이면 다른 메뉴는 열리고, 거절된 요청은 저절로 되풀이하지 않는다', async () => {
+    const server = new FakeAdminServer();
+    server.failNext('GET', /^\/admin\/users$/, 403, 'FORBIDDEN');
+    server.install();
+    renderApp('/admin/users', 'admin');
+    expect(await screen.findByText('관리자만 볼 수 있습니다')).toBeInTheDocument();
+    await settle();
+    expect(server.adminCalls()).toHaveLength(1);
+    const nav = within(screen.getByTestId('admin-nav'));
+    await userEvent.setup().click(nav.getByRole('link', { name: '변경 기록' }));
+    expect(await screen.findByText('변경 기록이 없습니다.')).toBeInTheDocument();
+    await userEvent.setup().click(nav.getByRole('link', { name: '사용자' }));
+    await settle();
+    expect(server.adminCalls().length).toBeLessThan(5);
+  });
+
+  it('ADMIN-09 전환 목록에 없는 ADMIN이 기본 사용자로 바뀌면, 이전 /me로 관리자 요청을 보내지 않는다', async () => {
+    const server = new FakeAdminServer();
+    const list = server.hold('GET', /^\/demo\/users$/);
+    await openUsers(server);
+    server.change('admin', { active: false });
+    const me = server.hold('GET', /^\/me$/);
+    await list.release();
+    await waitFor(() => expect(me.arrived()).toBe(true));
+    expect(switcher()).toHaveValue('pm');
+    expect(screen.queryByRole('region', { name: '사용자 표' })).not.toBeInTheDocument();
+    await me.release();
+    expect(await screen.findByText('관리자만 볼 수 있습니다')).toBeInTheDocument();
+    expect(server.adminCalls().filter((c) => c.user !== 'admin')).toEqual([]);
+  });
+
   it('ADMIN-06 모바일 메뉴도 ADMIN에게만 관리자 묶음을 보인다', async () => {
     const { user } = await openUsers();
     await user.click(screen.getByTestId('mobile-menu-button'));
@@ -346,6 +395,41 @@ describe('사용자 관리 창', () => {
     expect(screen.queryByTestId('admin-user-deactivate')).not.toBeInTheDocument();
   });
 
+  it.each(['읽는 중', '실패'])('ADMIN-36 충돌 뒤 남은 일을 다시 읽는다. %s이면 이전 결과로 비활성화하지 않는다', async (outcome) => {
+    const { server, user } = await openManage('kim');
+    await screen.findByText(NO_WORK);
+    server.change('kim', { displayName: '바뀐 이름' });
+    server.work.kim = [group('OWNERSHIP', 'PDM/PART', 2)];
+    await user.click(screen.getByTestId('admin-user-deactivate'));
+    await screen.findByTestId('stale-reload-btn');
+    if (outcome === '실패') server.failNext('GET', /\/work$/, 500, 'INTERNAL_ERROR');
+    const held = server.hold('GET', /\/work$/);
+
+    await user.click(screen.getByTestId('stale-reload-btn'));
+    await screen.findByTestId('user-manage-latest');
+    if (outcome === '실패') await screen.findByTestId('user-work-error');
+    expect(screen.queryByText(NO_WORK)).not.toBeInTheDocument();
+    expect(screen.getByTestId('admin-user-deactivate')).toBeDisabled();
+
+    if (outcome === '실패') await user.click(screen.getByTestId('user-work-retry'));
+    await held.release();
+    expect(screen.getByRole('region', { name: '진행 중인 소유 항목 · 품목' })).toHaveTextContent('2건');
+    expect(screen.getByTestId('admin-user-deactivate')).toBeEnabled();
+  });
+
+  it('ADMIN-37 고르지 않은 역할은 최신 상태를 따라가 저장할 변경으로 남지 않는다', async () => {
+    const { server, user } = await openManage('kim');
+    await screen.findByText(NO_WORK);
+    server.change('kim', { systemRole: 'ADMIN' });
+    await user.click(screen.getByTestId('admin-user-deactivate'));
+    await user.click(await screen.findByTestId('stale-reload-btn'));
+    await screen.findByTestId('user-manage-latest');
+    expect(screen.getByTestId('admin-user-role')).toHaveValue('ADMIN');
+    expect(screen.getByTestId('admin-user-role-save')).toBeDisabled();
+    await user.click(screen.getByTestId('admin-user-role-save'));
+    expect(server.writes()).toHaveLength(1);
+  });
+
   it('ADMIN-28 재활성화하면 전환 목록에 돌아온다', async () => {
     const { server, user } = await openManage('old');
     expect(server.calls.some((c) => c.path.endsWith('/work'))).toBe(false);
@@ -380,6 +464,19 @@ describe('저장 뒤의 갱신과 늦은 응답', () => {
     expect(switcherLogins()).toEqual(['admin', 'admin2', 'kim', 'pm']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(within(row('kim')).getByText('비활성')).toBeInTheDocument();
+  });
+
+  it('ADMIN-38 추가 뒤에 늦게 온 처음 전환 목록이 새 목록을 덮지 않는다', async () => {
+    const server = new FakeAdminServer();
+    const first = server.hold('GET', /^\/demo\/users$/, { frozen: true });
+    const { user } = await openUsers(server);
+    await user.click(screen.getByTestId('admin-user-create-btn'));
+    await user.type(screen.getByTestId('admin-create-login'), 'late');
+    await user.type(screen.getByTestId('admin-create-name'), '늦은 목록');
+    await user.click(screen.getByTestId('admin-create-submit'));
+    await waitFor(() => expect(switcherLogins()).toContain('late'));
+    await first.release();
+    expect(switcherLogins()).toContain('late');
   });
 
   it('ADMIN-31 저장 뒤 사용자 목록을 못 읽어도 저장한 값과 버전이 남는다', async () => {

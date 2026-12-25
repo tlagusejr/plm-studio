@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Audit } from '../../src/api/types';
-import { renderApp } from '../lateWriteHarness';
+import { renderApp, settle } from '../lateWriteHarness';
 import { FakeAdminServer } from './adminHarness';
 
 const audit = (id: string, action: string, target: string, beforeState: string | null, afterState: string | null): Audit => ({
@@ -68,6 +68,19 @@ describe('사용자 변경 기록', () => {
     expect(screen.queryByText('변경 기록이 없습니다.')).not.toBeInTheDocument();
     await userEvent.setup().click(retry);
     expect(await screen.findByText('변경 기록이 없습니다.')).toBeInTheDocument();
+  });
+
+  it('AUDIT-06 변경 기록 요청이 403이면 이 화면에서 바로 안내한다', async () => {
+    const server = new FakeAdminServer();
+    const held = server.hold('GET', /^\/admin\/audit$/);
+    server.install();
+    renderApp('/admin/audit', 'admin');
+    await waitFor(() => expect(held.arrived()).toBe(true));
+    await settle();
+    server.change('admin', { systemRole: 'USER' });
+    await held.release();
+    expect(await screen.findByText('관리자만 볼 수 있습니다')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('AUDIT-05 보는 중에 403이 오면 표를 비우고 안내한다', async () => {

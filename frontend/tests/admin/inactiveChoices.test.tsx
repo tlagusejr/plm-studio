@@ -181,6 +181,17 @@ describe('PMS 선택지의 비활성 사용자', () => {
     );
   });
 
+  it('CHOICE-11 비활성 담당자의 작업을 미배정으로 바꾸면 null을 보낸다', async () => {
+    const { state, user, bodies } = project('MEMBER', 'wbs');
+    state.tasks[0].assigneeId = GONE.id;
+    await user.click(await screen.findByTestId('wbs-edit-pa-t1'));
+    await waitFor(() => expect(chosen('task-assignee-select')).toBe(`${LEFT} (MEMBER)`));
+    await user.selectOptions(screen.getByTestId('task-assignee-select'), '');
+    await user.click(screen.getByTestId('save-task-btn'));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toHaveProperty('assigneeId', null);
+  });
+
   it('CHOICE-08 새 티켓에 고른 담당자가 비활성이 되면 다시 고를 때까지 등록하지 않는다', async () => {
     const { user, demo, backend } = project('MEMBER', 'tickets', []);
     await user.click(await screen.findByTestId('open-create-ticket-btn'));
