@@ -11,7 +11,7 @@ Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 �
 | 고정한 SQL의 기준 커밋 | [migration-baselines.json](migration-baselines.json) | `tools/gates/migration_gate.py` |
 | 결과 하한·고정 테스트·필수 사례 | [results-baseline.json](results-baseline.json), [frozen-tests.json](frozen-tests.json), [required-cases.json](required-cases.json) | `tools/gates/verify_results.py` |
 
-SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C·D는 Wave 1 동결(`3914186`)을 등록한 커밋에서 나눴고, 이어서 통합본 `490547f`(16개), PDF 첨부 `f488b06`(17개), ECR 분리 `8f974ba`(19개), `V202612230018`~`0020`을 담은 `f8c5104`(22개)를 등록했다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
+SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C·D는 Wave 1 동결(`3914186`)을 등록한 커밋에서 나눴고, 이어서 통합본 `490547f`(16개), PDF 첨부 `f488b06`(17개), ECR 분리 `8f974ba`(19개), `V202612230018`~`0020`을 담은 `f8c5104`(22개), `V202612230021`~`0022`를 담은 `9a5c752`(24개)를 등록했다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
 
 ## 1. 파일 경계
 
@@ -156,7 +156,7 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 | `PdmReferenceReader` | A: PART, BOM · B: DOCUMENT, ECO, ECN, ECR | `PdmObjectRefResolver` |
 | `PdmMembershipGuard` | A: 품목·BOM 초안 · B: 문서·ECO 초안, 체크아웃, 결재 중인 ECR | `PdmScopeService` |
 | `PdmDemoContributor` | Wave 1 `@Order(10)`, A `@Order(20)`, B `@Order(30)` | `DemoSeed` |
-| `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF 첨부 |
+| `PdmPdfSource` | B: `DocumentPdfSource` | A: 품목 PDF·STEP 첨부 |
 | core `GateTargetSource` | Wave 1 `PdmGateTargetSource` | PMS 게이트의 PDM 대상 지정·상신 |
 
 - 유형별 포트는 `entityType` 하나에 빈 하나다. 중복 등록은 오류다. 미등록이면 릴리스 대상은 404, 참조는 없음으로 처리하고 결재 대상은 조립 오류다. 기능이 하나도 없어도 앱은 기동한다.
@@ -218,11 +218,15 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - ECO 응답의 `ecrId`는 ECR 없이 만든 ECO에서 null이다. ECO 직접 생성은 그대로이며, ECO의 상태는 ECR의 상태를 바꾸지 않는다. ECR 응답의 `ecoStatus`는 연결 ECO의 현재 상태다.
 - 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`). 상신·승인·반려·회수의 전후 값은 `상태 draftRevision=N`이다(#40 이전의 상신·승인 기록에는 상태만 있다). 상신 뒤 반려되어 내용을 고치면 처음 상신한 내용은 남지 않는다.
 
-**품목 PDF 첨부(3-A)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
+**품목 PDF·STEP 첨부(3-A, STEP은 #30)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
 
 - 읽기는 범위 읽기 권한(멤버·ADMIN)이다. 연결·해제는 품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에서만 하고, `If-Match`가 필수이며 감사 `PART_ATTACHMENT_LINKED`·`PART_ATTACHMENT_UNLINKED`를 남긴다. 중복 연결은 409 `DUPLICATE`, 낡은 버전은 `STALE_VERSION`, 그 밖의 개정은 `INVALID_TRANSITION`이다.
 - 새 품목 반복·개정은 직전 개정의 연결을 같은 고정 값으로 복사한다. 해제는 연결 행만 지우고 문서와 파일은 남긴다.
-- 저장 파일은 한 번만 열어 크기, 형식, 해시를 차례로 확인하고, 연 파일을 그대로 처음부터 스트림으로 보낸다. 확인한 뒤 같은 경로의 파일을 다른 파일로 바꿔치기해도 확인한 내용이 나간다(파일을 제자리에서 고쳐 쓰는 변경은 막지 않는다). `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`. `;` 뒤 파라미터는 무시), `%PDF-` 시작, 20MB 상한을 연결과 본문 읽기 때 확인한다. 위반은 400이다. **악성 코드 검사가 아니다.**
+- 저장 파일은 한 번만 열어 크기, 형식, 해시를 차례로 확인하고, 연 파일을 그대로 처음부터 스트림으로 보낸다. 확인한 뒤 같은 경로의 파일을 다른 파일로 바꿔치기해도 확인한 내용이 나간다(파일을 제자리에서 고쳐 쓰는 변경은 막지 않는다). 형식은 파일 이름의 확장자로 정하고 아래 조건과 20MB 상한을 연결과 본문 읽기 때 확인한다. MIME은 `;` 뒤 파라미터를 무시한다. 위반은 400이다. **악성 코드 검사가 아니다.** STEP의 내용(모델 구조, 치수)도 검사하지 않는다.
+  - PDF: `.pdf` 이름, MIME(빈 값·`application/pdf`·`application/octet-stream`), `%PDF-` 시작.
+  - STEP: `.step`·`.stp` 이름, MIME(빈 값·`model/step`·`application/step`·`application/x-step`·`application/octet-stream`), `ISO-10303-21;` 시작.
+- PDF 본문은 `application/pdf`이고 `disposition`에 따라 화면에서 열거나 내려받는다. STEP 본문은 `application/octet-stream`이고 `disposition=inline`을 요청해도 `Content-Disposition: attachment`로 보낸다. 두 형식 모두 `nosniff`와 `private, no-store`를 붙인다.
+- 첨부 응답의 필드는 두 형식이 같다. 화면은 `file.fileName`의 확장자로 구분한다.
 - 저장소가 꺼져 있으면 연결과 본문은 404이고 목록과 해제는 된다.
 - 본문의 `disposition` 값은 범위·소속(404)과 읽기 권한(403)을 확인한 뒤에 검사한다(400).
 - 문서 개정의 발행 여부는 표시만 한다. ECO 대상과 품목 발행 조건은 바꾸지 않는다.
@@ -250,7 +254,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 위치는 `pdm/src/main/resources/db/migration/pdm`, 이름은 `V20261223HHmm__소문자_이름.sql`이다. `R__`, `U__`, 콜백, Kotlin·Java 마이그레이션은 쓰지 않는다.
 - `migration-baselines.json`의 모든 커밋에 있던 SQL은 고치거나 지우거나 옮길 수 없다. 이 목록은 뒤에 추가만 한다.
-- 마지막 등록 커밋 `f8c5104`까지 SQL 22개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 저장소에 있는 가장 높은 버전(지금 PDM의 `202612230022`)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전(`202612230020`)까지만 스스로 막으므로, 등록하지 않은 구간을 고정하려면 그 SQL이 든 커밋을 `--base <SHA>`로 준다. CI의 `--base`도 `f8c5104`까지 있어 `0018`~`0020`의 수정은 자동으로 막는다.
+- 마지막 등록 커밋 `9a5c752`까지 SQL 24개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 저장소에 있는 가장 높은 버전(지금 PDM의 `202612230022`)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전(`202612230022`)까지만 스스로 막으므로, 등록하지 않은 구간을 고정하려면 그 SQL이 든 커밋을 `--base <SHA>`로 준다. CI의 `--base`도 `9a5c752`까지 있어 `0018`~`0022`의 수정은 자동으로 막는다.
 - Wave 2 구현 중의 담당별 검사: A `--allow-range 202612230001-202612230009`, B `--allow-range 202612230010-202612230019`.
 - `out-of-order=false`다. B 브랜치에서 만든 파일 H2(`.local/`)에 A의 낮은 버전을 나중에 적용할 수 없으므로, 병합 뒤에는 브랜치에서 쓰던 로컬 DB를 재사용하지 않는다.
 
