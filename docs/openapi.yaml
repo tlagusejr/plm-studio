@@ -49,6 +49,7 @@ tags:
   - {name: approvals, description: 공통 결재함}
   - {name: tickets, description: 이슈와 리스크}
   - {name: trace, description: 감사와 모듈 링크}
+  - {name: admin, description: ADMIN의 사용자 관리와 변경 기록}
 security:
   - demoUser: []
 
@@ -58,11 +59,13 @@ paths:
       tags: [common]
       operationId: listDemoUsers
       summary: 데모 사용자 목록
-      description: 데모 모드에서만 공개한다. 꺼져 있으면 404다.
+      description: |
+        데모 모드에서만 공개한다. 꺼져 있으면 404다. 전환과 멤버 선택에는 활성 사용자인 items만 쓴다.
+        inactiveItems는 비활성 사용자의 이름을 표시할 때만 쓴다.
       security: []
       responses:
         '200':
-          description: 활성 사용자(login 순)
+          description: 활성 사용자와 비활성 사용자(각각 login 순)
           content:
             application/json:
               schema: {$ref: '#/components/schemas/UserList'}
@@ -878,6 +881,135 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
+  /admin/users:
+    get:
+      tags: [admin]
+      operationId: listAdminUsers
+      summary: 전체 사용자
+      description: ADMIN만 본다. 비활성 사용자도 포함한다.
+      responses:
+        '200':
+          description: 사용자 목록(login 순)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminUserList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [admin]
+      operationId: createAdminUser
+      summary: 사용자 추가
+      description: |
+        ADMIN만 가능하며 If-Match가 없다. login은 앞뒤 공백을 빼고 소문자로 저장하며 나중에 바꿀 수 없다.
+        비활성 사용자를 포함해 같은 login이 있으면 409 DUPLICATE다. 감사에 USER_CREATED를 남긴다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminUserCreate'}
+      responses:
+        '201':
+          description: 추가된 사용자
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminUser'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/users/{userId}/role:
+    parameters:
+      - {$ref: '#/components/parameters/UserId'}
+    put:
+      tags: [admin]
+      operationId: putAdminUserRole
+      summary: 역할 변경
+      description: |
+        ADMIN만 가능하다. If-Match는 그 사용자의 version이다. 비활성 사용자의 역할도 바꿀 수 있다. 같은 값이면 200이고
+        version과 감사가 그대로다. 자신의 역할은 내릴 수 없다(409 INVALID_TRANSITION). 감사에 USER_ROLE_CHANGED를 남긴다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminUserRolePut'}
+      responses:
+        '200':
+          description: 저장된 사용자
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminUser'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/users/{userId}/active:
+    parameters:
+      - {$ref: '#/components/parameters/UserId'}
+    put:
+      tags: [admin]
+      operationId: putAdminUserActive
+      summary: 비활성화 또는 재활성화
+      description: |
+        ADMIN만 가능하다. If-Match는 그 사용자의 version이다. 남은 일이 있어도 막지 않는다. 비활성화하면 그 사용자의 다음
+        요청부터 401이고, 재활성화하면 같은 ID, 역할, 멤버십으로 돌아온다. 같은 값이면 200이고 version과 감사가 그대로다.
+        자신은 비활성화할 수 없다(409 INVALID_TRANSITION). 감사에 USER_DEACTIVATED나 USER_REACTIVATED를 남긴다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminUserActivePut'}
+      responses:
+        '200':
+          description: 저장된 사용자
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminUser'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/users/{userId}/work:
+    parameters:
+      - {$ref: '#/components/parameters/UserId'}
+    get:
+      tags: [admin]
+      operationId: getAdminUserWork
+      summary: 남은 일
+      description: |
+        ADMIN만 본다. 비활성화하기 전에 그 사용자에게 남은 결재, 체크아웃, 담당, 진행 중인 소유 항목을 한 시점의 값으로 센다.
+        0건인 묶음은 넣지 않는다. 한 항목이 여러 묶음에 나올 수 있으므로 합계를 내지 않는다.
+      responses:
+        '200':
+          description: 묶음별 건수와 예시
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserWork'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/audit:
+    get:
+      tags: [admin]
+      operationId: listAdminAudit
+      summary: 사용자 변경 기록
+      description: |
+        ADMIN만 본다. 최신순 최대 200건이다. action은 USER_CREATED, USER_ROLE_CHANGED, USER_DEACTIVATED, USER_REACTIVATED이고
+        subjectRef는 CORE/USER/사용자 ID다.
+      responses:
+        '200':
+          description: 변경 기록
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminAuditList'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
 components:
   securitySchemes:
     demoUser:
@@ -901,7 +1033,7 @@ components:
       name: If-Match
       in: header
       required: true
-      description: 마지막으로 받은 projectVersion을 큰따옴표로 감싼 값. 누락은 IF_MATCH_REQUIRED, 형식 오류는 IF_MATCH_INVALID다.
+      description: 마지막으로 받은 projectVersion(/admin/users는 그 사용자의 version)을 큰따옴표로 감싼 값. 누락은 IF_MATCH_REQUIRED, 형식 오류는 IF_MATCH_INVALID다.
       schema: {type: string, pattern: '^"(0|[1-9][0-9]*)"$'}
       example: '"12"'
 
@@ -1211,9 +1343,10 @@ components:
       example: {id: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d02, login: pm, displayName: 박프로 PM, systemRole: USER}
     UserList:
       type: object
-      required: [items]
+      required: [items, inactiveItems]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/User'}}
+        inactiveItems: {type: array, description: 비활성 사용자. 이름 표시에만 쓴다., items: {$ref: '#/components/schemas/User'}}
 
     Project:
       type: object
@@ -1856,3 +1989,81 @@ components:
       allOf:
         - {$ref: '#/components/schemas/WriteEnvelope'}
         - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Ticket'}}}
+
+    AdminUser:
+      type: object
+      required: [id, login, displayName, systemRole, active, version]
+      properties:
+        id: {type: string, format: uuid}
+        login: {type: string}
+        displayName: {type: string}
+        systemRole: {$ref: '#/components/schemas/SystemRole'}
+        active: {type: boolean}
+        version: {type: integer, format: int64, description: 이 사용자의 버전. 다음 쓰기의 If-Match 값이다.}
+      example: {id: 7d0a3b52-8c1f-4e53-8e0f-1b6f3f2f0d02, login: pm, displayName: 박프로 PM, systemRole: USER, active: true, version: 0}
+    AdminUserList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminUser'}}
+    AdminUserCreate:
+      type: object
+      required: [login, displayName, systemRole]
+      properties:
+        login: {type: string, description: '앞뒤 공백을 빼고 소문자로 바꾼 뒤 검사한다. 1~64자', pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'}
+        displayName: {type: string, minLength: 1, maxLength: 100}
+        systemRole: {$ref: '#/components/schemas/SystemRole'}
+      example: {login: new.engineer, displayName: 새 엔지니어, systemRole: USER}
+    AdminUserRolePut:
+      type: object
+      required: [systemRole]
+      properties:
+        systemRole: {$ref: '#/components/schemas/SystemRole'}
+      example: {systemRole: ADMIN}
+    AdminUserActivePut:
+      type: object
+      required: [active]
+      properties:
+        active: {type: boolean}
+      example: {active: false}
+    AdminAuditList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Audit'}}
+    ScopeRef:
+      type: object
+      description: 객체가 속한 범위. PMS는 프로젝트 ID, PDM은 PDM 범위 ID다.
+      required: [module, id]
+      properties:
+        module: {type: string, example: PMS}
+        id: {type: string}
+    UserWorkKind:
+      type: string
+      description: |
+        SOLE_MANAGER(다른 활성 PM이나 MANAGER가 없는 프로젝트나 범위), DECISION(결정하지 않은 결재. 아직 차례가 아닌 것도 포함),
+        SUBMISSION(올린 대기 결재), CHECKOUT(체크아웃한 문서), OWNERSHIP(진행 중인 소유 항목), ASSIGNMENT(끝나지 않은 담당 작업).
+      enum: [SOLE_MANAGER, DECISION, SUBMISSION, CHECKOUT, OWNERSHIP, ASSIGNMENT]
+    UserWork:
+      type: object
+      required: [userId, groups]
+      properties:
+        userId: {type: string, format: uuid}
+        groups: {type: array, description: 'kind, module, entityType 순', items: {$ref: '#/components/schemas/UserWorkGroup'}}
+    UserWorkGroup:
+      type: object
+      required: [kind, module, entityType, total, samples]
+      properties:
+        kind: {$ref: '#/components/schemas/UserWorkKind'}
+        module: {type: string, description: 'CORE, PMS, PDM', example: PMS}
+        entityType: {type: string, description: 'CORE는 APPROVAL, PMS는 PROJECT, TASK, DELIVERABLE, TICKET, PDM은 SCOPE, PART, BOM, DOCUMENT, ECO, ECR', example: TASK}
+        total: {type: integer, format: int64, minimum: 1, description: 전체 건수}
+        samples: {type: array, maxItems: 5, description: 번호나 코드 순. 결재는 상신 시각 순, items: {$ref: '#/components/schemas/UserWorkItem'}}
+    UserWorkItem:
+      type: object
+      required: [subjectRef, scopeRef, title, context]
+      properties:
+        subjectRef: {$ref: '#/components/schemas/ArtifactRef'}
+        scopeRef: {$ref: '#/components/schemas/ScopeRef'}
+        title: {type: string}
+        context: {type: string, nullable: true, description: 프로젝트 코드나 PDM 범위 코드. 결재는 null이다.}

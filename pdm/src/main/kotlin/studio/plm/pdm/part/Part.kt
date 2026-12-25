@@ -4,11 +4,14 @@ import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.LockModeType
 import jakarta.persistence.Table
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 import studio.plm.core.persistence.VersionedEntity
+import studio.plm.core.user.UserWorkRow
+import studio.plm.pdm.shared.LATEST_IS_OPEN
 
 /** 품목 마스터. 품번은 범위 안에서 유일하고 생성 뒤 바뀌지 않는다. 속성은 개정 행에 있다. */
 @Entity
@@ -48,6 +51,26 @@ interface PdmPartRepository : JpaRepository<PdmPart, String> {
     fun findAllByScopeIdOrderByNumber(scopeId: String): List<PdmPart>
 
     fun findAllByScopeIdAndOwnerId(scopeId: String, ownerId: String): List<PdmPart>
+
+    /** 최신 개정이 작성 중이거나 결재 중인 소유 품목. */
+    @Query(
+        """
+        select count(p) from PdmPart p, CoreRevision r
+        where p.ownerId = :ownerId and r.ownerModule = 'PDM' and r.ownerType = 'PART' and r.ownerId = p.id and $LATEST_IS_OPEN
+        """,
+    )
+    fun countUnreleasedOwned(ownerId: String): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(p.id, p.scopeId, concat(p.number, ' ', a.name), s.code)
+        from PdmPart p, CoreRevision r, PdmPartRevision a, PdmScope s
+        where a.id = r.id and s.id = p.scopeId
+          and p.ownerId = :ownerId and r.ownerModule = 'PDM' and r.ownerType = 'PART' and r.ownerId = p.id and $LATEST_IS_OPEN
+        order by p.number, s.code, p.id
+        """,
+    )
+    fun findUnreleasedOwned(ownerId: String, limit: Limit): List<UserWorkRow>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from PdmPart p where p.id = :id and p.scopeId = :scopeId")

@@ -7,9 +7,12 @@ import jakarta.persistence.Enumerated
 import jakarta.persistence.Table
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
 import studio.plm.core.common.PlmException
 import studio.plm.core.persistence.VersionedEntity
+import studio.plm.core.user.UserWorkRow
 import java.time.LocalDate
 
 enum class TicketKind { ISSUE, RISK }
@@ -112,4 +115,24 @@ interface TicketRepository : JpaRepository<Ticket, String> {
         ownerId: String,
         statuses: Collection<TicketStatus>,
     ): Boolean
+
+    /** 진행 중인 프로젝트에서 [ownerId]가 맡은 티켓. */
+    @Query(
+        """
+        select count(t) from Ticket t, Project p
+        where t.projectId = p.id and t.ownerId = :ownerId and t.status in :statuses
+          and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE
+        """,
+    )
+    fun countOwned(ownerId: String, statuses: Collection<TicketStatus>): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(t.id, p.id, t.title, p.code) from Ticket t, Project p
+        where t.projectId = p.id and t.ownerId = :ownerId and t.status in :statuses
+          and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE
+        order by p.code, t.title, t.id
+        """,
+    )
+    fun findOwned(ownerId: String, statuses: Collection<TicketStatus>, limit: Limit): List<UserWorkRow>
 }

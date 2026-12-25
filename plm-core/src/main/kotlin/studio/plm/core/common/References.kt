@@ -4,6 +4,9 @@ package studio.plm.core.common
 object ModuleCodes {
     const val PMS = "PMS"
     const val PDM = "PDM"
+
+    /** 어느 업무 모듈에도 속하지 않는 공통 객체. 사용자와 결재 요청이다. */
+    const val CORE = "CORE"
 }
 
 /**

@@ -62,6 +62,8 @@ class OpenApiContractTest {
             "post /approvals/{approvalId}/approve", "post /approvals/{approvalId}/reject", "post /approvals/{approvalId}/withdraw",
             "get $p/tickets", "post $p/tickets", "patch $p/tickets/{ticketId}",
             "get $p/audit", "get $p/links",
+            "get /admin/users", "post /admin/users", "put /admin/users/{userId}/role", "put /admin/users/{userId}/active",
+            "get /admin/users/{userId}/work", "get /admin/audit",
         )
         assertThat(operations().map { "${it.method} ${it.path}" }).containsExactlyInAnyOrderElementsOf(expected)
     }
@@ -70,7 +72,7 @@ class OpenApiContractTest {
     fun `기존 프로젝트의 모든 쓰기는 If-Match를 요구하고 조회와 최초 생성은 요구하지 않는다`() {
         operations().forEach { op ->
             val refs = (op.body["parameters"] as? List<Map<String, Any?>>).orEmpty().mapNotNull { it["\$ref"] }
-            val needsVersion = op.method != "get" && op.path != "/projects"
+            val needsVersion = op.method != "get" && op.path != "/projects" && op.path != "/admin/users"
             assertThat("#/components/parameters/IfMatch" in refs).describedAs("${op.method} ${op.path}").isEqualTo(needsVersion)
             val statuses = (op.body["responses"] as Map<String, Any?>).keys
             if (needsVersion) assertThat(statuses).describedAs("${op.method} ${op.path}").contains("400", "401", "403", "404", "409")
