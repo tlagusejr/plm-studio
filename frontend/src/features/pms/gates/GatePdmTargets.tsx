@@ -279,7 +279,7 @@ const AddTargetModal: React.FC<{
     load: async (ctx) =>
       entityType === 'PART'
         ? (await pdmApi.listParts(scopeId, '', ctx)).items.map(({ id, number, name }) => ({ id, number, name, usage: null }))
-        : (await pdmApi.listBoms(scopeId, null, ctx)).items.map((bom) => ({
+        : (await pdmApi.listBoms(scopeId, null, ctx, 'ALL')).items.map((bom) => ({
             id: bom.id,
             number: bom.rootPartNumber,
             name: bom.rootPartName,

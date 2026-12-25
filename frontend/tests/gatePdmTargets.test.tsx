@@ -98,10 +98,14 @@ function respond(method: string, path: string): Response {
         { id: 'part-9', number: 'ACT-900', name: '미발행 품목' },
       ]);
     }
-    return items([
-      { id: 'bom-1', rootPartNumber: 'ACT-200', rootPartName: '제조 모듈', usage: 'MBOM' },
-      { id: 'bom-2', rootPartNumber: 'ACT-200', rootPartName: '제조 모듈', usage: 'EBOM' },
-    ]);
+    // 서버처럼 용도를 생략하면 EBOM만 준다.
+    const usage = new URLSearchParams(path.split('?')[1]).get('usage') ?? 'EBOM';
+    return items(
+      [
+        { id: 'bom-1', rootPartNumber: 'ACT-200', rootPartName: '제조 모듈', usage: 'MBOM' },
+        { id: 'bom-2', rootPartNumber: 'ACT-200', rootPartName: '제조 모듈', usage: 'EBOM' },
+      ].filter((bom) => usage === 'ALL' || bom.usage === usage),
+    );
   }
   const project = (id: string): Project => ({
     id,
@@ -316,6 +320,22 @@ describe('PDM 대상 추가와 제거', () => {
     expect(screen.queryByTestId('add-gate-pdm-target-modal')).not.toBeInTheDocument();
     expect(screen.getByTestId('project-header-version')).toHaveTextContent('v9');
     await waitFor(() => expect(addButton()).toHaveFocus());
+  });
+
+  it('같은 품목의 EBOM과 MBOM을 용도로 구분해 보여 주고 고른 것을 지정한다', async () => {
+    state.items = [];
+    await openGates();
+    const modal = await openPicker();
+    await user.click(modal.getByRole('radio', { name: 'BOM' }));
+
+    const mbom = await modal.findByRole('option', { name: 'ACT-200 제조 모듈 · MBOM' });
+    const ebom = modal.getByRole('option', { name: 'ACT-200 제조 모듈 · EBOM' });
+    expect([mbom, ebom].map((option) => (option as HTMLOptionElement).value)).toEqual(['bom-1', 'bom-2']);
+    await pickBom(modal, 'bom-1');
+    await user.click(modal.getByRole('button', { name: '대상 지정' }));
+
+    expect(await planCard().findByText('BOM · MBOM')).toBeInTheDocument();
+    expect(writes().map((w) => w.body)).toEqual([{ entityType: 'BOM', entityId: 'bom-1', revisionId: 'r2' }]);
   });
 
   it('발행된 개정이 없으면 지정할 수 없다', async () => {

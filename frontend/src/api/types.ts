@@ -521,6 +521,9 @@ export type TicketWriteResult = WriteEnvelope<Ticket>;
 
 export type PdmRole = 'MANAGER' | 'EDITOR' | 'APPROVER' | 'VIEWER';
 export type BomUsage = 'EBOM' | 'MBOM';
+
+/** 목록과 역조회에서 볼 용도. 생략하면 서버가 EBOM만 준다. */
+export type BomUsageFilter = BomUsage | 'ALL';
 export type EcoStatus = 'DRAFT' | 'IN_REVIEW' | 'RELEASED';
 export type BomDiffKind = 'ADDED' | 'REMOVED' | 'QUANTITY_CHANGED' | 'REVISION_CHANGED' | 'ATTRIBUTE_CHANGED';
 export type LifecycleState = 'IN_WORK' | 'IN_REVIEW' | 'RELEASED' | 'REJECTED' | 'OBSOLETE';

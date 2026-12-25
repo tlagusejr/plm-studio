@@ -68,6 +68,12 @@ async function seed(request: APIRequestContext) {
     { entityType: 'PART', entityId: child.id, toRevisionId: child.revision.revisionId },
     { entityType: 'BOM', entityId: bom.id, toRevisionId: bom.revision.revisionId },
   ]);
+  /** 발행된 EBOM을 원본으로 같은 품목의 MBOM을 만들어 발행한다. */
+  const releaseMbom = async () => {
+    const mbom = await write<BomDetail>('post', '/boms/mbom', { sourceBomId: bom.id, sourceRevisionId: bom.revision.revisionId });
+    await release([{ entityType: 'BOM', entityId: mbom.id, toRevisionId: mbom.revision.revisionId }]);
+    return mbom;
+  };
   /** 회전자에 새 발행본을 낸다. */
   const rerelease = async () => {
     const next = await write<{ revision: PdmRevisionView }>('post', `/parts/${child.id}/revisions`, { change: 'NEW_REVISION' });
@@ -123,7 +129,7 @@ async function seed(request: APIRequestContext) {
   });
   const submitted = await post<Approval>(`${revisions}/${draft.id}/submit`, 'pm', { approverIds: [users.director.id] });
   await post(`/approvals/${submitted.id}/approve`, 'director', {});
-  return { users, scopeId, root, child, bom, rerelease, project, planGate };
+  return { users, scopeId, root, child, bom, releaseMbom, rerelease, project, planGate };
 }
 
 async function loginAt(page: Page, login: string, url: string): Promise<void> {
@@ -244,6 +250,45 @@ test('PDM 대상 지정 → 상신 → 새 발행본으로 승인 거절 → 다
   await expect(pinned).toHaveCount(1);
   await expect(pinned).toContainText('필수 기획서');
   await expect(card).not.toContainText(child.number);
+  tracker.assertClean();
+});
+
+test('같은 품목의 EBOM과 MBOM을 화면에서 용도로 구분해 지정하고 기준선에서 확인한다', async ({ page, request }) => {
+  const tracker = attachRuntimeErrorTracker(page);
+  const { users, scopeId, root, bom, releaseMbom, project, planGate } = await seed(request);
+  const mbom = await releaseMbom();
+  const gatesUrl = `/projects/${project.id}?tab=gates`;
+  const card = page.getByTestId('gate-card-PLAN');
+  const targets = page.getByTestId('gate-pdm-targets-PLAN').getByRole('listitem');
+
+  await loginAt(page, 'pm', gatesUrl);
+  await page.getByTestId('add-gate-pdm-target-btn-PLAN').click();
+  const modal = page.getByTestId('add-gate-pdm-target-modal');
+  await modal.getByLabel('PDM 범위').selectOption(scopeId);
+  await modal.getByRole('radio', { name: 'BOM' }).check();
+  await expect(modal.locator(`option[value="${mbom.id}"]`)).toHaveText(`${root.number} 구동 모듈 · MBOM`);
+  await expect(modal.locator(`option[value="${bom.id}"]`)).toHaveText(`${root.number} 구동 모듈 · EBOM`);
+  await modal.getByRole('button', { name: '취소' }).click();
+
+  await addWithKeyboard(page, scopeId, 'BOM', mbom.id);
+  await expect(targets).toHaveCount(1);
+  await expect(targets).toContainText('BOM · MBOM');
+  await addWithKeyboard(page, scopeId, 'BOM', bom.id);
+  await expect(targets).toHaveCount(2);
+  await expect(targets.nth(1)).toContainText('BOM · EBOM');
+
+  await submitGate(page, users.director.id);
+  await loginAt(page, 'director', `/approvals?box=mine&id=${(await planGate()).activeRequestId!}`);
+  await page.getByTestId('approve-approval-btn').click();
+  await expect(page.getByTestId('approval-detail')).toContainText('승인됨');
+
+  await loginAt(page, 'pm', gatesUrl);
+  await card.getByRole('button', { name: /고정된 항목 보기/ }).click();
+  const pinned = card.getByRole('list', { name: '기획 (PLAN) 기준선 항목' }).getByRole('listitem');
+  await expect(pinned).toHaveCount(3);
+  await expect(pinned.filter({ hasText: 'BOM · EBOM' })).toHaveCount(1);
+  await pinned.filter({ hasText: 'BOM · MBOM' }).getByRole('link', { name: `${root.number} 구동 모듈` }).click();
+  await expect(page).toHaveURL(`/pdm/bom?scope=${scopeId}&bom=${mbom.id}&bomRev=${mbom.revision.revisionId}`);
   tracker.assertClean();
 });
 
