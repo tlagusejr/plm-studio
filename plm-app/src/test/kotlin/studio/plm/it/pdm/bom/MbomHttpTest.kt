@@ -377,6 +377,77 @@ class MbomHttpTest(
         assertThat(exportName(made.bomR.id)).contains("R_BOM_A.1")
     }
 
+    @Test
+    fun `BOM 깊이가 늘어도 MBOM 생성과 저장의 순환 검사 질의 수는 상수 회수로 유지된다`() {
+        fun ebomChainSelects(depth: Int): Pair<Int, Int> {
+            scope = newScope()
+            val parts = List(depth + 1) { part("DE-$depth-$it") }
+            var child: JsonNode? = null
+            val eboms = (depth - 1 downTo 0).map { i ->
+                bom(parts[i], line(parts[i + 1], child)).also { child = it }
+            }.reversed()
+            release(parts.map { "PART" to it } + eboms.reversed().map { "BOM" to it })
+
+            lateinit var mbom: JsonNode
+            val createSql = sql.capture { mbom = createMbom(eboms.first()) }
+            val existingKey = mbom["lines"][0]["lineKey"].asText()
+            val sourceKey = eboms.first()["lines"][0]["lineKey"].asText()
+            val putBody = mapOf(
+                "rootPartRevisionId" to parts.first().revisionId,
+                "lines" to listOf(line(parts[1], eboms[1], quantity = "2") + ("lineKey" to existingKey)),
+                "mappings" to listOf(mapOf("targetLineKey" to existingKey, "sourceLineKey" to sourceKey)),
+            )
+            val saveSql = sql.capture { write(scope, "PUT", "/boms/${mbom.id}/mbom", putBody, scope.editor) }
+
+            // 깊은 EBOM 체인 맨 아래 품목의 MBOM이 체인 상위를 고정하면 깊은 경로에서도 순환을 차단한다.
+            val leafEbom = bom(parts.last())
+            release(listOf("BOM" to leafEbom))
+            val leafMbom = createMbom(leafEbom)
+            val cyclicBody = mapOf(
+                "rootPartRevisionId" to parts.last().revisionId,
+                "lines" to listOf(line(parts[1], eboms[1]) + ("clientLineId" to "cycle")),
+                "mappings" to emptyList<Any>(),
+            )
+            val rejected = call("PUT", "${scope.path}/boms/${leafMbom.id}/mbom", scope.editor, scope.version, cyclicBody).expect(409, "BOM_CYCLE")
+            assertThat(rejected["violations"].map { it["code"].asText() to it["entityId"].asText() })
+                .containsExactly("COMPONENT_CYCLE" to parts[1].id)
+            return createSql.selectCount to saveSql.selectCount
+        }
+
+        fun supersededMbomChainSelects(depth: Int): Int {
+            scope = newScope()
+            val parts = List(depth + 2) { part("DM-$depth-$it") }
+            val eboms = parts.dropLast(1).map { bom(it) }
+            release(parts.map { "PART" to it } + eboms.map { "BOM" to it })
+            val mboms = eboms.map(::createMbom)
+            for (i in 1..depth) {
+                insertLine(mboms[i], parts[i + 1], mboms.getOrNull(i + 1))
+                supersede(mboms[i])
+            }
+            val putBody = mapOf(
+                "rootPartRevisionId" to parts[0].revisionId,
+                "lines" to listOf(line(parts[1], mboms[1]) + ("clientLineId" to "sub")),
+                "mappings" to emptyList<Any>(),
+            )
+            val captured = sql.capture { write(scope, "PUT", "/boms/${mboms[0].id}/mbom", putBody, scope.editor) }
+
+            // 깊은 대체 MBOM 체인 끝에서 루트로 돌아오는 순환도 그대로 차단한다.
+            insertLine(mboms[depth], parts[0])
+            val cyclicBody = mapOf(
+                "rootPartRevisionId" to parts[0].revisionId,
+                "lines" to listOf(line(parts[1], mboms[1]) + ("clientLineId" to "cycle")),
+                "mappings" to emptyList<Any>(),
+            )
+            val rejected = call("PUT", "${scope.path}/boms/${mboms[0].id}/mbom", scope.editor, scope.version, cyclicBody).expect(409, "BOM_CYCLE")
+            assertThat(rejected["violations"].map { it["code"].asText() to it["entityId"].asText() })
+                .containsExactly("COMPONENT_CYCLE" to parts[1].id)
+            return captured.selectCount
+        }
+
+        assertThat(ebomChainSelects(8)).describedAs("EBOM 체인 깊이 3→8 (생성, 저장)").isEqualTo(ebomChainSelects(3))
+        assertThat(supersededMbomChainSelects(8)).describedAs("대체 MBOM 체인 깊이 3→8 (저장)").isEqualTo(supersededMbomChainSelects(3))
+    }
+
     private fun exportName(bomId: String): String =
         mvc.perform(MockMvcRequestBuilders.get("/api/v1${scope.path}/boms/$bomId/export").header("X-Demo-User", scope.viewer))
             .andReturn().response.getHeader("Content-Disposition")!!

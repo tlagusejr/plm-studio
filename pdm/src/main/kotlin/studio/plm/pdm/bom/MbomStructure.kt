@@ -32,12 +32,12 @@ internal class MbomStructure(
         val excluded = setOfNotNull(excludeRevisionId)
         val current = revisions.findLatestOrReleasedIds(ModuleCodes.PDM, PdmRefs.BOM, boms.findIdsByScopeId(scopeId, BomUsage.MBOM)) - excluded
         val pinned = children.mapNotNullTo(mutableSetOf()) { it.bomRevisionId }
-        val mbomEdges = closure(current + onlyMboms(pinned), excluded, ::onlyMboms)
+        val mbomEdges = closure(scopeId, current + onlyMboms(pinned), excluded, BomUsage.MBOM)
         val amongMboms = BomPinnedCycles(mbomEdges, current)
         val aboveRoot = partsAbove(rootPartId, mbomEdges)
         // 저장하려는 행을 행마다 개정 하나로 놓고, 그 개정 아래에서 루트나 다른 품목이 되풀이되는지 본다.
         val proposed = children.mapIndexed { index, child -> BomEdge("proposed-$index", rootPartId, child.partId, child.bomRevisionId) }
-        val pinnedEdges = closure(pinned, emptySet()) { it }
+        val pinnedEdges = closure(scopeId, pinned, emptySet())
         val alongPins = BomPinnedCycles(pinnedEdges + proposed, currentRevisionIds = emptySet())
         val backToParent = revisionsReaching(excludeRevisionId?.let { partsPinning(it, mbomEdges) }.orEmpty(), pinnedEdges)
         return children.indices.filter { index ->
@@ -112,19 +112,30 @@ internal class MbomStructure(
 
     private fun onlyMboms(revisionIds: Set<String>): Set<String> = usagesOf(revisionIds).filterValues { it == BomUsage.MBOM }.keys
 
-    /** [start]와 거기서 [follow]로 고른 고정 개정의 모든 연결. */
-    private fun closure(start: Set<String>, skip: Set<String>, follow: (Set<String>) -> Set<String>): List<BomEdge> {
+    /**
+     * [start]와 거기서 고정한 하위 개정의 모든 연결. [usage]가 있으면 해당 용도의 개정만 따라간다.
+     *
+     * 첫 단계에서 [start]의 연결을 한 번에 읽고, 아직 보지 않은 하위 개정이 남았을 때만 [scopeId] 범위의 연결을
+     * 한 번 더 읽어 메모리에서 탐색한다. 단마다 DB를 치지 않으므로 질의 수가 깊이에 따라 늘지 않는다.
+     */
+    private fun closure(scopeId: String, start: Set<String>, skip: Set<String>, usage: BomUsage? = null): List<BomEdge> {
         val visited = skip.toMutableSet()
-        val loaded = mutableListOf<BomEdge>()
-        var pending = start
-        while (true) {
-            pending = pending.filterTo(mutableSetOf()) { visited.add(it) }
-            if (pending.isEmpty()) return loaded
-            val edges = lines.findEdges(pending)
-            loaded += edges
-            val pinned = edges.mapNotNullTo(mutableSetOf()) { edge -> edge.childBomRevisionId?.takeIf { it !in visited } }
-            pending = if (pinned.isEmpty()) pinned else follow(pinned)
+        val initial = start.filterTo(mutableSetOf()) { visited.add(it) }
+        if (initial.isEmpty()) return emptyList()
+        val loaded = lines.findEdges(initial).toMutableList()
+        val firstNext = loaded.mapNotNullTo(mutableSetOf()) { edge -> edge.childBomRevisionId?.takeIf { it !in visited } }
+        val next = if (usage == null || firstNext.isEmpty()) firstNext else usagesOf(firstNext).filterValues { it == usage }.keys
+        if (next.isEmpty()) return loaded
+        val byRevision = (if (usage == null) lines.findEdgesInScope(scopeId) else lines.findEdgesInScopeByUsage(scopeId, usage))
+            .groupBy { it.bomRevisionId }
+        val pending = ArrayDeque<String>()
+        next.filterTo(pending, visited::add)
+        while (pending.isNotEmpty()) {
+            val own = byRevision[pending.removeLast()].orEmpty()
+            loaded += own
+            own.mapNotNull { it.childBomRevisionId }.filterTo(pending, visited::add)
         }
+        return loaded
     }
 
     private fun usagesOf(revisionIds: Set<String>): Map<String, BomUsage> {
