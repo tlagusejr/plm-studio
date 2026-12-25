@@ -24,6 +24,8 @@ import studio.plm.pms.api.ProjectRole
 import studio.plm.pms.api.ProjectStatus
 import studio.plm.pms.gate.GateBaselineItem
 import studio.plm.pms.gate.GateBaselineResponse
+import studio.plm.pms.gate.GatePdmBaselineItem
+import studio.plm.pms.gate.GatePdmBaselineResponse
 import studio.plm.pms.gate.GatePdmTargetCreate
 import studio.plm.pms.gate.GatePdmTargetView
 import studio.plm.pms.gate.GatePdmTargetsResponse
@@ -114,6 +116,8 @@ class OpenApiContractTest {
         assertSameFields("Link", ModuleLinkView::class)
         assertSameFields("GateBaseline", GateBaselineResponse::class)
         assertSameFields("GateBaselineItem", GateBaselineItem::class)
+        assertSameFields("GatePdmBaseline", GatePdmBaselineResponse::class)
+        assertSameFields("GatePdmBaselineItem", GatePdmBaselineItem::class)
         assertSameFields("GatePdmTarget", GatePdmTargetView::class)
         assertSameFields("GatePdmTargetList", GatePdmTargetsResponse::class)
         assertSameFields("GatePdmTargetCreate", GatePdmTargetCreate::class)
