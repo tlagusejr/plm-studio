@@ -36,6 +36,7 @@ class PdmOpenApiContractTest {
             "post S/parts/{partId}/revisions", "get S/parts/{partId}/where-used",
             "get S/boms", "post S/boms", "post S/boms/mbom", "get S/boms/{bomId}", "put S/boms/{bomId}", "get S/boms/{bomId}/revisions",
             "post S/boms/{bomId}/revisions", "get S/boms/{bomId}/tree", "get S/boms/{bomId}/diff", "get S/boms/{bomId}/export",
+            "get S/boms/{bomId}/source-diff",
             "get S/documents", "post S/documents", "get S/documents/{documentId}", "put S/documents/{documentId}",
             "post S/documents/{documentId}/checkout", "post S/documents/{documentId}/checkin", "post S/documents/{documentId}/cancel-checkout",
             "get S/documents/{documentId}/revisions", "post S/documents/{documentId}/revisions",
@@ -85,6 +86,7 @@ class PdmOpenApiContractTest {
             "RevisionChange" to RevisionChange.entries, "EcrStatus" to EcrStatus.entries,
             "PdmOwnerChangeRule" to PdmOwnerChangeRule.entries, "EcoImpactStatus" to EcoImpactStatus.entries,
             "MbomQuantityState" to MbomQuantityState.entries,
+            "MbomSourceDiffStatus" to MbomSourceDiffStatus.entries,
         ).forEach { (name, entries) -> assertThat(schemas.getValue(name)["enum"]).describedAs(name).isEqualTo(entries.map { it.name }) }
     }
 
@@ -96,6 +98,7 @@ class PdmOpenApiContractTest {
             PdmRevisionView::class, PdmRevisionCreate::class, PartView::class, PartCreate::class, PartPut::class,
             BomSummary::class, BomLineView::class, BomDetail::class, BomCreate::class, BomLineInput::class, BomPut::class, BomRevisionCreate::class,
             MbomCreate::class, MbomSourceView::class, MbomLineMapping::class, MbomQuantityComparison::class,
+            MbomSourceDiff::class, MbomSourceDiffEntry::class,
             BomTreeNode::class, BomTree::class, WhereUsedStep::class, WhereUsedPath::class, BomDiffEntry::class, BomDiff::class,
             DocumentFileView::class, DocumentCheckoutView::class, DocumentView::class, DocumentCreate::class, DocumentPut::class, DocumentVersionView::class,
             EcoItemInput::class, EcoRevisionRef::class, EcoItemView::class, EcoView::class, EcoCreate::class, EcoPut::class, EcoSubmit::class, EcnView::class,

@@ -731,6 +731,33 @@ export interface BomDiff {
   entries: BomDiffEntry[];
 }
 
+export interface MbomSourceView {
+  ebomBomId: string;
+  ebomRevisionId: string;
+  revisionLabel: string;
+  iteration: number;
+}
+
+export type MbomSourceDiffStatus = 'NO_NEW_REVISION' | 'NO_CHANGE' | 'CHANGES';
+
+export interface MbomSourceDiffEntry {
+  sourceLineKey: string;
+  kinds: BomDiffKind[];
+  before: BomLineView | null;
+  after: BomLineView | null;
+  /** 영향받는 MBOM 행. 대응이 없으면 비어 있다. */
+  lineKeys: string[];
+}
+
+export interface MbomSourceDiff {
+  bomId: string;
+  mbomRevisionId: string;
+  source: MbomSourceView;
+  target: MbomSourceView;
+  status: MbomSourceDiffStatus;
+  entries: MbomSourceDiffEntry[];
+}
+
 export interface DocumentFile {
   fileName: string;
   sizeBytes: number;
