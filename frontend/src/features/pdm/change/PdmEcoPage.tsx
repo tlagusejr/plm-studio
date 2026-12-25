@@ -154,7 +154,7 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{eco.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{eco.number}</span>
                       <StatusBadge tone={ecoTone(eco.status)} label={ECO_STATUS_LABELS[eco.status]} />
                     </div>
                     <p className="text-xs text-[#161616]">{eco.title}</p>
@@ -468,7 +468,7 @@ const EcoDetailPanel: React.FC<{
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{item.number}</span>
+                <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{item.number}</span>
                 <StatusBadge tone={ecoTone(item.status)} label={ECO_STATUS_LABELS[item.status]} />
               </div>
               <h2 className="text-lg font-semibold text-[#161616] mt-1">{item.title}</h2>

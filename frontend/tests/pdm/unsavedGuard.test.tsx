@@ -656,3 +656,200 @@ describe('주소에 scope가 없을 때 범위 목록 재조회', () => {
     expect(await screen.findByTestId('pdm-part-edit-name')).toHaveValue('처음 item-1');
   });
 });
+
+describe('검색 중 생성 안내, 문서 체크인 이탈 보호, BOM canAutoLeave', () => {
+  const DOC = CASES[1];
+  const BOM = CASES[4];
+
+  it('UNSAVED-19 초안을 둔 채 검색(q) 중 새 품목·문서를 만들면 현재 화면을 유지하고 안내 문구를 표시한다', async () => {
+    const partSession = await open(PART);
+    edit(partSession.input, '고친 품목 초안');
+    await partSession.user.type(screen.getByTestId('pdm-part-search-input'), 'NO{Enter}');
+    await waitFor(() => expect(where()).toContain('q=NO'));
+
+    await partSession.user.click(screen.getByTestId('pdm-open-create-part-btn'));
+    await partSession.user.type(screen.getByTestId('pdm-part-number-input'), 'P-3');
+    await partSession.user.type(screen.getByTestId('pdm-part-name-input'), '새 품목');
+    await partSession.user.click(screen.getByTestId('pdm-create-part-submit'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-create-part-modal')).not.toBeInTheDocument());
+    await settle();
+
+    expect(dialog()).not.toBeInTheDocument();
+    expect(where()).toContain('part=item-1');
+    expect(where()).toContain('q=NO');
+    expect(partSession.input).toHaveValue('고친 품목 초안');
+    expect(screen.getByTestId('pdm-part-created-notice')).toHaveTextContent(
+      '새 품목을 만들었습니다. 저장하지 않은 초안이 있어 현재 화면을 유지합니다.',
+    );
+
+    await partSession.user.clear(screen.getByTestId('pdm-part-search-input'));
+    await partSession.user.click(screen.getByTestId('pdm-part-search-btn'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-part-created-notice')).not.toBeInTheDocument());
+
+    await partSession.user.click(screen.getByTestId('pdm-part-discard-btn'));
+    await partSession.user.click(screen.getByTestId('pdm-part-discard-confirm'));
+    await waitFor(() => expect(unload()).toBe(false));
+  });
+
+  it('UNSAVED-19B 문서도 초안을 둔 채 검색(q) 중 새 문서를 만들면 안내 문구를 표시하고 닫을 수 있다', async () => {
+    const docSession = await open(DOC);
+    edit(docSession.input, '고친 문서 초안');
+    await docSession.user.type(screen.getByTestId('pdm-doc-search-input'), 'NO{Enter}');
+    await waitFor(() => expect(where()).toContain('q=NO'));
+
+    await docSession.user.click(screen.getByTestId('pdm-open-create-doc-btn'));
+    await docSession.user.type(screen.getByTestId('pdm-doc-number-input'), 'DOC-3');
+    await docSession.user.type(screen.getByTestId('pdm-doc-title-input'), '새 문서');
+    await docSession.user.click(screen.getByTestId('pdm-create-doc-submit'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-create-doc-modal')).not.toBeInTheDocument());
+    await settle();
+
+    expect(dialog()).not.toBeInTheDocument();
+    expect(where()).toContain('doc=item-1');
+    expect(where()).toContain('q=NO');
+    expect(docSession.input).toHaveValue('고친 문서 초안');
+    expect(screen.getByTestId('pdm-doc-created-notice')).toHaveTextContent(
+      '새 문서를 만들었습니다. 저장하지 않은 초안이 있어 현재 화면을 유지합니다.',
+    );
+
+    await docSession.user.click(screen.getByRole('button', { name: '생성 안내 닫기' }));
+    expect(screen.queryByTestId('pdm-doc-created-notice')).not.toBeInTheDocument();
+  });
+
+  it('UNSAVED-20 문서 체크인 파일·메모 입력도 이탈 보호에 연결되고, 버리고 이동·체크인 완료·체크아웃 취소 시 정리된다', async () => {
+    const setupDocCheckinServer = () => {
+      let version = 5;
+      let checkedOut = true;
+      const makeDoc = (id: string) => ({
+        ...HELD,
+        id,
+        number: `NO-${id}`,
+        title: `처음 ${id}`,
+        file: null,
+        checkout:
+          id === 'item-1' && checkedOut
+            ? { userId: 'u-pm', checkedOutAt: '2026-12-23T00:00:00Z', baseRevisionId: REVISION.revisionId }
+            : null,
+      });
+      installMockFetch((req) => {
+        if (req.pathname === '/api/v1/pdm/scopes') {
+          return jsonResponse({ items: [makeScope({ scopeVersion: version })] });
+        }
+        const path = req.pathname.replace(/^\/api\/v1\/pdm\/scopes\/[^/]+/, '');
+        if (path === '/documents') {
+          return jsonResponse({ scopeVersion: version, items: [makeDoc('item-1'), makeDoc('item-2')] });
+        }
+        if (path === '/documents/item-1/checkin' && req.method === 'POST') {
+          version += 1;
+          checkedOut = false;
+          return jsonResponse({ scopeId: 'scope-1', scopeVersion: version, result: makeDoc('item-1') });
+        }
+        if (path === '/documents/item-1/cancel-checkout' && req.method === 'POST') {
+          version += 1;
+          checkedOut = false;
+          return jsonResponse({ scopeId: 'scope-1', scopeVersion: version, result: makeDoc('item-1') });
+        }
+        const match = /^\/documents\/(item-\d)$/.exec(path);
+        if (match) {
+          return jsonResponse({ scopeVersion: version, item: makeDoc(match[1]) });
+        }
+        if (req.method === 'GET') return jsonResponse({ scopeVersion: version, items: [] });
+        return undefined;
+      });
+      return {
+        setCheckedOut: (next: boolean) => {
+          checkedOut = next;
+        },
+      };
+    };
+
+    const server = setupDocCheckinServer();
+    const user = userEvent.setup();
+    renderWithProviders(<><AppRoutes /><Where /></>, { entries: [urlOf(DOC)], login: 'pm' });
+    const noteInput = await screen.findByTestId('pdm-doc-checkin-note');
+    await settle();
+    expect(unload()).toBe(false);
+
+    // 1) 메모와 파일을 입력하면 이탈 확인을 묻고, 계속 편집은 유지하며, 버리고 이동은 체크인 입력도 정리한다.
+    await user.type(noteInput, '검토 의견 반영');
+    const file = new File(['hello'], 'drawing.pdf', { type: 'application/pdf' });
+    await user.upload(screen.getByTestId('pdm-doc-checkin-file'), file);
+    expect(unload()).toBe(true);
+
+    await user.click(screen.getByTestId('pdm-doc-row-item-2'));
+    expect(dialog()).toBeInTheDocument();
+    await user.click(screen.getByTestId('unsaved-stay-btn'));
+    expect(where()).toBe(urlOf(DOC, 'item-1'));
+    expect(screen.getByTestId('pdm-doc-checkin-note')).toHaveValue('검토 의견 반영');
+    expect(screen.getByText(/선택: drawing\.pdf/)).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('pdm-doc-row-item-2'));
+    await user.click(screen.getByTestId('unsaved-leave-btn'));
+    await waitFor(() => expect(where()).toBe(urlOf(DOC, 'item-2')));
+    await settle();
+    expect(unload()).toBe(false);
+
+    // 다시 item-1로 돌아와도 체크인 입력이 초기화돼 있다.
+    await user.click(screen.getByTestId('pdm-doc-row-item-1'));
+    await waitFor(() => expect(screen.getByTestId('pdm-doc-checkin-note')).toHaveValue(''));
+    expect(screen.queryByText(/선택: drawing\.pdf/)).not.toBeInTheDocument();
+    expect(unload()).toBe(false);
+
+    // 2) 체크인을 완료하면 dirty가 해제되어 이동 시 묻지 않는다.
+    await user.upload(screen.getByTestId('pdm-doc-checkin-file'), file);
+    await user.type(screen.getByTestId('pdm-doc-checkin-note'), '최종 파일');
+    expect(unload()).toBe(true);
+    await user.click(screen.getByTestId('pdm-doc-checkin-submit'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-doc-checkin-form')).not.toBeInTheDocument());
+    await settle();
+    expect(unload()).toBe(false);
+
+    await user.click(screen.getByTestId('pdm-doc-row-item-2'));
+    expect(dialog()).not.toBeInTheDocument();
+    expect(where()).toBe(urlOf(DOC, 'item-2'));
+
+    // 3) 체크아웃 취소 후에도 dirty가 해제되어 이동 시 묻지 않는다.
+    server.setCheckedOut(true);
+    await user.click(screen.getByTestId('pdm-doc-row-item-1'));
+    const cancelNote = await screen.findByTestId('pdm-doc-checkin-note');
+    await user.type(cancelNote, '취소 전 메모');
+    expect(unload()).toBe(true);
+    await user.click(screen.getByTestId('pdm-doc-cancel-checkout-btn'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-doc-checkin-form')).not.toBeInTheDocument());
+    await settle();
+    expect(unload()).toBe(false);
+
+    await user.click(screen.getByTestId('pdm-doc-row-item-2'));
+    expect(dialog()).not.toBeInTheDocument();
+    expect(where()).toBe(urlOf(DOC, 'item-2'));
+  });
+
+  it('UNSAVED-21 BOM 저장 대기 중 편집 불가(발행 등)로 바뀌어 실패하면 확인 창만 닫고 자동 이동하지 않는다', async () => {
+    const { state, user, input } = await open(BOM);
+    let release = () => {};
+    state.gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    edit(input, '7');
+    state.version = 9;
+    state.saved = {
+      ...makeBomDetail({
+        id: 'item-1',
+        revision: makeRevision({ revisionId: 'rev-a1', revisionLabel: 'A', iteration: 1, state: 'RELEASED' }),
+      }),
+      source: null,
+    };
+
+    await user.click(screen.getByTestId(BOM.save));
+    await user.click(screen.getByTestId('pdm-bom-row-item-2'));
+    expect(dialog()).toBeInTheDocument();
+
+    state.gate = null;
+    release();
+    await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+    await settle();
+
+    expect(where()).toBe(urlOf(BOM, 'item-1'));
+    expect(screen.queryByTestId(BOM.save)).not.toBeInTheDocument();
+  });
+});
