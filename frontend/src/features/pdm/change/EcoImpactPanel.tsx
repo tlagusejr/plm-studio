@@ -126,28 +126,40 @@ export const EcoImpactPanel: React.FC<{
       {!impact ? (
         query.status === 'error' && <p className="text-xs text-[#525252]">영향을 확인하지 못했습니다. 영향이 없다는 뜻이 아닙니다.</p>
       ) : (
-        <>
-          {impact.partial && (
-            <p role="status" className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
-              경로가 너무 많아 일부만 계산했습니다. 여기에 없는 상위 조립품도 영향을 받을 수 있습니다.
-            </p>
-          )}
-          {impact.items.length === 0 ? (
-            <p className="text-xs text-[#525252]">저장된 변경 대상이 없어 계산할 영향이 없습니다.</p>
-          ) : (
-            <ul className="space-y-3">
-              {impact.items.map((item) => (
-                <ImpactTarget key={`${item.target.entityType}:${item.target.entityId}`} scopeId={scopeId} item={item} />
-              ))}
-            </ul>
-          )}
-        </>
+        <EcoImpactResult scopeId={scopeId} impact={impact} />
       )}
     </section>
   );
 };
 
-const ImpactTarget: React.FC<{ scopeId: string; item: EcoImpactItem }> = ({ scopeId, item }) => {
+/** 영향의 내용만 그린다. 지금 계산한 값과 상신할 때 저장한 근거가 같이 쓴다. */
+export const EcoImpactResult: React.FC<{
+  scopeId: string;
+  impact: EcoImpact;
+  /** 경로의 rootPartRevisionId → 품목 이름. 저장된 근거에만 있다. */
+  rootPartNames?: Record<string, string> | null;
+}> = ({ scopeId, impact, rootPartNames = null }) => (
+  <>
+    {impact.partial && (
+      <p role="status" className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
+        경로가 너무 많아 일부만 계산했습니다. 여기에 없는 상위 조립품도 영향을 받을 수 있습니다.
+      </p>
+    )}
+    {impact.items.length === 0 ? (
+      <p className="text-xs text-[#525252]">저장된 변경 대상이 없어 계산할 영향이 없습니다.</p>
+    ) : (
+      <ul className="space-y-3">
+        {impact.items.map((item) => (
+          <ImpactTarget key={`${item.target.entityType}:${item.target.entityId}`} scopeId={scopeId} item={item} rootPartNames={rootPartNames} />
+        ))}
+      </ul>
+    )}
+  </>
+);
+
+type PartNames = Record<string, string> | null;
+
+const ImpactTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNames: PartNames }> = ({ scopeId, item, rootPartNames }) => {
   const { target } = item;
   const state = viewState(item);
   const badge = STATE_BADGES[state];
@@ -179,7 +191,9 @@ const ImpactTarget: React.FC<{ scopeId: string; item: EcoImpactItem }> = ({ scop
           <p>{item.lineChanges ? '변경 전과 후의 직속 BOM 행이 같습니다.' : '이 품목의 변경 전 개정을 쓰는 상위 조립품이 없습니다.'}</p>
         )}
         {state === 'PARTIAL' && <p>상한에 걸려 일부만 계산했습니다.{!item.usedIn?.length && ' 이 대상의 경로는 보여 줄 수 없습니다.'}</p>}
-        {!!item.usedIn?.length && <ImpactPaths scopeId={scopeId} paths={item.usedIn} superseded={item.supersededBomRevisionIds} />}
+        {!!item.usedIn?.length && (
+          <ImpactPaths scopeId={scopeId} paths={item.usedIn} superseded={item.supersededBomRevisionIds} rootPartNames={rootPartNames} />
+        )}
         {!!item.lineChanges?.length && <ImpactLines scopeId={scopeId} entries={item.lineChanges} />}
       </div>
     </li>
@@ -212,7 +226,12 @@ function useShowMore(total: number) {
   return { limit, listRef, more };
 }
 
-const ImpactPaths: React.FC<{ scopeId: string; paths: WhereUsedPath[]; superseded: string[] | null }> = ({ scopeId, paths, superseded }) => {
+const ImpactPaths: React.FC<{ scopeId: string; paths: WhereUsedPath[]; superseded: string[] | null; rootPartNames: PartNames }> = ({
+  scopeId,
+  paths,
+  superseded,
+  rootPartNames,
+}) => {
   const old = useMemo(() => new Set(superseded), [superseded]);
   const sorted = useMemo(() => sortPaths(paths, old), [paths, old]);
   const { limit, listRef, more } = useShowMore(sorted.length);
@@ -230,6 +249,7 @@ const ImpactPaths: React.FC<{ scopeId: string; paths: WhereUsedPath[]; supersede
                     <Link className={`${LINK} font-mono-num`} to={partUrl(scopeId, step.rootPartId, step.rootPartRevisionId)}>
                       품목 {step.rootPartNumber}
                     </Link>
+                    {rootPartNames?.[step.rootPartRevisionId] && <span>{rootPartNames[step.rootPartRevisionId]}</span>}
                     <Link className={LINK} to={bomUrl(scopeId, step.bomId, step.bomRevisionId)}>
                       BOM {formatPdmRevisionLabel(step.revisionLabel, step.iteration)}
                       <span className="sr-only"> ({step.rootPartNumber})</span>

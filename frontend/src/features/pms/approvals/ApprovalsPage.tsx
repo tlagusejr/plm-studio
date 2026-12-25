@@ -12,6 +12,7 @@ import type { Approval, ApprovalBox, ApprovalStatus, ApprovalStepStatus, Violati
 import { violationToUrl } from '../../../api/violations';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { ApprovalImpactNotice, EcoImpactEvidenceSection, useApprovalImpactEvidence } from '../../pdm/change/EcoImpactEvidence';
 
 function approvalTone(st: ApprovalStatus): BadgeTone {
   switch (st) {
@@ -210,6 +211,7 @@ export const ApprovalsPage: React.FC = () => {
 
   // Actions MUST ONLY bind to a verified detail snapshot matching the currently selectedId!
   const matchedDetail = detail && detail.id === selectedId ? detail : null;
+  const evidence = useApprovalImpactEvidence(matchedDetail);
   const selectedListItem = items.find((i) => i.id === selectedId) ?? null;
   const failure = detailFailure?.id === selectedId ? detailFailure : null;
 
@@ -549,6 +551,8 @@ export const ApprovalsPage: React.FC = () => {
                   </ol>
                 </div>
 
+                {evidence && <EcoImpactEvidenceSection scopeId={evidence.scopeId} query={evidence.query} />}
+
                 {/* Decision / Withdraw Box — ONLY active when matchedDetail.id === selectedId */}
                 {(canDecide || canWithdraw) && (
                   <div className="border-t border-[#e0e0e0] pt-4 space-y-3">
@@ -574,6 +578,8 @@ export const ApprovalsPage: React.FC = () => {
                         </p>
                       )}
                     </div>
+
+                    {evidence && <ApprovalImpactNotice query={evidence.query} />}
 
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       {canWithdraw && (

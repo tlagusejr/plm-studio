@@ -933,3 +933,14 @@ export interface EcoImpact {
   partial: boolean;
   items: EcoImpactItem[];
 }
+
+/** 상신할 때 저장한 영향. */
+export interface EcoImpactEvidence {
+  approvalId: string;
+  ecoId: string;
+  submittedAt: string;
+  /** null이면 영향이 없는 것이 아니라 저장된 근거가 없는 것이다. */
+  impact: EcoImpact | null;
+  /** 경로의 rootPartRevisionId → 상신 당시 품목 이름. */
+  rootPartNames: Record<string, string> | null;
+}

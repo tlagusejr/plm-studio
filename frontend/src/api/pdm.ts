@@ -21,6 +21,7 @@ import type {
   Eco,
   EcoCreate,
   EcoImpact,
+  EcoImpactEvidence,
   EcoPut,
   EcoSubmit,
   Ecn,
@@ -539,6 +540,17 @@ export const pdmApi = {
   },
   getEcoImpact(scopeId: string, ecoId: string, ctx: RequestContext): Promise<PdmItemResponse<EcoImpact>> {
     return requestJson<PdmItemResponse<EcoImpact>>(`${scopePath(scopeId)}/ecos/${encodeURIComponent(ecoId)}/impact`, { ctx });
+  },
+  getEcoImpactEvidence(
+    scopeId: string,
+    ecoId: string,
+    approvalId: string,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<EcoImpactEvidence>> {
+    return requestJson<PdmItemResponse<EcoImpactEvidence>>(
+      `${scopePath(scopeId)}/ecos/${encodeURIComponent(ecoId)}/approvals/${encodeURIComponent(approvalId)}/impact`,
+      { ctx },
+    );
   },
   listEcns(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Ecn>> {
     return requestJson<PdmItemsResponse<Ecn>>(`${scopePath(scopeId)}/ecns`, { ctx });
