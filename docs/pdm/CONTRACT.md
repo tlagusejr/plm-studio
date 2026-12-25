@@ -248,6 +248,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - `POST …/boms/{bomId}/revisions`는 MBOM이면 원본 개정과 대응도 복사한다. 이전 개정의 대응은 바뀌지 않는다.
 - 일반 `PUT …/boms/{bomId}`는 행 대응을 모르므로 MBOM이면 400 `OUT_OF_RANGE`(`field=usage`)다. EBOM에 `PUT …/mbom`을 써도 같다. 권한과 버전을 먼저 판정한다.
 - 용도마다 순환을 따로 본다. EBOM은 EBOM만 본다. MBOM은 MBOM끼리의 품목 연결과, 하위로 실제로 고정한 개정만 따라가는 구조를 본다. 고정하지 않은 자품목의 EBOM은 펼치지 않는다. 저장과 발행 검사는 고치는 개정을 고정한 상위 MBOM의 품목이 하위 구조에 다시 나오는지도 본다. 별도 한도는 없다.
+- `GET …/boms/{bomId}/source-diff`는 MBOM 개정(`mbomRevisionId`, 생략하면 최신)이 고정한 원본과 같은 EBOM의 다른 발행 개정(`targetEbomRevisionId`, 생략하면 최신 발행본)의 직접 라인을 개정 비교와 같은 규칙으로 비교하고, 바뀐 원본 라인마다 대응된 MBOM `lineKeys`를 준다. 새 원본 라인은 대응이 없고, 삭제된 원본 라인은 기존 대응을 보여 준다. 최신 발행본이 원본과 같으면 `NO_NEW_REVISION`, 다른 개정인데 차이가 없으면 `NO_CHANGE`, 아니면 `CHANGES`다. 읽기 권한과 404 규칙은 개정 비교와 같고 아무것도 바꾸지 않는다.
 - `GET …/boms`와 역조회의 `usage`는 `EBOM`(기본값), `MBOM`, `ALL`이다. `MBOM` 역조회는 고정한 EBOM을 거치더라도 최상위가 MBOM인 경로만 준다. `ALL`은 EBOM 경로 뒤에 MBOM 경로를 이어 주고 5,000단계 상한 하나를 함께 쓴다.
 - BOM 상세의 `source`, `lineMappings`, `unmappedSourceLineKeys`, `unmappedLineKeys`, `quantityComparisons`는 MBOM만 값이 있다. 수량 비교는 대응으로 이어진 라인 묶음마다 하나이며 묶음 전체의 품목 개정과 단위가 하나일 때만 합계를 낸다. 수량 차이와 대응이 없는 라인은 저장과 발행을 막지 않는다.
 - 릴리스 검증은 MBOM이면 원본이 같은 루트 품목의 발행된 EBOM인지, 하위로 고정한 EBOM이 이미 발행됐는지(같은 ECO에서 함께 발행하는 것은 부족하다), 순환이 없는지 더 본다. ECO·ECN·ECR의 BOM 항목은 `usage`로 용도를 알리고 BOM이 아니면 null이다.
