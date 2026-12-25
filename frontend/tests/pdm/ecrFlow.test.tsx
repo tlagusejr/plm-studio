@@ -283,6 +283,55 @@ describe('ECR flows', () => {
     expect(screen.getByText('ECR을 선택하세요.')).toBeInTheDocument();
   });
 
+  it('ECR-UI-04b 사용자 전환 뒤 늦게 도착한 저장 응답은 버려서 새 사용자 화면을 다시 읽거나 갱신하지 않는다', async () => {
+    let release!: (response: Response) => void;
+    const late = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    let current = makeEcr({ items: [PINNED] });
+    const reads: string[] = [];
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') {
+        return jsonResponse({ items: [makeScope({ myRole: req.demoUser === 'qa' ? 'APPROVER' : 'EDITOR', scopeVersion: 5 })] });
+      }
+      const path = req.pathname.replace('/api/v1/pdm/scopes/scope-1', '');
+      if (req.method === 'PUT' && path === '/ecrs/ecr-1') return late;
+      if (req.method === 'GET' && (path === '/ecrs' || path === '/ecrs/ecr-1')) {
+        reads.push(path);
+      }
+      if (path === '/ecrs') return jsonResponse({ scopeVersion: 5, items: [current] });
+      if (path === '/ecrs/ecr-1') return jsonResponse({ scopeVersion: 5, item: current });
+      if (req.method === 'GET') return jsonResponse({ scopeVersion: 5, items: [] });
+      return undefined;
+    });
+
+    renderWithProviders(<AppRoutes />, { entries: ['/pdm/ecr?scope=scope-1&ecr=ecr-1'], login: 'engineer' });
+    const user = userEvent.setup();
+
+    const title = await screen.findByTestId('pdm-ecr-edit-title');
+    await user.clear(title);
+    await user.type(title, '비공개 초안');
+    await user.click(screen.getByTestId('pdm-ecr-save-btn'));
+    await waitFor(() => expect(release).toBeDefined());
+
+    await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
+    await user.click(screen.getByTestId('unsaved-leave-btn'));
+    await screen.findByText('ECR을 선택하세요.');
+    await waitFor(() => expect(screen.getByTestId('pdm-ecr-row-ecr-1')).toHaveTextContent('강도 보강 요청'));
+
+    reads.length = 0;
+    current = makeEcr({ title: '비공개 초안', items: [PINNED] });
+    await act(async () => {
+      release(jsonResponse({ scopeId: 'scope-1', scopeVersion: 6, result: current }));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    expect(reads).toEqual([]);
+    expect(screen.getByTestId('pdm-ecr-row-ecr-1')).toHaveTextContent('강도 보강 요청');
+    expect(screen.queryByText('비공개 초안')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pdm-ecr-edit-form')).not.toBeInTheDocument();
+  });
+
   it('ECR-UI-05 공통 결재함이 ECR 화면으로 이동하고 반려 사유와 버전을 지켜 결정한다', async () => {
     const approval: Approval = {
       id: 'appr-1',
