@@ -7,12 +7,16 @@ import type {
   BomCreate,
   BomDetail,
   BomSummary,
+  BomUsage,
+  BomUsageFilter,
+  MbomCreate,
   Part,
   PdmItemsResponse,
+  PdmRevisionView,
   PdmScope,
   PdmWriteResponse,
 } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import type { BomViewProps } from '../contract/bomView';
@@ -23,6 +27,7 @@ import { formatPdmRevisionLabel, toDisplayError, validateRequiredText } from '..
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { BomContainer } from './BomContainer';
+import { BomRevisionOptions } from './BomRevisionOptions';
 
 const BOM_SELECTION_KEYS = ['bom', 'bomRev'] as const;
 
@@ -44,7 +49,7 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
       <PdmScopeHeader
         scopeState={scopeState}
         title="BOM (자재 명세서)"
-        description="다단계 EBOM 구조와 개정을 편집하고, 경로별 전개·역조회·개정 diff를 제공합니다. 하위 BOM은 고정된 루트 개정과 자품목 개정이 일치해야 합니다."
+        description="다단계 EBOM 구조와 개정을 편집하고 발행된 EBOM으로 MBOM을 만들며, 경로별 전개·역조회·개정 diff를 제공합니다. 하위 BOM은 고정된 루트 개정과 자품목 개정이 일치해야 합니다."
       />
       {scopeState.scope ? (
         <BomWorkspace
@@ -76,13 +81,14 @@ const BomWorkspace: React.FC<{
   const bomRevParam = searchParams.get('bomRev');
   const [createOpen, setCreateOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
+  const [usageFilter, setUsageFilter] = useState<BomUsageFilter>('EBOM');
 
   useEffect(() => setCreateOpen(false), [sessionEpoch]);
 
   const listQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
     scopeId: scope.id,
-    targetId: 'boms:list',
-    load: (ctx) => pdmApi.listBoms(scope.id, null, ctx),
+    targetId: `boms:list:${usageFilter}`,
+    load: (ctx) => pdmApi.listBoms(scope.id, null, ctx, usageFilter),
   });
   useReloadListBehindScope(scope, listQuery);
   const boms = listQuery.data?.items ?? [];
@@ -148,6 +154,22 @@ const BomWorkspace: React.FC<{
               placeholder="목록 필터 (품번·이름)"
             />
           </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="pdm-bom-usage-filter" className="text-xs text-[#525252]">
+              용도
+            </label>
+            <select
+              id="pdm-bom-usage-filter"
+              data-testid="pdm-bom-usage-filter"
+              value={usageFilter}
+              onChange={(e) => setUsageFilter(e.target.value as BomUsageFilter)}
+              className="h-8 flex-1 bg-white border border-[#8d8d8d] px-2 text-xs"
+            >
+              <option value="EBOM">EBOM</option>
+              <option value="MBOM">MBOM</option>
+              <option value="ALL">모두</option>
+            </select>
+          </div>
           {!permissions.canEdit && (
             <p className="text-[11px] text-[#525252]" data-testid="pdm-bom-readonly-note">
               현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. BOM 생성·편집은 EDITOR·MANAGER가 소유자일 때만 할 수 있습니다.
@@ -164,8 +186,16 @@ const BomWorkspace: React.FC<{
         ) : visibleBoms.length === 0 ? (
           <div className="p-3">
             <EmptyState
-              title={filterText.trim() ? '필터 결과가 없습니다.' : '등록된 BOM이 없습니다.'}
-              description={filterText.trim() ? '다른 품번·이름으로 찾아보세요.' : '새 BOM으로 루트 품목과 EBOM을 만드세요.'}
+              title={
+                filterText.trim() ? '필터 결과가 없습니다.' : usageFilter === 'MBOM' ? '등록된 MBOM이 없습니다.' : '등록된 BOM이 없습니다.'
+              }
+              description={
+                filterText.trim()
+                  ? '다른 품번·이름으로 찾아보세요.'
+                  : usageFilter === 'MBOM'
+                    ? '새 BOM에서 용도를 MBOM으로 고르고 발행된 EBOM을 원본으로 선택하세요.'
+                    : '새 BOM으로 루트 품목과 EBOM을 만드세요.'
+              }
             />
           </div>
         ) : (
@@ -192,6 +222,12 @@ const BomWorkspace: React.FC<{
                     <p className="text-xs text-[#161616]">
                       {bom.rootPartName} · {bom.usage}
                     </p>
+                    {bom.usage === 'MBOM' && (
+                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#525252]">
+                        <StatusBadge tone="info" label="MBOM" />
+                        {bom.source && `원본 EBOM ${formatPdmRevisionLabel(bom.source.revisionLabel, bom.source.iteration)}`}
+                      </p>
+                    )}
                     <p className="text-[11px] text-[#525252]">소유자 {userDisplayName(bom.ownerId)}</p>
                   </button>
                 </li>
@@ -232,7 +268,9 @@ const BomWorkspace: React.FC<{
           next.set('bom', detail.id);
           next.delete('bomRev');
           setSearchParams(next);
-          void listQuery.reload();
+          // 만든 BOM이 목록에 보이게 한다. 용도가 바뀌면 그 목록을 새로 조회한다.
+          if (usageFilter !== 'ALL' && usageFilter !== detail.usage) setUsageFilter(detail.usage);
+          else void listQuery.reload();
         }}
       />
     </div>
@@ -248,7 +286,9 @@ const CreateBomModal: React.FC<{
 }> = ({ open, onClose, scope, listQuery, onCreated }) => {
   const baseVersion = listQuery.data?.scopeVersion ?? null;
   const [rootPartId, setRootPartId] = useState('');
-  const [usage, setUsage] = useState<'EBOM' | 'MBOM'>('EBOM');
+  const [usage, setUsage] = useState<BomUsage>('EBOM');
+  const [sourceBomId, setSourceBomId] = useState('');
+  const [sourceRevisionId, setSourceRevisionId] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   const partsQuery = useScopedQuery<PdmItemsResponse<Part>>({
@@ -257,10 +297,28 @@ const CreateBomModal: React.FC<{
     enabled: open,
     load: (ctx) => pdmApi.listParts(scope.id, '', ctx),
   });
-  const create = useScopedMutation<BomCreate, PdmWriteResponse<BomDetail>>({
+  const sourceBomsQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
+    scopeId: scope.id,
+    targetId: 'mbom-create-sources',
+    enabled: open && usage === 'MBOM',
+    load: (ctx) => pdmApi.listBoms(scope.id, null, ctx, 'ALL'),
+  });
+  const sourceRevisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
+    scopeId: scope.id,
+    targetId: `mbom-create-source-revisions:${sourceBomId || 'none'}`,
+    enabled: open && usage === 'MBOM' && !!sourceBomId,
+    load: (ctx) => pdmApi.listBomRevisions(scope.id, sourceBomId, ctx),
+  });
+  const create = useScopedMutation<
+    { usage: 'EBOM'; body: BomCreate } | { usage: 'MBOM'; body: MbomCreate },
+    PdmWriteResponse<BomDetail>
+  >({
     scopeId: scope.id,
     targetId: 'bom-create',
-    send: (payload, version, ctx) => pdmApi.createBom(scope.id, payload, version, ctx),
+    send: (input, version, ctx) =>
+      input.usage === 'MBOM'
+        ? pdmApi.createMbom(scope.id, input.body, version, ctx)
+        : pdmApi.createBom(scope.id, input.body, version, ctx),
   });
 
   useEffect(() => {
@@ -268,6 +326,8 @@ const CreateBomModal: React.FC<{
       setFormError(null);
       setRootPartId('');
       setUsage('EBOM');
+      setSourceBomId('');
+      setSourceRevisionId('');
       create.clearError();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -276,11 +336,21 @@ const CreateBomModal: React.FC<{
   const parts = partsQuery.data?.items ?? [];
   const selectedPart = parts.find((part) => part.id === rootPartId) ?? null;
 
+  const allBoms = sourceBomsQuery.data?.items ?? [];
+  const sourceBoms = allBoms.filter((bom) => bom.usage === 'EBOM');
+  const partsWithMbom = new Set(allBoms.filter((bom) => bom.usage === 'MBOM').map((bom) => bom.rootPartId));
+  const releasedRevisions = (sourceRevisionsQuery.data?.items ?? []).filter((rev) => rev.state === 'RELEASED');
+  /** 고르지 않으면 가장 최근 발행본이다. */
+  const sourceRevision =
+    releasedRevisions.find((rev) => rev.revisionId === sourceRevisionId) ?? releasedRevisions[0] ?? null;
+
   /** 입력은 그대로 두고 오류를 지운 뒤 If-Match로 보낼 목록 버전을 새로 받는다. 만들기는 다시 보내지 않는다. */
   const reloadLatest = () => {
     create.clearError();
     void listQuery.reload();
     void partsQuery.reload();
+    void sourceBomsQuery.reload();
+    void sourceRevisionsQuery.reload();
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -290,20 +360,26 @@ const CreateBomModal: React.FC<{
       setFormError('목록을 불러온 뒤 다시 시도하세요.');
       return;
     }
-    if (!selectedPart) {
+    if (usage === 'MBOM') {
+      if (!sourceBomId || !sourceRevision) {
+        setFormError('원본으로 쓸 EBOM과 발행된 개정을 선택하세요.');
+        return;
+      }
+    } else if (!selectedPart) {
       setFormError(validateRequiredText('', '루트 품목', 36));
       return;
     }
-    if (usage === 'MBOM') {
-      setFormError('MBOM은 이번 범위에서 지원하지 않습니다. EBOM만 만들 수 있습니다.');
-      return;
-    }
     const outcome = await create.run(
-      {
-        rootPartId: selectedPart.id,
-        rootPartRevisionId: selectedPart.revision.revisionId,
-        usage: 'EBOM',
-      },
+      usage === 'MBOM'
+        ? { usage, body: { sourceBomId, sourceRevisionId: sourceRevision!.revisionId } }
+        : {
+            usage,
+            body: {
+              rootPartId: selectedPart!.id,
+              rootPartRevisionId: selectedPart!.revision.revisionId,
+              usage,
+            },
+          },
       baseVersion,
     );
     if (outcome.kind === 'applied') {
@@ -315,7 +391,9 @@ const CreateBomModal: React.FC<{
     <Modal open={open} title="새 BOM" subtitle={scope.name} onClose={onClose} testId="pdm-create-bom-modal">
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <ErrorBanner
-          error={toDisplayError(partsQuery.error || create.error || listQuery.error)}
+          error={toDisplayError(
+            partsQuery.error || sourceBomsQuery.error || sourceRevisionsQuery.error || create.error || listQuery.error,
+          )}
           onReload={reloadLatest}
         />
         {formError && (
@@ -324,42 +402,6 @@ const CreateBomModal: React.FC<{
           </p>
         )}
         <div>
-          <label htmlFor="pdm-bom-create-part" className="block text-xs font-semibold text-[#161616] mb-1">
-            루트 품목
-          </label>
-          <select
-            id="pdm-bom-create-part"
-            data-testid="pdm-bom-create-part"
-            value={rootPartId}
-            disabled={partsQuery.status === 'loading'}
-            onChange={(e) => setRootPartId(e.target.value)}
-            className="carbon-input"
-          >
-            <option value="">
-              {partsQuery.status === 'loading'
-                ? '품목 불러오는 중...'
-                : parts.length === 0
-                  ? '등록된 품목 없음 — 먼저 품목을 만드세요'
-                  : '루트 품목 선택'}
-            </option>
-            {parts.map((part) => (
-              <option key={part.id} value={part.id}>
-                {part.number} — {part.name} ({formatPdmRevisionLabel(part.revision.revisionLabel, part.revision.iteration)}{' '}
-                {LIFECYCLE_LABELS[part.revision.state]})
-              </option>
-            ))}
-          </select>
-          {selectedPart && (
-            <p className="text-[11px] text-[#525252] mt-1">
-              루트 개정{' '}
-              <span className="font-mono-num">
-                {formatPdmRevisionLabel(selectedPart.revision.revisionLabel, selectedPart.revision.iteration)}
-              </span>
-              으로 고정합니다. 같은 루트·용도의 BOM은 중복 생성할 수 없습니다.
-            </p>
-          )}
-        </div>
-        <div>
           <label htmlFor="pdm-bom-create-usage" className="block text-xs font-semibold text-[#161616] mb-1">
             용도
           </label>
@@ -367,15 +409,115 @@ const CreateBomModal: React.FC<{
             id="pdm-bom-create-usage"
             data-testid="pdm-bom-create-usage"
             value={usage}
-            onChange={(e) => setUsage(e.target.value as 'EBOM' | 'MBOM')}
+            onChange={(e) => {
+              setUsage(e.target.value as BomUsage);
+              setFormError(null);
+              create.clearError();
+            }}
             className="carbon-input"
           >
             <option value="EBOM">EBOM</option>
-            <option value="MBOM" disabled>
-              MBOM (후속 범위 · 생성 불가)
-            </option>
+            <option value="MBOM">MBOM (발행된 EBOM에서 만들기)</option>
           </select>
         </div>
+        {usage === 'MBOM' ? (
+          <>
+            <div>
+              <label htmlFor="pdm-mbom-create-source" className="block text-xs font-semibold text-[#161616] mb-1">
+                원본 EBOM
+              </label>
+              <select
+                id="pdm-mbom-create-source"
+                data-testid="pdm-mbom-create-source"
+                value={sourceBomId}
+                disabled={sourceBomsQuery.status === 'loading'}
+                onChange={(e) => {
+                  setSourceBomId(e.target.value);
+                  setSourceRevisionId('');
+                }}
+                className="carbon-input"
+              >
+                <option value="">
+                  {sourceBomsQuery.status === 'loading'
+                    ? 'EBOM 불러오는 중...'
+                    : sourceBoms.length === 0
+                      ? '등록된 EBOM 없음'
+                      : '원본 EBOM 선택'}
+                </option>
+                {sourceBoms.map((bom) => (
+                  <option key={bom.id} value={bom.id} disabled={partsWithMbom.has(bom.rootPartId)}>
+                    {bom.rootPartNumber} — {bom.rootPartName}
+                    {partsWithMbom.has(bom.rootPartId) && ' (MBOM 있음)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="pdm-mbom-create-revision" className="block text-xs font-semibold text-[#161616] mb-1">
+                발행된 원본 개정
+              </label>
+              <select
+                id="pdm-mbom-create-revision"
+                data-testid="pdm-mbom-create-revision"
+                value={sourceRevision?.revisionId ?? ''}
+                disabled={releasedRevisions.length === 0}
+                onChange={(e) => setSourceRevisionId(e.target.value)}
+                className="carbon-input"
+              >
+                {releasedRevisions.length === 0 && (
+                  <option value="">
+                    {!sourceBomId
+                      ? '원본 EBOM을 먼저 선택'
+                      : sourceRevisionsQuery.status === 'loading'
+                        ? '개정 불러오는 중...'
+                        : '발행된 개정 없음 — 먼저 ECO로 발행하세요'}
+                  </option>
+                )}
+                <BomRevisionOptions revisions={releasedRevisions} />
+              </select>
+              <p className="text-[11px] text-[#525252] mt-1">
+                원본의 직접 행을 복사해 1:1로 연결합니다. 만든 뒤에는 원본 개정을 바꿀 수 없습니다.
+              </p>
+            </div>
+          </>
+        ) : (
+          <div>
+            <label htmlFor="pdm-bom-create-part" className="block text-xs font-semibold text-[#161616] mb-1">
+              루트 품목
+            </label>
+            <select
+              id="pdm-bom-create-part"
+              data-testid="pdm-bom-create-part"
+              value={rootPartId}
+              disabled={partsQuery.status === 'loading'}
+              onChange={(e) => setRootPartId(e.target.value)}
+              className="carbon-input"
+            >
+              <option value="">
+                {partsQuery.status === 'loading'
+                  ? '품목 불러오는 중...'
+                  : parts.length === 0
+                    ? '등록된 품목 없음 — 먼저 품목을 만드세요'
+                    : '루트 품목 선택'}
+              </option>
+              {parts.map((part) => (
+                <option key={part.id} value={part.id}>
+                  {part.number} — {part.name} ({formatPdmRevisionLabel(part.revision.revisionLabel, part.revision.iteration)}{' '}
+                  {LIFECYCLE_LABELS[part.revision.state]})
+                </option>
+              ))}
+            </select>
+            {selectedPart && (
+              <p className="text-[11px] text-[#525252] mt-1">
+                루트 개정{' '}
+                <span className="font-mono-num">
+                  {formatPdmRevisionLabel(selectedPart.revision.revisionLabel, selectedPart.revision.iteration)}
+                </span>
+                으로 고정합니다. 같은 루트·용도의 BOM은 중복 생성할 수 없습니다.
+              </p>
+            )}
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           <Button variant="tertiary" size="md" onClick={onClose}>
             취소
@@ -384,7 +526,7 @@ const CreateBomModal: React.FC<{
             variant="primary"
             size="md"
             type="submit"
-            disabled={create.pending || !selectedPart || baseVersion === null || listQuery.status === 'refreshing'}
+            disabled={create.pending || (usage === 'MBOM' ? !sourceRevision : !selectedPart) || baseVersion === null || listQuery.status === 'refreshing'}
             data-testid="pdm-bom-create-submit"
           >
             {create.pending ? '만드는 중...' : 'BOM 만들기'}

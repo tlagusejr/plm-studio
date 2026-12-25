@@ -4,6 +4,7 @@ import { pdmApi } from '../../../api/pdm';
 import type {
   BomDetail,
   BomSummary,
+  BomUsage,
   Part,
   PdmItemResponse,
   PdmItemsResponse,
@@ -26,12 +27,14 @@ import { BomRevisionOptions } from './BomRevisionOptions';
 /** 자품목·고정 개정·하위 BOM 개정을 골라 초안 라인 하나를 만든다. 저장은 하지 않고 고른 값만 넘긴다. */
 export const BomPartPickerModal: React.FC<{
   scoped: PdmScope;
+  /** 행을 넣을 BOM의 용도. MBOM은 하위로 MBOM이나 발행된 EBOM을 고정할 수 있다. */
+  usage: BomUsage;
   mode: 'add' | 'replace';
   initialLine?: BomDraftLine;
   defaultSortNo: number;
   onClose: () => void;
   onSubmit: (line: BomDraftLine) => void;
-}> = ({ scoped, mode, initialLine, defaultSortNo, onClose, onSubmit }) => {
+}> = ({ scoped, usage, mode, initialLine, defaultSortNo, onClose, onSubmit }) => {
   const [partId, setPartId] = useState(initialLine?.childPartId ?? '');
   const [revisionId, setRevisionId] = useState(initialLine?.childPartRevisionId ?? '');
   const [childBomId, setChildBomId] = useState(initialLine?.childBomId ?? '');
@@ -56,9 +59,9 @@ export const BomPartPickerModal: React.FC<{
   });
   const bomsQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
     scopeId: scoped.id,
-    targetId: `bom-picker-boms:${partId || 'none'}`,
+    targetId: `bom-picker-boms:${usage}:${partId || 'none'}`,
     enabled: !!partId,
-    load: (ctx) => pdmApi.listBoms(scoped.id, partId, ctx),
+    load: (ctx) => pdmApi.listBoms(scoped.id, partId, ctx, usage === 'MBOM' ? 'ALL' : undefined),
   });
   const childBomRevisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
     scopeId: scoped.id,
@@ -77,7 +80,14 @@ export const BomPartPickerModal: React.FC<{
   const selectedPart = parts.find((part) => part.id === partId) ?? null;
   const revisions = revisionsQuery.data?.items ?? [];
   const childBoms = bomsQuery.data?.items ?? [];
-  const childBomRevisions = childBomRevisionsQuery.data?.items ?? [];
+  const childBomUsage =
+    childBoms.find((bom) => bom.id === childBomId)?.usage ??
+    (childBomId && childBomId === initialLine?.childBomId ? (initialLine.childBomUsage ?? null) : null);
+  /** MBOM의 하위 EBOM은 이미 발행된 개정만 고정할 수 있다. */
+  const releasedOnly = usage === 'MBOM' && childBomUsage === 'EBOM';
+  const childBomRevisions = (childBomRevisionsQuery.data?.items ?? []).filter(
+    (rev) => !releasedOnly || rev.state === 'RELEASED',
+  );
   const selectedRevision =
     revisions.find((rev) => rev.revisionId === revisionId) ??
     (selectedPart && selectedPart.revision.revisionId === revisionId ? selectedPart.revision : null);
@@ -114,6 +124,12 @@ export const BomPartPickerModal: React.FC<{
     if (revisionId !== detail.rootPartRevisionId) setRevisionId(detail.rootPartRevisionId);
   }, [childBomId, childBomRevisionId, childBomDetailQuery.data, revisionId]);
 
+  // 최신 개정이 발행 전인 EBOM은 이력을 받은 뒤 가장 최근 발행본을 고른다.
+  const newestReleasedId = releasedOnly ? childBomRevisions[0]?.revisionId : undefined;
+  useEffect(() => {
+    if (childBomId && !childBomRevisionId && newestReleasedId) setChildBomRevisionId(newestReleasedId);
+  }, [childBomId, childBomRevisionId, newestReleasedId]);
+
   const pickPart = (nextPartId: string) => {
     setPartId(nextPartId);
     setChildBomId('');
@@ -142,7 +158,8 @@ export const BomPartPickerModal: React.FC<{
     setChildBomId(bom.id);
     const preferredPinned =
       initialLine?.childBomId === bom.id && initialLine.childBomRevisionId ? initialLine.childBomRevisionId : null;
-    const nextRevisionId = preferredPinned ?? bom.revision.revisionId;
+    const latestAllowed = usage !== 'MBOM' || bom.usage === 'MBOM' || bom.revision.state === 'RELEASED';
+    const nextRevisionId = preferredPinned ?? (latestAllowed ? bom.revision.revisionId : '');
     setChildBomRevisionId(nextRevisionId);
     if (nextRevisionId === bom.revision.revisionId) setRevisionId(bom.rootPartRevisionId);
     setFormError(null);
@@ -200,6 +217,7 @@ export const BomPartPickerModal: React.FC<{
       childPartRevisionId: selectedRevision.revisionId,
       childBomId: childBomId || null,
       childBomRevisionId: childBomRevisionId || null,
+      childBomUsage,
       quantity: quantity.trim(),
       unit: unit.trim(),
       note,
@@ -292,6 +310,7 @@ export const BomPartPickerModal: React.FC<{
               <option value="">하위 BOM 없음</option>
               {childBoms.map((bom) => (
                 <option key={bom.id} value={bom.id}>
+                  {usage === 'MBOM' && `${bom.usage} · `}
                   {bom.rootPartNumber} {bom.rootPartName}
                 </option>
               ))}
@@ -335,7 +354,9 @@ export const BomPartPickerModal: React.FC<{
                         selectedChildBomRevision.revisionLabel,
                         selectedChildBomRevision.iteration,
                       )} (${LIFECYCLE_LABELS[selectedChildBomRevision.state]}) · ${selectedChildBomRevision.revisionId}`
-                    : '선택한 하위 BOM 개정이 없습니다.'}
+                    : releasedOnly && childBomRevisions.length === 0
+                      ? '발행된 개정이 없는 EBOM은 MBOM의 하위로 고정할 수 없습니다.'
+                      : '선택한 하위 BOM 개정이 없습니다.'}
               </p>
             ) : (
               <p className="text-[11px] text-[#525252]">하위 BOM을 연결하지 않습니다.</p>
@@ -400,7 +421,7 @@ export const BomPartPickerModal: React.FC<{
           />
         </div>
         <p className="text-[11px] text-[#525252]">
-          저장 전 새 행은 겹치지 않는 임시 lineKey를 쓰며 저장 요청에서 lineKey: null로 보냅니다. 저장되면 서버가 발급한 키로 선택을 옮깁니다.
+          저장 전 새 행은 겹치지 않는 임시 lineKey를 쓰며 저장 요청에서 {usage === 'MBOM' ? 'clientLineId로' : 'lineKey: null로'} 보냅니다. 저장되면 서버가 발급한 키로 선택을 옮깁니다.
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="tertiary" size="md" onClick={onClose}>

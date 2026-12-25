@@ -6,6 +6,7 @@ import { ECO_STATUS_LABELS, LIFECYCLE_LABELS, PDM_READONLY_REASON_LABELS } from 
 import { pdmApi } from '../../../api/pdm';
 import type {
   BomSummary,
+  BomUsage,
   Eco,
   EcoCreate,
   EcoItemInput,
@@ -312,6 +313,7 @@ const CreateEcoModal: React.FC<{
 interface EcoDraftItem extends EcoItemInput {
   /** 화면 표시용 식별 정보. 서버에 보낼 때는 toEcoItemInputs로 계약 필드만 추린다. */
   meta: {
+    usage: BomUsage | null;
     number: string;
     name: string;
     from: EcoRevisionRef | null;
@@ -335,6 +337,7 @@ function toDraftValue(eco: Eco): EcoDraftValue {
       fromRevisionId: item.from?.revisionId ?? null,
       toRevisionId: item.to.revisionId,
       meta: {
+        usage: item.usage ?? null,
         number: item.number,
         name: item.name,
         from: item.from,
@@ -656,7 +659,7 @@ const EcoDetailPanel: React.FC<{
                         <li key={`${entry.entityType}:${entry.entityId}`} className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="space-y-0.5 min-w-0">
                             <p className="font-medium text-[#161616]">
-                              <span className="font-mono-num mr-1.5">{entry.entityType}</span>
+                              <span className="font-mono-num mr-1.5">{entry.meta.usage ?? entry.entityType}</span>
                               <span className="font-mono-num">{entry.meta.number}</span>{' '}
                               <span>{entry.meta.name}</span>
                             </p>
@@ -728,7 +731,7 @@ const EcoDetailPanel: React.FC<{
                     <tbody>
                       {item.items.map((entry) => (
                         <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
-                          <td className="py-2 px-3 font-mono-num">{entry.entityType}</td>
+                          <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
                           <td className="py-2 px-3 font-mono-num">{entry.number}</td>
                           <td className="py-2 px-3">{entry.name}</td>
                           <td className="py-2 px-3">
@@ -813,7 +816,7 @@ const EcoItemPicker: React.FC<{
     scopeId: scoped.id,
     targetId: 'eco-picker-boms',
     enabled: entityType === 'BOM',
-    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx),
+    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx, 'ALL'),
   });
   const docsQuery = useScopedQuery<PdmItemsResponse<PdmDocument>>({
     scopeId: scoped.id,
@@ -863,7 +866,7 @@ const EcoItemPicker: React.FC<{
       : entityType === 'BOM'
         ? (bomsQuery.data?.items ?? []).map((b) => ({
             id: b.id,
-            label: `${b.rootPartNumber} ${b.rootPartName} · ${formatPdmRevisionLabel(b.revision.revisionLabel, b.revision.iteration)}`,
+            label: `${b.usage} · ${b.rootPartNumber} ${b.rootPartName} · ${formatPdmRevisionLabel(b.revision.revisionLabel, b.revision.iteration)}`,
           }))
         : (docsQuery.data?.items ?? []).map((d) => ({
             id: d.id,
@@ -905,6 +908,7 @@ const EcoItemPicker: React.FC<{
       fromRevisionId: fromRev?.revisionId ?? null,
       toRevisionId: toRev.revisionId,
       meta: {
+        usage: selectedBom?.usage ?? null,
         number,
         name,
         from: fromRev

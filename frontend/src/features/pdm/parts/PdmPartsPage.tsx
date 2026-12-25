@@ -9,6 +9,7 @@ import {
 } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
+  BomUsageFilter,
   Part,
   PartCreate,
   PartPut,
@@ -409,6 +410,7 @@ const PartDetailPanel: React.FC<{
   const [revisionModal, setRevisionModal] = useState<RevisionChange | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
   const [whereUsedOpen, setWhereUsedOpen] = useState(false);
+  const [whereUsedUsage, setWhereUsedUsage] = useState<BomUsageFilter>('EBOM');
 
   useEffect(() => {
     setValidationError(null);
@@ -429,9 +431,9 @@ const PartDetailPanel: React.FC<{
   });
   const whereUsedQuery = useScopedQuery<PdmItemsResponse<WhereUsedPath>>({
     scopeId: scoped.id,
-    targetId: `where-used:${partId}:${revisionParam ?? 'latest'}`,
+    targetId: `where-used:${partId}:${revisionParam ?? 'latest'}:${whereUsedUsage}`,
     enabled: whereUsedOpen,
-    load: (ctx) => pdmApi.listWhereUsed(scoped.id, partId, revisionParam, ctx),
+    load: (ctx) => pdmApi.listWhereUsed(scoped.id, partId, revisionParam, ctx, whereUsedUsage),
   });
 
   const item = detailQuery.data?.item ?? null;
@@ -804,17 +806,33 @@ const PartDetailPanel: React.FC<{
                   {revisionParam ? '선택한 고정 개정' : '최신 개정'}을 사용하는 상위 BOM 경로를 찾습니다.
                 </p>
               </div>
-              <Button
-                variant="tertiary"
-                size="sm"
-                data-testid="pdm-part-where-used-btn"
-                onClick={() => {
-                  if (whereUsedOpen) void whereUsedQuery.reload();
-                  else setWhereUsedOpen(true);
-                }}
-              >
-                {whereUsedOpen ? '다시 조회' : '역조회'}
-              </Button>
+              <div className="flex items-center gap-2">
+                <label htmlFor="pdm-part-where-used-usage" className="text-[11px] text-[#525252]">
+                  BOM 용도
+                </label>
+                <select
+                  id="pdm-part-where-used-usage"
+                  data-testid="pdm-part-where-used-usage"
+                  value={whereUsedUsage}
+                  onChange={(e) => setWhereUsedUsage(e.target.value as BomUsageFilter)}
+                  className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+                >
+                  <option value="EBOM">EBOM</option>
+                  <option value="MBOM">MBOM</option>
+                  <option value="ALL">모두</option>
+                </select>
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  data-testid="pdm-part-where-used-btn"
+                  onClick={() => {
+                    if (whereUsedOpen) void whereUsedQuery.reload();
+                    else setWhereUsedOpen(true);
+                  }}
+                >
+                  {whereUsedOpen ? '다시 조회' : '역조회'}
+                </Button>
+              </div>
             </div>
             {whereUsedOpen && (
               <div className="space-y-2" data-testid="pdm-where-used-panel">
@@ -822,7 +840,11 @@ const PartDetailPanel: React.FC<{
                 {whereUsedQuery.status === 'loading' ? (
                   <LoadingState label="역조회 경로를 찾는 중입니다..." />
                 ) : (whereUsedQuery.data?.items.length ?? 0) === 0 ? (
-                  <EmptyState title="이 품목을 사용하는 BOM이 없습니다." />
+                  <EmptyState
+                    title={
+                      whereUsedUsage === 'MBOM' ? '이 품목을 사용하는 MBOM이 없습니다.' : '이 품목을 사용하는 BOM이 없습니다.'
+                    }
+                  />
                 ) : (
                   <ol className="space-y-2">
                     {whereUsedQuery.data?.items.map((path, index) => (
@@ -844,6 +866,7 @@ const PartDetailPanel: React.FC<{
                                 {step.rootPartNumber} {formatPdmRevisionLabel(step.revisionLabel, step.iteration)}
                               </Link>
                               <StatusBadge tone={lifecycleTone(step.state)} label={LIFECYCLE_LABELS[step.state]} />
+                              <span className="text-[#525252]">{step.usage}</span>
                               <span className="text-[#525252]">
                                 수량 <span className="font-mono-num">{step.quantity}</span> · 라인{' '}
                                 <span className="font-mono-num">{step.lineKey.slice(0, 8)}</span>

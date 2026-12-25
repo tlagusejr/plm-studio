@@ -13,6 +13,10 @@ import type {
   BomRevisionCreate,
   BomSummary,
   BomTree,
+  BomUsageFilter,
+  MbomCreate,
+  MbomPut,
+  MbomSaveResult,
   MbomSourceDiff,
   DocumentCreate,
   DocumentDownload,
@@ -214,9 +218,10 @@ export const pdmApi = {
     partId: string,
     revisionId: string | null | undefined,
     ctx: RequestContext,
+    usage?: BomUsageFilter,
   ): Promise<PdmItemsResponse<WhereUsedPath>> {
     return requestJson<PdmItemsResponse<WhereUsedPath>>(
-      withQuery(`${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}/where-used`, { revisionId }),
+      withQuery(`${scopePath(scopeId)}/parts/${encodeURIComponent(partId)}/where-used`, { revisionId, usage }),
       { ctx },
     );
   },
@@ -274,8 +279,14 @@ export const pdmApi = {
   },
 
   // BOMs (9)
-  listBoms(scopeId: string, partId: string | null | undefined, ctx: RequestContext): Promise<PdmItemsResponse<BomSummary>> {
-    return requestJson<PdmItemsResponse<BomSummary>>(withQuery(`${scopePath(scopeId)}/boms`, { partId }), { ctx });
+  /** usage를 생략하면 서버가 EBOM만 준다. */
+  listBoms(
+    scopeId: string,
+    partId: string | null | undefined,
+    ctx: RequestContext,
+    usage?: BomUsageFilter,
+  ): Promise<PdmItemsResponse<BomSummary>> {
+    return requestJson<PdmItemsResponse<BomSummary>>(withQuery(`${scopePath(scopeId)}/boms`, { partId, usage }), { ctx });
   },
   createBom(
     scopeId: string,
@@ -367,6 +378,35 @@ export const pdmApi = {
     );
   },
 
+  /** 발행된 EBOM 개정을 원본으로 고정한 MBOM을 만든다. */
+  createMbom(
+    scopeId: string,
+    payload: MbomCreate,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<BomDetail>> {
+    return requestJson<PdmWriteResponse<BomDetail>>(`${scopePath(scopeId)}/boms/mbom`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  /** MBOM의 행과 원본 대응을 함께 저장한다. 일반 putBom은 MBOM을 거절한다. */
+  putMbom(
+    scopeId: string,
+    bomId: string,
+    payload: MbomPut,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<MbomSaveResult>> {
+    return requestJson<PdmWriteResponse<MbomSaveResult>>(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/mbom`, {
+      method: 'PUT',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
   /** MBOM이 고정한 원본과 같은 EBOM의 다른 발행 개정 비교. 대상이 null이면 최신 발행본이다. */
   getMbomSourceDiff(
     scopeId: string,
