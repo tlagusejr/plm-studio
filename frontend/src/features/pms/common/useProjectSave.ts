@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { isAbortError, type ApiError, type RequestContext } from '../../../api/client';
 import { useSession } from '../../../context/SessionContext';
 import { toBannerError } from './bannerError';
+import { publishProjectWrite, useProjectWriteSyncScope } from './projectWriteSync';
 
 export interface ProjectSaveOptions {
   setError: (error: ApiError | string | null) => void;
@@ -24,15 +25,31 @@ export interface ProjectSave {
   save: <R>(send: (ctx: RequestContext) => Promise<R>, handlers?: SaveHandlers<R>) => Promise<void>;
 }
 
+function extractWriteMeta(result: unknown): { projectId?: string; projectVersion?: number } {
+  if (!result || typeof result !== 'object') return {};
+  const record = result as Record<string, unknown>;
+  const projectId = typeof record.projectId === 'string' && record.projectId.length > 0 ? record.projectId : undefined;
+  const projectVersion =
+    typeof record.projectVersion === 'number' && Number.isFinite(record.projectVersion)
+      ? record.projectVersion
+      : undefined;
+  return { projectId, projectVersion };
+}
+
 /**
  * 프로젝트 화면의 저장. 폼이 없는 저장은 startForm을 부르지 않고 쓴다. 자동으로 다시 보내지 않는다.
  *
  * useScopedMutation은 화면이 사라지면 결과를 버려, 저장하는 사이 탭을 옮기면 프로젝트를 다시 읽지 못한다. 그래서 따로 둔다.
  */
 export function useProjectSave({ setError, reload }: ProjectSaveOptions): ProjectSave {
-  const { getRequestContext } = useSession();
+  const { sessionEpoch, getRequestContext } = useSession();
+  const syncScope = useProjectWriteSyncScope();
   const [saving, setSaving] = useState(false);
   const formSeqRef = useRef(0);
+  const epochRef = useRef(sessionEpoch);
+  const syncScopeRef = useRef(syncScope);
+  epochRef.current = sessionEpoch;
+  syncScopeRef.current = syncScope;
 
   const startForm = () => {
     formSeqRef.current += 1;
@@ -43,12 +60,28 @@ export function useProjectSave({ setError, reload }: ProjectSaveOptions): Projec
   const save: ProjectSave['save'] = async (send, { onSaved, onFailed } = {}) => {
     const formSeq = formSeqRef.current;
     const isSameForm = () => formSeqRef.current === formSeq;
+    const startEpoch = epochRef.current;
+    const startScope = syncScopeRef.current;
     setError(null);
     setSaving(true);
     try {
       const result = await send(getRequestContext());
       onSaved?.(result, isSameForm());
-      await reload?.();
+      const meta = extractWriteMeta(result);
+      const targetProjectId = meta.projectId ?? startScope?.projectId;
+      if (targetProjectId) {
+        publishProjectWrite({
+          sessionEpoch: startEpoch,
+          projectId: targetProjectId,
+          projectVersion: meta.projectVersion,
+          sourceId: startScope?.sourceId ?? null,
+        });
+      }
+      // 저장을 시작한 프로젝트 상세 화면이 이미 언마운트되었거나 다른 프로젝트·세션으로 떠난 경우
+      // 죽은 화면의 reload를 건너뛰고, 새로 복귀한 화면이 동기화 버스를 통해 재조회하도록 맡긴다.
+      if (!startScope || startScope.isActive()) {
+        await reload?.();
+      }
     } catch (err) {
       if (isAbortError(err) || !isSameForm()) return;
       setError(toBannerError(err));
