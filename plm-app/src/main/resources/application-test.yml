@@ -13,6 +13,9 @@ plm:
   demo-mode:
     enabled: ${PLM_DEMO:false}
     seed: ${PLM_SEED:false}
+  auth:
+    bcrypt-strength: 4
+    cookie-secure: false
   pdm:
     vault:
       enabled: true

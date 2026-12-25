@@ -16,13 +16,17 @@ import org.springframework.web.filter.OncePerRequestFilter
 import org.springframework.web.method.support.HandlerMethodArgumentResolver
 import org.springframework.web.method.support.ModelAndViewContainer
 import org.springframework.web.servlet.HandlerInterceptor
+import studio.plm.app.auth.AuthCookieSupport
 import studio.plm.app.config.DemoModeProperties
 import studio.plm.app.observability.SensitiveDataMasker
+import studio.plm.core.auth.AuthService
+import studio.plm.core.auth.PasswordHasher
 import studio.plm.core.common.ExpectedVersion
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.TraceContext
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -76,17 +80,44 @@ class TraceIdFilter : OncePerRequestFilter() {
 /**
  * 보호 API의 사용자 확인.
  *
- * 데모 모드에서만 X-Demo-User의 login을 활성 사용자로 해석한다. 꺼져 있으면 운영 인증이 연동되기 전까지
- * 모든 보호 API가 401이다. 업무 트랜잭션 밖에서 끝나므로 쓰기의 첫 SQL에 영향을 주지 않는다.
+ * 1) PLM_SESSION 쿠키가 있으면 SHA-256 해시 조회·미만료·미폐기·활성 사용자를 검증하고,
+ *    상태 변경 요청(POST/PUT/PATCH/DELETE)은 X-CSRF-Token을 상수 시간 비교로 검증한다.
+ * 2) 쿠키가 없고 데모 모드가 켜져 있으면 기존 X-Demo-User로 활성 사용자를 해석한다(CSRF 미적용).
+ * 3) 그 밖에는 401 UNAUTHENTICATED다.
+ * 업무 트랜잭션 밖에서 끝나므로 쓰기의 첫 SQL에 영향을 주지 않는다.
  */
 @Component
-class ActorInterceptor(private val demo: DemoModeProperties, private val users: UserService) : HandlerInterceptor {
+class ActorInterceptor(
+    private val demo: DemoModeProperties,
+    private val users: UserService,
+    private val authService: AuthService,
+    private val cookies: AuthCookieSupport,
+) : HandlerInterceptor {
     override fun preHandle(request: HttpServletRequest, response: HttpServletResponse, handler: Any): Boolean {
+        val sessionTokens = cookies.extractSessionTokens(request)
+        if (sessionTokens.size > 1) throw PlmException.unauthenticated()
+        if (sessionTokens.size == 1) {
+            val session = authService.authenticateSession(sessionTokens.single()) ?: throw PlmException.unauthenticated()
+            if (request.method.uppercase(Locale.ROOT) in MUTATING_METHODS) {
+                val csrfHeader = request.getHeaders(AuthCookieSupport.CSRF_HEADER).toList().singleOrNull()
+                if (csrfHeader.isNullOrBlank() || !PasswordHasher.constantTimeEquals(csrfHeader, session.csrfToken)) {
+                    throw PlmException.forbidden("CSRF 토큰이 유효하지 않습니다.")
+                }
+            }
+            request.setAttribute(ACTOR_ATTRIBUTE, session.actor)
+            request.setAttribute(AUTH_MODE_ATTRIBUTE, AUTH_MODE_SESSION)
+            request.setAttribute(MUST_CHANGE_PASSWORD_ATTRIBUTE, session.mustChangePassword)
+            TraceContext.setUserId(session.actor.userId)
+            return true
+        }
+
         if (!demo.enabled) throw PlmException.unauthenticated()
         val headers = request.getHeaders(DEMO_USER_HEADER).toList()
         val login = headers.singleOrNull()?.takeIf { it.isNotBlank() } ?: throw PlmException.unauthenticated()
         val actor = users.findActiveActor(login) ?: throw PlmException.unauthenticated("활성 사용자가 아닙니다.")
         request.setAttribute(ACTOR_ATTRIBUTE, actor)
+        request.setAttribute(AUTH_MODE_ATTRIBUTE, AUTH_MODE_DEMO)
+        request.setAttribute(MUST_CHANGE_PASSWORD_ATTRIBUTE, false)
         TraceContext.setUserId(actor.userId)
         return true
     }
@@ -94,6 +125,11 @@ class ActorInterceptor(private val demo: DemoModeProperties, private val users: 
     companion object {
         const val DEMO_USER_HEADER = "X-Demo-User"
         const val ACTOR_ATTRIBUTE = "studio.plm.actor"
+        const val AUTH_MODE_ATTRIBUTE = "studio.plm.authMode"
+        const val MUST_CHANGE_PASSWORD_ATTRIBUTE = "studio.plm.mustChangePassword"
+        const val AUTH_MODE_SESSION = "SESSION"
+        const val AUTH_MODE_DEMO = "DEMO"
+        private val MUTATING_METHODS = setOf("POST", "PUT", "PATCH", "DELETE")
     }
 }
 

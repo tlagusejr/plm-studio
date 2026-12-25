@@ -96,9 +96,30 @@ export interface RequestContext {
   signal?: AbortSignal;
 }
 
+export const CSRF_COOKIE_NAME = 'PLM_CSRF';
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+export function readCookie(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      const raw = trimmed.slice(prefix.length);
+      if (!raw) return null;
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
+  }
+  return null;
+}
+
 function buildHeaders(
   ctx: RequestContext | undefined,
-  options: { ifMatchVersion?: number; omitDemoUser?: boolean; accept?: string; contentType?: string } = {},
+  options: { method?: string; ifMatchVersion?: number; omitDemoUser?: boolean; accept?: string; contentType?: string } = {},
 ): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: options.accept ?? 'application/json',
@@ -111,6 +132,13 @@ function buildHeaders(
   }
   if (options.contentType) {
     headers['Content-Type'] = options.contentType;
+  }
+  const method = (options.method ?? 'GET').toUpperCase();
+  if (MUTATING_METHODS.has(method)) {
+    const csrfToken = readCookie(CSRF_COOKIE_NAME);
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
   }
   return headers;
 }
@@ -174,6 +202,7 @@ export async function requestJson<T>(
 ): Promise<T> {
   const { method = 'GET', body, ifMatchVersion, ctx, omitDemoUser = false } = options;
   const headers = buildHeaders(ctx, {
+    method,
     ifMatchVersion,
     omitDemoUser,
     contentType: body !== undefined ? 'application/json' : undefined,
@@ -184,6 +213,7 @@ export async function requestJson<T>(
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: 'same-origin',
       signal: ctx?.signal,
     }),
   );
@@ -201,12 +231,13 @@ export async function requestForm<T>(
   } = {},
 ): Promise<T> {
   const { method = 'POST', ifMatchVersion, ctx } = options;
-  const headers = buildHeaders(ctx, { ifMatchVersion });
+  const headers = buildHeaders(ctx, { method, ifMatchVersion });
   const res = await explainNetworkFailure(
     fetch(`${API_BASE}${path}`, {
       method,
       headers,
       body: formData,
+      credentials: 'same-origin',
       signal: ctx?.signal,
     }),
   );
@@ -219,11 +250,12 @@ export async function requestBlob(
   options: { ctx?: RequestContext; ifMatchVersion?: number; accept?: string } = {},
 ): Promise<DocumentDownload> {
   const { ctx, ifMatchVersion, accept = 'application/octet-stream' } = options;
-  const headers = buildHeaders(ctx, { ifMatchVersion, accept });
+  const headers = buildHeaders(ctx, { method: 'GET', ifMatchVersion, accept });
   const res = await explainNetworkFailure(
     fetch(`${API_BASE}${path}`, {
       method: 'GET',
       headers,
+      credentials: 'same-origin',
       signal: ctx?.signal,
     }),
   );

@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.app.config.DemoModeProperties
+import studio.plm.core.auth.AuthProperties
+import studio.plm.core.auth.AuthService
 import studio.plm.core.user.SystemRole
 import studio.plm.core.user.UserService
 import studio.plm.pdm.api.PdmDemoContributor
@@ -41,13 +43,21 @@ class DemoSeedRunner(private val demo: DemoModeProperties, private val seeds: De
     }
 }
 
-/** 데모 계정 7개. 이미 있는 login은 건너뛰어 사용자가 고친 값을 유지한다. */
+/** 데모 계정 7개. 이미 있는 login은 건너뛰어 사용자가 고친 값을 유지한다. PLM_DEMO_PASSWORD가 주입된 경우에만 비밀번호 자격 증명을 시드한다. */
 @Component
 @Order(10)
-class DemoUserSeedContributor(private val users: UserService) : DemoContributor {
+class DemoUserSeedContributor(
+    private val users: UserService,
+    private val authProperties: AuthProperties,
+    private val authService: AuthService,
+) : DemoContributor {
     override fun seed() {
+        val demoPassword = authProperties.demoPassword.takeIf { it.isNotBlank() }
         ACCOUNTS.forEach { (login, displayName, role) ->
-            if (users.findByLogin(login) == null) users.create(login, displayName, role)
+            val user = users.findByLogin(login) ?: users.create(login, displayName, role)
+            if (demoPassword != null) {
+                authService.ensureCredentialIfAbsent(user.id, demoPassword, mustChangePassword = false)
+            }
         }
     }
 

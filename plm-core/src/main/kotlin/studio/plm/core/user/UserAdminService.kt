@@ -6,12 +6,15 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.audit.AuditView
+import studio.plm.core.auth.CoreAuthSessionRepository
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ExternalArtifactRef
 import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ScopeRef
 import studio.plm.core.event.TransactionGuard
+import studio.plm.core.time.nowUtc
+import java.time.Clock
 
 /** 관리자 화면의 사용자. version은 사용자마다 따로이며 다음 쓰기의 If-Match 값이다. */
 data class AdminUser(
@@ -34,6 +37,8 @@ class UserAdminService(
     private val users: CoreUserRepository,
     private val creator: UserService,
     private val audit: AuditLogService,
+    private val authSessions: CoreAuthSessionRepository,
+    private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
     private val tx = TransactionTemplate(transactionManager)
@@ -76,6 +81,7 @@ class UserAdminService(
                 Change("USER_REACTIVATED", INACTIVE, ACTIVE)
             } else {
                 user.deactivate()
+                authSessions.revokeAllActiveByUserId(user.id, clock.nowUtc())
                 Change("USER_DEACTIVATED", ACTIVE, INACTIVE)
             }
         }

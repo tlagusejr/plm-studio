@@ -11,16 +11,19 @@ import {
   GitBranch,
   History,
   Home,
+  KeyRound,
   Layers,
+  LogOut,
   Menu,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { STAGE_LABELS } from '../api/labels';
-import { StatusBadge } from '../components/CarbonUI';
+import { Button, StatusBadge } from '../components/CarbonUI';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
+import { ChangePasswordModal } from '../features/auth/ChangePasswordModal';
 
 const PDM_NAV = [
   { to: '/pdm/parts', label: '품목', icon: Box },
@@ -44,14 +47,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     demoLoading,
     currentLogin,
     currentUser,
+    mustChangePassword,
     projects,
     switchUser,
+    logout,
   } = useSession();
   const { confirmLeave } = useUnsavedChanges();
 
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
 
   // Close mobile drawer on route change or user switch
   useEffect(() => {
@@ -242,8 +249,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </div>
 
-        {/* Demo User Switcher */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Demo User Switcher or Real Auth Account Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
           {demoAvailable ? (
             <div className="flex items-center gap-1.5">
               <UserCheck className="w-4 h-4 text-[#0f62fe] hidden sm:block" aria-hidden="true" />
@@ -280,6 +287,41 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 )}
               </select>
             </div>
+          ) : currentUser ? (
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0" data-testid="auth-user-controls">
+              <span
+                data-testid="auth-user-name"
+                title={`${currentUser.displayName} (${currentUser.login})`}
+                className="text-xs font-medium text-[#161616] bg-[#f4f4f4] border border-[#e0e0e0] px-2 py-1 max-w-[110px] sm:max-w-[200px] truncate"
+              >
+                <span className="sm:hidden">{currentUser.displayName}</span>
+                <span className="hidden sm:inline">
+                  {currentUser.displayName} ({currentUser.login})
+                </span>
+              </span>
+              <Button
+                variant="tertiary"
+                size="sm"
+                aria-label="비밀번호 변경"
+                data-testid="open-change-password-btn"
+                onClick={() => setPasswordModalOpen(true)}
+                className="h-8 px-2 sm:px-3"
+              >
+                <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">비밀번호 변경</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label="로그아웃"
+                data-testid="logout-btn"
+                onClick={() => confirmLeave(() => { void logout(); })}
+                className="h-8 px-2 sm:px-3"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">로그아웃</span>
+              </Button>
+            </div>
           ) : (
             <span
               data-testid="demo-disabled-notice"
@@ -315,9 +357,48 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
         {/* Main Content */}
         <main className="flex-1 min-w-0 bg-white p-4 sm:p-6 overflow-x-hidden">
-          <div className="max-w-[1440px] mx-auto">{children}</div>
+          <div className="max-w-[1440px] mx-auto space-y-4">
+            {!demoAvailable && currentUser && mustChangePassword && (
+              <div
+                role="status"
+                data-testid="must-change-password-banner"
+                className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-4 py-3 text-xs text-[#161616] flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>초기 비밀번호를 사용 중입니다. 보안을 위해 새 비밀번호로 변경해 주세요.</span>
+                <Button variant="primary" size="sm" onClick={() => setPasswordModalOpen(true)}>
+                  지금 변경
+                </Button>
+              </div>
+            )}
+            {passwordNotice && (
+              <div
+                role="status"
+                data-testid="password-changed-notice"
+                className="border border-[#198038] border-l-4 bg-white px-4 py-3 text-xs text-[#161616] flex items-center justify-between gap-2"
+              >
+                <span>{passwordNotice}</span>
+                <button
+                  type="button"
+                  aria-label="알림 닫기"
+                  onClick={() => setPasswordNotice(null)}
+                  className="text-[#525252] hover:text-[#161616] p-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            {children}
+          </div>
         </main>
       </div>
+
+      {!demoAvailable && currentUser && (
+        <ChangePasswordModal
+          open={passwordModalOpen}
+          onClose={() => setPasswordModalOpen(false)}
+          onChanged={() => setPasswordNotice('비밀번호가 변경되었습니다. 다른 기기의 세션은 모두 종료되었습니다.')}
+        />
+      )}
     </div>
   );
 };

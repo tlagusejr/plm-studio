@@ -7,6 +7,7 @@ dependencies {
     api(libs.spring.boot.starter.data.jpa)
     api(libs.spring.boot.starter.validation)
     implementation(libs.kotlin.reflect)
+    implementation(libs.spring.security.crypto)
 
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.junit.jupiter)
