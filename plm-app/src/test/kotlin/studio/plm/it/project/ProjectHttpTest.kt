@@ -237,6 +237,17 @@ class ProjectHttpTest : ProjectFixture() {
         assertThat(last("PROJECT_CANCELLED")).isEqualTo("ACTIVE" to "CANCELLED: 사업 종료")
     }
 
+    @Test fun ownerAndMemberErrorsIdentifyTheirOwnInputFields() {
+        val ownerError = call("PUT", "$path/owner", body = mapOf("ownerId" to uid(outsider))).expect(400)
+        val memberError = call("PUT", "$path/members/${UUID.randomUUID()}", body = mapOf("role" to "PM")).expect(400)
+        for ((error, field) in listOf(ownerError to "ownerId", memberError to "userId")) {
+            assertThat(error["code"].asText()).isEqualTo("INVALID_INPUT")
+            assertThat(error["violations"].map { it["code"].asText() to it["field"].asText() })
+                .containsExactly("REFERENCE_NOT_FOUND" to field)
+        }
+        assertThat(get(path)["projectVersion"].asLong()).isEqualTo(version)
+    }
+
     @Test fun changeOwner() {
         val owner = mapOf("ownerId" to uid(viewer))
         assertThat(call("PUT", "$path/owner", body = owner).expect(400)["violations"][0]["code"].asText()).isEqualTo("OWNER_ROLE_FIXED")
