@@ -22,6 +22,7 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -77,6 +78,7 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
+  const { hasUnsaved } = useUnsavedChanges();
   const ecrParam = searchParams.get('ecr');
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -182,7 +184,7 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         onStale={() => void listQuery.reload()}
         onCreated={(ecr) => {
           setCreateOpen(false);
-          selectEcr(ecr.id);
+          if (!hasUnsaved()) selectEcr(ecr.id);
           void listQuery.reload();
         }}
       />

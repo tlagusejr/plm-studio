@@ -783,6 +783,7 @@ test.describe('PDM Wave 2 Real-API E2E Flows', () => {
       // 사용자 전환: 편집 중 초안·선택이 남지 않고 이전 사용자의 데이터가 사라진다.
       await pageA.getByTestId('pdm-part-edit-name').fill('저장하지 않은 초안');
       await pageA.getByTestId('demo-user-select').selectOption('viewer');
+      await pageA.getByTestId('unsaved-leave-btn').click();
       await waitForFontsAndIdle(pageA);
       await expect(pageA).not.toHaveURL(/part=/);
       await expect(pageA.getByText('품목을 선택하세요.')).toBeVisible();

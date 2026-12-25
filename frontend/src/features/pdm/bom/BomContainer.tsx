@@ -29,6 +29,7 @@ import {
 } from '../contract/bomView';
 import { Button, ErrorBanner, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useUnsavedChanges, useUnsavedGuard } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import { draftConflict } from '../common/pdmDraftState';
 import { PdmRevisionBadge } from '../common/PdmRevisionBadge';
@@ -217,6 +218,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     }
     return result;
   }, [clientFieldErrors, serverFieldErrors]);
+
+  const discardDraft = () => {
+    draft.discard();
+    save.clearError();
+    setServerFieldErrors({});
+    setClientSaveError(null);
+    setDiscardOpen(false);
+  };
+  const { hasUnsaved } = useUnsavedChanges();
+  useUnsavedGuard(permission.mode === 'edit' && draft.dirty, discardDraft);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
@@ -719,13 +730,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             variant="danger"
             size="md"
             data-testid="pdm-bom-discard-confirm"
-            onClick={() => {
-              draft.discard();
-              save.clearError();
-              setServerFieldErrors({});
-              setClientSaveError(null);
-              setDiscardOpen(false);
-            }}
+            onClick={discardDraft}
           >
             버리기
           </Button>
@@ -760,7 +765,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 if (outcome.kind === 'applied') {
                   setRevisionModal(null);
                   setRevisionNote('');
-                  onSelectRevision(null);
+                  if (!hasUnsaved()) onSelectRevision(null);
                   await dataQuery.reload();
                   await revisionsQuery.reload();
                   onListChanged();

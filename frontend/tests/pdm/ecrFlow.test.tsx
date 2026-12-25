@@ -268,6 +268,7 @@ describe('ECR flows', () => {
     await user.type(title, '비공개 초안');
     await user.click(screen.getByTestId('pdm-ecr-save-btn'));
     await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
+    await user.click(screen.getByTestId('unsaved-leave-btn'));
     await screen.findByText('ECR을 선택하세요.');
 
     await act(async () => {

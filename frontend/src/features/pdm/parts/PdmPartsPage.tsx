@@ -24,6 +24,7 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { revisionLockedReason } from '../common/pdmDraftState';
@@ -76,6 +77,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
 
+  const { hasUnsaved } = useUnsavedChanges();
   const partParam = searchParams.get('part');
   const revisionParam = searchParams.get('revision');
   const q = searchParams.get('q') ?? '';
@@ -235,11 +237,13 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         listQuery={listQuery}
         onCreated={(part) => {
           setCreateOpen(false);
-          updateParams((next) => {
-            next.set('part', part.id);
-            next.delete('revision');
-            next.delete('q');
-          });
+          if (!hasUnsaved()) {
+            updateParams((next) => {
+              next.set('part', part.id);
+              next.delete('revision');
+              next.delete('q');
+            });
+          }
           void listQuery.reload();
         }}
       />
@@ -406,6 +410,7 @@ const PartDetailPanel: React.FC<{
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
+  const { hasUnsaved } = useUnsavedChanges();
   const targetId = `part:${partId}:${revisionParam ?? 'latest'}`;
   const [revisionModal, setRevisionModal] = useState<RevisionChange | null>(null);
   /** 개정 창을 열 때의 최신 개정. 다시 읽은 뒤 달라졌으면 이미 다른 개정이 생긴 것이다. */
@@ -917,7 +922,7 @@ const PartDetailPanel: React.FC<{
                   if (outcome.kind === 'applied') {
                     setRevisionModal(null);
                     setRevisionNote('');
-                    if (revisionParam) showRevision(null);
+                    if (revisionParam && !hasUnsaved()) showRevision(null);
                     await detailQuery.reload();
                     await revisionsQuery.reload();
                     await listQuery.reload();

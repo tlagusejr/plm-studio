@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { LoadingState } from './components/CarbonUI';
 import { SessionProvider } from './context/SessionContext';
+import { UnsavedChangesProvider } from './context/UnsavedChangesContext';
 import { AdminPage } from './features/admin/AdminPage';
 import { PdmEcnPage } from './features/pdm/change/PdmEcnPage';
 import { PdmEcoPage } from './features/pdm/change/PdmEcoPage';
@@ -20,35 +21,37 @@ import { AppShell } from './shell/AppShell';
 const PdmBomPage = React.lazy(() => import('./features/pdm/bom/PdmBomPage'));
 
 export const AppRoutes: React.FC = () => (
-  <AppShell>
-    <Routes>
-      <Route path="/" element={<Navigate to="/dashboard" replace />} />
-      <Route path="/dashboard" element={<DashboardPage />} />
-      <Route path="/projects" element={<ProjectsPage />} />
-      <Route path="/projects/:id" element={<ProjectDetailPage />} />
-      <Route path="/projects/:id/:tab" element={<ProjectDetailPage />} />
-      <Route path="/approvals" element={<ApprovalsPage />} />
-      <Route path="/tickets" element={<TicketsPage />} />
-      <Route path="/pdm" element={<Navigate to="/pdm/parts" replace />} />
-      <Route path="/pdm/parts" element={<PdmPartsPage />} />
-      <Route
-        path="/pdm/bom"
-        element={
-          <Suspense fallback={<LoadingState label="BOM 화면을 불러오는 중입니다..." />}>
-            <PdmBomPage />
-          </Suspense>
-        }
-      />
-      <Route path="/pdm/documents" element={<PdmDocumentsPage />} />
-      <Route path="/pdm/ecr" element={<PdmEcrPage />} />
-      <Route path="/pdm/eco" element={<PdmEcoPage />} />
-      <Route path="/pdm/ecn" element={<PdmEcnPage />} />
-      <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
-      <Route path="/admin/users" element={<AdminPage tab="users" />} />
-      <Route path="/admin/audit" element={<AdminPage tab="audit" />} />
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
-    </Routes>
-  </AppShell>
+  <UnsavedChangesProvider>
+    <AppShell>
+      <Routes>
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/projects/:id" element={<ProjectDetailPage />} />
+        <Route path="/projects/:id/:tab" element={<ProjectDetailPage />} />
+        <Route path="/approvals" element={<ApprovalsPage />} />
+        <Route path="/tickets" element={<TicketsPage />} />
+        <Route path="/pdm" element={<Navigate to="/pdm/parts" replace />} />
+        <Route path="/pdm/parts" element={<PdmPartsPage />} />
+        <Route
+          path="/pdm/bom"
+          element={
+            <Suspense fallback={<LoadingState label="BOM 화면을 불러오는 중입니다..." />}>
+              <PdmBomPage />
+            </Suspense>
+          }
+        />
+        <Route path="/pdm/documents" element={<PdmDocumentsPage />} />
+        <Route path="/pdm/ecr" element={<PdmEcrPage />} />
+        <Route path="/pdm/eco" element={<PdmEcoPage />} />
+        <Route path="/pdm/ecn" element={<PdmEcnPage />} />
+        <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
+        <Route path="/admin/users" element={<AdminPage tab="users" />} />
+        <Route path="/admin/audit" element={<AdminPage tab="audit" />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      </Routes>
+    </AppShell>
+  </UnsavedChangesProvider>
 );
 
 export const App: React.FC = () => (
