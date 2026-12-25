@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Edit2, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
-import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
   ALLOWED_TICKET_TRANSITIONS,
   SEVERITY_LABELS,
@@ -22,6 +21,7 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { useProjectQuery } from '../common/useProjectQuery';
 
 interface TicketsPanelProps {
   project: Project;
@@ -74,9 +74,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 }) => {
   const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
 
-  const [tickets, setTickets] = useState<Ticket[]>([]);
   const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | string | null>(null);
 
   const [kindFilter, setKindFilter] = useState<TicketKind | ''>(initialFilter?.kind ?? '');
@@ -103,13 +101,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const [status, setStatus] = useState<TicketStatus>('OPEN');
   const [saving, setSaving] = useState(false);
 
-  const epochRef = useRef(sessionEpoch);
-  const projectIdRef = useRef(project.id);
-  const loadSeqRef = useRef(0);
   // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
   const formSeqRef = useRef(0);
-  epochRef.current = sessionEpoch;
-  projectIdRef.current = project.id;
 
   useEffect(() => {
     setModalOpen(false);
@@ -135,40 +128,26 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     return f;
   }, [kindFilter, statusFilter, gateFilter, blockingFilter]);
 
-  const loadTickets = useCallback(async () => {
-    const reqEpoch = epochRef.current;
-    const reqProjectId = project.id;
-    const seq = ++loadSeqRef.current;
-    const isCurrent = () =>
-      loadSeqRef.current === seq &&
-      epochRef.current === reqEpoch &&
-      projectIdRef.current === reqProjectId;
-    const baseCtx = getRequestContext();
-    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
-    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
-
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await plmApi.listTickets(reqProjectId, activeFilter, ctx);
-      if (!isCurrent()) return;
-      setTickets(res.items);
+  const {
+    data: ticketList,
+    loading,
+    reload: loadTickets,
+  } = useProjectQuery({
+    projectId: project.id,
+    targetId: 'tickets',
+    // 필터를 바꾼 조회가 실패하면 마지막 목록이 오류와 함께 남도록 targetId가 아니라 여기에 넣는다.
+    reloadKey: JSON.stringify([project.projectVersion, activeFilter]),
+    load: (ctx) => {
+      setError(null);
+      return plmApi.listTickets(project.id, activeFilter, ctx);
+    },
+    onLoaded: (res) => {
       setTicketsVersion(res.projectVersion);
-      if (res.projectVersion > project.projectVersion && onRemoteVersionDetected) {
-        onRemoteVersionDetected(res.projectVersion);
-      }
-    } catch (err) {
-      if (isAbortError(err) || !isCurrent()) return;
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      cleanup();
-      if (isCurrent()) setLoading(false);
-    }
-  }, [project.id, project.projectVersion, activeFilter, getRequestContext, onRemoteVersionDetected]);
-
-  useEffect(() => {
-    void loadTickets();
-  }, [loadTickets, sessionEpoch]);
+      if (res.projectVersion > project.projectVersion) onRemoteVersionDetected?.(res.projectVersion);
+    },
+    onFailed: setError,
+  });
+  const tickets = ticketList?.items ?? [];
 
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();

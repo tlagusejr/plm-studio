@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2, UserPlus, Ban, Save } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
-import { createLinkedAbortController } from '../../../api/dateUtils';
 import { formatUtcDateTime, ROLE_LABELS } from '../../../api/labels';
-import type { Audit, Member, ModuleLink, Project, ProjectRole, Violation } from '../../../api/types';
+import type { Member, Project, ProjectRole, Violation } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { useProjectQuery } from '../common/useProjectQuery';
 import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
 
 interface OverviewTabProps {
@@ -57,14 +57,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
 
-  const [audits, setAudits] = useState<Audit[]>([]);
-  const [links, setLinks] = useState<ModuleLink[]>([]);
-  const [loadingTrace, setLoadingTrace] = useState(true);
   const [actionError, setActionError] = useState<ApiError | string | null>(null);
 
   const epochRef = useRef(sessionEpoch);
   const projectIdRef = useRef(project.id);
-  const traceSeqRef = useRef(0);
   // Snapshot that the current draft started from; dirty drafts keep both input values and formBaseVersion
   const baseSnapshotRef = useRef({
     name: project.name,
@@ -122,44 +118,22 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     setActionError(null);
   }, [sessionEpoch]);
 
-  const loadTrace = useCallback(async () => {
-    const reqEpoch = epochRef.current;
-    const reqProjectId = project.id;
-    const seq = ++traceSeqRef.current;
-    const isCurrent = () =>
-      traceSeqRef.current === seq &&
-      epochRef.current === reqEpoch &&
-      projectIdRef.current === reqProjectId;
-    const baseCtx = getRequestContext();
-    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
-    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
-
-    setLoadingTrace(true);
-    try {
-      const [auditRes, linkRes] = await Promise.all([
-        plmApi.listAudit(reqProjectId, ctx),
-        plmApi.listLinks(reqProjectId, ctx),
-      ]);
-      if (!isCurrent()) return;
-      setAudits(auditRes.items);
-      setLinks(linkRes.items);
-
+  // 읽지 못하면 오류를 띄우지 않고 마지막 기록을 남긴다.
+  const { data: trace, loading: loadingTrace } = useProjectQuery({
+    projectId: project.id,
+    targetId: 'trace',
+    reloadKey: `${project.projectVersion}:${reloadToken}`,
+    load: async (ctx) => {
+      const [audit, link] = await Promise.all([plmApi.listAudit(project.id, ctx), plmApi.listLinks(project.id, ctx)]);
+      return { audits: audit.items, links: link.items, projectVersion: Math.max(audit.projectVersion, link.projectVersion) };
+    },
+    onLoaded: (res) => {
       // Never silently overwrite editable snapshot projectVersion from auxiliary GETs!
-      const observedVersion = Math.max(auditRes.projectVersion, linkRes.projectVersion);
-      if (observedVersion > project.projectVersion) {
-        onRemoteVersionDetected(observedVersion);
-      }
-    } catch (err) {
-      if (isAbortError(err) || !isCurrent()) return;
-    } finally {
-      cleanup();
-      if (isCurrent()) setLoadingTrace(false);
-    }
-  }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
-
-  useEffect(() => {
-    void loadTrace();
-  }, [loadTrace, reloadToken]);
+      if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
+    },
+  });
+  const audits = trace?.audits ?? [];
+  const links = trace?.links ?? [];
 
   const handleSaveMeta = async (e: React.FormEvent) => {
     e.preventDefault();

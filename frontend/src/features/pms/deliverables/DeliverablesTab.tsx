@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, History, Plus, Send, Edit2, RefreshCw } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
-import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
   formatBytes,
   formatUtcDateTime,
@@ -13,6 +12,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, Tabl
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
 import { useApproverSelection } from '../common/useApproverSelection';
+import { useProjectQuery } from '../common/useProjectQuery';
 
 interface DeliverablesTabProps {
   project: Project;
@@ -71,16 +71,11 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 }) => {
   const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
 
-  const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
   const [listVersion, setListVersion] = useState<number>(project.projectVersion);
-  const [listLoaded, setListLoaded] = useState<boolean>(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | string | null>(null);
   const [gateFilter, setGateFilter] = useState<string>(initialGateId || 'ALL');
 
   const [selectedDeliverableId, setSelectedDeliverableId] = useState<string | null>(highlightDeliverableId ?? null);
-  const [revisions, setRevisions] = useState<Revision[]>([]);
-  const [loadingRevisions, setLoadingRevisions] = useState(false);
 
   // Create/Edit Slot Modal (baseVersion pinned to list snapshot version when modal opens)
   const [slotModalOpen, setSlotModalOpen] = useState(false);
@@ -109,17 +104,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
   const [submittingRev, setSubmittingRev] = useState(false);
 
-  const epochRef = useRef(sessionEpoch);
-  const projectIdRef = useRef(project.id);
   const selectedIdRef = useRef(selectedDeliverableId);
-  const listSeqRef = useRef(0);
-  const revSeqRef = useRef(0);
-  const revAbortRef = useRef<(() => void) | null>(null);
   // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
   const formSeqRef = useRef(0);
 
-  epochRef.current = sessionEpoch;
-  projectIdRef.current = project.id;
   selectedIdRef.current = selectedDeliverableId;
 
   useEffect(() => {
@@ -141,91 +129,30 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setError(null);
   }, [sessionEpoch]);
 
-  const loadDeliverables = useCallback(async () => {
-    const reqEpoch = epochRef.current;
-    const reqProjectId = project.id;
-    const seq = ++listSeqRef.current;
-    const isCurrent = () =>
-      listSeqRef.current === seq &&
-      epochRef.current === reqEpoch &&
-      projectIdRef.current === reqProjectId;
-    const baseCtx = getRequestContext();
-    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
-    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
-
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await plmApi.listDeliverables(reqProjectId, ctx);
-      if (!isCurrent()) return;
-      setDeliverables(res.items);
+  const {
+    data: list,
+    loading,
+    reload: loadDeliverables,
+  } = useProjectQuery({
+    projectId: project.id,
+    targetId: 'deliverables',
+    reloadKey: project.projectVersion,
+    load: (ctx) => {
+      setError(null);
+      return plmApi.listDeliverables(project.id, ctx);
+    },
+    onLoaded: (res) => {
       setListVersion(res.projectVersion);
-      setListLoaded(true);
-
-      if (res.projectVersion > project.projectVersion) {
-        onRemoteVersionDetected(res.projectVersion);
-      }
-
+      if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
       // Only keep a selectedDeliverableId that actually exists in loaded deliverables (prevents 404 on invalid/gateId highlight)
       setSelectedDeliverableId((prev) => {
         if (prev && res.items.some((d) => d.id === prev)) return prev;
         return res.items[0]?.id ?? null;
       });
-    } catch (err) {
-      if (isAbortError(err) || !isCurrent()) return;
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      cleanup();
-      if (isCurrent()) setLoading(false);
-    }
-  }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
-
-  const loadRevisions = useCallback(
-    async (deliverableId: string) => {
-      // Abort any previous in-flight /revisions request immediately
-      revAbortRef.current?.();
-
-      const reqEpoch = epochRef.current;
-      const reqProjectId = project.id;
-      const seq = ++revSeqRef.current;
-      const isCurrent = () =>
-        revSeqRef.current === seq &&
-        epochRef.current === reqEpoch &&
-        projectIdRef.current === reqProjectId &&
-        selectedIdRef.current === deliverableId;
-      const baseCtx = getRequestContext();
-      const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
-      const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
-
-      revAbortRef.current = () => {
-        controller.abort();
-        cleanup();
-      };
-
-      setRevisions([]);
-      setLoadingRevisions(true);
-      try {
-        const res = await plmApi.listRevisions(reqProjectId, deliverableId, ctx);
-        if (!isCurrent()) return;
-        setRevisions(res.items);
-        // Auxiliary GET /revisions MUST NOT overwrite listVersion or projectVersion!
-        if (res.projectVersion > listVersion) {
-          onRemoteVersionDetected(res.projectVersion);
-        }
-      } catch (err) {
-        if (isAbortError(err) || !isCurrent()) return;
-        setError(err instanceof ApiError ? err : String(err));
-      } finally {
-        cleanup();
-        if (isCurrent()) setLoadingRevisions(false);
-      }
     },
-    [project.id, listVersion, getRequestContext, onRemoteVersionDetected],
-  );
-
-  useEffect(() => {
-    void loadDeliverables();
-  }, [loadDeliverables, sessionEpoch]);
+    onFailed: setError,
+  });
+  const deliverables = useMemo(() => list?.items ?? [], [list]);
 
   const selectedDeliverable = useMemo(
     () => deliverables.find((d) => d.id === selectedDeliverableId) ?? null,
@@ -233,20 +160,19 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   );
 
   // Only fetch revisions once list is loaded AND selectedDeliverable exists in the list!
-  useEffect(() => {
-    if (listLoaded && selectedDeliverable) {
-      void loadRevisions(selectedDeliverable.id);
-    } else {
-      revAbortRef.current?.();
-      revAbortRef.current = null;
-      setRevisions([]);
-      setLoadingRevisions(false);
-    }
-    return () => {
-      revAbortRef.current?.();
-      revAbortRef.current = null;
-    };
-  }, [listLoaded, selectedDeliverable?.id, loadRevisions, sessionEpoch]);
+  const revisionsQuery = useProjectQuery({
+    projectId: project.id,
+    targetId: `deliverable-revisions:${selectedDeliverable?.id}:${listVersion}`,
+    enabled: selectedDeliverable !== null,
+    load: (ctx) => plmApi.listRevisions(project.id, selectedDeliverable!.id, ctx),
+    onLoaded: (res) => {
+      // Auxiliary GET /revisions MUST NOT overwrite listVersion or projectVersion!
+      if (res.projectVersion > listVersion) onRemoteVersionDetected(res.projectVersion);
+    },
+    onFailed: setError,
+  });
+  // 다시 읽지 못한 이력은 최신인지 알 수 없으므로 보이지 않는다.
+  const revisions = revisionsQuery.status === 'ready' ? (revisionsQuery.data?.items ?? []) : [];
 
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
@@ -479,7 +405,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         onReload={() => {
           setError(null);
           void loadDeliverables();
-          if (selectedDeliverable) void loadRevisions(selectedDeliverable.id);
+          void revisionsQuery.reload();
         }}
       />
 
@@ -520,10 +446,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                       key={d.id}
                       data-testid={`deliverable-row-${d.id}`}
                       onClick={() => {
-                        if (d.id !== selectedDeliverableId) {
-                          setRevisions([]);
-                          setSelectedDeliverableId(d.id);
-                        }
+                        setSelectedDeliverableId(d.id);
                       }}
                       className={`border-b border-[#e0e0e0] cursor-pointer ${
                         selected || highlighted ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'
@@ -630,7 +553,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             <div className="p-4 flex-1">
               {!selectedDeliverable ? (
                 <p className="text-xs text-[#525252]">산출물을 선택하면 개정 이력을 확인할 수 있습니다.</p>
-              ) : loadingRevisions ? (
+              ) : revisionsQuery.loading ? (
                 <LoadingState label="개정 이력을 불러오는 중입니다..." />
               ) : revisions.length === 0 ? (
                 <EmptyState
