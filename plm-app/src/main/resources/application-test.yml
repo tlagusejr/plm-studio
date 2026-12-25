@@ -13,6 +13,9 @@ plm:
   demo-mode:
     enabled: ${PLM_DEMO:false}
     seed: ${PLM_SEED:false}
+  cache:
+    provider: none
+    warmup-enabled: false
   pdm:
     vault:
       enabled: true

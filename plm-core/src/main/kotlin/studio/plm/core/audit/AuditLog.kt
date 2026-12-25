@@ -78,6 +78,12 @@ interface CoreAuditLogRepository : Repository<CoreAuditLog, String> {
         limit: Limit,
     ): List<CoreAuditLog>
 
+    fun findByScopeModuleAndScopeIdInOrderByOccurredAtDescIdDesc(
+        scopeModule: String,
+        scopeIds: Collection<String>,
+        limit: Limit,
+    ): List<CoreAuditLog>
+
     @Query(
         """
         select l from CoreAuditLog l
