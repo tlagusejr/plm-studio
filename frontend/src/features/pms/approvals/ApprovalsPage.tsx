@@ -13,6 +13,7 @@ import { violationToUrl } from '../../../api/violations';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { ApprovalImpactNotice, EcoImpactEvidenceSection, useApprovalImpactEvidence } from '../../pdm/change/EcoImpactEvidence';
+import { ApprovalMbomWarnings } from '../../pdm/change/MbomWarnings';
 
 function approvalTone(st: ApprovalStatus): BadgeTone {
   switch (st) {
@@ -552,6 +553,7 @@ export const ApprovalsPage: React.FC = () => {
                 </div>
 
                 {evidence && <EcoImpactEvidenceSection scopeId={evidence.scopeId} query={evidence.query} />}
+                {evidence && <ApprovalMbomWarnings key={matchedDetail.id} approval={matchedDetail} evidence={evidence.query} />}
 
                 {/* Decision / Withdraw Box — ONLY active when matchedDetail.id === selectedId */}
                 {(canDecide || canWithdraw) && (

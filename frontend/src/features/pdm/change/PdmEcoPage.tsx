@@ -33,6 +33,7 @@ import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { EcoImpactPanel } from './EcoImpactPanel';
+import { EcoTargetMbomWarnings, mbomTargetOf } from './MbomWarnings';
 
 function ecoTone(status: Eco['status']): BadgeTone {
   switch (status) {
@@ -669,6 +670,19 @@ const EcoDetailPanel: React.FC<{
                                 ? `고정 ${formatEcoRevisionRef(entry.meta.to)} · ${entry.toRevisionId}`
                                 : `고정 개정 ${entry.toRevisionId}`}
                             </p>
+                            {entry.meta.usage === 'MBOM' && (
+                              <EcoTargetMbomWarnings
+                                scopeId={scoped.id}
+                                version={detailQuery.data!.scopeVersion}
+                                target={{
+                                  bomId: entry.entityId,
+                                  revisionId: entry.toRevisionId,
+                                  number: entry.meta.number,
+                                  name: entry.meta.name,
+                                  revision: entry.meta.to && formatPdmRevisionLabel(entry.meta.to.revisionLabel, entry.meta.to.iteration),
+                                }}
+                              />
+                            )}
                           </div>
                           <Button
                             variant="danger"
@@ -730,19 +744,28 @@ const EcoDetailPanel: React.FC<{
                     </thead>
                     <tbody>
                       {item.items.map((entry) => (
-                        <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
-                          <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
-                          <td className="py-2 px-3 font-mono-num">{entry.number}</td>
-                          <td className="py-2 px-3">{entry.name}</td>
-                          <td className="py-2 px-3">
-                            {entry.from
-                              ? formatEcoRevisionRef(entry.from)
-                              : '—'}
-                          </td>
-                          <td className="py-2 px-3">
-                            {formatEcoRevisionRef(entry.to)}
-                          </td>
-                        </tr>
+                        <React.Fragment key={`${entry.entityType}:${entry.entityId}`}>
+                          <tr className="border-b border-[#e0e0e0]">
+                            <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
+                            <td className="py-2 px-3 font-mono-num">{entry.number}</td>
+                            <td className="py-2 px-3">{entry.name}</td>
+                            <td className="py-2 px-3">
+                              {entry.from
+                                ? formatEcoRevisionRef(entry.from)
+                                : '—'}
+                            </td>
+                            <td className="py-2 px-3">
+                              {formatEcoRevisionRef(entry.to)}
+                            </td>
+                          </tr>
+                          {entry.usage === 'MBOM' && (
+                            <tr className="border-b border-[#e0e0e0]">
+                              <td colSpan={5} className="pb-2 px-3">
+                                <EcoTargetMbomWarnings scopeId={scoped.id} version={detailQuery.data!.scopeVersion} target={mbomTargetOf(entry)} />
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
                       ))}
                     </tbody>
                   </table>

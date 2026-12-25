@@ -180,7 +180,7 @@ const EcnDetail: React.FC<{
               <tbody>
                 {ecn.items.map((entry) => (
                   <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
-                    <td className="py-2 px-3 font-mono-num">{entry.entityType}</td>
+                    <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
                     <td className="py-2 px-3 font-mono-num">{entry.number}</td>
                     <td className="py-2 px-3">{entry.name}</td>
                     <td className="py-2 px-3">
