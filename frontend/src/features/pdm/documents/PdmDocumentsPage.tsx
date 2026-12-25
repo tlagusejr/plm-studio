@@ -368,6 +368,8 @@ const DocumentDetailPanel: React.FC<{
   const [fileInputKey, setFileInputKey] = useState(0);
   const [downloadMessage, setDownloadMessage] = useState<string | null>(null);
   const [revisionOpen, setRevisionOpen] = useState(false);
+  /** 개정 창을 열 때의 최신 개정. 다시 읽은 뒤 달라졌으면 이미 다른 개정이 생긴 것이다. */
+  const [revisionBaseId, setRevisionBaseId] = useState<string | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -445,6 +447,9 @@ const DocumentDetailPanel: React.FC<{
     targetId: `doc-download:${documentId}`,
     send: (input, _version, ctx) => pdmApi.downloadDocument(scoped.id, documentId, input.revisionId, ctx),
   });
+
+  const canRevise = !!item && permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED';
+  const revisionBlocked = revisionOpen && (item?.revision.revisionId !== revisionBaseId || !canRevise);
 
   const stale = isStaleVersion(save.error);
   const conflict = draftConflict(stale, draft.remote);
@@ -592,12 +597,14 @@ const DocumentDetailPanel: React.FC<{
                   await listQuery.reload();
                 }}
               />
-              {permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED' && (
+              {canRevise && (
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-doc-new-revision-btn"
                   onClick={() => {
+                    if (isStaleVersion(revisionMutation.error)) revisionMutation.clearError();
+                    setRevisionBaseId(item.revision.revisionId);
                     setRevisionNote('');
                     setRevisionOpen(true);
                   }}
@@ -1039,11 +1046,18 @@ const DocumentDetailPanel: React.FC<{
                 setRevisionNote('');
                 if (revisionParam) showRevision(null);
                 await reloadAfterChange();
+              } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+                await reloadAfterChange();
               }
             })();
           }}
         >
           <ErrorBanner error={toDisplayError(revisionMutation.error)} />
+          {revisionBlocked && (
+            <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-doc-revision-blocked">
+              그 사이 문서의 개정이나 상태가 바뀌어 이 창에서는 만들 수 없습니다. 창을 닫고 지금 상태를 확인하세요.
+            </p>
+          )}
           <p className="text-xs text-[#525252]">
             발행된 최신 개정 다음 번호(B.1 등)를 만들고, 반복은 체크인으로만 만듭니다.
           </p>
@@ -1068,7 +1082,7 @@ const DocumentDetailPanel: React.FC<{
               variant="primary"
               size="md"
               type="submit"
-              disabled={revisionMutation.pending}
+              disabled={revisionMutation.pending || detailQuery.status === 'refreshing' || revisionBlocked}
               data-testid="pdm-doc-revision-confirm"
             >
               {revisionMutation.pending ? '만드는 중...' : '만들기'}

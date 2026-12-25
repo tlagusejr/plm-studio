@@ -408,6 +408,8 @@ const PartDetailPanel: React.FC<{
   const [validationError, setValidationError] = useState<string | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [revisionModal, setRevisionModal] = useState<RevisionChange | null>(null);
+  /** 개정 창을 열 때의 최신 개정. 다시 읽은 뒤 달라졌으면 이미 다른 개정이 생긴 것이다. */
+  const [revisionBaseId, setRevisionBaseId] = useState<string | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
   const [whereUsedOpen, setWhereUsedOpen] = useState(false);
   const [whereUsedUsage, setWhereUsedUsage] = useState<BomUsageFilter>('EBOM');
@@ -517,6 +519,18 @@ const PartDetailPanel: React.FC<{
     targetId: `part-revision:${partId}`,
     send: (payload, version, ctx) => pdmApi.createPartRevision(scoped.id, partId, payload, version, ctx),
   });
+  const canIterate = editable && isLatest && item?.revision.state === 'IN_WORK';
+  const canRevise = !!item && permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED';
+  const revisionBlocked =
+    revisionModal !== null &&
+    (item?.revision.revisionId !== revisionBaseId || !(revisionModal === 'NEW_REVISION' ? canRevise : canIterate));
+
+  const openRevisionModal = (change: RevisionChange) => {
+    if (isStaleVersion(revisionMutation.error)) revisionMutation.clearError();
+    setRevisionBaseId(item?.revision.revisionId ?? null);
+    setRevisionNote('');
+    setRevisionModal(change);
+  };
 
   const detailError = detailQuery.error;
   const fixedNotFound =
@@ -566,33 +580,27 @@ const PartDetailPanel: React.FC<{
                   await listQuery.reload();
                 }}
               />
-              {editable && isLatest && item.revision.state === 'IN_WORK' && (
+              {canIterate && (
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-part-new-iteration-btn"
                   disabled={!!draft.dirty || !!conflict || save.pending || revisionMutation.pending}
                   disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
-                  onClick={() => {
-                    setRevisionNote('');
-                    setRevisionModal('NEW_ITERATION');
-                  }}
+                  onClick={() => openRevisionModal('NEW_ITERATION')}
                 >
                   <History className="w-3.5 h-3.5" aria-hidden="true" />
                   새 반복
                 </Button>
               )}
-              {permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED' && (
+              {canRevise && (
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-part-new-revision-btn"
                   disabled={!!draft.dirty || !!conflict || save.pending || revisionMutation.pending}
                   disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
-                  onClick={() => {
-                    setRevisionNote('');
-                    setRevisionModal('NEW_REVISION');
-                  }}
+                  onClick={() => openRevisionModal('NEW_REVISION')}
                 >
                   <History className="w-3.5 h-3.5" aria-hidden="true" />
                   새 개정
@@ -947,6 +955,11 @@ const PartDetailPanel: React.FC<{
             }}
           >
             <ErrorBanner error={toDisplayError(revisionMutation.error)} />
+            {revisionBlocked && (
+              <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-part-revision-blocked">
+                그 사이 품목의 개정이나 상태가 바뀌어 이 창에서는 만들 수 없습니다. 창을 닫고 지금 상태를 확인하세요.
+              </p>
+            )}
             <p className="text-xs text-[#525252]">
               {revisionModal === 'NEW_REVISION'
                 ? '발행된 개정 다음 번호(B.1 등)를 만들고 속성을 복사합니다.'
@@ -972,7 +985,7 @@ const PartDetailPanel: React.FC<{
               <Button
                 variant="primary"
                 size="md"
-                disabled={revisionMutation.pending}
+                disabled={revisionMutation.pending || detailQuery.status === 'refreshing' || revisionBlocked}
                 data-testid="pdm-part-revision-confirm"
                 onClick={async () => {
                   const outcome = await revisionMutation.run(
@@ -983,6 +996,10 @@ const PartDetailPanel: React.FC<{
                     setRevisionModal(null);
                     setRevisionNote('');
                     if (revisionParam) showRevision(null);
+                    await detailQuery.reload();
+                    await revisionsQuery.reload();
+                    await listQuery.reload();
+                  } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
                     await detailQuery.reload();
                     await revisionsQuery.reload();
                     await listQuery.reload();
