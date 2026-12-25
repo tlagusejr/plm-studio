@@ -363,6 +363,13 @@ const ScopeMembersModal: React.FC<{
     () => demoUsers.filter((u) => !members.some((m) => m.userId === u.id)),
     [demoUsers, members],
   );
+  const selectedUserId = candidates.some((u) => u.id === newUserId) ? newUserId : '';
+
+  useEffect(() => {
+    if (newUserId && membersQuery.status === 'ready' && !putMember.pending && !candidates.some((u) => u.id === newUserId)) {
+      setNewUserId('');
+    }
+  }, [newUserId, candidates, membersQuery.status, putMember.pending]);
 
   const clearMemberErrors = () => {
     setFormError(null);
@@ -446,11 +453,11 @@ const ScopeMembersModal: React.FC<{
   };
 
   const addMember = async () => {
-    if (!newUserId) {
+    if (!selectedUserId) {
       setFormError('추가할 사용자를 선택하세요.');
       return;
     }
-    const targetUserId = newUserId;
+    const targetUserId = selectedUserId;
     const kind = await saveMember(targetUserId, newRole, 'pdm-add-member-user');
     if (kind === 'applied') {
       setNewUserId((cur) => (cur === targetUserId ? '' : cur));
@@ -668,7 +675,7 @@ const ScopeMembersModal: React.FC<{
                   <select
                     id="pdm-add-member-user"
                     data-testid="pdm-add-member-user"
-                    value={newUserId}
+                    value={selectedUserId}
                     onChange={(e) => setNewUserId(e.target.value)}
                     className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
                   >
@@ -701,7 +708,7 @@ const ScopeMembersModal: React.FC<{
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={putMember.pending || deleteMember.pending || !newUserId || membersQuery.status !== 'ready'}
+                  disabled={putMember.pending || deleteMember.pending || !selectedUserId || membersQuery.status !== 'ready'}
                   data-testid="pdm-add-member-submit"
                   onClick={() => void addMember()}
                 >

@@ -305,6 +305,100 @@ describe('F-02 멤버 모달 409 복구', () => {
     await user.click(within(modal).getByTestId('pdm-owner-change-rule-save'));
     expect(await within(modal).findByText(/범위 재조회 실패/)).toBeInTheDocument();
   });
+
+  it('멤버 추가 409 뒤 재조회로 사용자가 이미 APPROVER 멤버가 되면 선택을 비우고 추가 버튼을 막아 역할을 덮어쓰지 않는다', async () => {
+    const candidate = DEMO_USERS.find((u) => u.id === 'u-director')!;
+    let members: PdmMember[] = [
+      { userId: 'u-pm', displayName: '박피엠', role: 'MANAGER' },
+      { userId: 'u-engineer', displayName: '김설계', role: 'EDITOR' },
+    ];
+    let version = 5;
+    const putBodies: Array<{ userId: string; role: string; ifMatch: string | null }> = [];
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope({ scopeVersion: version })] });
+      if (req.pathname === `${BASE}/parts`) return jsonResponse({ scopeVersion: version, items: [] });
+      if (req.pathname === `${BASE}/members`) return jsonResponse({ scopeVersion: version, items: members });
+      const match = req.pathname.match(/\/members\/([^/]+)$/);
+      if (match && req.method === 'PUT') {
+        putBodies.push({ userId: match[1], role: req.body.role, ifMatch: req.headers.get('If-Match') });
+        if (req.headers.get('If-Match') !== `"${version}"`) {
+          return apiErrorResponse(409, 'STALE_VERSION', '다른 사용자가 먼저 변경했습니다.');
+        }
+        return jsonResponse({ scopeId: 'scope-1', scopeVersion: version + 1, result: { userId: match[1], displayName: candidate.displayName, role: req.body.role } });
+      }
+      return undefined;
+    });
+
+    renderWithProviders(<PdmPartsPage />, { entries: ['/pdm/parts?scope=scope-1'], login: 'pm' });
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('pdm-open-manage-scope-btn'));
+    const modal = await screen.findByTestId('pdm-scope-manage-modal');
+    await screen.findByTestId('pdm-member-list');
+
+    const selectUser = within(modal).getByTestId('pdm-add-member-user');
+    const submitBtn = within(modal).getByTestId('pdm-add-member-submit');
+    await user.selectOptions(selectUser, candidate.id);
+    expect(submitBtn).toBeEnabled();
+
+    // 다른 관리자가 먼저 같은 사용자를 APPROVER로 추가해 버전이 올라간 상황.
+    version = 6;
+    members = [...members, { userId: candidate.id, displayName: candidate.displayName, role: 'APPROVER' }];
+    await user.click(submitBtn);
+
+    await within(modal).findByTestId('stale-version-banner');
+    await waitFor(() => expect(screen.getByTestId(`pdm-member-role-${candidate.id}`)).toHaveValue('APPROVER'));
+    expect(selectUser).toHaveValue('');
+    expect(submitBtn).toBeDisabled();
+    await user.click(submitBtn);
+    expect(putBodies).toEqual([{ userId: candidate.id, role: 'EDITOR', ifMatch: '"5"' }]);
+  });
+
+  it('비활성화 사용자 추가 거절 뒤 refreshDemoUsers로 후보에서 빠지면 선택이 비워지고 추가 버튼이 비활성화된다', async () => {
+    const candidate = DEMO_USERS.find((u) => u.id === 'u-director')!;
+    let activeUsers = [...DEMO_USERS];
+    const members: PdmMember[] = [
+      { userId: 'u-pm', displayName: '박피엠', role: 'MANAGER' },
+      { userId: 'u-engineer', displayName: '김설계', role: 'EDITOR' },
+    ];
+    let putCount = 0;
+    stubFetch(
+      (req) => {
+        if (req.pathname === '/api/v1/demo/users') {
+          return jsonResponse({ items: activeUsers });
+        }
+        const sessionRes = demoSessionResponse(req, activeUsers);
+        if (sessionRes) return sessionRes;
+        if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope({ scopeVersion: 5 })] });
+        if (req.pathname === `${BASE}/parts`) return jsonResponse({ scopeVersion: 5, items: [] });
+        if (req.pathname === `${BASE}/members`) return jsonResponse({ scopeVersion: 5, items: members });
+        if (req.pathname === `${BASE}/members/${candidate.id}` && req.method === 'PUT') {
+          putCount += 1;
+          activeUsers = DEMO_USERS.filter((u) => u.id !== candidate.id);
+          return apiErrorResponse(409, 'USER_INACTIVE', '비활성 사용자입니다.');
+        }
+        return undefined;
+      },
+      { users: false, emptyProjects: true },
+    );
+
+    renderWithProviders(<PdmPartsPage />, { entries: ['/pdm/parts?scope=scope-1'], login: 'pm' });
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('pdm-open-manage-scope-btn'));
+    const modal = await screen.findByTestId('pdm-scope-manage-modal');
+    await screen.findByTestId('pdm-member-list');
+
+    const selectUser = within(modal).getByTestId('pdm-add-member-user');
+    const submitBtn = within(modal).getByTestId('pdm-add-member-submit');
+    await user.selectOptions(selectUser, candidate.id);
+    await user.click(submitBtn);
+
+    expect(await within(modal).findByText(/비활성 사용자입니다/)).toBeInTheDocument();
+    await waitFor(() => expect(selectUser).toHaveValue(''));
+    expect(submitBtn).toBeDisabled();
+    expect(within(selectUser).queryByRole('option', { name: new RegExp(candidate.login) })).not.toBeInTheDocument();
+    await user.click(submitBtn);
+    expect(putCount).toBe(1);
+  });
 });
 
 const Probe: React.FC = () => {

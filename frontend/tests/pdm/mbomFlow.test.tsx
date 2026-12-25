@@ -311,7 +311,7 @@ describe('MBOM 행 대응 편집', () => {
     expect(screen.getByTestId('pdm-mbom-map-row-m1')).not.toHaveTextContent('77');
   });
 
-  it('BOM 변경 버리기 확정 뒤 비활성 버튼으로 인해 초점이 body로 빠지지 않는다', async () => {
+  it('BOM 변경 버리기 확정 뒤 비활성 버튼으로 인해 초점이 body로 빠지지 않고 선택 행 상세 편집 입력으로 이동한다', async () => {
     setup();
     const user = userEvent.setup();
     renderWithProviders(<PdmBomPage />, { entries: [URL_MBOM] });
@@ -326,7 +326,9 @@ describe('MBOM 행 대응 편집', () => {
     await waitFor(() => expect(screen.queryByTestId('pdm-bom-discard-modal')).not.toBeInTheDocument());
     await waitFor(() => expect(discardBtn).toBeDisabled());
     expect(document.activeElement).not.toBe(document.body);
-    expect(screen.getByTestId('pdm-bom-container').contains(document.activeElement)).toBe(true);
+    const detailPane = screen.getByTestId('bom-detail-pane');
+    expect(detailPane.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.tagName).toBe('INPUT');
   });
 });
 

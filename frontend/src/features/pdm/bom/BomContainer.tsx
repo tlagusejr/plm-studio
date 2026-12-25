@@ -171,7 +171,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     const container = document.querySelector<HTMLElement>('[data-testid="pdm-bom-container"]');
     const target =
       container?.querySelector<HTMLElement>(
-        '[data-testid="bom-detail-panel"] input:not([disabled]):not([type="hidden"]), [data-testid="bom-detail-panel"] textarea:not([disabled]), [data-testid="bom-detail-panel"] select:not([disabled])',
+        '[data-testid="bom-detail-pane"] input:not([disabled]):not([type="hidden"]), [data-testid="bom-detail-pane"] textarea:not([disabled]), [data-testid="bom-detail-pane"] select:not([disabled])',
       ) ??
       container?.querySelector<HTMLElement>('[data-testid="bom-add-line-btn"]:not([disabled])') ??
       container?.querySelector<HTMLElement>(
