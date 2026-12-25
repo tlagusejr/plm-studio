@@ -36,6 +36,7 @@ import {
   toDisplayError,
   validateRequiredText,
 } from '../common/pdmHelpers';
+import { bomUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
@@ -811,7 +812,7 @@ const PartDetailPanel: React.FC<{
                             <li key={`${step.bomId}:${step.lineKey}`} className="flex flex-wrap items-center gap-2">
                               <span className="font-mono-num text-[#525252]">{stepIndex + 1}.</span>
                               <Link
-                                to={`/pdm/bom?scope=${encodeURIComponent(scoped.id)}&bom=${encodeURIComponent(step.bomId)}&bomRev=${encodeURIComponent(step.bomRevisionId)}`}
+                                to={bomUrl(scoped.id, step.bomId, step.bomRevisionId)}
                                 className="text-[#0f62fe] hover:underline font-mono-num"
                                 data-testid={`pdm-where-used-link-${index}-${stepIndex}`}
                               >

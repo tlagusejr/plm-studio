@@ -27,6 +27,7 @@ import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
+import { ecoUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
@@ -449,7 +450,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
             {item.ecoId && (
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 <Link
-                  to={`/pdm/eco?scope=${encodeURIComponent(scoped.id)}&eco=${encodeURIComponent(item.ecoId)}`}
+                  to={ecoUrl(scoped.id, item.ecoId)}
                   className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
                   data-testid="pdm-ecr-eco-link"
                 >

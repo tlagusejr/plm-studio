@@ -22,6 +22,7 @@ import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
+import { ecnUrl, ecrUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
@@ -467,7 +468,7 @@ const EcoDetailPanel: React.FC<{
               <div className="flex flex-wrap items-center gap-3 mt-2 text-xs">
                 {item.ecrId && (
                   <Link
-                    to={`/pdm/ecr?scope=${encodeURIComponent(scoped.id)}&ecr=${encodeURIComponent(item.ecrId)}`}
+                    to={ecrUrl(scoped.id, item.ecrId)}
                     className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
                     data-testid="pdm-eco-ecr-link"
                   >
@@ -487,7 +488,7 @@ const EcoDetailPanel: React.FC<{
                 )}
                 {item.ecnId && (
                   <Link
-                    to={`/pdm/ecn?scope=${encodeURIComponent(scoped.id)}&ecn=${encodeURIComponent(item.ecnId)}`}
+                    to={ecnUrl(scoped.id, item.ecnId)}
                     className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
                     data-testid="pdm-eco-ecn-link"
                   >

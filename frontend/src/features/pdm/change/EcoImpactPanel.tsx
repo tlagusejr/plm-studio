@@ -18,6 +18,7 @@ import type {
 import { Button, ErrorBanner, LoadingState, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useScopedQuery } from '../../../hooks';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
+import { bomUrl, documentUrl, partUrl } from '../common/pdmLinks';
 
 /** 처음 그리는 경로·행 수와 "더 보기" 한 번에 늘리는 수. 상한(20,000단계)까지의 응답을 한꺼번에 그리지 않는다. */
 export const IMPACT_FIRST_ROWS = 20;
@@ -50,18 +51,10 @@ function viewState(item: EcoImpactItem): ViewState {
   return (item.usedIn?.length ?? 0) + (item.lineChanges?.length ?? 0) > 0 ? 'IMPACT' : 'NO_IMPACT';
 }
 
-function partUrl(scopeId: string, partId: string, revisionId: string): string {
-  return `/pdm/parts?${new URLSearchParams({ scope: scopeId, part: partId, revision: revisionId })}`;
-}
-
-export function bomUrl(scopeId: string, bomId: string, revisionId: string): string {
-  return `/pdm/bom?${new URLSearchParams({ scope: scopeId, bom: bomId, bomRev: revisionId })}`;
-}
-
 function targetUrl(scopeId: string, target: EcoItem, revisionId: string): string {
   if (target.entityType === 'PART') return partUrl(scopeId, target.entityId, revisionId);
   if (target.entityType === 'BOM') return bomUrl(scopeId, target.entityId, revisionId);
-  return `/pdm/documents?${new URLSearchParams({ scope: scopeId, doc: target.entityId, docRev: revisionId })}`;
+  return documentUrl(scopeId, target.entityId, revisionId);
 }
 
 /** 비교할 때마다 정렬기를 만들면 경로가 수천 개일 때 화면이 멈추므로 한 번만 만든다. */
