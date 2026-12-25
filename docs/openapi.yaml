@@ -12,6 +12,8 @@ info:
     - 기존 프로젝트에 대한 모든 쓰기는 `If-Match: "숫자"`가 필수다. 값은 마지막으로 받은 `projectVersion`이다.
       성공하면 `{projectId, projectVersion, result}`를 돌려주고, 다음 쓰기에는 새 `projectVersion`을 쓴다.
     - `POST /projects`만 If-Match가 없고 생성된 프로젝트 객체를 그대로 돌려준다.
+    - `/admin/users`의 쓰기는 프로젝트가 아니라 사용자마다의 `version`을 If-Match로 쓰고, 저장된 사용자 객체를 그대로 돌려준다.
+      `POST /admin/users`에는 If-Match가 없다. ADMIN이 아니면 대상이 있는지와 관계없이 403이다.
     - PATCH는 보낸 필드만 바꾼다. nullable 필드에 `null`을 보내면 값을 비운다(`parentId: null`은 루트 이동).
     - 모르는 필드는 무시한다. 클라이언트가 보낸 역할·작성자 값은 사용하지 않는다.
 
