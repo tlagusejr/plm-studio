@@ -745,7 +745,7 @@ const EcoDetailPanel: React.FC<{
                     <tbody>
                       {item.items.map((entry) => (
                         <React.Fragment key={`${entry.entityType}:${entry.entityId}`}>
-                          <tr className="border-b border-[#e0e0e0]">
+                          <tr className={entry.usage === 'MBOM' ? undefined : 'border-b border-[#e0e0e0]'}>
                             <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
                             <td className="py-2 px-3 font-mono-num">{entry.number}</td>
                             <td className="py-2 px-3">{entry.name}</td>

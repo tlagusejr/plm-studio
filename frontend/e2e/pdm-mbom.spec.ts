@@ -297,4 +297,74 @@ test.describe('MBOM 만들기와 행 대응', () => {
     await assertNoPageHorizontalOverflow(page);
     tracker.assertClean();
   });
+
+  test('원본 행을 빠뜨린 MBOM 상신 → 결재함에서 경고 개수 확인 → 승인, 새 개정이 생겨도 상신한 개정의 개수', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const tracker = attachRuntimeErrorTracker(page);
+    const scope = await createScope(request);
+    const { root, x, y, z, ebom } = await seedReleasedEbom(scope);
+    const created = await scope.write<BomDetail>('post', '/boms/mbom', { sourceBomId: ebom.id, sourceRevisionId: ebom.revision.revisionId });
+    const [, m2, m3] = created.lines.map((item) => item.lineKey);
+    const [e1, e2, e3] = ebom.lines.map((item) => item.lineKey);
+    const rootPartRevisionId = root.revision.revisionId;
+    // X를 빠뜨리고, Y 하나의 수량을 바꾸고, 원본에 없는 Z를 더한다.
+    await scope.write('put', `/boms/${created.id}/mbom`, {
+      rootPartRevisionId,
+      lines: [line(y, 20, '1', m2), line(y, 30, '3', m3), { ...line(z, 40, '1'), clientLineId: 'new-z' }],
+      mappings: [
+        { targetLineKey: m2, sourceLineKey: e2 },
+        { targetLineKey: m3, sourceLineKey: e3 },
+      ],
+    });
+    const revisionId = created.revision.revisionId;
+    const eco = await scope.write<Eco>('post', '/ecos', { number: `ECO-${uniqueProjectCode('W')}`, title: '경고가 있는 MBOM' });
+    await scope.write('put', `/ecos/${eco.id}`, { title: eco.title, items: [{ entityType: 'BOM', entityId: created.id, toRevisionId: revisionId }] });
+    const ecoUrl = `/pdm/eco?scope=${scope.id}&eco=${eco.id}`;
+    const counts = '원본 없음 1행 · 수량 차이 1묶음 · 연결되지 않은 원본 1행';
+    const target = page.getByTestId(`eco-mbom-warnings-${created.id}`);
+
+    await loginAt(page, 'engineer', ecoUrl);
+    await expect(target).toContainText(counts);
+    await page.getByTestId('pdm-eco-submit-btn').click();
+    await page.getByTestId(`pdm-eco-approver-${scope.users.qa.id}`).check();
+    await page.getByTestId('pdm-eco-submit-confirm').click();
+    await expect(page.getByTestId('pdm-eco-items-table')).toContainText(counts);
+    const approvalId = (await scope.read<PdmItemResponse<Eco>>(`/ecos/${eco.id}`)).item.lastApprovalId!;
+
+    // 결재함의 링크는 상신한 개정의 MBOM으로 간다.
+    const approvalUrl = `/approvals?box=mine&id=${approvalId}`;
+    await loginAt(page, 'qa', approvalUrl);
+    const warnings = page.getByTestId('approval-mbom-warnings');
+    await expect(warnings).toContainText(counts);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertNoPageHorizontalOverflow(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await warnings.getByRole('link').click();
+    await expect(page).toHaveURL(new RegExp(`bom=${created.id}&bomRev=${revisionId}`));
+    await expect(page.getByTestId('pdm-mbom-map-summary')).toContainText('연결되지 않은 원본 1행');
+
+    await page.goto(approvalUrl);
+    await expect(warnings).toContainText(counts);
+    await page.getByTestId('approve-approval-btn').click();
+    await expect(page.getByTestId('approval-detail')).toContainText('승인됨');
+    await expect(warnings).toContainText(counts);
+
+    // 다음 개정에서 경고를 없애도 이 ECO에는 발행한 개정의 개수가 남는다.
+    const next = await scope.write<BomDetail>('post', `/boms/${created.id}/revisions`, { change: 'NEW_REVISION', rootPartRevisionId });
+    await scope.write('put', `/boms/${created.id}/mbom`, {
+      rootPartRevisionId,
+      lines: [{ ...line(x, 10, '9'), clientLineId: 'x' }, line(y, 20, '2', m2), line(y, 30, '3', m3)],
+      mappings: [
+        { clientLineId: 'x', sourceLineKey: e1 },
+        { targetLineKey: m2, sourceLineKey: e2 },
+        { targetLineKey: m3, sourceLineKey: e3 },
+      ],
+    });
+    expect(next.revision.revisionId).not.toBe(revisionId);
+    await loginAt(page, 'engineer', ecoUrl);
+    await expect(target).toContainText(counts);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await assertNoPageHorizontalOverflow(page);
+    tracker.assertClean();
+  });
 });
