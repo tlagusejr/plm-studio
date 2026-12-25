@@ -64,13 +64,14 @@ function targetUrl(scopeId: string, target: EcoItem, revisionId: string): string
   return `/pdm/documents?${new URLSearchParams({ scope: scopeId, doc: target.entityId, docRev: revisionId })}`;
 }
 
-const compareText = (a: string, b: string) => a.localeCompare(b, 'ko', { numeric: true });
+/** 비교할 때마다 정렬기를 만들면 경로가 수천 개일 때 화면이 멈추므로 한 번만 만든다. */
+const { compare: compareText } = new Intl.Collator('ko', { numeric: true });
 
 /**
  * 직속 상위부터 차례로 비교한다. 같은 BOM을 거치는 경로는 모아 두고, 그 안에서는 최신 발행본을 이전 개정보다 앞에,
  * 이전 개정끼리는 새 것부터 둔다.
  */
-function sortPaths(paths: WhereUsedPath[], superseded: ReadonlySet<string>): WhereUsedPath[] {
+export function sortPaths(paths: WhereUsedPath[], superseded: ReadonlySet<string>): WhereUsedPath[] {
   const compareStep = (a: WhereUsedStep, b: WhereUsedStep) =>
     compareText(a.rootPartNumber, b.rootPartNumber) ||
     compareText(a.bomId, b.bomId) ||
@@ -105,6 +106,12 @@ export const EcoImpactPanel: React.FC<{
   });
   const impact = query.data?.item ?? null;
   const busy = query.status === 'loading' || query.status === 'refreshing';
+  // 다시 계산에 실패한 뒤 남은 결과. 다시 시도하는 동안에도 표시가 남고, 새 결과를 받으면 값이 달라져 사라진다.
+  const [staleImpact, setStaleImpact] = useState<EcoImpact | null>(null);
+  useEffect(() => {
+    if (query.status === 'error') setStaleImpact(impact);
+  }, [query.status, impact]);
+  const stale = impact !== null && impact === staleImpact;
 
   return (
     <section className="border border-[#e0e0e0] p-3 space-y-3 min-w-0" aria-label="변경 영향" data-testid="pdm-eco-impact">
@@ -128,6 +135,15 @@ export const EcoImpactPanel: React.FC<{
       <ErrorBanner error={toDisplayError(query.error)} onReload={() => void query.reload()} />
 
       {busy && <LoadingState label="변경 영향을 계산하는 중입니다..." />}
+
+      {/* 낭독기가 놓치지 않도록 영역은 늘 두고 글만 넣는다. 비었을 때는 자리를 차지하지 않는다. */}
+      <div role="status" className="!mt-0" data-testid="pdm-eco-impact-stale">
+        {stale && (
+          <p className="mt-3 border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
+            아래는 이전 계산 결과입니다. 지금의 영향과 다를 수 있습니다.
+          </p>
+        )}
+      </div>
 
       {!impact ? (
         query.status === 'error' && <p className="text-xs text-[#525252]">영향을 확인하지 못했습니다. 영향이 없다는 뜻이 아닙니다.</p>

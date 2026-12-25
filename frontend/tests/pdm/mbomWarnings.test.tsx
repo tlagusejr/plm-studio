@@ -38,7 +38,7 @@ const part: EcoItem = { ...bomTarget('part', null), entityType: 'PART' };
 
 const comparison = (state: MbomQuantityState) => ({ sourceLineKeys: ['e'], lineKeys: ['m'], state, sourceTotal: null, mbomTotal: null });
 
-/** 원본 없음 2행, 수량 차이 1묶음(비교할 수 없는 묶음은 빼고), 연결되지 않은 원본 3행. */
+/** 원본 없음 2행, 수량 차이 1행(비교할 수 없는 묶음은 빼고), 연결되지 않은 원본 3행. */
 const WARNED: Partial<BomDetail> = {
   unmappedLineKeys: ['m1', 'm2'],
   unmappedSourceLineKeys: ['e1', 'e2', 'e3'],
@@ -49,7 +49,7 @@ const CLEAN: Partial<BomDetail> = {
   unmappedSourceLineKeys: [],
   quantityComparisons: [comparison('EQUAL'), comparison('NOT_COMPARABLE')],
 };
-const WARNED_TEXT = '원본 없음 2행 · 수량 차이 1묶음 · 연결되지 않은 원본 3행';
+const WARNED_TEXT = '원본 없음 2행 · 수량 차이 1행 · 연결되지 않은 원본 3행';
 
 function detail(req: MockRequest, values: Partial<BomDetail>): Response {
   const id = req.pathname.split('/').pop()!;
@@ -272,7 +272,7 @@ describe('결재함의 MBOM 경고', () => {
     openInbox();
 
     const section = await inbox();
-    await waitFor(() => expect(section).toHaveTextContent('MBOM 5개 중 원본 없음 4행 · 수량 차이 2묶음 · 연결되지 않은 원본 6행'));
+    await waitFor(() => expect(section).toHaveTextContent('MBOM 5개 중 원본 없음 4행 · 수량 차이 2행 · 연결되지 않은 원본 6행'));
     expect(section).toHaveTextContent('MBOM 경고 2개');
     expect(section).toHaveTextContent('불러오지 못함 1개');
     expect(section).toHaveTextContent('볼 권한 없음 1개');
@@ -414,6 +414,42 @@ describe('결재함의 MBOM 경고', () => {
 
     await waitFor(async () => expect(await inbox()).toHaveTextContent(text));
     expect(screen.getByTestId('approve-approval-btn')).toBeEnabled();
+  });
+});
+
+describe('한 행을 둘로 나눈 MBOM', () => {
+  const x = (lineKey: string, quantity: string) => makeLine({ lineKey, quantity });
+  const y = (lineKey: string, quantity: string) => makeLine({ lineKey, quantity, childPartId: 'part-y', childPartRevisionId: 'rev-y' });
+  // e1(9)을 m1(3)과 m2(4)로 나눠 모자라고, m3는 두 원본 행을 합쳐 넘치고, m4는 같다.
+  const SPLIT: Partial<BomDetail> = {
+    lines: [x('m1', '3'), x('m2', '4'), y('m3', '6'), x('m4', '1')],
+    source: { ebomBomId: 'e', ebomRevisionId: 'e-r1', revisionLabel: 'A', iteration: 1 },
+    lineMappings: [
+      { lineKey: 'm1', sourceLineKey: 'e1' },
+      { lineKey: 'm2', sourceLineKey: 'e1' },
+      { lineKey: 'm3', sourceLineKey: 'e2' },
+      { lineKey: 'm3', sourceLineKey: 'e3' },
+      { lineKey: 'm4', sourceLineKey: 'e4' },
+    ],
+    unmappedLineKeys: [],
+    unmappedSourceLineKeys: [],
+    quantityComparisons: [
+      { sourceLineKeys: ['e1'], lineKeys: ['m1', 'm2'], state: 'DIFFERENT', sourceTotal: '9', mbomTotal: '7' },
+      { sourceLineKeys: ['e2', 'e3'], lineKeys: ['m3'], state: 'DIFFERENT', sourceTotal: '5', mbomTotal: '6' },
+      { sourceLineKeys: ['e4'], lineKeys: ['m4'], state: 'EQUAL', sourceTotal: '1', mbomTotal: '1' },
+    ],
+  };
+  const SOURCE = { usage: 'EBOM' as const, lines: [x('e1', '9'), y('e2', '2'), y('e3', '3'), x('e4', '1')] };
+
+  it.each([
+    { where: 'ECO 화면', openPage: () => openEco(), area: 'eco-mbom-warnings-m1' },
+    { where: '결재함', openPage: openInbox, area: 'approval-mbom-warnings' },
+    { where: 'MBOM 화면', openPage: () => open('/pdm/bom?scope=scope-1&bom=m1&bomRev=m1-r2', 'engineer'), area: 'pdm-mbom-map-summary' },
+  ])('$where: 수량 차이를 같은 행 수로 센다', async ({ openPage, area }) => {
+    serve({ items: [mbom('m1')], bom: (req) => detail(req, req.pathname.endsWith('/boms/e') ? SOURCE : SPLIT) });
+    openPage();
+
+    await waitFor(() => expect(screen.getByTestId(area)).toHaveTextContent('원본 없음 0행 · 수량 차이 3행 · 연결되지 않은 원본 0행'));
   });
 });
 
