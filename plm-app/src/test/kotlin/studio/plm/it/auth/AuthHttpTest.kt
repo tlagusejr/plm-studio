@@ -646,11 +646,14 @@ class AuthHttpTest(
     }
 }
 
-/** 데모 모드 ON에서 이전 실로그인 모드의 만료·무효 세션 쿠키가 GET /demo/users에서 자동 정리되는지 검증한다. */
+/** 데모 모드 ON에서 이전 실로그인 모드의 세션·CSRF 쿠키가 유효 여부와 무관하게 GET /demo/users에서 정리되는지 검증한다. */
 @CoreIntegrationTest
-@TestPropertySource(properties = ["plm.demo-mode.enabled=true", "plm.demo-mode.seed=true"])
+@TestPropertySource(properties = ["plm.demo-mode.enabled=true", "plm.demo-mode.seed=true", "plm.auth.session-ttl-hours=12"])
 class DemoStaleCookieCleanupHttpTest(
     @Autowired private val mvc: MockMvc,
+    @Autowired private val mapper: ObjectMapper,
+    @Autowired private val users: UserService,
+    @Autowired private val authService: AuthService,
 ) {
     @Test
     fun `데모 모드 GET demo users는 무효 실세션 쿠키를 자동 삭제하지만 보호 API는 무효 쿠키를 X-Demo-User로 우회하지 않는다`() {
@@ -672,6 +675,57 @@ class DemoStaleCookieCleanupHttpTest(
         }.andExpect {
             status { isUnauthorized() }
             jsonPath("$.code") { value("UNAUTHENTICATED") }
+        }
+    }
+
+    @Test
+    fun `데모 모드 GET demo users는 유효한 실세션과 CSRF 쿠키도 Max-Age=0으로 삭제해 이후 X-Demo-User 전환이 정상 동작한다`() {
+        val realLogin = "demo-switch-${UUID.randomUUID().toString().take(8)}"
+        val rawPassword = "DemoSw" + UUID.randomUUID().toString().replace("-", "").take(8) + "5"
+        val created = users.create(realLogin, "이전 실로그인 사용자", SystemRole.USER)
+        authService.ensureCredentialIfAbsent(created.id, rawPassword)
+
+        val loginRes = mvc.post("/api/v1/auth/login") {
+            contentType = MediaType.APPLICATION_JSON
+            content = mapper.writeValueAsString(mapOf("login" to realLogin, "password" to rawPassword))
+        }.andExpect { status { isOk() } }.andReturn().response
+        val loginSetCookies = loginRes.getHeaders(HttpHeaders.SET_COOKIE)
+        val sessionToken = loginSetCookies.single { it.startsWith("${AuthCookieSupport.SESSION_COOKIE}=") }
+            .substringAfter("${AuthCookieSupport.SESSION_COOKIE}=").substringBefore(";")
+        val csrfToken = loginSetCookies.single { it.startsWith("${AuthCookieSupport.CSRF_COOKIE}=") }
+            .substringAfter("${AuthCookieSupport.CSRF_COOKIE}=").substringBefore(";")
+        val validSessionCookie = Cookie(AuthCookieSupport.SESSION_COOKIE, sessionToken)
+        val validCsrfCookie = Cookie(AuthCookieSupport.CSRF_COOKIE, csrfToken)
+
+        // 보호 API에서는 유효한 쿠키가 X-Demo-User보다 우선한다(기존 보안 경계 유지).
+        mvc.get("/api/v1/me") {
+            cookie(validSessionCookie)
+            header("X-Demo-User", "pm")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.login") { value(realLogin) }
+        }
+
+        // 데모 진입 시 GET /demo/users는 유효한 PLM_SESSION 쿠키도 삭제(Max-Age=0)한다.
+        val clearedBySession = mvc.get("/api/v1/demo/users") {
+            cookie(validSessionCookie, validCsrfCookie)
+        }.andExpect { status { isOk() } }.andReturn().response.getHeaders(HttpHeaders.SET_COOKIE)
+        assertThat(clearedBySession.single { it.startsWith("${AuthCookieSupport.SESSION_COOKIE}=") }).contains("Max-Age=0")
+        assertThat(clearedBySession.single { it.startsWith("${AuthCookieSupport.CSRF_COOKIE}=") }).contains("Max-Age=0")
+
+        // PLM_CSRF 쿠키만 남아 있는 경우에도 삭제 쿠키를 내려 준다.
+        val clearedByCsrfOnly = mvc.get("/api/v1/demo/users") {
+            cookie(validCsrfCookie)
+        }.andExpect { status { isOk() } }.andReturn().response.getHeaders(HttpHeaders.SET_COOKIE)
+        assertThat(clearedByCsrfOnly.single { it.startsWith("${AuthCookieSupport.SESSION_COOKIE}=") }).contains("Max-Age=0")
+        assertThat(clearedByCsrfOnly.single { it.startsWith("${AuthCookieSupport.CSRF_COOKIE}=") }).contains("Max-Age=0")
+
+        // 쿠키가 정리된 뒤 X-Demo-User로 전환한 사용자(pm)가 정상 인식된다.
+        mvc.get("/api/v1/me") {
+            header("X-Demo-User", "pm")
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.login") { value("pm") }
         }
     }
 }

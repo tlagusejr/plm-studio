@@ -31,6 +31,9 @@ class AuthCookieSupport(private val props: AuthProperties) {
             ?.mapNotNull { it.value?.takeIf(String::isNotBlank) }
             .orEmpty()
 
+    fun hasAuthCookies(request: HttpServletRequest): Boolean =
+        request.cookies?.any { it.name == SESSION_COOKIE || it.name == CSRF_COOKIE } == true
+
     private fun buildCookie(name: String, value: String, httpOnly: Boolean, maxAge: Duration): ResponseCookie =
         ResponseCookie.from(name, value)
             .httpOnly(httpOnly)
