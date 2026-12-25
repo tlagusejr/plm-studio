@@ -66,7 +66,9 @@ const CASES: GuardCase[] = [
 function setupServer({ resource, item }: GuardCase) {
   const state = { version: 5, saved: null as object | null, gate: null as Promise<void> | null };
   const writes: string[] = [];
+  const logins = new Set<string | null>();
   installMockFetch(async (req) => {
+    logins.add(req.demoUser);
     if (req.pathname === '/api/v1/pdm/scopes') {
       if (req.method === 'POST') return jsonResponse(makeScope({ id: 'scope-new', code: 'NEW' }), 201);
       return jsonResponse({
@@ -103,7 +105,7 @@ function setupServer({ resource, item }: GuardCase) {
     if (req.method === 'GET') return jsonResponse({ scopeVersion: state.version, items: [] });
     return undefined;
   });
-  return { state, writes };
+  return { state, writes, logins };
 }
 
 const Where = () => {
@@ -237,6 +239,21 @@ describe('저장과 만들기 응답을 기다리는 동안', () => {
     expect(writes).toEqual(['PUT /parts/item-1']);
   });
 
+  it('UNSAVED-12 저장을 기다리며 사용자를 바꾸려 할 때 저장이 끝나면 버린다는 안내를 거두고 바꾼다', async () => {
+    const { state, writes, user, input } = await open(PART);
+    const release = hold(state);
+    edit(input, '고친 내용');
+    await user.click(screen.getByTestId(PART.save));
+    await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
+    expect(dialog()).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(screen.getByTestId('demo-user-select')).toHaveValue('qa'));
+    await settle();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(writes).toEqual(['PUT /parts/item-1']);
+    expect(screen.queryByText('고친 내용')).not.toBeInTheDocument();
+  });
+
   it('UNSAVED-05 묻는 동안 409가 와도 창은 하나이고, 계속 편집하면 충돌 안내와 초안이 남는다', async () => {
     const { state, user, input } = await open(PART);
     const release = hold(state);
@@ -285,6 +302,22 @@ describe('저장과 만들기 응답을 기다리는 동안', () => {
     expect(where()).toBe(urlOf(PART));
     expect(input).toHaveValue('고친 내용');
   });
+});
+
+it('UNSAVED-11 사용자를 바꾸려다 계속 편집하면 사용자와 선택 상자가 함께 그대로이고, 이어서 저장할 수 있다', async () => {
+  const { writes, logins, user, input } = await open(PART);
+  edit(input, '고친 내용');
+  await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
+  await user.click(screen.getByTestId('unsaved-stay-btn'));
+  await settle();
+  expect(screen.getByTestId('demo-user-select')).toHaveValue('pm');
+  expect(window.sessionStorage.getItem('plm_studio_demo_user')).not.toBe('qa');
+
+  await user.click(screen.getByTestId(PART.save));
+  await waitFor(() => expect(screen.queryByTestId('pdm-part-dirty-indicator')).not.toBeInTheDocument());
+  await settle();
+  expect(writes).toEqual(['PUT /parts/item-1']);
+  expect([...logins]).toEqual(['pm']);
 });
 
 it('UNSAVED-08 목록 검색은 대상을 바꾸지 않으므로 묻지 않고 초안도 남는다', async () => {
