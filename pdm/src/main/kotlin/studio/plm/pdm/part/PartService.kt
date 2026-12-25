@@ -163,7 +163,7 @@ class PartService(
         val attributes = partRevisions.saveAndFlush(
             PdmPartRevision(created.id, partId, previous.name, previous.description, previous.unit),
         )
-        // PDF 첨부는 직전 개정의 연결을 그대로 가져온다. 문서가 더 개정됐어도 고정 개정은 바꾸지 않는다.
+        // PDF·STEP 첨부는 직전 개정의 연결을 그대로 가져온다. 문서가 더 개정됐어도 고정 개정은 바꾸지 않는다.
         attachments.saveAllAndFlush(attachments.findAllByPartRevisionId(latest.id).map { it.copyTo(created.id, actor.userId) })
         audit.record(
             actor.userId,

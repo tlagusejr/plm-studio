@@ -341,7 +341,7 @@ paths:
     get:
       tags: [parts]
       operationId: listPartAttachments
-      summary: 품목 개정의 PDF 첨부
+      summary: 품목 개정의 PDF·STEP 첨부
       description: '문서번호 순. 활성 멤버와 ADMIN이 읽는다. 저장소가 꺼져 있어도 조회된다. 표준 표기가 아닌 ID, 다른 범위·다른 부모의 ID는 404다.'
       responses:
         '200':
@@ -355,8 +355,8 @@ paths:
     post:
       tags: [parts]
       operationId: linkPartAttachment
-      summary: Vault 문서의 PDF 개정 연결
-      description: '품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에만 연결한다. 파일을 새로 올리지 않고 문서 개정·파일·SHA-256을 고정한다. 같은 품목 개정에 같은 문서는 409 DUPLICATE. .pdf 이름, MIME(빈 값·application/pdf·application/octet-stream), %PDF- 시작을 만족하지 않으면 400 INVALID_INPUT + INVALID_FORMAT, 20MB 초과는 FILE_TOO_LARGE다. 범위 밖 문서, 다른 문서의 개정, 파일 없는 개정, 저장소 비활성은 404다. 형식 검사는 악성 코드 검사가 아니다. 문서의 발행 여부는 품목 발행 조건이 아니다.'
+      summary: Vault 문서의 PDF·STEP 개정 연결
+      description: '품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에만 연결한다. 파일을 새로 올리지 않고 문서 개정·파일·SHA-256을 고정한다. 같은 품목 개정에 같은 문서는 409 DUPLICATE. 형식은 파일 이름의 확장자로 정한다. PDF는 .pdf 이름, MIME(빈 값·application/pdf·application/octet-stream), %PDF- 시작을, STEP은 .step·.stp 이름, MIME(빈 값·model/step·application/step·application/x-step·application/octet-stream), ISO-10303-21; 시작을 만족하지 않으면 400 INVALID_INPUT + INVALID_FORMAT, 20MB 초과는 FILE_TOO_LARGE다. 범위 밖 문서, 다른 문서의 개정, 파일 없는 개정, 저장소 비활성은 404다. 형식 검사는 악성 코드 검사가 아니다. 문서의 발행 여부는 품목 발행 조건이 아니다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -384,7 +384,7 @@ paths:
     delete:
       tags: [parts]
       operationId: unlinkPartAttachment
-      summary: PDF 연결 해제
+      summary: PDF·STEP 연결 해제
       description: '연결과 같은 권한·상태 조건. 연결 행만 지우며 문서·개정·파일은 남는다. 저장소가 꺼져 있어도 된다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
@@ -408,8 +408,8 @@ paths:
     get:
       tags: [parts]
       operationId: getPartAttachmentContent
-      summary: 첨부 PDF 본문
-      description: '연결 당시의 파일을 그대로 돌려준다. Content-Disposition은 disposition 값(기본 attachment)과 UTF-8 파일명이며 X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다. 저장소 비활성은 404, 형식 조건을 만족하지 않으면 400이다. 저장된 파일이 기록한 해시와 다르면 본문을 보내지 않고 500. disposition 값은 404·403 확인 뒤에 검사한다.'
+      summary: 첨부 PDF·STEP 본문
+      description: '연결 당시의 파일을 그대로 돌려준다. PDF는 application/pdf, STEP은 application/octet-stream이다. Content-Disposition은 disposition 값(기본 attachment)과 UTF-8 파일명이며, STEP은 inline을 요청해도 attachment다. 두 형식 모두 X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다. 저장소 비활성은 404, 형식 조건을 만족하지 않으면 400이다. 저장된 파일이 기록한 해시와 다르면 본문을 보내지 않고 500. disposition 값은 404·403 확인 뒤에 검사한다.'
       parameters:
         - {name: disposition, in: query, required: false, schema: {type: string, enum: [inline, attachment]}}
       responses:
@@ -417,6 +417,8 @@ paths:
           description: 성공
           content:
             application/pdf:
+              schema: {type: string, format: binary}
+            application/octet-stream:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
