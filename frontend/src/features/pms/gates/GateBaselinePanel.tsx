@@ -1,10 +1,11 @@
 import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { ApiError, plmApi } from '../../../api/client';
 import { formatUtcDateTime } from '../../../api/labels';
-import type { GateBaseline, GateBaselineItem, GatePdmBaseline, GatePdmBaselineItem, GatePdmTarget } from '../../../api/types';
+import type { GateBaselineItem, GatePdmBaselineItem } from '../../../api/types';
 import { Button } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useProjectQuery } from '../common/useProjectQuery';
 import { pdmTargetTypeLabel, pdmTargetUrl, RESTRICTED_ITEMS_TEXT } from './GatePdmTargets';
 
 interface GateBaselinePanelProps {
@@ -40,42 +41,40 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
   knownVersion,
   onRemoteVersionDetected,
 }) => {
-  const { getRequestContext, userDisplayName } = useSession();
+  const { userDisplayName } = useSession();
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [baseline, setBaseline] = useState<GateBaseline | GatePdmBaseline | null>(null);
-  const [targets, setTargets] = useState<GatePdmTarget[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [opened, setOpened] = useState(false);
   const panelId = useId();
   const toggleLabel = open ? '고정된 항목 접기' : '고정된 항목 보기';
 
-  /** 기준선 항목에는 PDM 범위가 없어 지정 목록에서 찾는다. 실패하면 화면 연결만 빠진다. */
-  const loadTargets = async () => {
-    try {
-      setTargets((await plmApi.listGatePdmTargets(projectId, gateId, getRequestContext())).items);
-    } catch {
-      setTargets([]);
-    }
-  };
-
-  const load = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const loaded = await plmApi.getGateBaseline(projectId, gateId, getRequestContext());
+  const {
+    data: baseline,
+    error,
+    status,
+    loading,
+    reload,
+  } = useProjectQuery({
+    projectId,
+    targetId: `gate-baseline:${gateId}`,
+    enabled: opened,
+    load: (ctx) => plmApi.getGateBaseline(projectId, gateId, ctx),
+    onLoaded: (loaded) => {
       if (loaded.projectVersion > knownVersion) onRemoteVersionDetected(loaded.projectVersion);
-      setBaseline(loaded);
-      if (loaded.items.some(isPdmItem)) void loadTargets();
-    } catch (err) {
-      if (isAbortError(err)) return;
-      setError(err instanceof ApiError ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+  });
+  /** 기준선 항목에는 PDM 범위가 없어 지정 목록에서 찾는다. 실패하면 화면 연결만 빠진다. */
+  const targetsQuery = useProjectQuery({
+    projectId,
+    targetId: `gate-baseline-targets:${gateId}`,
+    enabled: baseline?.items.some(isPdmItem) ?? false,
+    load: (ctx) => plmApi.listGatePdmTargets(projectId, gateId, ctx),
+  });
+  const targets = targetsQuery.data?.items ?? [];
 
   const toggle = () => {
-    if (!open && !baseline && !loading) void load();
+    // 처음 펼치면 조회가 켜진다. 실패한 뒤에는 다시 펼 때 다시 읽는다.
+    if (!open && status === 'error') void reload();
+    setOpened(true);
     setOpen(!open);
   };
 
@@ -93,10 +92,10 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
       </button>
       <div id={panelId} hidden={!open} className="space-y-2">
         {loading && <p role="status">기준선을 불러오는 중입니다...</p>}
-        {error && (
+        {error !== null && (
           <div role="alert" className="space-y-1.5">
-            <p className="text-[#da1e28]">기준선을 불러오지 못했습니다. {error}</p>
-            <Button variant="tertiary" size="sm" onClick={() => void load()}>
+            <p className="text-[#da1e28]">기준선을 불러오지 못했습니다. {error instanceof ApiError ? error.message : String(error)}</p>
+            <Button variant="tertiary" size="sm" onClick={() => void reload()}>
               다시 시도
             </Button>
           </div>
