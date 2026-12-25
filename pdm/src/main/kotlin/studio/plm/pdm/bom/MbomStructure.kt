@@ -25,6 +25,8 @@ internal class MbomStructure(
      * 두 가지를 본다. MBOM끼리는 EBOM과 같은 규칙으로 최신·발행 개정과 거기서 고정한 MBOM의 품목 연결을 본다. 고정한 하위 BOM은 용도와
      * 관계없이 실제로 고정한 개정만 따라 내려가며, 고정하지 않은 자품목은 펼치지 않는다. 그래서 같은 품목의 EBOM이 있다는 이유만으로는
      * 순환이 되지 않는다. 개정마다 한 번만 계산하고 별도 한도를 두지 않는다.
+     *
+     * [excludeRevisionId]는 [children]으로 바꾸려는 개정이다. 이 개정을 이미 고정한 상위 MBOM의 품목이 [children] 아래에 다시 나와도 순환이다.
      */
     fun cyclicChildren(scopeId: String, rootPartId: String, children: List<MbomChild>, excludeRevisionId: String? = null): List<Int> {
         val excluded = setOfNotNull(excludeRevisionId)
@@ -35,10 +37,13 @@ internal class MbomStructure(
         val aboveRoot = partsAbove(rootPartId, mbomEdges)
         // 저장하려는 행을 행마다 개정 하나로 놓고, 그 개정 아래에서 루트나 다른 품목이 되풀이되는지 본다.
         val proposed = children.mapIndexed { index, child -> BomEdge("proposed-$index", rootPartId, child.partId, child.bomRevisionId) }
-        val alongPins = BomPinnedCycles(closure(pinned, emptySet()) { it } + proposed, currentRevisionIds = emptySet())
+        val pinnedEdges = closure(pinned, emptySet()) { it }
+        val alongPins = BomPinnedCycles(pinnedEdges + proposed, currentRevisionIds = emptySet())
+        val backToParent = revisionsReaching(excludeRevisionId?.let { partsPinning(it, mbomEdges) }.orEmpty(), pinnedEdges)
         return children.indices.filter { index ->
             val child = children[index]
-            child.partId in aboveRoot || alongPins.existsBelow(rootPartId, proposed[index].bomRevisionId) ||
+            child.partId in aboveRoot || child.bomRevisionId in backToParent ||
+                alongPins.existsBelow(rootPartId, proposed[index].bomRevisionId) ||
                 (child.bomRevisionId != null && amongMboms.existsBelow(child.partId, child.bomRevisionId))
         }
     }
@@ -47,6 +52,31 @@ internal class MbomStructure(
     private fun partsAbove(partId: String, edges: List<BomEdge>): Set<String> {
         val up = edges.groupBy({ it.childPartId }, { it.rootPartId })
         val found = mutableSetOf(partId)
+        val pending = ArrayDeque(found)
+        while (pending.isNotEmpty()) up[pending.removeLast()].orEmpty().filterTo(pending, found::add)
+        return found
+    }
+
+    /** [revisionId]를 직접이나 하위를 거쳐 고정한 개정들의 루트 품목. */
+    private fun partsPinning(revisionId: String, edges: List<BomEdge>): Set<String> {
+        val up = edges.filter { it.childBomRevisionId != null }.groupBy { it.childBomRevisionId }
+        val parts = mutableSetOf<String>()
+        val visited = mutableSetOf(revisionId)
+        val pending = ArrayDeque(visited)
+        while (pending.isNotEmpty()) {
+            up[pending.removeLast()].orEmpty().forEach { edge ->
+                parts += edge.rootPartId
+                if (visited.add(edge.bomRevisionId)) pending += edge.bomRevisionId
+            }
+        }
+        return parts
+    }
+
+    /** 고정한 개정만 따라 내려가면 [partIds] 가운데 하나가 나오는 개정. */
+    private fun revisionsReaching(partIds: Set<String>, edges: List<BomEdge>): Set<String> {
+        if (partIds.isEmpty()) return emptySet()
+        val up = edges.filter { it.childBomRevisionId != null }.groupBy({ it.childBomRevisionId!! }, { it.bomRevisionId })
+        val found = edges.filter { it.childPartId in partIds }.mapTo(mutableSetOf()) { it.bomRevisionId }
         val pending = ArrayDeque(found)
         while (pending.isNotEmpty()) up[pending.removeLast()].orEmpty().filterTo(pending, found::add)
         return found
