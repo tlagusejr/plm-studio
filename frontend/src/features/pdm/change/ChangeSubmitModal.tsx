@@ -140,7 +140,7 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
                     />
                     <span>
                       {memberLabel(member)}
-                      {showMemberDetail ? ` (${member.userId})` : ''}
+                      {showMemberDetail && <> ({member.userId})</>}
                       {self ? ' · 자기결재 불가' : ''}
                     </span>
                   </label>
