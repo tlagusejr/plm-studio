@@ -37,13 +37,14 @@
 | `PLM_DEMO` | `false` | `local`, `test` | 데모 헤더(`X-Demo-User`) 인증 활성화 |
 | `PLM_SEED` | `false` | `local`, `test` | 기동 시 데모 계정·샘플 데이터 초기화 (`PLM_DEMO=true` 필요) |
 | `PLM_LOCAL_DB` | `./.local/plm-studio` | `local` | 파일 H2 DB 경로 접두어 |
-| `PLM_VAULT_ROOT` | `./.local/vault` | `local`, `test` | 로컬 문서 저장소 루트 디렉터리 |
+| `PLM_VAULT_ROOT` | `local`: `./.local/vault`, `test`: `${java.io.tmpdir}/plm-vault-${random.uuid}` | `local`, `test` | 로컬 문서 저장소 루트 디렉터리 |
 | `PLM_PDM_BOM_MAX_TREE_DEPTH` | `100` | 전체 | BOM 트리 조회 최대 깊이 (`1`~`5000`, 변경 시 재시작 필요; 엑셀 내보내기는 항상 `100`단 고정) |
 
 참고 설정:
 - `mysql`·`prod` 프로파일은 물리 커넥션마다 `innodb_lock_wait_timeout=5`(5초)를 설정합니다.
 - 파일 업로드 크기 제한은 `20MB`(요청 전체 `21MB`)입니다.
 - Flyway는 `validate-on-migrate: true`, `out-of-order: false`, `clean-disabled: true`, JPA는 `ddl-auto: validate`로 동작합니다.
+- ECO 상신 시 저장하는 변경 영향 근거(`pdm_eco_impact.content`, `LONGTEXT`)는 상위 BOM 경로가 많으면 수 MB까지 커질 수 있습니다. 실제 MySQL 8.0 환경에서는 서버의 `max_allowed_packet` 설정이 예상 근거 JSON 크기보다 충분한지 함께 확인하세요.
 
 ## 3. 실제 MySQL 8.0 준비 및 계약 테스트
 

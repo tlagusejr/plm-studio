@@ -94,9 +94,14 @@ def problems(workflow):
         executed = []
         for step in steps_of(job):
             lines = script_lines(*step["run"]) if "run" in step else []
-            # 다른 줄(set +e, exit 0 등)이 섞였거나 || true가 붙은 단계는 실행한 것으로 치지 않는다.
-            if not SKIP_STEP_KEYS & step.keys() and all(command_of(line) in commands for line in lines):
+            if not lines or SKIP_STEP_KEYS & step.keys():
+                continue
+            disallowed = [line for line in lines if command_of(line) not in commands]
+            # 다른 줄(set +e, exit 0 등)이 섞였거나 || true·허용되지 않은 옵션이 붙은 단계는 실행한 것으로 치지 않는다.
+            if not disallowed:
                 executed += lines
+            elif any(command in line for line in lines for command in commands):
+                found += [f"{name}: 허용되지 않은 줄/옵션 포함: {line}" for line in disallowed]
         found += [f"{name}: 실행하지 않음 {command}" for command in commands if command not in map(command_of, executed)]
         if SERVER in commands:
             given = {base for line in executed if command_of(line) == SERVER for base in re.findall(r"--base (\w+)", line)}
@@ -193,6 +198,52 @@ class VerificationCommandsTest(unittest.TestCase):
         for label, (job, command, copy) in copies.items():
             with self.subTest(label):
                 self.assertIn(f"{job}: 실행하지 않음 {command}", problems(copy))
+
+    def test_disallowed_lines_and_options_report_specific_reason(self):
+        first = "python tools/gates/tests/test_integration.py -v"
+        e2e = "python tools/gates/integration.py --stage integration --part e2e"
+        mysql = "./gradlew :plm-app:testMysql"
+        cases = {
+            "허용되지 않은 줄(set +e)": (
+                "build-test",
+                first,
+                "set +e",
+                self.edit(rf"^( +){re.escape(first)}$", rf"\1set +e\n\1{first}"),
+            ),
+            "허용되지 않은 줄(echo)": (
+                "build-test",
+                first,
+                "echo debug",
+                self.edit(rf"^( +){re.escape(first)}$", rf"\1echo debug\n\1{first}"),
+            ),
+            "허용되지 않은 옵션(--info)": (
+                "mysql",
+                mysql,
+                f"{mysql} --info",
+                self.edit(rf"^( +)run: {re.escape(mysql)}$", rf"\1run: {mysql} --info"),
+            ),
+            "e2e 명령에 허용되지 않은 옵션(--base)": (
+                "e2e",
+                e2e,
+                f"{e2e} --base {'0' * 40}",
+                self.edit(rf"^( +)run: {re.escape(e2e)}$", rf"\1run: {e2e} --base {'0' * 40}"),
+            ),
+        }
+        for label, (job, command, offending, copy) in cases.items():
+            with self.subTest(label):
+                found = problems(copy)
+                self.assertIn(f"{job}: 실행하지 않음 {command}", found)
+                self.assertIn(f"{job}: 허용되지 않은 줄/옵션 포함: {offending}", found)
+
+    def test_gradle_cache_excludes_nested_lock_and_gc_properties(self):
+        paths = re.findall(r"^          path: \|\n((?:            .+\n)+)", WORKFLOW, re.M)
+        self.assertEqual(3, len(paths))
+        for block in paths:
+            entries = [line.strip() for line in block.splitlines()]
+            self.assertNotIn("~/.gradle/caches/modules-2", entries)
+            self.assertIn("~/.gradle/caches/modules-2/*/*", entries)
+            self.assertIn("!~/.gradle/caches/modules-2/**/*.lock", entries)
+            self.assertIn("!~/.gradle/caches/modules-2/**/gc.properties", entries)
 
     def test_harmless_changes_pass(self):
         copies = {
