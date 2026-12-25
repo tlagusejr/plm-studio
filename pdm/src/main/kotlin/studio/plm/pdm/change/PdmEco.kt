@@ -101,7 +101,6 @@ interface PdmEcoRepository : JpaRepository<PdmEco, String> {
     fun findByIdAndScopeId(id: String, scopeId: String): PdmEco?
     fun findAllByScopeIdOrderByNumberAsc(scopeId: String): List<PdmEco>
     fun existsByScopeIdAndNumber(scopeId: String, number: String): Boolean
-    fun findAllByScopeIdAndOwnerIdAndStatus(scopeId: String, ownerId: String, status: EcoStatus): List<PdmEco>
     fun findAllByScopeIdAndOwnerIdAndStatusIn(scopeId: String, ownerId: String, statuses: Collection<EcoStatus>): List<PdmEco>
 
     fun countByOwnerIdAndStatusIn(ownerId: String, statuses: Collection<EcoStatus>): Long
@@ -124,7 +123,6 @@ interface PdmEcoRepository : JpaRepository<PdmEco, String> {
 interface PdmEcoItemRepository : JpaRepository<PdmEcoItem, String> {
     fun findAllByEcoIdOrderBySortNoAscIdAsc(ecoId: String): List<PdmEcoItem>
     fun findAllByEcoIdInOrderBySortNoAscIdAsc(ecoIds: Collection<String>): List<PdmEcoItem>
-    fun deleteAllByEcoId(ecoId: String)
 }
 
 interface PdmEcnRepository : JpaRepository<PdmEcn, String> {

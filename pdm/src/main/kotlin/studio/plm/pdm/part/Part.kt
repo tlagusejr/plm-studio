@@ -79,6 +79,4 @@ interface PdmPartRepository : JpaRepository<PdmPart, String> {
 
 interface PdmPartRevisionRepository : JpaRepository<PdmPartRevision, String> {
     fun findByIdAndPartId(id: String, partId: String): PdmPartRevision?
-
-    fun findAllByPartId(partId: String): List<PdmPartRevision>
 }

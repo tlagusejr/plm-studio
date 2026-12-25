@@ -137,8 +137,6 @@ interface PdmBomViewRepository : JpaRepository<PdmBomView, String> {
 interface PdmBomRevisionRepository : JpaRepository<PdmBomRevision, String> {
     fun findByIdAndBomId(id: String, bomId: String): PdmBomRevision?
 
-    fun findAllByBomIdOrderByIdAsc(bomId: String): List<PdmBomRevision>
-
     @Query(
         """
         select r from PdmBomRevision r, PdmBomView b
