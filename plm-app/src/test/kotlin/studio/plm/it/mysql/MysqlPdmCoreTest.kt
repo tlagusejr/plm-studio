@@ -258,14 +258,9 @@ class MysqlPdmCoreTest(@Autowired private val vault: PdmVaultProperties) : Mysql
     // ---- 다른 세션 ----
 
     /** 다른 연결이 [prepare]의 잠금을 쥔 채로 [block]을 실행하고 되돌린다. */
-    private fun holding(prepare: (Connection) -> Unit, block: () -> Unit) = dataSource.connection.use { holder ->
-        holder.autoCommit = false
-        try {
-            prepare(holder)
-            block()
-        } finally {
-            holder.rollback()
-        }
+    private fun holding(prepare: (Connection) -> Unit, block: () -> Unit) = MysqlLockWait.holdingConnection(dataSource) { holder ->
+        prepare(holder)
+        block()
     }
 
     /** 다른 연결의 미커밋 INSERT 뒤에서 [request]의 INSERT가 기다리게 한 다음 먼저 커밋한다. */
@@ -276,13 +271,13 @@ class MysqlPdmCoreTest(@Autowired private val vault: PdmVaultProperties) : Mysql
             insert(holder)
             val mark = sql.mark()
             val pending = executor.submit(Callable { request() })
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
-            while (sql.since(mark).statements.none { it.isInsert && it.touches(table) }) {
-                check(System.nanoTime() < deadline && !pending.isDone) { "요청이 $table INSERT에 도달하지 않았습니다." }
-                Thread.sleep(20)
+            MysqlLockWait.awaitBlocked(
+                pending,
+                notReachedMessage = "요청이 $table INSERT에 도달하지 않았습니다.",
+                waitingDescription = "INSERT가 유니크 인덱스에서 기다리는 중",
+            ) {
+                sql.since(mark).statements.any { it.isInsert && it.touches(table) }
             }
-            Thread.sleep(300)
-            assertThat(pending.isDone).describedAs("INSERT가 유니크 인덱스에서 기다리는 중").isFalse()
             holder.commit()
             pending.get(20, TimeUnit.SECONDS)
         } finally {

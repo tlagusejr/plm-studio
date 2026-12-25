@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Approval, Gate, GatePdmBaseline, GatePdmTarget, Project, User, Violation } from '../src/api/types';
 import { isNavigableViolation, violationToUrl } from '../src/api/violations';
+import { apiErrorResponse, demoSessionResponse, jsonResponse, stubFetch } from './httpMocks';
 import { renderApp, settle } from './lateWriteHarness';
 
 const USERS: User[] = [
@@ -51,11 +52,9 @@ const revision = (id: string, sequenceNo: number, state: string) => ({
   note: null,
 });
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-}
+const json = jsonResponse;
 const failure = (status: number, code: string, message: string, violations: Violation[] = []) =>
-  json({ code, message, traceId: 't-1', violations }, status);
+  apiErrorResponse(status, code, message, violations, 't-1');
 
 interface State {
   version: number;
@@ -76,8 +75,6 @@ const writes = () => calls.filter((c) => c.method !== 'GET').map(({ method, path
 const listReads = () => calls.filter((c) => c.method === 'GET' && c.path === '/projects/pa/gates/pa-g/pdm-targets').length;
 
 function respond(method: string, path: string): Response {
-  if (path === '/demo/users') return json({ items: USERS });
-  if (path === '/me') return json(USERS.find((u) => u.login === calls.at(-1)!.user) ?? USERS[0]);
   if (path === '/pdm/scopes') {
     return json({
       items: [
@@ -199,20 +196,21 @@ beforeEach(() => {
   state = { version: 8, role: 'PM', status: 'ACTIVE', gate: {}, items: [PART, MBOM], hasRestrictedItems: false };
   calls = [];
   overrides = [];
-  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-    const path = String(input).replace('/api/v1', '');
-    const method = init?.method ?? 'GET';
-    const headers = new Headers(init?.headers);
-    calls.push({
-      method,
-      path,
-      ifMatch: headers.get('If-Match'),
-      user: headers.get('X-Demo-User'),
-      body: init?.body ? JSON.parse(String(init.body)) : undefined,
-    });
-    const index = overrides.findIndex((o) => o.method === method && o.path.test(path));
-    return Promise.resolve(index >= 0 ? overrides.splice(index, 1)[0].respond() : respond(method, path));
-  });
+  stubFetch(
+    (req) => {
+      calls.push({
+        method: req.method,
+        path: req.apiPath,
+        ifMatch: req.ifMatch,
+        user: req.demoUser,
+        body: req.body,
+      });
+      const index = overrides.findIndex((o) => o.method === req.method && o.path.test(req.apiPath));
+      if (index >= 0) return overrides.splice(index, 1)[0].respond();
+      return demoSessionResponse(req, USERS) ?? respond(req.method, req.apiPath);
+    },
+    { users: false },
+  );
 });
 
 describe('게이트의 PDM 대상 목록', () => {

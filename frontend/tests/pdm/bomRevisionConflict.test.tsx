@@ -216,6 +216,18 @@ describe.each(CASES)('$name 창의 버전 충돌', (testCase) => {
     expect(confirm()).toBeEnabled();
     expect(posts).toHaveLength(1);
   });
+
+  it('BOM-REV-CONFLICT-06 창을 연 사이 같은 개정이 검토 중으로 바뀌면 막힘 안내를 보여 주고 만들기를 막는다', async () => {
+    const { state, posts, user } = await filledRevision(testCase);
+    state.version += 1;
+    state.revisions = [{ ...state.revisions[0], state: 'IN_REVIEW' }, ...state.revisions.slice(1)];
+    await user.click(confirm());
+
+    await waitFor(() => expect(blocked()).toBeInTheDocument());
+    expect(within(modal()).getByTestId('stale-version-banner')).toBeInTheDocument();
+    expect(confirm()).toBeDisabled();
+    expect(posts).toHaveLength(1);
+  });
 });
 
 it.each(CASES.filter((testCase) => testCase.change === 'NEW_ITERATION'))(

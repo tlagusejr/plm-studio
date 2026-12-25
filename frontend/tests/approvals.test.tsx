@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Approval, User } from '../src/api/types';
+import { jsonResponse, stubFetch } from './httpMocks';
 
 const USERS: User[] = [
   { id: 'u-eng', login: 'engineer', displayName: '김설계 엔지니어', systemRole: 'USER' },
@@ -28,48 +29,36 @@ const PENDING_APPROVAL: Approval = {
   ],
 };
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
-
 describe('Approval sequential steps & mandatory reject comment validation', () => {
   it('renders sequential steps, blocks blank reject comment without API call, and sends If-Match on valid reject', async () => {
     const user = userEvent.setup();
     const rejectCalls: Array<{ ifMatch: string | null; body: unknown }> = [];
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      const method = init?.method ?? 'GET';
-
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: USERS }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(USERS[1])); // qa
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [] }));
-      if (url.includes('/api/v1/approvals?box=mine')) {
-        return Promise.resolve(jsonResponse({ items: [PENDING_APPROVAL] }));
-      }
-      if (url.endsWith('/api/v1/approvals/app-1') && method === 'GET') {
-        return Promise.resolve(jsonResponse(PENDING_APPROVAL));
-      }
-      if (url.endsWith('/api/v1/approvals/app-1/reject') && method === 'POST') {
-        const headers = new Headers(init?.headers);
-        const body = JSON.parse(String(init?.body));
-        rejectCalls.push({ ifMatch: headers.get('If-Match'), body });
-        const rejected: Approval = {
-          ...PENDING_APPROVAL,
-          projectVersion: 15,
-          status: 'REJECTED',
-          steps: [
-            { seq: 1, approverId: 'u-qa', status: 'REJECTED', comment: body.comment, decidedAt: '2026-12-22T02:00:00Z' },
-            { seq: 2, approverId: 'u-dir', status: 'CANCELLED', comment: null, decidedAt: null },
-          ],
-        };
-        return Promise.resolve(jsonResponse({ projectId: 'p-1', projectVersion: 15, result: rejected }));
-      }
-      return Promise.resolve(jsonResponse({ items: [] }));
-    });
+    stubFetch(
+      ({ url, method, ifMatch, body }) => {
+        if (url.includes('/api/v1/approvals?box=mine')) {
+          return jsonResponse({ items: [PENDING_APPROVAL] });
+        }
+        if (url.endsWith('/api/v1/approvals/app-1') && method === 'GET') {
+          return jsonResponse(PENDING_APPROVAL);
+        }
+        if (url.endsWith('/api/v1/approvals/app-1/reject') && method === 'POST') {
+          rejectCalls.push({ ifMatch, body });
+          const rejected: Approval = {
+            ...PENDING_APPROVAL,
+            projectVersion: 15,
+            status: 'REJECTED',
+            steps: [
+              { seq: 1, approverId: 'u-qa', status: 'REJECTED', comment: body.comment, decidedAt: '2026-12-22T02:00:00Z' },
+              { seq: 2, approverId: 'u-dir', status: 'CANCELLED', comment: null, decidedAt: null },
+            ],
+          };
+          return jsonResponse({ projectId: 'p-1', projectVersion: 15, result: rejected });
+        }
+        return undefined;
+      },
+      { users: USERS, defaultLogin: 'qa', emptyProjects: true },
+    );
 
     render(
       <MemoryRouter initialEntries={['/approvals?box=mine']}>

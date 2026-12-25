@@ -26,7 +26,6 @@ import java.util.HexFormat
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
@@ -119,7 +118,7 @@ class MysqlPdmAttachmentTest(@Autowired private val storage: PdmVaultStorage) : 
                             result.response.status to mapper.readTree(result.response.contentAsByteArray)["code"]?.asText()
                         },
                     )
-                    awaitBlocked(pending) { sql.since(mark).statements.any { it.isInsert && it.touches("pdm_part_attachment") } }
+                    MysqlLockWait.awaitBlocked(pending) { sql.since(mark).statements.any { it.isInsert && it.touches("pdm_part_attachment") } }
                     holder.commit()
                     pending.get(20, TimeUnit.SECONDS)
                 } finally {
@@ -282,44 +281,8 @@ class MysqlPdmAttachmentTest(@Autowired private val storage: PdmVaultStorage) : 
      * 품목 행을 다른 연결이 잠근 동안 [first]가 범위 잠금을 쥔 채 품목 잠금에서 멈추고, [second]가 범위 잠금에서 기다리게 한다.
      * 잠금을 풀면 항상 [first]가 먼저 커밋한다.
      */
-    private fun inOrder(partId: String, first: () -> PdmReply, second: () -> PdmReply): Pair<PdmReply, PdmReply> {
-        val executor = Executors.newFixedThreadPool(2)
-        try {
-            return dataSource.connection.use { holder ->
-                holder.autoCommit = false
-                try {
-                    holder.prepareStatement("select id from pdm_part where id = ? for update").use {
-                        it.setString(1, partId)
-                        it.executeQuery().use { rows -> check(rows.next()) }
-                    }
-                    val mark = sql.mark()
-                    fun lockQueries(table: String) = sql.since(mark).statements.count { it.isForUpdate && it.touches(table) }
-                    val leading = executor.submit(Callable { first() })
-                    awaitBlocked(leading) { lockQueries("pdm_part") == 1 }
-                    val trailing = executor.submit(Callable { second() })
-                    awaitBlocked(trailing) { lockQueries("pdm_scope") == 2 }
-                    assertThat(leading.isDone).isFalse()
-                    holder.rollback()
-                    leading.get(20, TimeUnit.SECONDS) to trailing.get(20, TimeUnit.SECONDS)
-                } finally {
-                    holder.rollback()
-                }
-            }
-        } finally {
-            executor.shutdownNow()
-        }
-    }
-
-    /** [reached]의 SQL이 실행을 시작한 뒤에도 [pending]이 끝나지 않고 기다리는지 확인한다. */
-    private fun awaitBlocked(pending: Future<*>, reached: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
-        while (!reached()) {
-            check(System.nanoTime() < deadline && !pending.isDone) { "요청이 기대한 SQL에 도달하지 않았습니다." }
-            Thread.sleep(20)
-        }
-        Thread.sleep(300)
-        assertThat(pending.isDone).describedAs("잠금에서 기다리는 중").isFalse()
-    }
+    private fun inOrder(partId: String, first: () -> PdmReply, second: () -> PdmReply): Pair<PdmReply, PdmReply> =
+        MysqlLockWait.runInLockOrder(dataSource, sql, "pdm_part", partId, first, second)
 
     private fun Connection.insertAttachment(item: Item, doc: Doc) = prepareStatement(
         "insert into pdm_part_attachment (id, part_revision_id, document_id, document_revision_id, file_id, sha256, linked_by, " +

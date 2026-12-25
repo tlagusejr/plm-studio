@@ -1,19 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Deliverable, Gate, Project, User } from '../src/api/types';
+import { jsonResponse, stubFetch } from './httpMocks';
 
 const PM_USER: User = { id: 'u-pm', login: 'pm', displayName: '박프로 PM', systemRole: 'USER' };
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 describe('409 STALE_VERSION conflict banner, snapshot If-Match integrity & manual reload recovery', () => {
   it('does NOT auto-retry on 409 STALE_VERSION and updates If-Match after user clicks reload', async () => {
@@ -36,22 +30,17 @@ describe('409 STALE_VERSION conflict banner, snapshot If-Match integrity & manua
       projectVersion: serverVersion,
     });
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      const method = init?.method ?? 'GET';
-
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: [PM_USER] }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(PM_USER));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [makeProject()] }));
-      if (url.endsWith('/api/v1/projects/p-1') && method === 'GET') {
-        return Promise.resolve(jsonResponse(makeProject()));
-      }
-      if (url.endsWith('/api/v1/projects/p-1') && method === 'PATCH') {
-        const ifMatch = new Headers(init?.headers).get('If-Match') ?? '';
-        patchHeaders.push(ifMatch);
-        if (ifMatch !== `"${serverVersion}"`) {
-          return Promise.resolve(
-            jsonResponse(
+    stubFetch(
+      ({ url, method, ifMatch, body }) => {
+        if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [makeProject()] });
+        if (url.endsWith('/api/v1/projects/p-1') && method === 'GET') {
+          return jsonResponse(makeProject());
+        }
+        if (url.endsWith('/api/v1/projects/p-1') && method === 'PATCH') {
+          const match = ifMatch ?? '';
+          patchHeaders.push(match);
+          if (match !== `"${serverVersion}"`) {
+            return jsonResponse(
               {
                 code: 'STALE_VERSION',
                 message: '다른 사용자가 먼저 변경했습니다. 새로고침 후 다시 시도하세요.',
@@ -59,25 +48,22 @@ describe('409 STALE_VERSION conflict banner, snapshot If-Match integrity & manua
                 violations: [],
               },
               409,
-            ),
-          );
+            );
+          }
+          serverVersion += 1;
+          projectName = body.name;
+          return jsonResponse({ projectId: 'p-1', projectVersion: serverVersion, result: makeProject() });
         }
-        serverVersion += 1;
-        projectName = JSON.parse(String(init?.body)).name;
-        return Promise.resolve(
-          jsonResponse({ projectId: 'p-1', projectVersion: serverVersion, result: makeProject() }),
-        );
-      }
-      if (url.endsWith('/api/v1/projects/p-1/members')) {
-        return Promise.resolve(
-          jsonResponse({ projectVersion: serverVersion, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }),
-        );
-      }
-      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: serverVersion, items: [] }));
-      if (url.endsWith('/api/v1/projects/p-1/audit')) return Promise.resolve(jsonResponse({ projectVersion: serverVersion, items: [] }));
-      if (url.endsWith('/api/v1/projects/p-1/links')) return Promise.resolve(jsonResponse({ projectVersion: serverVersion, items: [] }));
-      return Promise.resolve(jsonResponse({ items: [] }));
-    });
+        if (url.endsWith('/api/v1/projects/p-1/members')) {
+          return jsonResponse({ projectVersion: serverVersion, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: serverVersion, items: [] });
+        if (url.endsWith('/api/v1/projects/p-1/audit')) return jsonResponse({ projectVersion: serverVersion, items: [] });
+        if (url.endsWith('/api/v1/projects/p-1/links')) return jsonResponse({ projectVersion: serverVersion, items: [] });
+        return undefined;
+      },
+      { users: [PM_USER] },
+    );
 
     render(
       <MemoryRouter initialEntries={['/projects/p-1?tab=overview']}>
@@ -149,40 +135,33 @@ describe('409 STALE_VERSION conflict banner, snapshot If-Match integrity & manua
       projectVersion: 10,
     };
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      const method = init?.method ?? 'GET';
-
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: [PM_USER] }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(PM_USER));
-      if (url.endsWith('/api/v1/projects')) {
-        // Even if listProjects returns v11, it must NOT overwrite OverviewTab's v10 snapshot
-        return Promise.resolve(jsonResponse({ items: [{ ...initialProjectV10, name: serverName, projectVersion: 11 }] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1') && method === 'GET') {
-        return Promise.resolve(jsonResponse(initialProjectV10));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/members')) {
-        return Promise.resolve(
-          jsonResponse({ projectVersion: 10, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }),
-        );
-      }
-      if (url.endsWith('/api/v1/projects/p-1/gates')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 10, items: [] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/audit')) {
-        // Auxiliary GET /audit observes v11 after user B renamed the project!
-        return Promise.resolve(jsonResponse({ projectVersion: 11, items: [] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/links')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 11, items: [] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1') && method === 'PATCH') {
-        const ifMatch = new Headers(init?.headers).get('If-Match') ?? '';
-        patchHeaders.push(ifMatch);
-        if (ifMatch !== `"${serverVersion}"`) {
-          return Promise.resolve(
-            jsonResponse(
+    stubFetch(
+      ({ url, method, ifMatch, body }) => {
+        if (url.endsWith('/api/v1/projects')) {
+          // Even if listProjects returns v11, it must NOT overwrite OverviewTab's v10 snapshot
+          return jsonResponse({ items: [{ ...initialProjectV10, name: serverName, projectVersion: 11 }] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1') && method === 'GET') {
+          return jsonResponse(initialProjectV10);
+        }
+        if (url.endsWith('/api/v1/projects/p-1/members')) {
+          return jsonResponse({ projectVersion: 10, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/gates')) {
+          return jsonResponse({ projectVersion: 10, items: [] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/audit')) {
+          // Auxiliary GET /audit observes v11 after user B renamed the project!
+          return jsonResponse({ projectVersion: 11, items: [] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/links')) {
+          return jsonResponse({ projectVersion: 11, items: [] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1') && method === 'PATCH') {
+          const match = ifMatch ?? '';
+          patchHeaders.push(match);
+          if (match !== `"${serverVersion}"`) {
+            return jsonResponse(
               {
                 code: 'STALE_VERSION',
                 message: '다른 사용자가 먼저 변경했습니다.',
@@ -190,21 +169,20 @@ describe('409 STALE_VERSION conflict banner, snapshot If-Match integrity & manua
                 violations: [],
               },
               409,
-            ),
-          );
-        }
-        serverName = JSON.parse(String(init?.body)).name;
-        serverVersion += 1;
-        return Promise.resolve(
-          jsonResponse({
+            );
+          }
+          serverName = body.name;
+          serverVersion += 1;
+          return jsonResponse({
             projectId: 'p-1',
             projectVersion: serverVersion,
             result: { ...initialProjectV10, name: serverName, projectVersion: serverVersion },
-          }),
-        );
-      }
-      return Promise.resolve(jsonResponse({ items: [] }));
-    });
+          });
+        }
+        return undefined;
+      },
+      { users: [PM_USER] },
+    );
 
     render(
       <MemoryRouter initialEntries={['/projects/p-1?tab=overview']}>
@@ -268,35 +246,27 @@ describe('409 STALE_VERSION conflict banner, snapshot If-Match integrity & manua
       { id: 'd-2', gateId: 'g-plan', title: '시험계획서', ownerId: 'u-pm', required: false, currentRevision: null, activeRequestId: null },
     ];
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      const method = init?.method ?? 'GET';
-
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: [PM_USER] }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(PM_USER));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [projectV10] }));
-      if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(projectV10));
-      if (url.endsWith('/api/v1/projects/p-1/members')) {
-        return Promise.resolve(
-          jsonResponse({ projectVersion: 10, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }),
-        );
-      }
-      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 10, items: gates }));
-      if (url.endsWith('/api/v1/projects/p-1/deliverables') && method === 'GET') {
-        return Promise.resolve(jsonResponse({ projectVersion: 10, items: deliverablesV10 }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/deliverables/d-1/revisions')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 10, items: [] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/deliverables/d-2/revisions')) {
-        // Clicking row d-2 observes server v11 from an auxiliary GET /revisions!
-        return Promise.resolve(jsonResponse({ projectVersion: 11, items: [] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/deliverables/d-1') && method === 'PATCH') {
-        const ifMatch = new Headers(init?.headers).get('If-Match') ?? '';
-        patchHeaders.push(ifMatch);
-        return Promise.resolve(
-          jsonResponse(
+    stubFetch(
+      ({ url, method, ifMatch }) => {
+        if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [projectV10] });
+        if (url.endsWith('/api/v1/projects/p-1')) return jsonResponse(projectV10);
+        if (url.endsWith('/api/v1/projects/p-1/members')) {
+          return jsonResponse({ projectVersion: 10, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 10, items: gates });
+        if (url.endsWith('/api/v1/projects/p-1/deliverables') && method === 'GET') {
+          return jsonResponse({ projectVersion: 10, items: deliverablesV10 });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/deliverables/d-1/revisions')) {
+          return jsonResponse({ projectVersion: 10, items: [] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/deliverables/d-2/revisions')) {
+          // Clicking row d-2 observes server v11 from an auxiliary GET /revisions!
+          return jsonResponse({ projectVersion: 11, items: [] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/deliverables/d-1') && method === 'PATCH') {
+          patchHeaders.push(ifMatch ?? '');
+          return jsonResponse(
             {
               code: 'STALE_VERSION',
               message: '다른 사용자가 먼저 변경했습니다.',
@@ -304,11 +274,12 @@ describe('409 STALE_VERSION conflict banner, snapshot If-Match integrity & manua
               violations: [],
             },
             409,
-          ),
-        );
-      }
-      return Promise.resolve(jsonResponse({ items: [] }));
-    });
+          );
+        }
+        return undefined;
+      },
+      { users: [PM_USER] },
+    );
 
     render(
       <MemoryRouter initialEntries={['/projects/p-1?tab=deliverables']}>

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import type { Revision } from '../src/api/types';
+import { jsonResponse } from './httpMocks';
 import { FakeBackend, makeProjectState, renderApp, settle } from './lateWriteHarness';
 
 /**
@@ -47,10 +48,7 @@ beforeEach(() => {
     if (!String(input).endsWith('/projects/pa/wbs')) return res;
     const body = await res.json();
     const dependencies = [{ id: 'dep-1', predecessorId: 'pa-t1', successorId: 'pa-t2', type: 'FS' }];
-    return new Response(JSON.stringify({ ...body, dependencies }), {
-      status: res.status,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ ...body, dependencies }, res.status);
   });
 });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -6,18 +6,12 @@ import { AppRoutes } from '../src/App';
 import { getBusinessTodayIso } from '../src/api/dateUtils';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Approval, Gate, Project, Task, User } from '../src/api/types';
+import { demoSessionResponse, jsonResponse, stubFetch } from './httpMocks';
 
 const USERS: User[] = [
   { id: 'u-pm', login: 'pm', displayName: '박프로 PM', systemRole: 'USER' },
   { id: 'u-qa', login: 'qa', displayName: '이품질 QA', systemRole: 'USER' },
 ];
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 describe('Review fixes: race guards, REQUIRED_DELIVERABLE_MISSING deeplink, Approvals violation link, KST overdue filter', () => {
   it('F-W4-2: switching approvals A -> B clears detail/comment and discards late response for A', async () => {
@@ -49,24 +43,23 @@ describe('Review fixes: race guards, REQUIRED_DELIVERABLE_MISSING deeplink, Appr
       steps: [{ seq: 1, approverId: 'u-qa', status: 'PENDING', comment: null, decidedAt: null }],
     };
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: USERS }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(USERS[1]));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [] }));
-      if (url.includes('/api/v1/approvals?box=mine')) {
-        return Promise.resolve(jsonResponse({ items: [approvalA, approvalB] }));
-      }
-      if (url.endsWith('/api/v1/approvals/app-a')) {
-        return new Promise<Response>((resolve) => {
-          resolveDetailA = resolve;
-        });
-      }
-      if (url.endsWith('/api/v1/approvals/app-b')) {
-        return Promise.resolve(jsonResponse(approvalB));
-      }
-      return Promise.resolve(jsonResponse({ items: [] }));
-    });
+    stubFetch(
+      ({ url }) => {
+        if (url.includes('/api/v1/approvals?box=mine')) {
+          return jsonResponse({ items: [approvalA, approvalB] });
+        }
+        if (url.endsWith('/api/v1/approvals/app-a')) {
+          return new Promise<Response>((resolve) => {
+            resolveDetailA = resolve;
+          });
+        }
+        if (url.endsWith('/api/v1/approvals/app-b')) {
+          return jsonResponse(approvalB);
+        }
+        return undefined;
+      },
+      { users: USERS, defaultLogin: 'qa', emptyProjects: true },
+    );
 
     render(
       <MemoryRouter initialEntries={['/approvals?box=mine']}>
@@ -128,22 +121,24 @@ describe('Review fixes: race guards, REQUIRED_DELIVERABLE_MISSING deeplink, Appr
       },
     ];
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      fetchedUrls.push(url);
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: USERS }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(USERS[0]));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [project] }));
-      if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(project));
-      if (url.endsWith('/api/v1/projects/p-1/members')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 3, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 3, items: gates }));
-      if (url.endsWith('/api/v1/projects/p-1/deliverables')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 3, items: [] }));
-      }
-      return Promise.resolve(jsonResponse({ projectVersion: 3, items: [] }));
-    });
+    stubFetch(
+      (req) => {
+        fetchedUrls.push(req.url);
+        const sessionRes = demoSessionResponse(req, USERS, { defaultLogin: 'pm' });
+        if (sessionRes) return sessionRes;
+        if (req.url.endsWith('/api/v1/projects')) return jsonResponse({ items: [project] });
+        if (req.url.endsWith('/api/v1/projects/p-1')) return jsonResponse(project);
+        if (req.url.endsWith('/api/v1/projects/p-1/members')) {
+          return jsonResponse({ projectVersion: 3, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] });
+        }
+        if (req.url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 3, items: gates });
+        if (req.url.endsWith('/api/v1/projects/p-1/deliverables')) {
+          return jsonResponse({ projectVersion: 3, items: [] });
+        }
+        return undefined;
+      },
+      { users: false, fallback: () => jsonResponse({ projectVersion: 3, items: [] }) },
+    );
 
     render(
       <MemoryRouter initialEntries={['/projects/p-1?tab=gates']}>
@@ -224,21 +219,21 @@ describe('Review fixes: race guards, REQUIRED_DELIVERABLE_MISSING deeplink, Appr
       },
     ];
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: USERS }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(USERS[0]));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [project] }));
-      if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(project));
-      if (url.endsWith('/api/v1/projects/p-1/members')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 2, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 2, items: [] }));
-      if (url.endsWith('/api/v1/projects/p-1/wbs')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 2, tasks, dependencies: [], progress: 10 }));
-      }
-      return Promise.resolve(jsonResponse({ items: [] }));
-    });
+    stubFetch(
+      ({ url }) => {
+        if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [project] });
+        if (url.endsWith('/api/v1/projects/p-1')) return jsonResponse(project);
+        if (url.endsWith('/api/v1/projects/p-1/members')) {
+          return jsonResponse({ projectVersion: 2, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 2, items: [] });
+        if (url.endsWith('/api/v1/projects/p-1/wbs')) {
+          return jsonResponse({ projectVersion: 2, tasks, dependencies: [], progress: 10 });
+        }
+        return undefined;
+      },
+      { users: USERS, defaultLogin: 'pm' },
+    );
 
     render(
       <MemoryRouter initialEntries={['/projects/p-1?tab=wbs']}>
@@ -290,17 +285,13 @@ describe('Review fixes: race guards, REQUIRED_DELIVERABLE_MISSING deeplink, Appr
       projectVersion: 9,
     };
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      const method = init?.method ?? 'GET';
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: USERS }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(USERS[1]));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [project] }));
-      if (url.includes('/api/v1/approvals?box=mine')) return Promise.resolve(jsonResponse({ items: [gateApproval] }));
-      if (url.endsWith('/api/v1/approvals/app-gate-1') && method === 'GET') return Promise.resolve(jsonResponse(gateApproval));
-      if (url.endsWith('/api/v1/approvals/app-gate-1/approve') && method === 'POST') {
-        return Promise.resolve(
-          jsonResponse(
+    stubFetch(
+      ({ url, method }) => {
+        if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [project] });
+        if (url.includes('/api/v1/approvals?box=mine')) return jsonResponse({ items: [gateApproval] });
+        if (url.endsWith('/api/v1/approvals/app-gate-1') && method === 'GET') return jsonResponse(gateApproval);
+        if (url.endsWith('/api/v1/approvals/app-gate-1/approve') && method === 'POST') {
+          return jsonResponse(
             {
               code: 'GATE_BLOCKED',
               message: '게이트 통과 조건을 충족하지 못했습니다.',
@@ -314,15 +305,13 @@ describe('Review fixes: race guards, REQUIRED_DELIVERABLE_MISSING deeplink, Appr
               ],
             },
             409,
-          ),
-        );
-      }
-      if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(project));
-      if (url.endsWith('/api/v1/projects/p-1/members')) return Promise.resolve(jsonResponse({ projectVersion: 9, items: [] }));
-      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 9, items: [] }));
-      if (url.includes('/api/v1/projects/p-1/tickets')) {
-        return Promise.resolve(
-          jsonResponse({
+          );
+        }
+        if (url.endsWith('/api/v1/projects/p-1')) return jsonResponse(project);
+        if (url.endsWith('/api/v1/projects/p-1/members')) return jsonResponse({ projectVersion: 9, items: [] });
+        if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 9, items: [] });
+        if (url.includes('/api/v1/projects/p-1/tickets')) {
+          return jsonResponse({
             projectVersion: 9,
             items: [
               {
@@ -341,11 +330,12 @@ describe('Review fixes: race guards, REQUIRED_DELIVERABLE_MISSING deeplink, Appr
                 status: 'OPEN',
               },
             ],
-          }),
-        );
-      }
-      return Promise.resolve(jsonResponse({ items: [] }));
-    });
+          });
+        }
+        return undefined;
+      },
+      { users: USERS, defaultLogin: 'qa' },
+    );
 
     render(
       <MemoryRouter initialEntries={['/approvals?box=mine']}>

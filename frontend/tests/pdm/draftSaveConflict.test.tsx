@@ -297,4 +297,23 @@ describe.each([ECO, ECR, PART, DOCUMENT])('$name 초안의 저장 요청', (test
     // 성공은 범위 버전을 올리므로 지금 대상의 상세와 목록만 다시 읽는다.
     expect(requests).toEqual(stale ? [] : [`GET ${resource}/item-2`, `GET ${resource}`]);
   });
+
+  it('DRAFT-SAVE-05 다른 대상으로 옮기면 이전 대상의 검사 오류와 버리기 창이 남지 않는다', async () => {
+    const { user, input, form, saveBtn } = await editing(testCase);
+    fireEvent.change(input(), { target: { value: ' ' } });
+    await user.click(saveBtn());
+    expect(within(form()).getByRole('alert')).toHaveTextContent('을(를) 입력하세요.');
+
+    await user.click(screen.getByTestId(`${prefix}-row-item-2`));
+    await waitFor(() => expect(input()).toHaveValue('둘째 내용'));
+    expect(within(form()).queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.change(input(), { target: { value: MINE } });
+    await user.click(screen.getByTestId(`${prefix}-discard-btn`));
+    expect(screen.getByTestId(`${prefix}-discard-modal`)).toBeInTheDocument();
+
+    await user.click(screen.getByTestId(`${prefix}-row-item-1`));
+    await waitFor(() => expect(input()).toHaveValue('처음 내용'));
+    expect(screen.queryByTestId(`${prefix}-discard-modal`)).not.toBeInTheDocument();
+  });
 });

@@ -1,10 +1,10 @@
 import React from 'react';
-import { vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Approval, Deliverable, Gate, Member, Project, Revision, Task, Ticket, User, Violation } from '../src/api/types';
+import { apiErrorResponse, demoSessionResponse, jsonResponse, stubFetch } from './httpMocks';
 
 /** Stateful fake backend: enforces If-Match, bumps projectVersion per write, and can hold any request. */
 
@@ -116,13 +116,9 @@ export function makeApproval(id: string, projectId: string, approverId: string, 
   };
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-}
-
-function apiError(status: number, code: string, message: string, violations: Violation[] = []): Response {
-  return json({ code, message, traceId: 'trace-late', violations }, status);
-}
+const json = jsonResponse;
+const apiError = (status: number, code: string, message: string, violations: Violation[] = []): Response =>
+  apiErrorResponse(status, code, message, violations, 'trace-late');
 
 export interface Held {
   arrived: () => boolean;
@@ -149,24 +145,22 @@ export class FakeBackend {
   }
 
   install(): this {
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-      const path = String(input).replace('/api/v1', '');
-      const method = init?.method ?? 'GET';
-      const headers = new Headers(init?.headers);
-      const user = headers.get('X-Demo-User');
-      const ifMatch = headers.get('If-Match');
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      this.calls.push({ method, path, ifMatch, user });
-      const respond = () => this.respond(method, path, user, ifMatch, body);
+    stubFetch(
+      (req) => {
+        const { apiPath: path, method, demoUser: user, ifMatch, body } = req;
+        this.calls.push({ method, path, ifMatch, user });
+        const respond = () => demoSessionResponse(req, USERS) ?? this.respond(method, path, user, ifMatch, body);
 
-      const idx = this.holds.findIndex((h) => h.method === method && h.path.test(path));
-      if (idx >= 0) {
-        // Deliberately ignores abort, so the late response really reaches the completion callback.
-        const [hold] = this.holds.splice(idx, 1);
-        return hold.take(respond);
-      }
-      return Promise.resolve(respond());
-    });
+        const idx = this.holds.findIndex((h) => h.method === method && h.path.test(path));
+        if (idx >= 0) {
+          // Deliberately ignores abort, so the late response really reaches the completion callback.
+          const [hold] = this.holds.splice(idx, 1);
+          return hold.take(respond);
+        }
+        return respond();
+      },
+      { users: false },
+    );
     return this;
   }
 
@@ -202,8 +196,6 @@ export class FakeBackend {
 
   private respond(method: string, path: string, login: string | null, ifMatch: string | null, body: any): Response {
     const me = USERS.find((u) => u.login === login) ?? USERS[0];
-    if (path === '/demo/users') return json({ items: USERS });
-    if (path === '/me') return json(me);
     if (path === '/dashboard') {
       return json({ activeCount: 0, overdueTaskCount: 0, blockingCount: 0, pendingMyCount: 0, projects: [] });
     }

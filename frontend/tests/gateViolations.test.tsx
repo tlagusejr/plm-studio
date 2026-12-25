@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Deliverable, Gate, Project, Ticket, User } from '../src/api/types';
+import { jsonResponse, stubFetch } from './httpMocks';
 
 const PM_USER: User = { id: 'u-pm', login: 'pm', displayName: '박프로 PM', systemRole: 'USER' };
 
@@ -88,38 +89,31 @@ const TICKETS: Ticket[] = [
   },
 ];
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
-
 describe('Gate violations deep links and PASSED baseline snapshot badge', () => {
   it('shows baselineId on PASSED gate and navigates violation links to deliverables and tickets tabs', async () => {
     const user = userEvent.setup();
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: [PM_USER] }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(PM_USER));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [PROJECT] }));
-      if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(PROJECT));
-      if (url.endsWith('/api/v1/projects/p-1/members')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 8, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] }));
-      }
-      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 8, items: GATES }));
-      if (url.endsWith('/api/v1/projects/p-1/deliverables')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 8, items: DELIVERABLES }));
-      }
-      if (url.includes('/deliverables/deliv-1/revisions')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 8, items: [] }));
-      }
-      if (url.includes('/api/v1/projects/p-1/tickets')) {
-        return Promise.resolve(jsonResponse({ projectVersion: 8, items: TICKETS }));
-      }
-      return Promise.resolve(jsonResponse({ projectVersion: 8, items: [] }));
-    });
+    stubFetch(
+      ({ url }) => {
+        if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [PROJECT] });
+        if (url.endsWith('/api/v1/projects/p-1')) return jsonResponse(PROJECT);
+        if (url.endsWith('/api/v1/projects/p-1/members')) {
+          return jsonResponse({ projectVersion: 8, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 8, items: GATES });
+        if (url.endsWith('/api/v1/projects/p-1/deliverables')) {
+          return jsonResponse({ projectVersion: 8, items: DELIVERABLES });
+        }
+        if (url.includes('/deliverables/deliv-1/revisions')) {
+          return jsonResponse({ projectVersion: 8, items: [] });
+        }
+        if (url.includes('/api/v1/projects/p-1/tickets')) {
+          return jsonResponse({ projectVersion: 8, items: TICKETS });
+        }
+        return undefined;
+      },
+      { users: [PM_USER], fallback: () => jsonResponse({ projectVersion: 8, items: [] }) },
+    );
 
     render(
       <MemoryRouter initialEntries={['/projects/p-1?tab=gates']}>

@@ -304,4 +304,16 @@ describe('same root cause: a dismissed form must not affect the one opened after
     await held.succeed();
     expect(app.path()).toBe('/approvals?box=mine');
   });
+
+  it('projects page: a late create does not pull the user away when leaving with the create modal still open', async () => {
+    const held = backend.hold('POST', /^\/projects$/);
+    const app = renderApp('/projects');
+    await user.click(await screen.findByTestId('open-create-project-btn'));
+    await user.type(screen.getByTestId('create-project-code'), 'NEW-2');
+    await user.type(screen.getByTestId('create-project-name'), '열린 창 새 프로젝트');
+    await user.click(screen.getByTestId('submit-create-project-btn'));
+    await app.go('/approvals?box=mine');
+    await held.succeed();
+    expect(app.path()).toBe('/approvals?box=mine');
+  });
 });

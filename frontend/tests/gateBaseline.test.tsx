@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Gate, GateBaseline, Project, User } from '../src/api/types';
+import { jsonResponse, stubFetch } from './httpMocks';
 
 const PM_USER: User = { id: 'u-pm', login: 'pm', displayName: '박프로 PM', systemRole: 'USER' };
 const DIRECTOR: User = { id: 'u-director', login: 'director', displayName: '최이사', systemRole: 'USER' };
@@ -62,10 +63,6 @@ const BASELINE: GateBaseline = {
 
 const BASELINE_URL = '/api/v1/projects/p-1/gates/g-plan/baseline';
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-}
-
 describe('통과한 게이트의 기준선 보기', () => {
   let baselineResponses: Array<() => Promise<Response>>;
   let baselineCalls: number;
@@ -73,20 +70,20 @@ describe('통과한 게이트의 기준선 보기', () => {
   beforeEach(() => {
     baselineCalls = 0;
     baselineResponses = [() => Promise.resolve(jsonResponse(BASELINE))];
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith(BASELINE_URL)) {
-        const next = baselineResponses[Math.min(baselineCalls, baselineResponses.length - 1)];
-        baselineCalls += 1;
-        return next();
-      }
-      if (url.endsWith('/api/v1/demo/users')) return Promise.resolve(jsonResponse({ items: [PM_USER, DIRECTOR] }));
-      if (url.endsWith('/api/v1/me')) return Promise.resolve(jsonResponse(PM_USER));
-      if (url.endsWith('/api/v1/projects')) return Promise.resolve(jsonResponse({ items: [PROJECT] }));
-      if (url.endsWith('/api/v1/projects/p-1')) return Promise.resolve(jsonResponse(PROJECT));
-      if (url.endsWith('/api/v1/projects/p-1/gates')) return Promise.resolve(jsonResponse({ projectVersion: 8, items: GATES }));
-      return Promise.resolve(jsonResponse({ projectVersion: 8, items: [] }));
-    });
+    stubFetch(
+      ({ url }) => {
+        if (url.endsWith(BASELINE_URL)) {
+          const next = baselineResponses[Math.min(baselineCalls, baselineResponses.length - 1)];
+          baselineCalls += 1;
+          return next();
+        }
+        if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [PROJECT] });
+        if (url.endsWith('/api/v1/projects/p-1')) return jsonResponse(PROJECT);
+        if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 8, items: GATES });
+        return undefined;
+      },
+      { users: [PM_USER, DIRECTOR], defaultLogin: 'pm', fallback: () => jsonResponse({ projectVersion: 8, items: [] }) },
+    );
   });
 
   async function openGates() {
