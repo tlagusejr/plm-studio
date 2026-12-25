@@ -41,11 +41,12 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # 내려받은 배포판과 라이브러리만 담는다. 빌드 캐시·transforms·build 디렉터리는 넣지 않는다.
+          # actions/cache는 디렉터리 자체를 지정하면 내부 제외 패턴(!)이 tar에 적용되지 않으므로 하위 항목(*/*)으로 펼쳐 제외한다.
           path: |
             ~/.gradle/wrapper
-            ~/.gradle/caches/modules-2
-            !~/.gradle/caches/modules-2/*.lock
-            !~/.gradle/caches/modules-2/gc.properties
+            ~/.gradle/caches/modules-2/*/*
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
           key: gradle-deps-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
           restore-keys: gradle-deps-${{ runner.os }}-
       - name: Test gate runner and CI result check
@@ -95,11 +96,12 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # 내려받은 배포판과 라이브러리만 담는다. 빌드 캐시·transforms·build 디렉터리는 넣지 않는다.
+          # actions/cache는 디렉터리 자체를 지정하면 내부 제외 패턴(!)이 tar에 적용되지 않으므로 하위 항목(*/*)으로 펼쳐 제외한다.
           path: |
             ~/.gradle/wrapper
-            ~/.gradle/caches/modules-2
-            !~/.gradle/caches/modules-2/*.lock
-            !~/.gradle/caches/modules-2/gc.properties
+            ~/.gradle/caches/modules-2/*/*
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
           key: gradle-deps-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
           restore-keys: gradle-deps-${{ runner.os }}-
       # package-lock에 고정된 Playwright 버전의 chromium을 설치한다.
@@ -172,11 +174,12 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # 내려받은 배포판과 라이브러리만 담는다. 빌드 캐시·transforms·build 디렉터리는 넣지 않는다.
+          # actions/cache는 디렉터리 자체를 지정하면 내부 제외 패턴(!)이 tar에 적용되지 않으므로 하위 항목(*/*)으로 펼쳐 제외한다.
           path: |
             ~/.gradle/wrapper
-            ~/.gradle/caches/modules-2
-            !~/.gradle/caches/modules-2/*.lock
-            !~/.gradle/caches/modules-2/gc.properties
+            ~/.gradle/caches/modules-2/*/*
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
           key: gradle-deps-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts') }}
           restore-keys: gradle-deps-${{ runner.os }}-
       - name: Run MySQL contract tests
