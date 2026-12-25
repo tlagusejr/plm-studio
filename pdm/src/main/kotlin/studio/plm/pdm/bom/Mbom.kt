@@ -7,7 +7,11 @@ import jakarta.persistence.Entity
 import jakarta.persistence.Id
 import jakarta.persistence.Table
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
 import studio.plm.core.persistence.ImmutableEntity
+import studio.plm.pdm.api.MbomLineMapping
 import java.io.Serializable
 import java.util.Objects
 
@@ -62,4 +66,18 @@ interface PdmMbomSourceRepository : JpaRepository<PdmMbomSource, String>
 
 interface PdmMbomLineMapRepository : JpaRepository<PdmMbomLineMap, PdmMbomLineMapId> {
     fun findAllByIdMbomRevisionId(mbomRevisionId: String): List<PdmMbomLineMap>
+
+    /** 엔티티로 읽지 않으므로 같은 대응을 지웠다가 다시 넣을 수 있다. */
+    @Query(
+        """
+        select new studio.plm.pdm.api.MbomLineMapping(m.id.mbomLineKey, m.id.ebomLineKey)
+        from PdmMbomLineMap m where m.id.mbomRevisionId = :mbomRevisionId
+        """,
+    )
+    fun findLinks(@Param("mbomRevisionId") mbomRevisionId: String): List<MbomLineMapping>
+
+    /** 작성 중인 개정에서 [mbomLineKeys]의 대응을 모두 지운다. 상태는 범위를 잠근 [MbomService.put]이 확인한다. */
+    @Modifying
+    @Query("delete from PdmMbomLineMap m where m.id.mbomRevisionId = :mbomRevisionId and m.id.mbomLineKey in :mbomLineKeys")
+    fun deleteLinks(@Param("mbomRevisionId") mbomRevisionId: String, @Param("mbomLineKeys") mbomLineKeys: Collection<String>): Int
 }

@@ -821,7 +821,7 @@ class BomController(private val service: BomService, private val mboms: MbomServ
         actor: Actor,
         expected: ExpectedVersion,
         @RequestBody input: BomRevisionCreate,
-    ) = service.createRevision(scopeId, bomId, actor, expected.value, input)
+    ) = mboms.createRevision(scopeId, bomId, actor, expected.value, input)
 
     @GetMapping("/{bomId}/tree")
     fun tree(@PathVariable scopeId: String, @PathVariable bomId: String, @RequestParam(required = false) revisionId: String?, actor: Actor) =

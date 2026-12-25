@@ -182,6 +182,31 @@ data class MbomQuantityComparison(
 /** 원본으로 고정할 발행된 EBOM 개정. 루트 품목과 용도는 서버가 정한다. */
 data class MbomCreate(val sourceBomId: String, val sourceRevisionId: String)
 
+/** MBOM 라인. 기존 라인은 [lineKey]를, 새 라인은 [clientLineId]를 보낸다. 둘 중 하나만 있어야 한다. */
+data class MbomLineInput(
+    val lineKey: String? = null,
+    /** 요청 안에서만 쓰는 새 라인의 임시 ID. 서버가 발급한 키와 짝지어 돌려준다. */
+    val clientLineId: String? = null,
+    val sortNo: Int,
+    val childPartId: String,
+    val childPartRevisionId: String,
+    val childBomRevisionId: String? = null,
+    val quantity: String,
+    val unit: String,
+    val note: String? = null,
+)
+
+/** 요청에 담긴 라인 하나와 원본 라인 하나의 대응. 기존 라인은 [targetLineKey]로, 새 라인은 [clientLineId]로 가리킨다. */
+data class MbomMappingInput(val targetLineKey: String? = null, val clientLineId: String? = null, val sourceLineKey: String)
+
+/** 최신 IN_WORK MBOM 개정의 루트 개정과 라인과 대응 전체를 한 번에 교체한다. 원본 개정은 바꿀 수 없다. */
+data class MbomPut(val rootPartRevisionId: String, val lines: List<MbomLineInput>, val mappings: List<MbomMappingInput>)
+
+data class MbomCreatedLine(val clientLineId: String, val lineKey: String)
+
+/** 저장한 MBOM과, 새 라인마다 요청의 임시 ID와 서버가 발급한 라인 키. */
+data class MbomSaveResult(val bom: BomDetail, val createdLines: List<MbomCreatedLine>)
+
 data class BomCreate(val rootPartId: String, val rootPartRevisionId: String, val usage: BomUsage = BomUsage.EBOM)
 
 data class BomLineInput(
