@@ -434,13 +434,14 @@ export const Modal: React.FC<{
 
 /**
  * 표를 감싸는 가로 스크롤 영역. 초점을 받아 방향키로 움직일 수 있다.
+ * `relative`가 없으면 표 안의 `sr-only` 글자가 이 영역을 벗어나 페이지가 가로로 넘친다.
  * 열의 최소 폭은 이름 칸의 `cell-name`, 번호 칸의 `cell-number`로 정한다(`carbon.css`).
  */
 export const TableScroll: React.FC<{ label: string } & React.HTMLAttributes<HTMLDivElement>> = ({
   label,
   className = '',
   ...rest
-}) => <div role="region" aria-label={label} tabIndex={0} className={`overflow-x-auto ${className}`} {...rest} />;
+}) => <div role="region" aria-label={label} tabIndex={0} className={`relative overflow-x-auto ${className}`} {...rest} />;
 
 export const LoadingState: React.FC<{ label?: string }> = ({ label = '데이터를 불러오는 중입니다...' }) => (
   <div className="border border-[#e0e0e0] bg-[#f4f4f4] px-4 py-8 text-center text-sm text-[#525252]" role="status">
