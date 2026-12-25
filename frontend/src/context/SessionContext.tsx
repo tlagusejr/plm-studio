@@ -28,14 +28,14 @@ export interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-function readInitialLogin(): string {
+function readSavedLogin(): string | null {
   try {
     const saved = window.sessionStorage.getItem(STORAGE_KEY);
     if (saved && saved.trim()) return saved.trim().toLowerCase();
   } catch {
     // ignore storage errors
   }
-  return 'pm';
+  return null;
 }
 
 export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin?: string }> = ({
@@ -46,7 +46,12 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const [inactiveUsers, setInactiveUsers] = useState<User[]>([]);
   const [demoAvailable, setDemoAvailable] = useState<boolean>(true);
   const [demoLoading, setDemoLoading] = useState<boolean>(true);
-  const [currentLogin, setCurrentLogin] = useState<string>(() => initialLogin ?? readInitialLogin());
+  const [{ initial: resolvedInitialLogin, fromStorage }] = useState(() => {
+    if (initialLogin !== undefined) return { initial: initialLogin, fromStorage: false };
+    const saved = readSavedLogin();
+    return { initial: saved ?? 'pm', fromStorage: saved !== null };
+  });
+  const [currentLogin, setCurrentLogin] = useState<string>(resolvedInitialLogin);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [meLoading, setMeLoading] = useState<boolean>(true);
   const [meError, setMeError] = useState<ApiError | null>(null);
@@ -57,6 +62,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const abortControllerRef = useRef<AbortController>(new AbortController());
   const epochRef = useRef<number>(0);
   const loginRef = useRef<string>(currentLogin);
+  const hasExplicitLoginRef = useRef<boolean>(fromStorage);
   const demoRequestRef = useRef<number>(0);
   const demoAppliedRef = useRef<number>(0);
 
@@ -100,7 +106,12 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       .then((res) => {
         if (!active) return;
         applyDemoUsers(request, res);
-        if (res.items.length > 0 && !res.items.some((u) => u.login.toLowerCase() === loginRef.current.toLowerCase())) {
+        // sessionStorage에 명시적으로 저장된 로그인(비활성화된 사용자 등)은 조용히 pm으로 바꾸지 않고 유지한다.
+        if (
+          !hasExplicitLoginRef.current &&
+          res.items.length > 0 &&
+          !res.items.some((u) => u.login.toLowerCase() === loginRef.current.toLowerCase())
+        ) {
           const fallback = res.items.find((u) => u.login === 'pm')?.login ?? res.items[0].login;
           loginRef.current = fallback;
           setCurrentLogin(fallback);
@@ -188,6 +199,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       // ignore
     }
 
+    hasExplicitLoginRef.current = true;
     loginRef.current = normalized;
     setCurrentLogin(normalized);
     setSessionEpoch(epochRef.current);

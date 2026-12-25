@@ -434,7 +434,7 @@ export const ApprovalsPage: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Approval List */}
-          <div ref={listRef} className="lg:col-span-5 border border-[#e0e0e0] bg-white divide-y divide-[#e0e0e0]">
+          <div ref={listRef} className="lg:col-span-5 min-w-0 border border-[#e0e0e0] bg-white divide-y divide-[#e0e0e0]">
             {items.length === 0 ? (
               <div className="p-4">
                 <EmptyState
@@ -442,7 +442,7 @@ export const ApprovalsPage: React.FC = () => {
                   description={
                     selectedId === paramId
                       ? '링크로 연 결재는 이 목록에 없습니다.'
-                      : '방금 처리한 결재 결과가 오른쪽에 유지됩니다.'
+                      : '방금 처리한 결재 결과가 상세 영역에 유지됩니다.'
                   }
                 />
               </div>
@@ -464,8 +464,12 @@ export const ApprovalsPage: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-semibold text-sm text-[#161616]">{a.subjectTitle}</span>
-                      <StatusBadge tone={approvalTone(a.status)} label={APPROVAL_STATUS_LABELS[a.status]} />
+                      <span className="font-semibold text-sm text-[#161616] min-w-0 break-words">{a.subjectTitle}</span>
+                      <StatusBadge
+                        tone={approvalTone(a.status)}
+                        label={APPROVAL_STATUS_LABELS[a.status]}
+                        className="shrink-0"
+                      />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525252]">
                       <span className="font-mono-num inline-flex flex-wrap items-center gap-1.5">
@@ -503,7 +507,7 @@ export const ApprovalsPage: React.FC = () => {
           </div>
 
           {/* Approval Detail & Decision */}
-          <section className="lg:col-span-7 border border-[#e0e0e0] bg-white p-5 space-y-5" data-testid="approval-detail">
+          <section className="lg:col-span-7 min-w-0 border border-[#e0e0e0] bg-white p-5 space-y-5" data-testid="approval-detail">
             <ErrorBanner
               error={detailError}
               onDismiss={() => setDetailError(null)}
@@ -520,7 +524,7 @@ export const ApprovalsPage: React.FC = () => {
             ) : matchedDetail ? (
               <>
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-4">
-                  <div>
+                  <div className="min-w-0 max-w-full">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         data-testid="approval-detail-module"
@@ -540,7 +544,7 @@ export const ApprovalsPage: React.FC = () => {
                         label={APPROVAL_STATUS_LABELS[matchedDetail.status]}
                       />
                     </div>
-                    <h2 className="text-lg font-semibold text-[#161616] mt-1.5">{matchedDetail.subjectTitle}</h2>
+                    <h2 className="text-lg font-semibold text-[#161616] mt-1.5 break-words">{matchedDetail.subjectTitle}</h2>
                     <p className="text-xs text-[#525252] mt-1">
                       상신자: {userDisplayName(matchedDetail.requesterId)} · 상신 시각:{' '}
                       <span className="font-mono-num">{formatUtcDateTime(matchedDetail.submittedAt)}</span> · 버전:{' '}
@@ -550,7 +554,7 @@ export const ApprovalsPage: React.FC = () => {
 
                   <Link
                     to={subjectLink(matchedDetail)}
-                    className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                    className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1 shrink-0"
                   >
                     대상 화면 이동 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </Link>

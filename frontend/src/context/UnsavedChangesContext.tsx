@@ -4,6 +4,8 @@ import { Button, Modal } from '../components/CarbonUI';
 
 interface UnsavedEntry {
   discard: () => void;
+  /** true일 때만 대기 중인 확인 창을 닫고 자동 이동한다. 실패·편집 불가 전환 시 false로 막는다. */
+  canAutoLeave?: () => boolean;
 }
 
 export interface UnsavedChanges {
@@ -23,14 +25,19 @@ const UnsavedChangesContext = createContext<UnsavedChanges>({
 export const useUnsavedChanges = () => useContext(UnsavedChangesContext);
 
 /** 편집 중인 초안을 알린다. 새로고침과 탭 닫기는 브라우저의 기본 확인을 쓴다. */
-export function useUnsavedGuard(dirty: boolean, discard: () => void): void {
+export function useUnsavedGuard(dirty: boolean, discard: () => void, canAutoLeave = true): void {
   const { register } = useUnsavedChanges();
   const discardRef = useRef(discard);
   discardRef.current = discard;
+  const canAutoLeaveRef = useRef(canAutoLeave);
+  canAutoLeaveRef.current = canAutoLeave;
 
   useLayoutEffect(() => {
     if (!dirty) return undefined;
-    const unregister = register({ discard: () => discardRef.current() });
+    const unregister = register({
+      discard: () => discardRef.current(),
+      canAutoLeave: () => canAutoLeaveRef.current,
+    });
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       // preventDefault만으로는 묻지 않는 브라우저가 있다.
@@ -89,9 +96,9 @@ export const UnsavedChangesProvider: React.FC<{ children: React.ReactNode }> = (
         entriesRef.current.delete(entry);
         const action = pendingRef.current;
         if (!action || hasUnsaved()) return;
-        // 묻는 동안 앞서 보낸 저장이 끝났다. 잃을 것이 없으므로 고른 곳으로 옮긴다.
+        // 묻는 동안 앞서 보낸 저장이 끝났다. 실패하거나 편집 불가가 된 경우에는 안내를 볼 수 있게 확인 창만 닫는다.
         setPending(null);
-        action();
+        if (entry.canAutoLeave?.() !== false) action();
       };
     },
     [hasUnsaved, setPending],
