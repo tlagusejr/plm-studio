@@ -165,6 +165,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const handlePutMember = (userId: string, role: ProjectRole) =>
     memberSave.save((ctx) => plmApi.putMember(project.id, userId, { role }, membersVersion, ctx), {
       onSaved: () => setAddUserId(''),
+      onFailed: recheckAfter,
     });
 
   const handleChangeOwner = async (userId: string) => {
@@ -181,6 +182,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     const existing = new Set(members.map((m) => m.userId));
     return demoUsers.filter((u) => !existing.has(u.id));
   }, [demoUsers, members]);
+  const selectedAddUserAvailable = nonMemberUsers.some((u) => u.id === addUserId);
 
   return (
     <div className="space-y-6" data-testid="overview-tab">
@@ -320,7 +322,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               <select
                 aria-label="멤버로 추가할 사용자"
                 data-testid="member-add-user-select"
-                value={addUserId}
+                value={selectedAddUserAvailable ? addUserId : ''}
                 onChange={(e) => setAddUserId(e.target.value)}
                 className="carbon-input flex-1 min-w-[150px] bg-white"
               >
@@ -347,7 +349,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 variant="secondary"
                 size="sm"
                 data-testid="member-add-btn"
-                disabled={!addUserId || memberSave.saving}
+                disabled={!selectedAddUserAvailable || memberSave.saving}
                 onClick={() => void handlePutMember(addUserId, addRole)}
               >
                 <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -371,10 +373,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   return (
                     <tr key={m.userId} className="border-b border-[#e0e0e0]" data-testid={`member-row-${m.userId}`}>
                       <td className="py-2.5 px-3 font-medium text-[#161616]">
-                        {memberLabel(m)}
-                        {isOwner && (
-                          <span className="ml-2 text-[11px] text-[#0f62fe] border border-[#0f62fe] px-1">소유자</span>
-                        )}
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <span>{memberLabel(m)}</span>
+                          {isOwner && (
+                            <span className="text-[11px] text-[#0f62fe] border border-[#0f62fe] px-1 whitespace-nowrap">
+                              소유자
+                            </span>
+                          )}
+                        </span>
                       </td>
                       <td className="py-2.5 px-3">
                         {isPm && !isReadOnly && !isOwner ? (

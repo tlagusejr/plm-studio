@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import type { User } from '../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState } from '../../components/CarbonUI';
@@ -28,6 +28,19 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' }> = ({ tab }) => {
     // 메뉴와 프로젝트 목록도 바뀐 역할을 따르게 한다.
     refreshMe();
   }, [me, visit, refreshMe]);
+
+  // 403을 받은 탭에서 다른 관리자 탭을 거쳐 최신 ADMIN 권한이 확인되면 이전 탭의 차단을 해제해 돌아올 때 다시 열리게 한다.
+  useEffect(() => {
+    if (
+      rejection !== null &&
+      rejection.visit !== visit &&
+      me !== null &&
+      rejection.me !== me &&
+      me.systemRole === 'ADMIN'
+    ) {
+      setRejection(null);
+    }
+  }, [rejection, visit, me]);
   const rejected = rejection !== null && (rejection.visit === visit || (me !== null && rejection.me === me));
   const denied = rejected || (me !== null && me.systemRole !== 'ADMIN');
 

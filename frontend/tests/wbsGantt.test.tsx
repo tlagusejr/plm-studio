@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
@@ -128,5 +128,73 @@ describe('WBS tree & read-only Gantt 1:1 row alignment and rollup', () => {
     await user.click(screen.getByTestId('wbs-toggle-t-root'));
     expect(getRowIds(treePane)).toHaveLength(3);
     expect(getRowIds(ganttPane)).toEqual(getRowIds(treePane));
+  });
+
+  it('disables task and dependency delete buttons while saving to prevent duplicate DELETE on double-click', async () => {
+    const user = userEvent.setup();
+    const deleteCalls: string[] = [];
+    let releaseTaskDelete!: () => void;
+    let releaseDepDelete!: () => void;
+    let tasks = [...TASKS];
+    let dependencies = [{ id: 'd-1', predecessorId: 't-child-1', successorId: 't-child-2', type: 'FS' as const }];
+
+    stubFetch(
+      async ({ url, method }) => {
+        if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [PROJECT] });
+        if (url.endsWith('/api/v1/projects/p-1')) return jsonResponse(PROJECT);
+        if (url.endsWith('/api/v1/projects/p-1/members')) {
+          return jsonResponse({ projectVersion: 4, items: [{ userId: 'u-pm', displayName: '박프로 PM', role: 'PM' }] });
+        }
+        if (url.endsWith('/api/v1/projects/p-1/gates')) return jsonResponse({ projectVersion: 4, items: [] });
+        if (url.endsWith('/api/v1/projects/p-1/wbs')) {
+          return jsonResponse({ projectVersion: 4, tasks, dependencies, progress: 25 });
+        }
+        if (method === 'DELETE' && url.endsWith('/api/v1/projects/p-1/tasks/t-child-2')) {
+          deleteCalls.push('DELETE task');
+          await new Promise<void>((resolve) => {
+            releaseTaskDelete = resolve;
+          });
+          tasks = tasks.filter((t) => t.id !== 't-child-2');
+          return jsonResponse({ projectId: 'p-1', projectVersion: 5, result: null });
+        }
+        if (method === 'DELETE' && url.endsWith('/api/v1/projects/p-1/dependencies/d-1')) {
+          deleteCalls.push('DELETE dep');
+          await new Promise<void>((resolve) => {
+            releaseDepDelete = resolve;
+          });
+          dependencies = [];
+          return jsonResponse({ projectId: 'p-1', projectVersion: 5, result: null });
+        }
+        return undefined;
+      },
+      { users: [PM_USER] },
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/projects/p-1?tab=wbs']}>
+        <SessionProvider initialLogin="pm">
+          <AppRoutes />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    const depDeleteBtn = await screen.findByTestId('wbs-delete-dep-d-1');
+    const taskDeleteBtn = screen.getByTestId('wbs-delete-t-child-2');
+
+    // Double-click dependency delete -> disabled while saving, only 1 DELETE sent
+    await user.dblClick(depDeleteBtn);
+    expect(depDeleteBtn).toBeDisabled();
+    expect(taskDeleteBtn).toBeDisabled();
+    expect(deleteCalls).toEqual(['DELETE dep']);
+    releaseDepDelete();
+    await waitFor(() => expect(screen.queryByTestId('dep-row-d-1')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('wbs-delete-t-child-2')).toBeEnabled());
+
+    // Double-click task delete -> disabled while saving, only 1 DELETE sent
+    await user.dblClick(screen.getByTestId('wbs-delete-t-child-2'));
+    expect(screen.getByTestId('wbs-delete-t-child-2')).toBeDisabled();
+    expect(deleteCalls).toEqual(['DELETE dep', 'DELETE task']);
+    releaseTaskDelete();
+    await waitFor(() => expect(screen.queryByTestId('wbs-tree-row-t-child-2')).not.toBeInTheDocument());
   });
 });

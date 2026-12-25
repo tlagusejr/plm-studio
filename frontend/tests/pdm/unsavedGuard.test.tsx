@@ -272,6 +272,32 @@ describe('저장과 만들기 응답을 기다리는 동안', () => {
     expect(screen.getByTestId('pdm-conflict-notice')).toBeInTheDocument();
   });
 
+  it('UNSAVED-18 저장 대기 중 편집 불가(발행 등)로 바뀌어 실패하면 확인 창만 닫고 자동 이동하지 않는다', async () => {
+    const { state, user, input } = await open(PART);
+    const release = hold(state);
+    edit(input, '고친 내용');
+    // 다른 사용자가 먼저 발행해 편집 불가 상태가 되었다.
+    state.version = 9;
+    state.saved = makePart({
+      ...HELD,
+      id: 'item-1',
+      number: 'NO-item-1',
+      name: '발행된 품목',
+      revision: makeRevision({ revisionId: 'rev-a1', revisionLabel: 'A', iteration: 1, state: 'RELEASED' }),
+    });
+    await user.click(screen.getByTestId(PART.save));
+    await user.click(screen.getByTestId('pdm-part-row-item-2'));
+    expect(dialog()).toBeInTheDocument();
+
+    release();
+    await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+    await settle();
+    // 확인 창은 닫히되 자동 이동하지 않아 사용자가 읽기 전용으로 바뀐 현재 품목을 볼 수 있다.
+    expect(where()).toBe(urlOf(PART, 'item-1'));
+    expect(screen.queryByTestId('pdm-part-edit-form')).not.toBeInTheDocument();
+    expect(screen.getByText('발행된 품목')).toBeInTheDocument();
+  });
+
   it('UNSAVED-06 새 품목을 만든 응답이 와도 초안이 있으면 묻지 않고 그대로 머문다', async () => {
     const { state, writes, user, input } = await open(PART);
     edit(input, '고친 내용');

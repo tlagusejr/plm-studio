@@ -416,6 +416,28 @@ describe('PDM 대상 추가와 제거', () => {
       ['DELETE', '/projects/pa/gates/pa-g/pdm-targets/t-bom', '"9"'],
     ]);
   });
+
+  it('제거가 404로 실패해도 목록과 프로젝트 전체를 재조회해 이미 사라진 대상을 정리한다', async () => {
+    await openGates();
+    overrides.push({
+      method: 'DELETE',
+      path: TARGETS,
+      respond: () => {
+        state = { ...state, items: [MBOM] };
+        return failure(404, 'NOT_FOUND', '이미 제거된 PDM 대상입니다.');
+      },
+    });
+    const readsBefore = listReads();
+    const projectReadsBefore = calls.filter((c) => c.method === 'GET' && c.path === '/projects/pa').length;
+
+    await user.click(planCard().getByRole('button', { name: '품목 ACT-100 제거' }));
+
+    expect(await planCard().findByRole('alert')).toHaveTextContent('이미 제거된 PDM 대상입니다.');
+    await waitFor(() => expect(targetList().getAllByRole('listitem')).toHaveLength(1));
+    expect(planCard().queryByText('ACT-100 구동 모듈')).not.toBeInTheDocument();
+    expect(listReads()).toBeGreaterThan(readsBefore);
+    expect(calls.filter((c) => c.method === 'GET' && c.path === '/projects/pa').length).toBeGreaterThan(projectReadsBefore);
+  });
 });
 
 describe('늦게 온 응답', () => {
@@ -506,6 +528,31 @@ describe('PDM 위반과 기준선', () => {
     await user.click(planCard().getByRole('button', { name: '품목 ACT-100 제거' }));
 
     await waitFor(() => expect(screen.queryByTestId('gate-violations-PLAN')).not.toBeInTheDocument());
+  });
+
+  it('같은 프로젝트 버전으로 게이트가 다시 읽혀도(새 PDM 발행본 등) 예전 통과 가능 결과가 남지 않는다', async () => {
+    overrides.push({
+      method: 'GET',
+      path: /\/gates\/pa-g\/check$/,
+      respond: () => json({ projectVersion: 8, eligible: true, violations: [] }),
+    });
+    await openGates();
+    // 정상 조건 재확인 클릭 직후 결과가 유지된다.
+    await user.click(screen.getByTestId('check-gate-btn-PLAN'));
+    expect(planCard().getByText('통과 가능')).toBeInTheDocument();
+
+    // PDM 새 발행본이 나와 게이트 위반이 생겼지만 프로젝트 버전은 8 그대로인 상태에서
+    // 404 제거 등으로 프로젝트/게이트가 재조회되면 이전 checkResults가 비워진다.
+    state = { ...state, gate: { violations: [PDM_VIOLATION] } };
+    overrides.push({
+      method: 'DELETE',
+      path: TARGETS,
+      respond: () => failure(404, 'NOT_FOUND', '이미 제거됨'),
+    });
+    await user.click(planCard().getByRole('button', { name: 'BOM · MBOM ACT-200 제거' }));
+
+    expect(await screen.findByTestId('gate-violations-PLAN')).toHaveTextContent(PDM_VIOLATION.message);
+    expect(planCard().queryByText('통과 가능')).not.toBeInTheDocument();
   });
 
   it('최종 승인이 막히면 이유를 연결 없이 보여 주고 결재는 대기로 남는다', async () => {

@@ -138,7 +138,8 @@ describe('관리자 화면의 접근', () => {
     await userEvent.setup().click(nav.getByRole('link', { name: '변경 기록' }));
     expect(await screen.findByText('변경 기록이 없습니다.')).toBeInTheDocument();
     await userEvent.setup().click(nav.getByRole('link', { name: '사용자' }));
-    await settle();
+    expect(await screen.findByRole('region', { name: '사용자 표' })).toBeInTheDocument();
+    expect(screen.queryByText('관리자만 볼 수 있습니다')).not.toBeInTheDocument();
     expect(server.adminCalls().length).toBeLessThan(5);
   });
 
@@ -562,5 +563,37 @@ describe('저장 뒤의 갱신과 늦은 응답', () => {
     await user.keyboard('{Enter}');
     await waitFor(() => expect(screen.queryByTestId('admin-user-row-kim')).not.toBeInTheDocument());
     expect(screen.getByTestId('admin-user-notice')).toHaveFocus();
+  });
+
+  it('ADMIN-39 모달을 닫은 뒤 진행 중이던 저장이 실패하면 페이지 상단 오류 배너에 알린다', async () => {
+    const { server, user } = await openManage('admin2');
+    const held = server.hold('PUT', /\/role$/);
+    await user.selectOptions(screen.getByTestId('admin-user-role'), 'USER');
+    await user.click(screen.getByTestId('admin-user-role-save'));
+    await user.click(screen.getByRole('button', { name: '모달 닫기' }));
+    expect(screen.queryByTestId('user-manage-modal')).not.toBeInTheDocument();
+
+    // 저장 응답이 오기 전에 다른 관리자가 먼저 바꿔 409로 실패한다.
+    server.change('admin2', { displayName: '먼저 바뀜' });
+    await held.release();
+    const staleBanner = await screen.findByTestId('stale-version-banner');
+    expect(staleBanner).toHaveTextContent('다른 사용자가 먼저 변경했습니다.');
+    await user.click(within(staleBanner).getByRole('button', { name: '닫기' }));
+    expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+
+    // 사용자 추가 모달도 닫은 뒤 저장이 실패하면 페이지 상단 오류 배너에 알린다.
+    const createHeld = server.hold('POST', /^\/admin\/users$/);
+    await user.click(screen.getByTestId('admin-user-create-btn'));
+    await user.type(screen.getByTestId('admin-create-login'), 'latefail');
+    await user.type(screen.getByTestId('admin-create-name'), '실패 테스트');
+    await user.click(screen.getByTestId('admin-create-submit'));
+    await user.click(screen.getByRole('button', { name: '모달 닫기' }));
+    expect(screen.queryByTestId('user-create-modal')).not.toBeInTheDocument();
+
+    server.users = [...server.users, adminUser('latefail')];
+    await createHeld.release();
+    const banner = await screen.findByTestId('api-error-banner');
+    expect(banner).toHaveTextContent('DUPLICATE');
+    expect(banner).toHaveTextContent('이미 사용 중인 login입니다.');
   });
 });

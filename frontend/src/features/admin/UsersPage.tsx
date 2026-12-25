@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, UserPlus } from 'lucide-react';
 import { adminApi } from '../../api/admin';
-import { ApiError } from '../../api/client';
+import { ApiError, isAbortError } from '../../api/client';
 import { SYSTEM_ROLE_LABELS } from '../../api/labels';
 import type { AdminUser, AdminUserCreate, AdminUserList, User } from '../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, TableScroll } from '../../components/CarbonUI';
@@ -34,33 +34,95 @@ function changeNotice(user: AdminUser, change: UserChange): string {
 }
 
 export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me, onForbidden }) => {
-  const { refreshDemoUsers } = useSession();
+  const { sessionEpoch, refreshDemoUsers } = useSession();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [saved, setSaved] = useState<Record<string, AdminUser>>({});
   const [createOpen, setCreateOpen] = useState(false);
+  const [createSeq, setCreateSeq] = useState(0);
   /** 관리 창이 보여 주는 값. 목록을 다시 읽어도 사용자가 최신 상태를 부르기 전에는 바꾸지 않는다. */
   const [managed, setManaged] = useState<AdminUser | null>(null);
+  const [manageSeq, setManageSeq] = useState(0);
   const [latestWanted, setLatestWanted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [lateSaveError, setLateSaveError] = useState<ApiError | string | null>(null);
   const noticeRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+  const epochRef = useRef(sessionEpoch);
+  const createOpenRef = useRef(createOpen);
+  const createSeqRef = useRef(createSeq);
+  const managedIdRef = useRef<string | null>(managed?.id ?? null);
+  const manageSeqRef = useRef(manageSeq);
+
+  epochRef.current = sessionEpoch;
+  createOpenRef.current = createOpen;
+  createSeqRef.current = createSeq;
+  managedIdRef.current = managed?.id ?? null;
+  manageSeqRef.current = manageSeq;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setLateSaveError(null);
+  }, [sessionEpoch]);
+
+  const sendWithLateError = async <T,>(
+    isModalStillShowing: () => boolean,
+    request: () => Promise<T>,
+  ): Promise<T> => {
+    const reqEpoch = epochRef.current;
+    try {
+      return await request();
+    } catch (err) {
+      if (
+        mountedRef.current &&
+        epochRef.current === reqEpoch &&
+        !isAbortError(err) &&
+        !isModalStillShowing()
+      ) {
+        if (err instanceof ApiError && err.status === 403) {
+          onForbidden();
+        } else {
+          setLateSaveError(toDisplayError(err));
+        }
+      }
+      throw err;
+    }
+  };
 
   const usersQuery = useScopedQuery<AdminUserList>({ scopeId: null, targetId: 'admin-users', load: adminApi.listUsers });
   const reloadUsers = () => void usersQuery.reload();
   const create = useScopedMutation<AdminUserCreate, AdminUser>({
     scopeId: null,
-    targetId: `admin-user-create:${createOpen}`,
-    send: (payload, _version, ctx) => adminApi.createUser(payload, ctx),
+    targetId: createOpen ? `admin-user-create:${createSeq}` : 'admin-user-create:closed',
+    send: (payload, _version, ctx) => {
+      const seq = createSeqRef.current;
+      return sendWithLateError(
+        () => createOpenRef.current && createSeqRef.current === seq,
+        () => adminApi.createUser(payload, ctx),
+      );
+    },
     onLateScopeChange: reloadUsers,
   });
   // 역할과 활성은 같은 버전을 쓰므로 한 번에 하나만 보낸다.
   const change = useScopedMutation<{ userId: string; change: UserChange }, AdminUser>({
     scopeId: null,
-    targetId: `admin-user:${managed?.id ?? ''}`,
-    send: ({ userId, change: next }, version, ctx) =>
-      next.kind === 'role'
-        ? adminApi.putRole(userId, next.systemRole, version, ctx)
-        : adminApi.putActive(userId, next.active, version, ctx),
+    targetId: managed ? `admin-user:${managed.id}:${manageSeq}` : 'admin-user:closed',
+    send: ({ userId, change: next }, version, ctx) => {
+      const seq = manageSeqRef.current;
+      return sendWithLateError(
+        () => managedIdRef.current === userId && manageSeqRef.current === seq,
+        () =>
+          next.kind === 'role'
+            ? adminApi.putRole(userId, next.systemRole, version, ctx)
+            : adminApi.putActive(userId, next.active, version, ctx),
+      );
+    },
     onLateScopeChange: reloadUsers,
   });
   useForbidden(onForbidden, usersQuery.error, create.error, change.error);
@@ -91,7 +153,9 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
 
   const openManage = (user: AdminUser) => {
     setNotice(null);
+    setLateSaveError(null);
     setLatestWanted(false);
+    setManageSeq((n) => n + 1);
     setManaged(user);
   };
   const closeManage = () => {
@@ -103,6 +167,7 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
   /** 저장은 이미 끝났다. 전환 목록을 못 읽어도 성공으로 알리고 그 사실만 덧붙인다. */
   const finish = async (user: AdminUser, message: string) => {
     setSaved((prev) => ({ ...prev, [user.id]: user }));
+    setLateSaveError(null);
     setNotice(message);
     reloadUsers();
     if (!(await refreshDemoUsers())) {
@@ -177,6 +242,8 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
           data-testid="admin-user-create-btn"
           onClick={() => {
             setNotice(null);
+            setLateSaveError(null);
+            setCreateSeq((n) => n + 1);
             setCreateOpen(true);
           }}
         >
@@ -190,6 +257,17 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
           <p className="border border-[#198038] border-l-4 bg-white p-3 text-sm text-[#161616]">{notice}</p>
         )}
       </div>
+
+      {lateSaveError && (
+        <ErrorBanner
+          error={lateSaveError}
+          onDismiss={() => setLateSaveError(null)}
+          onReload={() => {
+            setLateSaveError(null);
+            reloadUsers();
+          }}
+        />
+      )}
 
       {listError && (
         <div className="space-y-2">

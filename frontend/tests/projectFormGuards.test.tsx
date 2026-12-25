@@ -397,6 +397,32 @@ describe('개요의 저장', () => {
   });
 });
 
+describe('티켓 빠른 변경 오류 격리 및 수정 창 배치', () => {
+  it('행 빠른 변경의 늦은 실패가 새로 연 티켓 모달 안에 나타나지 않는다', async () => {
+    const held = backend.hold('PATCH', exact('/projects/pa/tickets/pa-k1'));
+    await openTab('tickets');
+
+    // 행 빠른 변경(차단 토글) 시작 -> 완료 전 티켓 수정 모달 열기
+    await click('toggle-blocking-btn-pa-k1');
+    expect(held.arrived()).toBe(true);
+    await click('edit-ticket-btn-pa-k2');
+    const modal = screen.getByTestId('ticket-modal');
+    expect(modal).toBeInTheDocument();
+
+    // 담당자 칸은 2열 배치로 (비활성) 표기가 잘리지 않도록 충분한 폭을 가진다.
+    const ownerGrid = screen.getByTestId('ticket-owner-select').parentElement!.parentElement!;
+    expect(ownerGrid.className).toContain('sm:grid-cols-2');
+    expect(ownerGrid.className).not.toContain('sm:grid-cols-3');
+
+    await held.fail(500, 'INTERNAL_ERROR', '빠른 변경 늦은 실패');
+    await settle();
+
+    // 모달 안에는 빠른 변경 오류가 나타나지 않고, 모달 밖 탭 상단에만 남는다.
+    expect(within(modal).queryByText(/빠른 변경 늦은 실패/)).not.toBeInTheDocument();
+    expect(screen.getByText(/빠른 변경 늦은 실패/)).toBeInTheDocument();
+  });
+});
+
 describe('프로젝트 생성 폼', () => {
   const openForm = async (code: string) => {
     await click('open-create-project-btn');
