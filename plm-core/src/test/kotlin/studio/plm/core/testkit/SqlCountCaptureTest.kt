@@ -2,6 +2,10 @@ package studio.plm.core.testkit
 
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.annotation.Bean
+import org.springframework.test.context.TestContextManager
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
 import java.lang.management.ManagementFactory
 import java.lang.reflect.Proxy
 import java.sql.Connection
@@ -47,15 +51,94 @@ class SqlCountCaptureTest {
         assertThat(capture.since(0).statements.map { it.sql }).containsExactly("select 1")
     }
 
-    /** 아무것도 실행하지 않는 JDBC 대역. */
-    private fun emptyDataSource(): DataSource {
-        val statement = fake(Statement::class.java) { false }
-        val connection = fake(Connection::class.java) { statement }
-        return fake(DataSource::class.java) { connection }
+    @Test
+    fun `clear 이후에도 mark와 since와 capture가 단조 순서대로 동작한다`() {
+        val capture = SqlCountCapture()
+        val statement = capture.wrap(emptyDataSource()).connection.createStatement()
+        statement.execute("select before-1")
+        statement.execute("select before-2")
+        val beforeMark = capture.mark()
+
+        capture.clear()
+        assertThat(capture.since(0).events).isEmpty()
+        assertThat(capture.mark()).isEqualTo(beforeMark)
+
+        statement.execute("select after-1")
+        val afterClearMark = capture.mark()
+        assertThat(afterClearMark).isGreaterThan(beforeMark)
+
+        statement.execute("select after-2")
+        statement.execute("select after-3")
+        val sinceMark = capture.since(afterClearMark)
+        assertThat(sinceMark.statements.map { it.sql }).containsExactly("select after-2", "select after-3")
+        assertThat(sinceMark.events.map { it.sequence }).containsExactly(afterClearMark + 1, afterClearMark + 2)
+
+        val captured = capture.capture { statement.execute("select after-4") }
+        assertThat(captured.statements.map { it.sql }).containsExactly("select after-4")
+        assertThat(capture.since(0).statements.map { it.sql })
+            .containsExactly("select after-1", "select after-2", "select after-3", "select after-4")
     }
 
-    private fun <T> fake(type: Class<T>, answer: () -> Any): T =
-        type.cast(Proxy.newProxyInstance(javaClass.classLoader, arrayOf<Class<*>>(type)) { _, _, _ -> answer() })
+    @Test
+    fun `SqlCaptureConfiguration은 Spring 테스트 메서드 경계마다 기록을 자동으로 비운다`() {
+        val manager = TestContextManager(SpringLifecycleProbe::class.java)
+        val probe = SpringLifecycleProbe()
+        val method = SpringLifecycleProbe::class.java.getDeclaredMethod("sample")
+
+        manager.beforeTestClass()
+        try {
+            manager.prepareTestInstance(probe)
+            // 컨텍스트 기동 직후 쌓인 기록은 테스트 메서드 시작 전에 비워진다.
+            probe.dataSource.connection.createStatement().execute("select startup")
+            assertThat(probe.capture.since(0).statements.map { it.sql }).containsExactly("select startup")
+
+            manager.beforeTestMethod(probe, method)
+            assertThat(probe.capture.since(0).events).isEmpty()
+
+            probe.dataSource.connection.createStatement().execute("select inside-test")
+            assertThat(probe.capture.since(0).statements.map { it.sql }).containsExactly("select inside-test")
+
+            manager.afterTestMethod(probe, method, null)
+            assertThat(probe.capture.since(0).events).isEmpty()
+        } finally {
+            manager.afterTestClass()
+        }
+    }
+
+    @SpringJUnitConfig(classes = [SqlCaptureConfiguration::class, SpringLifecycleProbe.FakeDataSourceProvider::class])
+    private class SpringLifecycleProbe {
+        @Autowired lateinit var capture: SqlCountCapture
+        @Autowired lateinit var dataSource: DataSource
+
+        fun sample() = Unit
+
+        /** `@Configuration` 없이 직접 등록해 다른 `@ComponentScan` 테스트의 DataSource를 덮어쓰지 않게 한다. */
+        class FakeDataSourceProvider {
+            @Bean
+            fun dataSource(): DataSource = emptyDataSource()
+        }
+    }
+
+    private companion object {
+        /** 아무것도 실행하지 않는 JDBC 대역. */
+        fun emptyDataSource(): DataSource {
+            val statement = fake(Statement::class.java) { false }
+            val connection = fake(Connection::class.java) { statement }
+            return fake(DataSource::class.java) { connection }
+        }
+
+        fun <T> fake(type: Class<T>, answer: () -> Any): T =
+            type.cast(
+                Proxy.newProxyInstance(SqlCountCaptureTest::class.java.classLoader, arrayOf<Class<*>>(type)) { proxy, method, args ->
+                    when (method.name) {
+                        "hashCode" -> System.identityHashCode(proxy)
+                        "equals" -> proxy === args?.firstOrNull()
+                        "toString" -> "Fake(${type.simpleName})"
+                        else -> answer()
+                    }
+                },
+            )
+    }
 
     private fun allocatedBytes(block: () -> Unit): Long {
         val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
