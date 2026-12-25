@@ -12,18 +12,16 @@ import type {
   EcoItemInput,
   EcoPut,
   EcoRevisionRef,
-  EcoSubmit,
   Part,
   PdmDocument,
   PdmItemsResponse,
-  PdmMember,
   PdmRevisionView,
   PdmScope,
   PdmWriteResponse,
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useMemberChoices, useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
+import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
 import { draftConflict } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -32,6 +30,7 @@ import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequire
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
+import { ChangeSubmitModal } from './ChangeSubmitModal';
 import { EcoImpactPanel } from './EcoImpactPanel';
 import { EcoTargetMbomWarnings, mbomTargetOf } from './MbomWarnings';
 
@@ -810,14 +809,21 @@ const EcoDetailPanel: React.FC<{
         </div>
       </Modal>
 
-      <EcoSubmitModal
+      <ChangeSubmitModal
+        entity="ECO"
+        entityId={ecoId}
+        scopeId={scoped.id}
         open={submitOpen}
         onClose={() => setSubmitOpen(false)}
-        scoped={scoped}
-        ecoId={ecoId}
+        description="상신하면 모든 대상이 IN_REVIEW로 동결되며, 반려·회수되면 DRAFT와 IN_WORK로 돌아갑니다."
         baseVersion={detailQuery.data?.scopeVersion ?? null}
+        missingVersionMessage="ECO를 다시 조회한 뒤 시도하세요."
         reloading={detailQuery.status === 'refreshing'}
-        onStale={async () => {
+        showMemberDetail
+        listTestId="pdm-eco-approver-list"
+        send={(payload, version, ctx) => pdmApi.submitEco(scoped.id, ecoId, payload, version, ctx)}
+        onRejected={async (error) => {
+          if (!isStaleVersion(error)) return;
           await detailQuery.reload();
           await listQuery.reload();
         }}
@@ -1068,139 +1074,6 @@ const EcoItemPicker: React.FC<{
         </Button>
       </div>
     </div>
-  );
-};
-
-const EcoSubmitModal: React.FC<{
-  open: boolean;
-  onClose: () => void;
-  scoped: PdmScope;
-  ecoId: string;
-  baseVersion: number | null;
-  /** baseVersion을 다시 읽는 중. 낡은 버전으로 보내지 않게 상신을 막는다. */
-  reloading: boolean;
-  onStale: () => Promise<void>;
-  onSubmitted: () => Promise<void> | void;
-}> = ({ open, onClose, scoped, ecoId, baseVersion, reloading, onStale, onSubmitted }) => {
-  const { currentUser, userDisplayName, sessionEpoch } = useSession();
-  const { selectable, memberLabel, rechooseMessage, recheckAfter } = useMemberChoices();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const membersQuery = useScopedQuery<PdmItemsResponse<PdmMember>>({
-    scopeId: scoped.id,
-    targetId: 'eco-approvers',
-    enabled: open,
-    load: (ctx) => pdmApi.listScopeMembers(scoped.id, ctx),
-  });
-  const submitMutation = useScopedMutation<EcoSubmit, PdmWriteResponse<Eco>>({
-    scopeId: scoped.id,
-    targetId: `eco-submit:${ecoId}`,
-    send: (payload, version, ctx) => pdmApi.submitEco(scoped.id, ecoId, payload, version, ctx),
-  });
-
-  useEffect(() => {
-    setSelected([]);
-    setFormError(null);
-    if (!open) submitMutation.clearError();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, sessionEpoch, ecoId]);
-
-  const approvers = selectable(
-    (membersQuery.data?.items ?? []).filter((m) => m.role === 'APPROVER'),
-    ...selected,
-  );
-  const rechooseApprovers = rechooseMessage(selected);
-
-  const submit = async () => {
-    setFormError(null);
-    if (baseVersion === null) {
-      setFormError('ECO를 다시 조회한 뒤 시도하세요.');
-      return;
-    }
-    if (selected.length === 0) {
-      setFormError('결재자를 한 명 이상 선택하세요.');
-      return;
-    }
-    const outcome = await submitMutation.run({ approverIds: selected }, baseVersion);
-    if (outcome.kind === 'applied') {
-      await onSubmitted();
-    } else if (outcome.kind === 'failed') {
-      recheckAfter(outcome.error);
-      if (isStaleVersion(outcome.error)) await onStale();
-    }
-  };
-
-  return (
-    <Modal open={open} title="ECO 결재 상신" subtitle="지정된 APPROVER만 결재할 수 있으며 자기결재는 금지됩니다." onClose={onClose} testId="pdm-eco-submit-modal">
-      <div className="space-y-4">
-        <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
-        <ErrorBanner error={toDisplayError(submitMutation.error)} />
-        <ErrorBanner error={rechooseApprovers} />
-        {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-eco-submit-error">
-            {formError}
-          </p>
-        )}
-        <p className="text-xs text-[#525252]">
-          상신하면 모든 대상이 IN_REVIEW로 동결되며, 반려·회수되면 DRAFT와 IN_WORK로 돌아갑니다.
-        </p>
-        {membersQuery.status === 'loading' ? (
-          <LoadingState label="결재자 목록을 불러오는 중입니다..." />
-        ) : approvers.length === 0 ? (
-          <EmptyState title="지정 가능한 결재자가 없습니다." description="MANAGER가 범위 멤버를 APPROVER로 지정해야 합니다." />
-        ) : (
-          <ul className="border border-[#e0e0e0] divide-y divide-[#e0e0e0]" data-testid="pdm-eco-approver-list">
-            {approvers.map((member) => {
-              const self = member.userId === currentUser?.id;
-              const checked = selected.includes(member.userId);
-              return (
-                <li key={member.userId} className="p-2.5 flex items-center justify-between gap-2">
-                  <label htmlFor={`pdm-eco-approver-${member.userId}`} className="flex items-center gap-2 text-xs text-[#161616]">
-                    <input
-                      id={`pdm-eco-approver-${member.userId}`}
-                      type="checkbox"
-                      data-testid={`pdm-eco-approver-${member.userId}`}
-                      checked={checked}
-                      disabled={self}
-                      onChange={(e) =>
-                        setSelected((prev) =>
-                          e.target.checked ? [...prev, member.userId] : prev.filter((id) => id !== member.userId),
-                        )
-                      }
-                    />
-                    <span>
-                      {memberLabel(member)} ({member.userId})
-                      {self ? ' · 자기결재 불가' : ''}
-                    </span>
-                  </label>
-                  <span className="text-[11px] text-[#525252]">APPROVER</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <p className="text-[11px] text-[#525252]">
-          {selected.length > 0
-            ? `선택된 결재자: ${selected.map((id) => userDisplayName(id)).join(' → ')}`
-            : '선택한 순서대로 순차 결재가 진행됩니다.'}
-        </p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={onClose}>
-            취소
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            disabled={submitMutation.pending || reloading || baseVersion === null || rechooseApprovers !== null}
-            data-testid="pdm-eco-submit-confirm"
-            onClick={() => void submit()}
-          >
-            {submitMutation.pending ? '상신 중...' : '결재 상신'}
-          </Button>
-        </div>
-      </div>
-    </Modal>
   );
 };
 

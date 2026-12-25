@@ -18,18 +18,16 @@ import type {
   EcrEcoCreate,
   EcrItem,
   EcrPut,
-  EcrSubmit,
   Part,
   PdmDocument,
   PdmItemsResponse,
-  PdmMember,
   PdmRevisionView,
   PdmScope,
   PdmWriteResponse,
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useMemberChoices, useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
+import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
 import { draftConflict } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -38,6 +36,7 @@ import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequire
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
+import { ChangeSubmitModal } from './ChangeSubmitModal';
 
 const TITLE_MAX = 255;
 const REASON_MAX = 1000;
@@ -744,13 +743,18 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
         </div>
       </Modal>
 
-      <EcrSubmitModal
+      <ChangeSubmitModal
+        entity="ECR"
+        entityId={ecrId}
+        scopeId={scoped.id}
         open={submitOpen}
         onClose={() => setSubmitOpen(false)}
-        scoped={scoped}
-        ecrId={ecrId}
+        description="승인해도 대상 개정은 바뀌지 않습니다. 반려·회수되면 DRAFT로 돌아가고 초안 개정 번호가 1 오릅니다."
         baseVersion={fresh ? (detailQuery.data?.scopeVersion ?? null) : null}
+        missingVersionMessage="ECR을 다시 조회한 뒤 시도하세요."
+        send={(payload, version, ctx) => pdmApi.submitEcr(scoped.id, ecrId, payload, version, ctx)}
         onRejected={reloadBoth}
+        onLateScopeChange={() => void reloadBoth()}
         onSubmitted={async () => {
           setSubmitOpen(false);
           await reloadBoth();
@@ -940,135 +944,6 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
         </Button>
       </div>
     </div>
-  );
-};
-
-const EcrSubmitModal: React.FC<{
-  open: boolean;
-  onClose: () => void;
-  scoped: PdmScope;
-  ecrId: string;
-  baseVersion: number | null;
-  onRejected: () => Promise<void>;
-  onSubmitted: () => Promise<void>;
-}> = ({ open, onClose, scoped, ecrId, baseVersion, onRejected, onSubmitted }) => {
-  const { currentUser, userDisplayName, sessionEpoch } = useSession();
-  const { selectable, memberLabel, rechooseMessage, recheckAfter } = useMemberChoices();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const membersQuery = useScopedQuery<PdmItemsResponse<PdmMember>>({
-    scopeId: scoped.id,
-    targetId: 'ecr-approvers',
-    enabled: open,
-    load: (ctx) => pdmApi.listScopeMembers(scoped.id, ctx),
-  });
-  const mutation = useScopedMutation<EcrSubmit, PdmWriteResponse<Ecr>>({
-    scopeId: scoped.id,
-    targetId: `ecr-submit:${ecrId}`,
-    send: (payload, version, ctx) => pdmApi.submitEcr(scoped.id, ecrId, payload, version, ctx),
-    onLateScopeChange: () => void onRejected(),
-  });
-
-  useEffect(() => {
-    setSelected([]);
-    setFormError(null);
-    if (!open) mutation.clearError();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, sessionEpoch, ecrId]);
-
-  const approvers = selectable(
-    (membersQuery.data?.items ?? []).filter((m) => m.role === 'APPROVER'),
-    ...selected,
-  );
-  const rechooseApprovers = rechooseMessage(selected);
-
-  const submit = async () => {
-    setFormError(null);
-    if (baseVersion === null) {
-      setFormError('ECR을 다시 조회한 뒤 시도하세요.');
-      return;
-    }
-    if (selected.length === 0) {
-      setFormError('결재자를 한 명 이상 선택하세요.');
-      return;
-    }
-    const outcome = await mutation.run({ approverIds: selected }, baseVersion);
-    if (outcome.kind === 'applied') await onSubmitted();
-    else if (outcome.kind === 'failed') {
-      recheckAfter(outcome.error);
-      await onRejected();
-    }
-  };
-
-  return (
-    <Modal open={open} title="ECR 결재 상신" subtitle="지정된 APPROVER만 결재할 수 있으며 자기결재는 금지됩니다." onClose={onClose} testId="pdm-ecr-submit-modal">
-      <div className="space-y-4">
-        <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
-        <ErrorBanner error={toDisplayError(mutation.error)} />
-        <ErrorBanner error={rechooseApprovers} />
-        {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-ecr-submit-error">
-            {formError}
-          </p>
-        )}
-        <p className="text-xs text-[#525252]">
-          승인해도 대상 개정은 바뀌지 않습니다. 반려·회수되면 DRAFT로 돌아가고 초안 개정 번호가 1 오릅니다.
-        </p>
-        {membersQuery.status === 'loading' ? (
-          <LoadingState label="결재자 목록을 불러오는 중입니다..." />
-        ) : approvers.length === 0 ? (
-          <EmptyState title="지정 가능한 결재자가 없습니다." description="MANAGER가 범위 멤버를 APPROVER로 지정해야 합니다." />
-        ) : (
-          <ul className="border border-[#e0e0e0] divide-y divide-[#e0e0e0]">
-            {approvers.map((member) => {
-              const self = member.userId === currentUser?.id;
-              return (
-                <li key={member.userId} className="p-2.5">
-                  <label htmlFor={`pdm-ecr-approver-${member.userId}`} className="flex items-center gap-2 text-xs text-[#161616]">
-                    <input
-                      id={`pdm-ecr-approver-${member.userId}`}
-                      type="checkbox"
-                      data-testid={`pdm-ecr-approver-${member.userId}`}
-                      checked={selected.includes(member.userId)}
-                      disabled={self}
-                      onChange={(e) =>
-                        setSelected((prev) =>
-                          e.target.checked ? [...prev, member.userId] : prev.filter((id) => id !== member.userId),
-                        )
-                      }
-                    />
-                    <span>
-                      {memberLabel(member)}
-                      {self ? ' · 자기결재 불가' : ''}
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <p className="text-[11px] text-[#525252]">
-          {selected.length > 0
-            ? `선택된 결재자: ${selected.map((id) => userDisplayName(id)).join(' → ')}`
-            : '선택한 순서대로 순차 결재가 진행됩니다.'}
-        </p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={onClose}>
-            취소
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            disabled={mutation.pending || baseVersion === null || rechooseApprovers !== null}
-            data-testid="pdm-ecr-submit-confirm"
-            onClick={() => void submit()}
-          >
-            {mutation.pending ? '상신 중...' : '결재 상신'}
-          </Button>
-        </div>
-      </div>
-    </Modal>
   );
 };
 
