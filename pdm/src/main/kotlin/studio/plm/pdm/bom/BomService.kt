@@ -75,8 +75,22 @@ internal data class ValidatedLine(
     val note: String?,
 )
 
-/** 잠그고 권한과 버전과 상태를 확인한 편집 중인 개정. [existing]은 라인 키 → 저장된 라인이다. */
-internal class BomDraft(val bom: PdmBomView, val core: RevisionView, val row: PdmBomRevision, val existing: Map<String, PdmBomLine>)
+/** 라인이 가리키는 품목과 개정과 하위 BOM을 ID로 찾는다. 같은 범위의 것만 담는다. */
+internal class LineReferences(
+    val parts: Map<String, PdmPart>,
+    val partRevisions: Map<String, PdmPartRevision>,
+    val bomRevisions: Map<String, PdmBomRevision>,
+    val boms: Map<String, PdmBomView>,
+)
+
+/** 잠그고 권한과 버전과 상태를 확인한 편집 중인 개정. [existing]은 라인 키 → 저장된 라인이고 [references]는 요청한 라인의 참조다. */
+internal class BomDraft(
+    val bom: PdmBomView,
+    val core: RevisionView,
+    val row: PdmBomRevision,
+    val existing: Map<String, PdmBomLine>,
+    val references: LineReferences,
+)
 
 /** 저장한 뒤의 상세와, 저장한 라인 순서대로의 라인 키. */
 internal class SavedBomLines(val detail: BomDetail, val lineKeys: List<String>)
@@ -163,10 +177,11 @@ class BomService(
     /** 소속(404), 권한(403), 버전(409), 용도(400), 상태(409) 순으로 확인하고 최신 개정을 잠근다. */
     internal fun openDraft(scopeId: String, bomId: String, actor: Actor, expected: Long, input: BomPut, usage: BomUsage): BomDraft {
         lateinit var bom: PdmBomView
+        lateinit var references: LineReferences
         access.lockForWrite(scopeId, actor, expected) { locked ->
             bom = requireBom(scopeId, bomId)
             requirePartRevisionInScope(scopeId, input.rootPartRevisionId, "루트 품목 개정을 찾을 수 없습니다.")
-            requireLineReferencesInScope(scopeId, input.lines)
+            references = requireLineReferencesInScope(scopeId, input.lines)
             locked.requireDraftOwner(bom.ownerId, actor)
         }
         requireUsage(bom, usage)
@@ -180,7 +195,7 @@ class BomService(
             throw PlmException(ErrorCode.REFERENCE_IN_USE, "다른 BOM이 하위로 고정한 개정의 루트 개정은 바꿀 수 없습니다.")
         }
         val existing = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(row.id).associateBy { it.lineKey }
-        return BomDraft(bom, latest, row, existing)
+        return BomDraft(bom, latest, row, existing, references)
     }
 
     /** 루트 개정과 라인 전체를 바꾸고 감사를 남긴다. 버전은 호출자가 [PdmAccess.finishWrite]로 올린다. */
@@ -499,8 +514,12 @@ class BomService(
         return attributes
     }
 
-    /** 버전보다 먼저 판정할 라인 참조의 소속만 확인한다. 형식·불일치·순환은 버전 확인 뒤 [validateLines]와 [requireAcyclic]이 본다. */
-    private fun requireLineReferencesInScope(scopeId: String, inputs: List<BomLineInput>) {
+    /**
+     * 버전보다 먼저 판정할 라인 참조의 소속만 확인한다. 형식·불일치·순환은 버전 확인 뒤 [validateLines]와 [requireAcyclic]이 본다.
+     *
+     * 읽은 것을 돌려주어 [validateLines]가 행마다 다시 읽지 않게 한다.
+     */
+    private fun requireLineReferencesInScope(scopeId: String, inputs: List<BomLineInput>): LineReferences {
         val partIds = inputs.map { it.childPartId }.toSet()
         val revisionIds = inputs.map { it.childPartRevisionId }.toSet()
         val bomRevisionIds = inputs.mapNotNull { it.childBomRevisionId }.toSet()
@@ -508,16 +527,22 @@ class BomService(
         if (!revisionIds.all(EntityIds::isCanonical)) throw PlmException.notFound("자품목 개정을 찾을 수 없습니다.")
         if (!bomRevisionIds.all(EntityIds::isCanonical)) throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
         val attributes = partRevisions.findAllById(revisionIds)
-        val scopeParts = parts.findAllById(partIds + attributes.map { it.partId }).filter { it.scopeId == scopeId }.map { it.id }.toSet()
-        if (!scopeParts.containsAll(partIds)) throw PlmException.notFound("자품목을 찾을 수 없습니다.")
+        val scopeParts = parts.findAllById(partIds + attributes.map { it.partId }).filter { it.scopeId == scopeId }.associateBy { it.id }
+        if (!scopeParts.keys.containsAll(partIds)) throw PlmException.notFound("자품목을 찾을 수 없습니다.")
         if (attributes.size != revisionIds.size || attributes.any { it.partId !in scopeParts }) {
             throw PlmException.notFound("자품목 개정을 찾을 수 없습니다.")
         }
-        if (bomRevisionIds.isNotEmpty() && bomRevisions.findAllInScopeByIds(scopeId, bomRevisionIds).size != bomRevisionIds.size) {
-            throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
-        }
+        val childBomRevisions = if (bomRevisionIds.isEmpty()) emptyList() else bomRevisions.findAllInScopeByIds(scopeId, bomRevisionIds)
+        if (childBomRevisions.size != bomRevisionIds.size) throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
+        return LineReferences(
+            parts = scopeParts,
+            partRevisions = attributes.associateBy { it.id },
+            bomRevisions = childBomRevisions.associateBy { it.id },
+            boms = boms.findAllById(childBomRevisions.map { it.bomId }.toSet()).filter { it.scopeId == scopeId }.associateBy { it.id },
+        )
     }
 
+    /** 앞 행의 오류를 먼저 보고한다. 참조는 [BomDraft.references]에서만 찾고 DB를 읽지 않는다. */
     internal fun validateLines(scopeId: String, inputs: List<BomLineInput>, draft: BomDraft): List<ValidatedLine> {
         val existingKeys = draft.existing.keys
         val seenKeys = mutableSetOf<String>()
@@ -536,8 +561,8 @@ class BomService(
             if ((note?.length ?: 0) > 1000) {
                 throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "$prefix.note", "비고는 1000자 이하입니다.")
             }
-            val childPart = requireChildPart(scopeId, input, prefix)
-            input.childBomRevisionId?.let { requireChildBom(scopeId, it, childPart, input.childPartRevisionId, prefix, draft.bom.usage) }
+            val childPart = requireChildPart(scopeId, input, prefix, draft.references)
+            input.childBomRevisionId?.let { requireChildBom(scopeId, it, childPart, input.childPartRevisionId, prefix, draft) }
             ValidatedLine(input.lineKey, input.sortNo, childPart, input.childPartRevisionId, input.childBomRevisionId, quantity, unit, note)
         }
     }
@@ -551,10 +576,11 @@ class BomService(
         if (lineKey !in existingKeys) throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, field, "현재 개정에 없는 라인 키입니다.")
     }
 
-    private fun requireChildPart(scopeId: String, input: BomLineInput, prefix: String): PdmPart {
-        val childPart = parts.findByIdAndScopeId(input.childPartId, scopeId)
+    private fun requireChildPart(scopeId: String, input: BomLineInput, prefix: String, references: LineReferences): PdmPart {
+        val childPart = references.parts[input.childPartId]?.takeIf { it.scopeId == scopeId }
             ?: throw PlmException.notFound("자품목을 찾을 수 없습니다.")
-        val childAttributes = requirePartRevisionInScope(scopeId, input.childPartRevisionId, "자품목 개정을 찾을 수 없습니다.")
+        val childAttributes = references.partRevisions[input.childPartRevisionId]?.takeIf { references.parts[it.partId]?.scopeId == scopeId }
+            ?: throw PlmException.notFound("자품목 개정을 찾을 수 없습니다.")
         if (childAttributes.partId != childPart.id) {
             throw mismatch("$prefix.childPartRevisionId", "자품목 개정이 자품목에 속하지 않습니다.")
         }
@@ -568,13 +594,13 @@ class BomService(
         childPart: PdmPart,
         childPartRevisionId: String,
         prefix: String,
-        parentUsage: BomUsage,
+        draft: BomDraft,
     ) {
-        val childBomRevision = bomRevisions.findById(childBomRevisionId).orElse(null)
+        val childBomRevision = draft.references.bomRevisions[childBomRevisionId]
             ?: throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
-        val childBom = boms.findById(childBomRevision.bomId).orElse(null)?.takeIf { it.scopeId == scopeId }
+        val childBom = draft.references.boms[childBomRevision.bomId]?.takeIf { it.scopeId == scopeId }
             ?: throw PlmException.notFound("하위 BOM 개정을 찾을 수 없습니다.")
-        if (parentUsage == BomUsage.EBOM && childBom.usage != BomUsage.EBOM) throw mismatch("$prefix.childBomRevisionId", "EBOM의 하위로는 EBOM만 고정할 수 있습니다.")
+        if (draft.bom.usage == BomUsage.EBOM && childBom.usage != BomUsage.EBOM) throw mismatch("$prefix.childBomRevisionId", "EBOM의 하위로는 EBOM만 고정할 수 있습니다.")
         if (childBomRevision.rootPartId != childPart.id || childBomRevision.rootPartRevisionId != childPartRevisionId) {
             throw mismatch("$prefix.childBomRevisionId", "하위 BOM의 루트 개정과 자품목 개정이 다릅니다.")
         }

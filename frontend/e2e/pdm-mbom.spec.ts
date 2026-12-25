@@ -320,7 +320,7 @@ test.describe('MBOM 만들기와 행 대응', () => {
     const eco = await scope.write<Eco>('post', '/ecos', { number: `ECO-${uniqueProjectCode('W')}`, title: '경고가 있는 MBOM' });
     await scope.write('put', `/ecos/${eco.id}`, { title: eco.title, items: [{ entityType: 'BOM', entityId: created.id, toRevisionId: revisionId }] });
     const ecoUrl = `/pdm/eco?scope=${scope.id}&eco=${eco.id}`;
-    const counts = '원본 없음 1행 · 수량 차이 1묶음 · 연결되지 않은 원본 1행';
+    const counts = '원본 없음 1행 · 수량 차이 1행 · 연결되지 않은 원본 1행';
     const target = page.getByTestId(`eco-mbom-warnings-${created.id}`);
 
     await loginAt(page, 'engineer', ecoUrl);
@@ -365,6 +365,41 @@ test.describe('MBOM 만들기와 행 대응', () => {
     await expect(target).toContainText(counts);
     await page.setViewportSize({ width: 375, height: 812 });
     await assertNoPageHorizontalOverflow(page);
+    tracker.assertClean();
+  });
+
+  test('한 행을 둘로 나눠 수량이 달라진 MBOM → ECO 화면, 결재함, MBOM 화면의 숫자가 같다', async ({ page, request }) => {
+    const tracker = attachRuntimeErrorTracker(page);
+    const scope = await createScope(request);
+    const { root, x, y, ebom } = await seedReleasedEbom(scope);
+    const created = await scope.write<BomDetail>('post', '/boms/mbom', { sourceBomId: ebom.id, sourceRevisionId: ebom.revision.revisionId });
+    const [m1, m2, m3] = created.lines.map((item) => item.lineKey);
+    const [e1, e2, e3] = ebom.lines.map((item) => item.lineKey);
+    // X 9를 3과 4로 나눠 2가 모자란다.
+    await scope.write('put', `/boms/${created.id}/mbom`, {
+      rootPartRevisionId: root.revision.revisionId,
+      lines: [line(x, 10, '3', m1), { ...line(x, 15, '4'), clientLineId: 'split' }, line(y, 20, '2', m2), line(y, 30, '3', m3)],
+      mappings: [
+        { targetLineKey: m1, sourceLineKey: e1 },
+        { clientLineId: 'split', sourceLineKey: e1 },
+        { targetLineKey: m2, sourceLineKey: e2 },
+        { targetLineKey: m3, sourceLineKey: e3 },
+      ],
+    });
+    const revisionId = created.revision.revisionId;
+    const saved = (await scope.read<PdmItemResponse<BomDetail>>(`/boms/${created.id}`)).item;
+    expect(saved.quantityComparisons!.filter((item) => item.state === 'DIFFERENT')).toHaveLength(1);
+    const eco = await scope.write<Eco>('post', '/ecos', { number: `ECO-${uniqueProjectCode('S')}`, title: '행을 나눈 MBOM' });
+    await scope.write('put', `/ecos/${eco.id}`, { title: eco.title, items: [{ entityType: 'BOM', entityId: created.id, toRevisionId: revisionId }] });
+    const submitted = await scope.write<Eco>('post', `/ecos/${eco.id}/submit`, { approverIds: [scope.users.qa.id] });
+    const counts = '원본 없음 0행 · 수량 차이 2행 · 연결되지 않은 원본 0행';
+
+    await loginAt(page, 'engineer', `/pdm/bom?scope=${scope.id}&bom=${created.id}&bomRev=${revisionId}`);
+    await expect(page.getByTestId('pdm-mbom-map-summary')).toContainText(counts);
+    await page.goto(`/pdm/eco?scope=${scope.id}&eco=${eco.id}`);
+    await expect(page.getByTestId(`eco-mbom-warnings-${created.id}`)).toContainText(counts);
+    await loginAt(page, 'qa', `/approvals?box=mine&id=${submitted.lastApprovalId}`);
+    await expect(page.getByTestId('approval-mbom-warnings')).toContainText(counts);
     tracker.assertClean();
   });
 });

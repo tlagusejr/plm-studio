@@ -179,3 +179,32 @@ test('E2E 대상이 여러 개인 ECO → 접힌 근거를 키보드로 펼쳐 �
 
   tracker.assertClean();
 });
+
+test('E2E 영향 다시 계산 실패 → 이전 계산 결과라고 알리고 결과는 남김 → 키보드로 다시 계산하면 안내가 사라짐', async ({ page, request }) => {
+  const tracker = attachRuntimeErrorTracker(page);
+  const data = await seed(request);
+  const impact = page.getByTestId('pdm-eco-impact');
+  const reload = page.getByTestId('pdm-eco-impact-reload');
+  const notice = impact.getByRole('status').filter({ hasText: '이전 계산 결과입니다' });
+
+  await openAs(page, 'engineer', `/pdm/eco?scope=${data.scope.id}&eco=${data.eco.id}`);
+  await expect(impact).toContainText('P-100');
+  await expect(notice).toHaveCount(0);
+
+  const url = `**${data.base}/ecos/${data.eco.id}/impact`;
+  await page.route(url, (route) => route.fulfill({ status: 400, json: { code: 'VALIDATION_FAILED', message: '계산 실패' } }));
+  await reload.focus();
+  await page.keyboard.press('Enter');
+  await expect(notice).toBeVisible();
+  await expect(impact.getByRole('alert')).toBeVisible();
+  await expect(impact).toContainText('P-100');
+
+  await page.unroute(url);
+  await expect(reload).toBeEnabled();
+  await reload.focus();
+  await page.keyboard.press('Enter');
+  await expect(notice).toHaveCount(0);
+  await expect(impact.getByRole('alert')).toHaveCount(0);
+  await expect(impact).toContainText('P-100');
+  tracker.assertClean();
+});
