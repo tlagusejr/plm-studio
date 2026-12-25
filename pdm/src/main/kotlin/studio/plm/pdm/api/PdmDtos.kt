@@ -245,6 +245,30 @@ data class BomDiffEntry(
 
 data class BomDiff(val bomId: String, val fromRevisionId: String, val toRevisionId: String, val entries: List<BomDiffEntry>)
 
+/** 원본 비교의 결과. 비교할 새 발행본이 없는 것과 발행본은 있는데 행 차이가 없는 것을 구분한다. */
+enum class MbomSourceDiffStatus { NO_NEW_REVISION, NO_CHANGE, CHANGES }
+
+/** 원본 EBOM의 바뀐 행 하나와, 그 행에 대응된 MBOM 행. */
+data class MbomSourceDiffEntry(
+    /** 원본 EBOM의 라인 키. EBOM 개정을 넘어 유지된다. */
+    val sourceLineKey: String,
+    val kinds: List<BomDiffKind>,
+    val before: BomLineView?,
+    val after: BomLineView?,
+    /** 영향받는 MBOM 행(MBOM의 행 순). 대응이 없으면 빈 목록이고, 새 원본 행은 언제나 비어 있다. */
+    val lineKeys: List<String>,
+)
+
+/** MBOM 개정이 고정한 원본 [source]와 같은 EBOM의 발행 개정 [target]의 직접 행 비교. */
+data class MbomSourceDiff(
+    val bomId: String,
+    val mbomRevisionId: String,
+    val source: MbomSourceView,
+    val target: MbomSourceView,
+    val status: MbomSourceDiffStatus,
+    val entries: List<MbomSourceDiffEntry>,
+)
+
 // ---- 문서 (B) ----
 
 /** 저장 경로(storageKey)는 노출하지 않는다. */

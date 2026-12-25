@@ -731,6 +731,33 @@ export interface BomDiff {
   entries: BomDiffEntry[];
 }
 
+export interface MbomSourceView {
+  ebomBomId: string;
+  ebomRevisionId: string;
+  revisionLabel: string;
+  iteration: number;
+}
+
+export type MbomSourceDiffStatus = 'NO_NEW_REVISION' | 'NO_CHANGE' | 'CHANGES';
+
+export interface MbomSourceDiffEntry {
+  sourceLineKey: string;
+  kinds: BomDiffKind[];
+  before: BomLineView | null;
+  after: BomLineView | null;
+  /** 영향받는 MBOM 행. 대응이 없으면 비어 있다. */
+  lineKeys: string[];
+}
+
+export interface MbomSourceDiff {
+  bomId: string;
+  mbomRevisionId: string;
+  source: MbomSourceView;
+  target: MbomSourceView;
+  status: MbomSourceDiffStatus;
+  entries: MbomSourceDiffEntry[];
+}
+
 export interface DocumentFile {
   fileName: string;
   sizeBytes: number;
@@ -888,4 +915,21 @@ export interface Ecn {
   issuedBy: string;
   issuedAt: string;
   items: EcoItem[];
+}
+
+export type EcoImpactStatus = 'CALCULATED' | 'PARTIAL' | 'FIRST_RELEASE' | 'NOT_APPLICABLE';
+
+export interface EcoImpactItem {
+  target: EcoItem;
+  status: EcoImpactStatus;
+  usedIn: WhereUsedPath[] | null;
+  /** usedIn의 단계에 나오는 BOM 개정 가운데 그 BOM의 최신 발행본이 아닌 것. */
+  supersededBomRevisionIds: string[] | null;
+  lineChanges: BomDiffEntry[] | null;
+}
+
+export interface EcoImpact {
+  ecoId: string;
+  partial: boolean;
+  items: EcoImpactItem[];
 }

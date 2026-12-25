@@ -1,0 +1,188 @@
+import React, { useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { BOM_DIFF_KIND_LABELS } from '../../../api/labels';
+import { pdmApi } from '../../../api/pdm';
+import type {
+  BomLineView,
+  MbomSourceDiff,
+  MbomSourceDiffEntry,
+  MbomSourceView,
+  PdmItemResponse,
+  PdmRevisionView,
+} from '../../../api/types';
+import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../../components/CarbonUI';
+import { useScopedQuery } from '../../../hooks';
+import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
+
+const label = (view: MbomSourceView) => formatPdmRevisionLabel(view.revisionLabel, view.iteration);
+
+const lineText = (line: BomLineView) =>
+  `${line.childPartNumber} ${line.childPartName} · ${line.quantity} ${line.unit} · ${formatPdmRevisionLabel(line.childPartRevisionLabel, line.childPartIteration)}`;
+
+/**
+ * MBOM이 고정한 원본 EBOM 개정과 그 EBOM의 다른 발행 개정의 비교. 보여 주기만 하고 아무것도 바꾸지 않는다.
+ * 대상이나 세션이 바뀌면 부모가 key로 선택을 초기화한다.
+ */
+export const MbomSourceDiffPanel: React.FC<{
+  scopeId: string;
+  bomId: string;
+  mbomRevisionId: string;
+  /** 보고 있는 MBOM 개정의 저장된 행. */
+  lines: BomLineView[];
+}> = ({ scopeId, bomId, mbomRevisionId, lines }) => {
+  /** 빈 값이면 최신 발행본이다. */
+  const [target, setTarget] = useState('');
+
+  const latestQuery = useScopedQuery<{ diff: MbomSourceDiff; revisions: PdmRevisionView[] }>({
+    scopeId,
+    targetId: `mbom-source-diff:${bomId}:${mbomRevisionId}`,
+    load: async (ctx) => {
+      const diff = (await pdmApi.getMbomSourceDiff(scopeId, bomId, mbomRevisionId, null, ctx)).item;
+      const history = await pdmApi.listBomRevisions(scopeId, diff.source.ebomBomId, ctx);
+      return { diff, revisions: history.items };
+    },
+  });
+  const selectedQuery = useScopedQuery<PdmItemResponse<MbomSourceDiff>>({
+    scopeId,
+    targetId: `mbom-source-diff:${bomId}:${mbomRevisionId}:${target}`,
+    enabled: !!target,
+    load: (ctx) => pdmApi.getMbomSourceDiff(scopeId, bomId, mbomRevisionId, target, ctx),
+  });
+
+  const base = latestQuery.data;
+  const query = target ? selectedQuery : latestQuery;
+  const shown = target ? (selectedQuery.data?.item ?? null) : (base?.diff ?? null);
+  const candidates = base
+    ? base.revisions.filter((rev) => rev.state === 'RELEASED' && rev.revisionId !== base.diff.source.ebomRevisionId)
+    : [];
+  const lineByKey = new Map(lines.map((line) => [line.lineKey, line]));
+
+  return (
+    <section className="border border-[#e0e0e0] bg-white p-4 space-y-3" aria-label="원본 EBOM 비교" data-testid="pdm-mbom-source-diff-panel">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-[#161616]">원본 EBOM 비교</h3>
+          <p className="text-[11px] text-[#525252]">
+            고정한 원본과 같은 EBOM의 발행 개정을 원본 행 기준으로 비교합니다. MBOM은 바뀌지 않습니다.
+          </p>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="pdm-mbom-source-diff-reload"
+          onClick={() => {
+            void latestQuery.reload();
+            void selectedQuery.reload();
+          }}
+        >
+          <RefreshCw className="w-3.5 h-3.5 mr-1" aria-hidden="true" />
+          다시 비교
+        </Button>
+      </div>
+
+      {candidates.length > 0 && (
+        <div>
+          <label htmlFor="pdm-mbom-source-diff-target" className="block text-[11px] text-[#525252] mb-1">
+            비교할 EBOM 발행 개정
+          </label>
+          <select
+            id="pdm-mbom-source-diff-target"
+            data-testid="pdm-mbom-source-diff-target"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+            className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+          >
+            <option value="">최신 발행본</option>
+            {candidates.map((rev) => (
+              <option key={rev.revisionId} value={rev.revisionId}>
+                {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <ErrorBanner error={toDisplayError(query.error)} onReload={() => void query.reload()} />
+      {query.status === 'loading' ? (
+        <LoadingState label="원본 차이를 계산하는 중입니다..." />
+      ) : shown ? (
+        <div className="space-y-2" data-testid="pdm-mbom-source-diff-result">
+          <p className="text-xs text-[#161616] font-mono-num" data-testid="pdm-mbom-source-diff-versions">
+            고정한 원본 {label(shown.source)}
+            {shown.status !== 'NO_NEW_REVISION' && ` → 비교 대상 ${label(shown.target)}`}
+          </p>
+          {shown.status === 'NO_NEW_REVISION' ? (
+            <EmptyState title="새 개정 없음" description="원본 EBOM의 최신 발행본이 지금 고정한 원본입니다." />
+          ) : shown.status === 'NO_CHANGE' ? (
+            <EmptyState title="차이 없음" description="비교 대상의 직접 행이 고정한 원본과 같습니다." />
+          ) : (
+            <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]">
+              {shown.entries.map((entry) => (
+                <SourceChange key={entry.sourceLineKey} entry={entry} lineByKey={lineByKey} />
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+};
+
+const SourceChange: React.FC<{ entry: MbomSourceDiffEntry; lineByKey: Map<string, BomLineView> }> = ({ entry, lineByKey }) => {
+  const { before, after, lineKeys } = entry;
+  const added = entry.kinds.includes('ADDED');
+  const removed = entry.kinds.includes('REMOVED');
+  const childBomChanged = !!before && !!after && before.childBomRevisionId !== after.childBomRevisionId;
+  const noteChanged = !!before && !!after && before.note !== after.note;
+  const orderChanged = !!before && !!after && before.sortNo !== after.sortNo;
+  return (
+    <li className="p-2.5 space-y-1.5 text-xs" data-testid={`pdm-mbom-source-diff-entry-${entry.sourceLineKey}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        {entry.kinds.map((kind) => (
+          <StatusBadge
+            key={kind}
+            tone={kind === 'ADDED' ? 'success' : kind === 'REMOVED' ? 'error' : 'warning'}
+            label={BOM_DIFF_KIND_LABELS[kind]}
+          />
+        ))}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <Side title="원본 (고정)" line={before} background="bg-[#f4f4f4]" />
+        <Side title="비교 대상" line={after} background="bg-white" />
+      </div>
+      {childBomChanged && <p className="text-[#525252]">하위 BOM의 고정 개정이 바뀌었습니다.</p>}
+      {noteChanged && (
+        <p className="text-[#525252] break-all">
+          비고: {before.note ?? '없음'} → {after.note ?? '없음'}
+        </p>
+      )}
+      {orderChanged && (
+        <p className="text-[#525252]">
+          정렬 번호: {before.sortNo} → {after.sortNo}
+        </p>
+      )}
+      {added ? (
+        <p className="text-[#161616]">대응 없음: 새 원본 행입니다. MBOM에 자동으로 추가하지 않습니다.</p>
+      ) : lineKeys.length === 0 ? (
+        <p className="text-[#161616]">대응된 MBOM 행이 없습니다.</p>
+      ) : (
+        <div>
+          <p className="text-[#161616]">{removed ? '사라진 원본 행에 대응된 MBOM 행' : '영향받는 MBOM 행'}</p>
+          <ul className="list-disc pl-5 font-mono-num break-all">
+            {lineKeys.map((key) => {
+              const line = lineByKey.get(key);
+              return <li key={key}>{line ? `${lineText(line)} (정렬 ${line.sortNo})` : key}</li>;
+            })}
+          </ul>
+        </div>
+      )}
+    </li>
+  );
+};
+
+const Side: React.FC<{ title: string; line: BomLineView | null; background: string }> = ({ title, line, background }) => (
+  <div className={`border border-[#e0e0e0] p-2 ${background}`}>
+    <p className="text-[11px] text-[#525252] mb-0.5">{title}</p>
+    {line ? <p className="text-[#161616] font-mono-num break-all">{lineText(line)}</p> : <p className="text-[#525252]">없음</p>}
+  </div>
+);

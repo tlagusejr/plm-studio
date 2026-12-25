@@ -13,12 +13,14 @@ import type {
   BomRevisionCreate,
   BomSummary,
   BomTree,
+  MbomSourceDiff,
   DocumentCreate,
   DocumentDownload,
   DocumentPut,
   DocumentVersion,
   Eco,
   EcoCreate,
+  EcoImpact,
   EcoPut,
   EcoSubmit,
   Ecn,
@@ -365,6 +367,23 @@ export const pdmApi = {
     );
   },
 
+  /** MBOM이 고정한 원본과 같은 EBOM의 다른 발행 개정 비교. 대상이 null이면 최신 발행본이다. */
+  getMbomSourceDiff(
+    scopeId: string,
+    bomId: string,
+    mbomRevisionId: string,
+    targetEbomRevisionId: string | null,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<MbomSourceDiff>> {
+    return requestJson<PdmItemResponse<MbomSourceDiff>>(
+      withQuery(`${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/source-diff`, {
+        mbomRevisionId,
+        targetEbomRevisionId,
+      }),
+      { ctx },
+    );
+  },
+
   // Documents (10)
   listDocuments(scopeId: string, q: string, ctx: RequestContext): Promise<PdmItemsResponse<PdmDocument>> {
     return requestJson<PdmItemsResponse<PdmDocument>>(withQuery(`${scopePath(scopeId)}/documents`, { q }), { ctx });
@@ -517,6 +536,9 @@ export const pdmApi = {
       ifMatchVersion: version,
       ctx,
     });
+  },
+  getEcoImpact(scopeId: string, ecoId: string, ctx: RequestContext): Promise<PdmItemResponse<EcoImpact>> {
+    return requestJson<PdmItemResponse<EcoImpact>>(`${scopePath(scopeId)}/ecos/${encodeURIComponent(ecoId)}/impact`, { ctx });
   },
   listEcns(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Ecn>> {
     return requestJson<PdmItemsResponse<Ecn>>(`${scopePath(scopeId)}/ecns`, { ctx });

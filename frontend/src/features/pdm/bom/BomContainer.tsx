@@ -62,6 +62,7 @@ import {
 import { BomDiffPanel } from './BomDiffPanel';
 import { BomPartPickerModal } from './BomPartPickerModal';
 import { BomRevisionOptions } from './BomRevisionOptions';
+import { MbomSourceDiffPanel } from './MbomSourceDiffPanel';
 
 export interface BomContainerProps {
   scoped: PdmScope;
@@ -603,6 +604,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
       {data && detail && (
         <BomDiffPanel key={`${contextKey}:${sessionEpoch}`} scopeId={scoped.id} bomId={bomId} revisions={revisions} />
+      )}
+
+      {data && detail?.usage === 'MBOM' && (
+        <MbomSourceDiffPanel
+          key={`${contextKey}:${sessionEpoch}:${detail.revision.revisionId}`}
+          scopeId={scoped.id}
+          bomId={bomId}
+          mbomRevisionId={detail.revision.revisionId}
+          lines={detail.lines}
+        />
       )}
 
       {draft.value && detail && (
