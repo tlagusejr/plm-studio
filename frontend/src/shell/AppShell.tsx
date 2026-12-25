@@ -19,6 +19,7 @@ import {
 import { STAGE_LABELS } from '../api/labels';
 import { StatusBadge } from '../components/CarbonUI';
 import { useSession } from '../context/SessionContext';
+import { useUnsavedChanges } from '../context/UnsavedChangesContext';
 
 const PDM_NAV = [
   { to: '/pdm/parts', label: '품목', icon: Box },
@@ -44,6 +45,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     projects,
     switchUser,
   } = useSession();
+  const { confirmLeave } = useUnsavedChanges();
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -252,7 +254,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 data-testid="demo-user-select"
                 value={currentLogin}
                 disabled={demoLoading}
-                onChange={(e) => switchUser(e.target.value)}
+                onChange={(e) => {
+                  const login = e.target.value;
+                  confirmLeave(() => switchUser(login));
+                }}
                 className="h-8 bg-[#f4f4f4] border border-[#161616] px-2 text-xs text-[#161616] max-w-[180px] sm:max-w-[230px]"
               >
                 {demoUsers.length > 0 ? (

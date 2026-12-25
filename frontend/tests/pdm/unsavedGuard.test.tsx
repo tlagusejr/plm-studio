@@ -1,0 +1,382 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { BrowserRouter, useLocation } from 'react-router-dom';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AppRoutes } from '../../src/App';
+import { SessionProvider } from '../../src/context/SessionContext';
+import {
+  apiErrorResponse,
+  installMockFetch,
+  jsonResponse,
+  makeBomDetail,
+  makeBomTree,
+  makePart,
+  makeRevision,
+  makeScope,
+  renderWithProviders,
+} from './testUtils';
+
+const REVISION = makeRevision({ revisionId: 'rev-a1', revisionLabel: 'A', iteration: 1 });
+const HELD = { ownerId: 'u-pm', revision: REVISION, latestRevisionId: REVISION.revisionId };
+const CHANGE = { reason: '처음 사유', ownerId: 'u-pm', status: 'DRAFT', items: [], lastApprovalId: null };
+
+interface GuardCase {
+  name: string;
+  path: string;
+  param: string;
+  resource: string;
+  row: string;
+  /** BOM은 행을 고른 뒤 수량 칸을 쓴다. */
+  field: string;
+  save: string;
+  before: string;
+  after: string;
+  item: (id: string) => object;
+}
+
+const PART: GuardCase = {
+  name: '품목', path: '/pdm/parts', param: 'part', resource: '/parts', row: 'pdm-part-row-', field: 'pdm-part-edit-name', save: 'pdm-part-save-btn',
+  before: '처음 item-1', after: '고친 내용',
+  item: (id) => makePart({ ...HELD, id, number: `NO-${id}`, name: `처음 ${id}` }),
+};
+const CASES: GuardCase[] = [
+  PART,
+  {
+    name: '문서', path: '/pdm/documents', param: 'doc', resource: '/documents', row: 'pdm-doc-row-', field: 'pdm-doc-edit-title', save: 'pdm-doc-save-btn',
+    before: '처음 item-1', after: '고친 내용',
+    item: (id) => ({ ...HELD, id, number: `NO-${id}`, title: `처음 ${id}`, file: null, checkout: null }),
+  },
+  {
+    name: 'ECR', path: '/pdm/ecr', param: 'ecr', resource: '/ecrs', row: 'pdm-ecr-row-', field: 'pdm-ecr-edit-title', save: 'pdm-ecr-save-btn',
+    before: '처음 item-1', after: '고친 내용',
+    item: (id) => ({ ...CHANGE, id, number: `NO-${id}`, title: `처음 ${id}`, draftRevision: 1, ecoId: null, ecoNumber: null, ecoStatus: null }),
+  },
+  {
+    name: 'ECO', path: '/pdm/eco', param: 'eco', resource: '/ecos', row: 'pdm-eco-row-', field: 'pdm-eco-edit-title', save: 'pdm-eco-save-btn',
+    before: '처음 item-1', after: '고친 내용',
+    item: (id) => ({ ...CHANGE, id, number: `NO-${id}`, title: `처음 ${id}`, ecnId: null }),
+  },
+  {
+    name: 'BOM', path: '/pdm/bom', param: 'bom', resource: '/boms', row: 'pdm-bom-row-', field: '', save: 'bom-save-btn',
+    before: '1', after: '7',
+    item: (id) => ({ ...makeBomDetail({ id, revision: REVISION }), source: null }),
+  },
+];
+
+function setupServer({ resource, item }: GuardCase) {
+  const state = { version: 5, saved: null as object | null, gate: null as Promise<void> | null };
+  const writes: string[] = [];
+  installMockFetch(async (req) => {
+    if (req.pathname === '/api/v1/pdm/scopes') {
+      if (req.method === 'POST') return jsonResponse(makeScope({ id: 'scope-new', code: 'NEW' }), 201);
+      return jsonResponse({
+        items: [makeScope({ scopeVersion: state.version }), makeScope({ id: 'scope-2', code: 'PDM-002', name: '둘째 범위' })],
+      });
+    }
+    const path = req.pathname.replace(/^\/api\/v1\/pdm\/scopes\/[^/]+/, '');
+    if (req.method !== 'GET') writes.push(`${req.method} ${path}`);
+    const id = /\/(item-\d)$/.exec(path)?.[1];
+    if (id && path === `${resource}/${id}`) {
+      if (req.method === 'PUT') {
+        const stale = req.headers.get('If-Match') !== `"${state.version}"`;
+        await state.gate;
+        if (stale) return apiErrorResponse(409, 'STALE_VERSION', '다른 사용자가 먼저 변경했습니다.');
+        state.version += 1;
+        const lines = (item(id) as { lines?: object[] }).lines;
+        state.saved = lines
+          ? { ...item(id), lines: lines.map((line) => ({ ...line, quantity: req.body.lines[0].quantity })) }
+          : { ...item(id), ...req.body };
+        return jsonResponse({ scopeId: 'scope-1', scopeVersion: state.version, result: state.saved });
+      }
+      return jsonResponse({ scopeVersion: state.version, item: id === 'item-1' && state.saved ? state.saved : item(id) });
+    }
+    if (path.endsWith('/tree')) return jsonResponse({ scopeVersion: state.version, item: makeBomTree() });
+    if (path === '/parts/part-root') {
+      return jsonResponse({ scopeVersion: state.version, item: makePart({ ...HELD, id: 'part-root', number: 'P-ROOT' }) });
+    }
+    if (path === resource && req.method === 'POST') {
+      await state.gate;
+      state.version += 1;
+      return jsonResponse({ scopeId: 'scope-1', scopeVersion: state.version, result: item('item-3') }, 201);
+    }
+    if (path === resource) return jsonResponse({ scopeVersion: state.version, items: ['item-1', 'item-2'].map(item) });
+    if (req.method === 'GET') return jsonResponse({ scopeVersion: state.version, items: [] });
+    return undefined;
+  });
+  return { state, writes };
+}
+
+const Where = () => {
+  const { pathname, search } = useLocation();
+  return <output data-testid="where">{pathname + search}</output>;
+};
+const where = () => screen.getByTestId('where').textContent;
+const dialog = () => screen.queryByTestId('unsaved-changes-modal');
+const settle = (ms = 40) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const unload = () => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+const urlOf = (testCase: GuardCase, id = 'item-1') => `${testCase.path}?scope=scope-1&${testCase.param}=${id}`;
+const field = async (testCase: GuardCase) =>
+  testCase.field ? await screen.findByTestId(testCase.field) : await screen.findByLabelText(/^수량/);
+
+async function ready(testCase: GuardCase) {
+  if (!testCase.field) fireEvent.click(await screen.findByText('P-2001'));
+  const input = await field(testCase);
+  await settle();
+  return input;
+}
+const edit = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
+
+async function open(testCase: GuardCase) {
+  const server = setupServer(testCase);
+  renderWithProviders(<><AppRoutes /><Where /></>, { entries: [urlOf(testCase)], login: 'pm' });
+  const input = await ready(testCase);
+  return { ...server, input, user: userEvent.setup() };
+}
+
+describe.each(CASES)('$name 화면의 저장하지 않은 변경', (testCase) => {
+  it('UNSAVED-01 다른 대상을 고르면 묻고, 계속 편집은 모두 그대로 두며, 버리고 이동만 옮긴다', async () => {
+    const { writes, user, input } = await open(testCase);
+    edit(input, testCase.after);
+    expect(unload()).toBe(true);
+
+    await user.click(screen.getByTestId(`${testCase.row}item-2`));
+    expect(dialog()).toHaveAccessibleName('저장하지 않은 변경이 있습니다');
+    expect(screen.getByTestId('unsaved-stay-btn')).toHaveFocus();
+    expect(where()).toBe(urlOf(testCase));
+
+    await user.keyboard('{Enter}');
+    expect(dialog()).not.toBeInTheDocument();
+    await settle();
+    expect(where()).toBe(urlOf(testCase));
+    expect(await field(testCase)).toBe(input);
+    expect(input).toHaveValue(testCase.after);
+    expect(document.body).toHaveTextContent(/기준 v5/);
+
+    await user.click(screen.getByTestId(`${testCase.row}item-2`));
+    await user.click(screen.getByTestId('unsaved-leave-btn'));
+    await waitFor(() => expect(where()).toBe(urlOf(testCase, 'item-2')));
+    await settle();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(unload()).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
+  it('UNSAVED-02 고치지 않았거나 되돌렸거나 저장했으면 묻지 않는다', async () => {
+    const { writes, user, input } = await open(testCase);
+    expect(unload()).toBe(false);
+    edit(input, testCase.after);
+    edit(input, testCase.before);
+    expect(unload()).toBe(false);
+
+    edit(input, testCase.after);
+    await user.click(screen.getByTestId(testCase.save));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await settle();
+    expect(unload()).toBe(false);
+    await user.click(screen.getByTestId(`${testCase.row}item-2`));
+    expect(dialog()).not.toBeInTheDocument();
+    expect(where()).toBe(urlOf(testCase, 'item-2'));
+  });
+
+  it('UNSAVED-03 메뉴, 범위, 프로젝트, 사용자를 바꿀 때도 묻고 고른 값은 되돌아온다', async () => {
+    const { user, input } = await open(testCase);
+    edit(input, testCase.after);
+    const stay = async () => {
+      expect(dialog()).toBeInTheDocument();
+      await user.click(screen.getByTestId('unsaved-stay-btn'));
+      expect(where()).toBe(urlOf(testCase));
+      expect(input).toHaveValue(testCase.after);
+    };
+
+    await user.click(screen.getByRole('link', { name: '대시보드' }));
+    await stay();
+    await user.selectOptions(screen.getByTestId('pdm-scope-select'), 'scope-2');
+    await stay();
+    expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1');
+    await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
+    await stay();
+    expect(screen.getByTestId('demo-user-select')).toHaveValue('pm');
+
+    await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
+    await user.click(screen.getByTestId('unsaved-leave-btn'));
+    await waitFor(() => expect(screen.getByTestId('demo-user-select')).toHaveValue('qa'));
+    await settle();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(where()).toBe(`${testCase.path}?scope=scope-1`);
+    expect(unload()).toBe(false);
+  });
+});
+
+describe('저장과 만들기 응답을 기다리는 동안', () => {
+  const hold = (state: { gate: Promise<void> | null }) => {
+    let release = () => {};
+    state.gate = new Promise((resolve) => (release = resolve));
+    return () => {
+      state.gate = null;
+      release();
+    };
+  };
+
+  it('UNSAVED-04 묻는 동안 저장이 끝나면 창을 닫고 고른 곳으로 옮긴다', async () => {
+    const { state, writes, user, input } = await open(PART);
+    const release = hold(state);
+    edit(input, '고친 내용');
+    await user.click(screen.getByTestId(PART.save));
+    await user.click(screen.getByTestId('pdm-part-row-item-2'));
+    expect(dialog()).toBeInTheDocument();
+
+    release();
+    await waitFor(() => expect(where()).toBe(urlOf(PART, 'item-2')));
+    await settle();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(writes).toEqual(['PUT /parts/item-1']);
+  });
+
+  it('UNSAVED-05 묻는 동안 409가 와도 창은 하나이고, 계속 편집하면 충돌 안내와 초안이 남는다', async () => {
+    const { state, user, input } = await open(PART);
+    const release = hold(state);
+    edit(input, '고친 내용');
+    state.version = 9;
+    await user.click(screen.getByTestId(PART.save));
+    await user.click(screen.getByTestId('pdm-part-row-item-2'));
+    release();
+    await waitFor(() => expect(screen.getByTestId('pdm-conflict-notice')).toHaveTextContent('v9'));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(where()).toBe(urlOf(PART));
+
+    await user.click(screen.getByTestId('unsaved-stay-btn'));
+    expect(input).toHaveValue('고친 내용');
+    expect(screen.getByTestId('pdm-part-edit-form')).toHaveTextContent('기준 v5');
+    expect(screen.getByTestId('pdm-conflict-notice')).toBeInTheDocument();
+  });
+
+  it('UNSAVED-06 새 품목을 만든 응답이 와도 초안이 있으면 묻지 않고 그대로 머문다', async () => {
+    const { state, writes, user, input } = await open(PART);
+    edit(input, '고친 내용');
+    const release = hold(state);
+    await user.click(screen.getByTestId('pdm-open-create-part-btn'));
+    await user.type(screen.getByTestId('pdm-part-number-input'), 'P-3');
+    await user.type(screen.getByTestId('pdm-part-name-input'), '새 품목');
+    await user.click(screen.getByTestId('pdm-create-part-submit'));
+    release();
+    await waitFor(() => expect(screen.queryByTestId('pdm-create-part-modal')).not.toBeInTheDocument());
+    await settle();
+    expect(writes).toEqual(['POST /parts']);
+    expect(dialog()).not.toBeInTheDocument();
+    expect(where()).toBe(urlOf(PART));
+    expect(input).toHaveValue('고친 내용');
+  });
+
+  it('UNSAVED-07 새 범위를 만든 뒤에도 초안이 있으면 범위를 옮기지 않는다', async () => {
+    const { user, input } = await open(PART);
+    edit(input, '고친 내용');
+    await user.click(screen.getByTestId('pdm-open-create-scope-btn'));
+    await user.type(screen.getByTestId('pdm-scope-code-input'), 'NEW');
+    await user.type(screen.getByTestId('pdm-scope-name-input'), '새 범위');
+    await user.click(screen.getByTestId('pdm-create-scope-submit'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-create-scope-modal')).not.toBeInTheDocument());
+    await settle();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(where()).toBe(urlOf(PART));
+    expect(input).toHaveValue('고친 내용');
+  });
+});
+
+it('UNSAVED-08 목록 검색은 대상을 바꾸지 않으므로 묻지 않고 초안도 남는다', async () => {
+  const { user, input } = await open(PART);
+  edit(input, '고친 내용');
+  await user.type(screen.getByTestId('pdm-part-search-input'), 'NO{Enter}');
+  await waitFor(() => expect(where()).toContain('q=NO'));
+  await settle();
+  expect(dialog()).not.toBeInTheDocument();
+  expect(screen.getByTestId('pdm-part-edit-name')).toHaveValue('고친 내용');
+});
+
+describe('브라우저의 뒤로 가기', () => {
+  afterEach(() => window.history.replaceState(null, '', '/'));
+
+  /** 대시보드 → 둘째 품목 → 첫째 품목으로 옮긴 뒤 첫째를 고친 화면. */
+  async function openInBrowser() {
+    setupServer(PART);
+    window.history.pushState(null, '', urlOf(PART, 'item-2'));
+    render(
+      <BrowserRouter>
+        <SessionProvider initialLogin="pm">
+          <AppRoutes />
+          <Where />
+        </SessionProvider>
+      </BrowserRouter>,
+    );
+    const user = userEvent.setup();
+    await screen.findByTestId('pdm-part-edit-form');
+    await user.click(screen.getByTestId('pdm-part-row-item-1'));
+    await waitFor(() => expect(screen.getByTestId('pdm-part-edit-name')).toHaveValue('처음 item-1'));
+    const input = screen.getByTestId('pdm-part-edit-name');
+    edit(input, '고친 내용');
+    input.focus();
+    return { user, input };
+  }
+  const address = () => window.location.pathname + window.location.search;
+
+  it('UNSAVED-09 묻는 동안과 계속 편집 뒤에 주소가 그대로이고, 버리고 이동하면 한 번에 돌아간다', async () => {
+    const { user, input } = await openInBrowser();
+    act(() => window.history.back());
+    await waitFor(() => expect(dialog()).toBeInTheDocument());
+    expect(address()).toBe(urlOf(PART));
+    // 창이 떠 있을 때 다시 눌러도 창은 하나다.
+    act(() => window.history.back());
+    await settle(80);
+    expect(screen.getAllByTestId('unsaved-changes-modal')).toHaveLength(1);
+    expect(address()).toBe(urlOf(PART));
+
+    await user.keyboard('{Escape}');
+    expect(dialog()).not.toBeInTheDocument();
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('고친 내용');
+    expect(where()).toBe(urlOf(PART));
+
+    act(() => window.history.back());
+    await waitFor(() => expect(dialog()).toBeInTheDocument());
+    await user.click(screen.getByTestId('unsaved-leave-btn'));
+    await waitFor(() => expect(where()).toBe(urlOf(PART, 'item-2')));
+    await settle(80);
+    expect(address()).toBe(urlOf(PART, 'item-2'));
+    expect(dialog()).not.toBeInTheDocument();
+
+    // 앞으로 가기 기록도 남아 있다.
+    act(() => window.history.forward());
+    await waitFor(() => expect(where()).toBe(urlOf(PART)));
+    expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it('UNSAVED-10 다른 창이 열려 있어도 확인 창만 키보드를 받는다', async () => {
+    const { user, input } = await openInBrowser();
+    await user.click(screen.getByTestId('pdm-part-discard-btn'));
+    const below = screen.getByTestId('pdm-part-discard-modal');
+    act(() => window.history.back());
+    await waitFor(() => expect(dialog()).toBeInTheDocument());
+    const stay = screen.getByTestId('unsaved-stay-btn');
+    const leave = screen.getByTestId('unsaved-leave-btn');
+    const close = within(dialog()!).getByRole('button', { name: '모달 닫기' });
+
+    expect(stay).toHaveFocus();
+    await user.tab();
+    expect(leave).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(leave).toHaveFocus();
+    act(() => within(below).getByRole('button', { name: '취소', hidden: true }).focus());
+    expect(stay).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(dialog()).not.toBeInTheDocument();
+    expect(below).toBeInTheDocument();
+    expect(input).toHaveValue('고친 내용');
+  });
+});

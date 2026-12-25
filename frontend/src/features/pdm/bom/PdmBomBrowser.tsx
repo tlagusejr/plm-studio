@@ -18,6 +18,7 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import type { BomViewProps } from '../contract/bomView';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -74,6 +75,7 @@ const BomWorkspace: React.FC<{
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
+  const { hasUnsaved } = useUnsavedChanges();
   const bomParam = searchParams.get('bom');
   const bomRevParam = searchParams.get('bomRev');
   const [createOpen, setCreateOpen] = useState(false);
@@ -261,10 +263,7 @@ const BomWorkspace: React.FC<{
         listQuery={listQuery}
         onCreated={(detail) => {
           setCreateOpen(false);
-          const next = new URLSearchParams(searchParams);
-          next.set('bom', detail.id);
-          next.delete('bomRev');
-          setSearchParams(next);
+          if (!hasUnsaved()) selectBom(detail.id);
           // 만든 BOM이 목록에 보이게 한다. 용도가 바뀌면 그 목록을 새로 조회한다.
           if (usageFilter !== 'ALL' && usageFilter !== detail.usage) setUsageFilter(detail.usage);
           else void listQuery.reload();

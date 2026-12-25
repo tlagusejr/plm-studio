@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ApiError, RequestContext } from '../../../api/client';
 import type { PdmItemResponse, PdmWriteResponse } from '../../../api/types';
 import { useSession } from '../../../context/SessionContext';
+import { useUnsavedGuard } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useVersionedDraft, type ScopedQuery, type VersionedDraft } from '../../../hooks';
 import type { BomConflict } from '../contract/bomView';
 import { draftConflict } from './pdmDraftState';
@@ -81,6 +82,12 @@ export function usePdmDraftSave<Item, Value, Payload>({
     setValidationError(null);
     save.clearError();
   };
+  const discard = () => {
+    draft.discard();
+    clearErrors();
+    setDiscardOpen(false);
+  };
+  useUnsavedGuard(editable && draft.dirty, discard);
 
   const submit = async () => {
     setValidationError(null);
@@ -117,10 +124,6 @@ export function usePdmDraftSave<Item, Value, Payload>({
     },
     discardOpen,
     setDiscardOpen,
-    discard: () => {
-      draft.discard();
-      clearErrors();
-      setDiscardOpen(false);
-    },
+    discard,
   };
 }

@@ -15,6 +15,7 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery, type ScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError, validateRequiredText } from './pdmHelpers';
 import { PdmOwnerChange } from './PdmOwnerChange';
@@ -165,6 +166,7 @@ const CreateScopeModal: React.FC<{
   onClose: () => void;
   scopeState: PdmScopeState;
 }> = ({ open, onClose, scopeState }) => {
+  const { hasUnsaved } = useUnsavedChanges();
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -189,7 +191,7 @@ const CreateScopeModal: React.FC<{
       setName('');
       onClose();
       await scopeState.reloadScopes();
-      scopeState.selectScope(outcome.result.id);
+      if (!hasUnsaved()) scopeState.selectScope(outcome.result.id);
     }
   };
 

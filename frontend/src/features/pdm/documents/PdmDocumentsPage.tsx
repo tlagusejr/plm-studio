@@ -22,6 +22,7 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { revisionLockedReason } from '../common/pdmDraftState';
@@ -70,6 +71,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
 
+  const { hasUnsaved } = useUnsavedChanges();
   const docParam = searchParams.get('doc');
   const docRevParam = searchParams.get('docRev');
   const q = searchParams.get('q') ?? '';
@@ -226,11 +228,13 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         listQuery={listQuery}
         onCreated={(doc) => {
           setCreateOpen(false);
-          updateParams((next) => {
-            next.set('doc', doc.id);
-            next.delete('docRev');
-            next.delete('q');
-          });
+          if (!hasUnsaved()) {
+            updateParams((next) => {
+              next.set('doc', doc.id);
+              next.delete('docRev');
+              next.delete('q');
+            });
+          }
           void listQuery.reload();
         }}
       />
@@ -359,6 +363,7 @@ const DocumentDetailPanel: React.FC<{
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
+  const { hasUnsaved } = useUnsavedChanges();
   const targetId = `doc:${documentId}:${revisionParam ?? 'latest'}`;
   const fileInputId = useId();
 
@@ -980,7 +985,7 @@ const DocumentDetailPanel: React.FC<{
               if (outcome.kind === 'applied') {
                 setRevisionOpen(false);
                 setRevisionNote('');
-                if (revisionParam) showRevision(null);
+                if (revisionParam && !hasUnsaved()) showRevision(null);
                 await reloadAfterChange();
               } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
                 await reloadAfterChange();
