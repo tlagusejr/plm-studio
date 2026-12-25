@@ -12,6 +12,7 @@ import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
 import { usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { EcnImpactEvidence } from './EcoImpactEvidence';
 
 const ECN_SELECTION_KEYS = ['ecn'] as const;
 
@@ -198,6 +199,7 @@ const EcnDetail: React.FC<{
           <p className="text-[11px] text-[#525252]">
             ECN은 ECO당 한 건만 생성되며 발행된 개정과 ECN 내용은 이후 바뀌지 않습니다.
           </p>
+          <EcnImpactEvidence scopeId={scope.id} ecn={ecn} />
         </>
       ) : (
         <div className="space-y-3">

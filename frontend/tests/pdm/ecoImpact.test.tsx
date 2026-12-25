@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link } from 'react-router-dom';
+import { AppRoutes } from '../../src/App';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
-import type { BomLineView, Eco, EcoImpact, EcoImpactItem, EcoItem, WhereUsedStep } from '../../src/api/types';
+import type { Approval, BomLineView, Ecn, Eco, EcoImpact, EcoImpactEvidence, EcoImpactItem, EcoItem, WhereUsedStep } from '../../src/api/types';
 import { useSession } from '../../src/context/SessionContext';
 import {
   apiErrorResponse,
@@ -347,5 +348,357 @@ describe('ECO 변경 영향', () => {
     releaseFirst(impactResponse([impactItem({ target: target({ number: 'OLD-SCOPE' }) })]));
     expect(await within(await panel()).findByRole('listitem', { name: '품목 NEW-SCOPE 영향' })).toBeInTheDocument();
     expect(screen.queryByText('OLD-SCOPE')).not.toBeInTheDocument();
+  });
+});
+
+describe('상신 당시 영향 근거', () => {
+  const EVIDENCE = `${BASE}/ecos/eco-1/approvals/app-1/impact`;
+
+  function approval(overrides: Partial<Approval> = {}): Approval {
+    return {
+      id: 'app-1',
+      projectId: 'scope-1',
+      projectVersion: 7,
+      subjectRef: { module: 'PDM', entityType: 'ECO', entityId: 'eco-1', revisionId: null },
+      subjectTitle: '플레이트 변경',
+      requesterId: 'u-engineer',
+      status: 'PENDING',
+      currentSeq: 1,
+      submittedAt: '2026-12-25T01:00:00Z',
+      steps: [{ seq: 1, approverId: 'u-qa', status: 'PENDING', comment: null, decidedAt: null }],
+      ...overrides,
+    };
+  }
+
+  const ECN: Ecn = {
+    id: 'ecn-1',
+    number: 'ECN-ECO-1',
+    ecoId: 'eco-1',
+    ecoNumber: 'ECO-1',
+    title: '플레이트 변경',
+    issuedBy: 'u-qa',
+    issuedAt: '2026-12-25T02:00:00Z',
+    items: [target()],
+  };
+
+  function evidenceResponse(items: EcoImpactItem[] | null, partial = false): Response {
+    const item: EcoImpactEvidence = {
+      approvalId: 'app-1',
+      ecoId: 'eco-1',
+      submittedAt: '2026-12-25T01:00:00Z',
+      impact: items && { ecoId: 'eco-1', partial, items },
+      rootPartNames: items && { 'rev-part-b': '상위 조립품' },
+    };
+    return jsonResponse({ scopeVersion: 7, item });
+  }
+
+  /** 결재함과 ECN이 함께 쓰는 서버. 지금 계산한 영향은 부르지 않아야 하므로 부르면 다른 값을 준다. */
+  function serveEvidence(evidence: () => Response | Promise<Response>, current: Approval = approval()) {
+    const paths: string[] = [];
+    let state = current;
+    installMockFetch((req) => {
+      paths.push(`${req.method} ${req.pathname}`);
+      if (req.pathname === EVIDENCE) return evidence();
+      if (req.pathname === '/api/v1/approvals') return jsonResponse({ items: state.status === 'PENDING' ? [state] : [] });
+      if (req.pathname === '/api/v1/approvals/app-1') return jsonResponse(state);
+      if (req.pathname === '/api/v1/approvals/app-1/approve') {
+        state = { ...state, status: 'APPROVED', projectVersion: 8 };
+        return jsonResponse({ projectId: 'scope-1', projectVersion: 8, result: state });
+      }
+      if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [SCOPE] });
+      if (req.pathname === `${BASE}/ecns`) return jsonResponse({ scopeVersion: 8, items: [ECN] });
+      if (req.pathname === `${BASE}/ecns/ecn-1`) return jsonResponse({ scopeVersion: 8, item: ECN });
+      if (req.pathname === `${BASE}/ecos/eco-1`) {
+        return jsonResponse({ scopeVersion: 8, item: eco({ status: 'RELEASED', lastApprovalId: 'app-1', ecnId: 'ecn-1' }) });
+      }
+      if (req.pathname === `${BASE}/ecos/eco-1/impact`) return impactResponse([impactItem({ target: target({ number: 'LIVE' }) })]);
+      return req.method === 'GET' ? jsonResponse({ scopeVersion: 8, items: [] }) : undefined;
+    });
+    return paths;
+  }
+
+  const openInbox = () => renderWithProviders(<AppRoutes />, { entries: ['/approvals?box=mine&id=app-1'], login: 'qa' });
+  const openEcn = () => renderWithProviders(<AppRoutes />, { entries: ['/pdm/ecn?scope=scope-1&ecn=ecn-1'], login: 'qa' });
+  const evidenceRegion = () => screen.findByRole('region', { name: '상신 당시 영향' });
+
+  it.each([
+    { where: '결재함', open: openInbox },
+    { where: 'ECN', open: openEcn },
+  ])('$where에 저장된 값만 보여 주고 다시 계산하지 않는다', async ({ open }) => {
+    const paths = serveEvidence(() => evidenceResponse([impactItem({ usedIn: [{ steps: [step()] }], supersededBomRevisionIds: ['bomrev-b2'] })]));
+    open();
+
+    const region = await evidenceRegion();
+    const card = await within(region).findByRole('listitem', { name: '품목 P-1001 영향' });
+    expect(card).toHaveTextContent('영향 있음');
+    expect(card).toHaveTextContent('품목 P-B');
+    expect(card).toHaveTextContent('상위 조립품');
+    expect(card).toHaveTextContent('이전 개정을 통해 사용 중');
+    expect(region).toHaveTextContent('상신 시각');
+    expect(within(region).queryByRole('button', { name: '영향 다시 계산' })).not.toBeInTheDocument();
+    expect(paths).toContain(`GET ${EVIDENCE}`);
+    expect(paths).not.toContain(`GET ${BASE}/ecos/eco-1/impact`);
+  });
+
+  it('일부만 계산된 근거는 승인 버튼 옆에서도 알리고 결재한 뒤에도 근거가 남는다', async () => {
+    const paths = serveEvidence(() => evidenceResponse([impactItem({ status: 'PARTIAL' })], true));
+    openInbox();
+
+    const notice = await screen.findByTestId('approval-impact-partial');
+    expect(notice).toHaveTextContent('일부만 계산됨');
+    const approve = screen.getByTestId('approve-approval-btn');
+    expect(notice.nextElementSibling).toContainElement(approve);
+    expect(approve).toHaveAccessibleDescription(/일부만 계산됨/);
+    expect(screen.getByTestId('reject-approval-btn')).toHaveAccessibleDescription(/일부만 계산됨/);
+
+    await userEvent.setup().click(approve);
+    await waitFor(() => expect(screen.queryByTestId('approve-approval-btn')).not.toBeInTheDocument());
+    expect(within(await evidenceRegion()).getByRole('listitem', { name: '품목 P-1001 영향' })).toBeInTheDocument();
+    expect(paths.filter((path) => path === `GET ${EVIDENCE}`)).toHaveLength(1);
+  });
+
+  it('근거가 없는 결재는 영향 없음이 아니라 근거 없음으로 보이고 결재할 수 있다', async () => {
+    serveEvidence(() => evidenceResponse(null));
+    openInbox();
+
+    const region = await evidenceRegion();
+    expect(await within(region).findByText(/^근거 없음/)).toBeInTheDocument();
+    expect(region).not.toHaveTextContent('영향 없음');
+    expect(screen.queryByTestId('approval-impact-partial')).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId('approve-approval-btn'));
+    await waitFor(() => expect(screen.getByTestId('approval-detail')).toHaveTextContent('승인됨'));
+  });
+
+  it('근거를 기다리거나 불러오지 못해도 결재할 수 있고 실패를 알린다', async () => {
+    let release!: (res: Response) => void;
+    serveEvidence(() => new Promise<Response>((resolve) => (release = resolve)));
+    openInbox();
+
+    expect(within(await evidenceRegion()).getByText('상신 당시 영향을 불러오는 중입니다...')).toBeInTheDocument();
+    expect(screen.getByTestId('approve-approval-btn')).toBeEnabled();
+    await waitFor(() => expect(release).toBeDefined());
+    release(apiErrorResponse(500, 'INTERNAL', '조회 실패'));
+
+    expect(await screen.findByTestId('approval-impact-failed')).toHaveTextContent('결재는 그대로 할 수 있습니다');
+    expect(await evidenceRegion()).toHaveTextContent('영향이 없다는 뜻이 아닙니다');
+    await userEvent.setup().click(screen.getByTestId('approve-approval-btn'));
+    await waitFor(() => expect(screen.getByTestId('approval-detail')).toHaveTextContent('승인됨'));
+  });
+
+  it.each([
+    { where: '결재함', open: openInbox },
+    { where: 'ECN', open: openEcn },
+  ])('$where에서 불러오지 못한 근거를 다시 불러올 수 있다', async ({ open }) => {
+    let fail = true;
+    serveEvidence(() => (fail ? apiErrorResponse(500, 'INTERNAL', '조회 실패') : evidenceResponse([impactItem()])));
+    open();
+
+    const region = await evidenceRegion();
+    const retry = await within(region).findByRole('button', { name: '근거 다시 불러오기' });
+    fail = false;
+    await userEvent.setup().click(retry);
+
+    expect(await within(region).findByRole('listitem', { name: '품목 P-1001 영향' })).toBeInTheDocument();
+    expect(region).not.toHaveTextContent('조회 실패');
+    expect(within(region).queryByRole('button', { name: '근거 다시 불러오기' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('approval-impact-failed')).not.toBeInTheDocument();
+  });
+
+  it('다른 결재를 고른 뒤 늦게 온 이전 결재의 근거는 보이지 않는다', async () => {
+    let release!: (res: Response) => void;
+    const other = approval({ id: 'app-2', subjectTitle: '다른 변경', subjectRef: { module: 'PDM', entityType: 'ECO', entityId: 'eco-2', revisionId: null } });
+    installMockFetch((req) => {
+      if (req.pathname === EVIDENCE) return new Promise<Response>((resolve) => (release = resolve));
+      if (req.pathname === `${BASE}/ecos/eco-2/approvals/app-2/impact`) return evidenceResponse([impactItem({ target: target({ number: 'NEW' }) })]);
+      if (req.pathname === '/api/v1/approvals') return jsonResponse({ items: [approval(), other] });
+      if (req.pathname === '/api/v1/approvals/app-1') return jsonResponse(approval());
+      if (req.pathname === '/api/v1/approvals/app-2') return jsonResponse(other);
+      return req.method === 'GET' ? jsonResponse({ items: [] }) : undefined;
+    });
+    openInbox();
+
+    await waitFor(() => expect(release).toBeDefined());
+    await userEvent.setup().click(screen.getByTestId('approval-item-app-2'));
+    expect(await screen.findByRole('listitem', { name: '품목 NEW 영향' })).toBeInTheDocument();
+    release(evidenceResponse([impactItem({ target: target({ number: 'OLD' }), status: 'PARTIAL' })], true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(screen.queryByRole('listitem', { name: '품목 OLD 영향' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('approval-impact-partial')).not.toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: '품목 NEW 영향' })).toBeInTheDocument();
+  });
+
+  const usedPart = (number: string, overrides: Partial<EcoImpactItem> = {}) =>
+    impactItem({ target: target({ entityId: number, number }), usedIn: [{ steps: [step({ rootPartNumber: `UP-${number}` })] }], ...overrides });
+
+  it.each([
+    { where: '결재함', open: openInbox },
+    { where: 'ECN', open: openEcn },
+  ])('$where에서 대상이 세 개 이상이면 접힌 요약에도 상태와 건수가 보이고 키보드로 펼친다', async ({ open }) => {
+    serveEvidence(() =>
+      evidenceResponse(
+        [
+          usedPart('P-1', { supersededBomRevisionIds: ['bomrev-b2'] }),
+          usedPart('P-2', { status: 'PARTIAL' }),
+          impactItem({ target: target({ entityId: 'P-3', number: 'P-3' }), status: 'PARTIAL' }),
+          impactItem({
+            target: target({ entityType: 'BOM', entityId: 'B-4', number: 'B-4' }),
+            usedIn: null,
+            supersededBomRevisionIds: null,
+            lineChanges: [{ lineKey: 'k1', kinds: ['QUANTITY_CHANGED'], before: makeLine(), after: makeLine({ quantity: '3' }) }],
+          }),
+          impactItem({ target: target({ entityId: 'P-5', number: 'P-5' }) }),
+          impactItem({ target: target({ entityId: 'P-6', number: 'P-6', from: null }), status: 'FIRST_RELEASE', usedIn: null, supersededBomRevisionIds: null }),
+        ],
+        true,
+      ),
+    );
+    open();
+
+    const region = await evidenceRegion();
+    const first = await within(region).findByRole('button', { name: /P-1 / });
+    const buttons = within(within(region).getByRole('list', { name: '대상별 영향' })).getAllByRole('button');
+    expect(buttons.map((button) => button.textContent!.replace(/\s+/g, ' ').trim())).toEqual([
+      '품목 P-1 플레이트 영향 있음 이전 개정을 통해 사용 중 상위 경로 1건',
+      '품목 P-2 플레이트 일부만 계산됨 상위 경로 1건 이상',
+      '품목 P-3 플레이트 일부만 계산됨 상위 경로 확인 못 함',
+      'BOM B-4 플레이트 영향 있음 BOM 행 차이 1건',
+      '품목 P-5 플레이트 영향 없음 상위 경로 0건',
+      '품목 P-6 플레이트 첫 발행',
+    ]);
+    for (const button of buttons) expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(within(region).queryByRole('list', { name: '상위 경로' })).not.toBeInTheDocument();
+    expect(region).toHaveTextContent('여기에 없는 상위 조립품도 영향을 받을 수 있습니다');
+
+    const user = userEvent.setup();
+    first.focus();
+    await user.keyboard('{Enter}');
+    expect(first).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(first.getAttribute('aria-controls')!)).toHaveTextContent('품목 UP-P-1');
+    expect(region).not.toHaveTextContent('UP-P-2');
+    expect(within(region).getByRole('link', { name: '변경 전 A.1' })).toBeInTheDocument();
+    await user.keyboard(' ');
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+    expect(region).not.toHaveTextContent('UP-P-1');
+  });
+
+  it('대상이 두 개면 펼쳐 두고 접는 버튼이 없다', async () => {
+    serveEvidence(() => evidenceResponse([usedPart('P-1'), usedPart('P-2')]));
+    openInbox();
+
+    const region = await evidenceRegion();
+    expect(await within(region).findAllByRole('list', { name: '상위 경로' })).toHaveLength(2);
+    expect(within(region).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  const steps = (count: number) => ({ steps: Array.from({ length: count }, (_, i) => step({ bomId: `bom-${i}` })) });
+  const changes = (count: number) =>
+    impactItem({
+      target: target({ entityType: 'BOM', entityId: 'B-1', number: 'B-1' }),
+      usedIn: null,
+      supersededBomRevisionIds: null,
+      lineChanges: Array.from({ length: count }, (_, i) => ({ lineKey: `k${i}`, kinds: ['ADDED' as const], before: null, after: makeLine() })),
+    });
+
+  it.each([
+    { name: '경로 3건', items: [usedPart('P-1', { usedIn: [steps(1), steps(1), steps(1)] })], collapsed: false },
+    { name: '경로 4건', items: [usedPart('P-1', { usedIn: [steps(1), steps(1), steps(1), steps(1)] })], collapsed: true },
+    { name: '3단계 경로 1건', items: [usedPart('P-1', { usedIn: [steps(3)] })], collapsed: false },
+    { name: '4단계 경로 1건', items: [usedPart('P-1', { usedIn: [steps(4)] })], collapsed: true },
+    { name: '바뀐 행 3건', items: [changes(3)], collapsed: false },
+    { name: '바뀐 행 4건', items: [changes(4)], collapsed: true },
+    { name: '두 대상의 경로 1건과 바뀐 행 2건', items: [usedPart('P-1'), changes(2)], collapsed: false },
+    { name: '두 대상의 경로 1건과 바뀐 행 3건', items: [usedPart('P-1'), changes(3)], collapsed: true },
+  ])('대상이 한두 개일 때 $name: 접힘 $collapsed', async ({ items, collapsed }) => {
+    serveEvidence(() => evidenceResponse(items));
+    openInbox();
+
+    const region = await evidenceRegion();
+    expect(await within(region).findAllByRole('listitem', { name: / 영향$/ })).toHaveLength(items.length);
+    const toggles = within(region).queryAllByRole('button');
+    expect(toggles).toHaveLength(collapsed ? items.length : 0);
+    for (const toggle of toggles) expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(region).queryAllByRole('list', { name: /^(상위 경로|BOM 행 차이)$/ })).toHaveLength(collapsed ? 0 : items.length);
+  });
+
+  it('펼친 채로 승인하면 펼친 상태가 남는다', async () => {
+    serveEvidence(() => evidenceResponse([usedPart('P-1'), usedPart('P-2'), usedPart('P-3')]));
+    openInbox();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /P-2 / }));
+    await user.click(screen.getByTestId('approve-approval-btn'));
+    await waitFor(() => expect(screen.getByTestId('approval-detail')).toHaveTextContent('승인됨'));
+    expect(screen.getByRole('button', { name: /P-2 / })).toHaveAttribute('aria-expanded', 'true');
+    expect(await evidenceRegion()).toHaveTextContent('UP-P-2');
+  });
+
+  it('대상이 아주 많으면 나눠 보여 주고 아직 안 나온 대상의 상태도 집계에 넣는다', async () => {
+    const items = Array.from({ length: 25 }, (_, i) => usedPart(`P-${i + 1}`, i === 24 ? { status: 'PARTIAL', supersededBomRevisionIds: ['bomrev-b2'] } : {}));
+    serveEvidence(() => evidenceResponse(items, true));
+    openInbox();
+
+    const region = await evidenceRegion();
+    expect(await within(region).findByTestId('eco-impact-totals')).toHaveTextContent(
+      '대상 25개 · 영향 있음 24개 · 일부만 계산됨 1개 · 이전 개정을 통해 사용 중 1개',
+    );
+    const list = within(region).getByRole('list', { name: '대상별 영향' });
+    expect(within(list).getAllByRole('button')).toHaveLength(20);
+    await userEvent.setup().click(within(region).getByRole('button', { name: '대상 더 보기 (20 / 25)' }));
+    expect(within(list).getAllByRole('button')).toHaveLength(25);
+    expect(document.activeElement).toHaveAccessibleName('품목 P-21 영향');
+  });
+
+  it('다른 결재로 바꿨다 돌아와도 펼친 상태가 섞이지 않는다', async () => {
+    const other = approval({ id: 'app-2', subjectTitle: '다른 변경' });
+    const items = [usedPart('P-1'), usedPart('P-2'), usedPart('P-3')];
+    installMockFetch((req) => {
+      if (/\/approvals\/app-[12]\/impact$/.test(req.pathname)) return evidenceResponse(items);
+      if (req.pathname === '/api/v1/approvals') return jsonResponse({ items: [approval(), other] });
+      if (req.pathname === '/api/v1/approvals/app-1') return jsonResponse(approval());
+      if (req.pathname === '/api/v1/approvals/app-2') return jsonResponse(other);
+      return req.method === 'GET' ? jsonResponse({ items: [] }) : undefined;
+    });
+    openInbox();
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /P-1 / }));
+    expect(screen.getByRole('button', { name: /P-1 / })).toHaveAttribute('aria-expanded', 'true');
+    for (const id of ['app-2', 'app-1']) {
+      await user.click(screen.getByTestId(`approval-item-${id}`));
+      expect(await screen.findByRole('button', { name: /P-1 / })).toHaveAttribute('aria-expanded', 'false');
+    }
+  });
+
+  it('근거를 불러오는 동안 결재 버튼 위에 알리고 버튼은 막지 않는다', async () => {
+    let release!: (res: Response) => void;
+    serveEvidence(() => new Promise<Response>((resolve) => (release = resolve)));
+    openInbox();
+
+    const notice = await screen.findByTestId('approval-impact-loading');
+    expect(notice).toHaveTextContent('상신 당시 영향을 불러오는 중입니다');
+    const approve = screen.getByTestId('approve-approval-btn');
+    expect(notice.nextElementSibling).toContainElement(approve);
+    expect(approve).toBeEnabled();
+    expect(screen.getByTestId('reject-approval-btn')).toBeEnabled();
+    await waitFor(() => expect(release).toBeDefined());
+    release(evidenceResponse([impactItem()]));
+    await waitFor(() => expect(screen.queryByTestId('approval-impact-loading')).not.toBeInTheDocument());
+  });
+
+  it.each([
+    { module: 'PMS', entityType: 'GATE' },
+    { module: 'PMS', entityType: 'DELIVERABLE' },
+    { module: 'PDM', entityType: 'ECR' },
+  ] as const)('$module $entityType 결재에는 근거 영역이 없고 요청도 하지 않는다', async ({ module, entityType }) => {
+    const paths = serveEvidence(
+      () => evidenceResponse(null),
+      approval({ subjectRef: { module, entityType, entityId: 'x-1', revisionId: null } }),
+    );
+    openInbox();
+
+    expect(await screen.findByTestId('approve-approval-btn')).toBeEnabled();
+    expect(screen.queryByTestId('eco-impact-evidence')).not.toBeInTheDocument();
+    expect(paths.filter((path) => path.endsWith('/impact'))).toEqual([]);
   });
 });
