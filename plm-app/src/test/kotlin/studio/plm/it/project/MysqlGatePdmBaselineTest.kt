@@ -129,21 +129,73 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
         assertThat(pdm.version).isEqualTo(pdmVersion)
     }
 
-    /** 두 프로젝트가 같은 두 범위를 반대 순서로 지정해도 범위를 ID 순으로 잠그므로 서로 막지 않는다. */
+    /** 두 프로젝트가 같은 두 범위를 반대 순서로 지정해도 범위를 ID 순으로 잠그므로 교착 없이 모두 통과한다. */
     @Test
     fun mysqlTwoProjectsSharingScopesDoNotDeadlock() {
         val other = newPdmScope().also { it.member(pm, "EDITOR") }
-        repeat(3) {
-            val parts = listOf(pdm.releasedPart(), other.releasedPart())
-            fun prepare(items: List<Item>): () -> Reply {
-                newProject()
-                items.forEach { assign(it) }
-                submit()
-                val url = "/approvals/$approval/approve"
-                val expected = version
-                return { call("POST", url, qa, expected) }
+        val (firstScope, secondScope) = listOf(pdm, other).sortedBy { it.id }
+
+        data class PendingApproval(val projectId: String, val gateId: String, val run: () -> Reply)
+
+        fun prepare(items: List<Item>): PendingApproval {
+            newProject()
+            items.forEach { assign(it) }
+            submit()
+            val projectId = id
+            val gateId = gate
+            val url = "/approvals/$approval/approve"
+            val expected = version
+            return PendingApproval(projectId, gateId) { call("POST", url, qa, expected) }
+        }
+
+        // 두 번째 범위를 외부 연결이 잡고 있는 동안 선행 승인이 첫 번째 범위 잠금을 쥔 채 두 번째 범위에서 멈추고,
+        // 반대 순서로 지정한 후행 승인도 같은 ID 순 잠금으로 첫 번째 범위에서 대기하도록 동기화한다.
+        listOf(false, true).forEach { reverseFirst ->
+            val parts = listOf(firstScope.releasedPart(), secondScope.releasedPart())
+            val forward = prepare(parts)
+            val reverse = prepare(parts.reversed())
+            val (leadingTarget, trailingTarget) = if (reverseFirst) reverse to forward else forward to reverse
+
+            val (leadingReply, trailingReply) = MysqlLockWait.holdingConnection(dataSource) { holder ->
+                holder.lockScope(secondScope.id)
+                val mark = sql.mark()
+                fun scopeLockCount() = sql.since(mark).statements.count { it.isForUpdate && it.touches("pdm_scope") }
+
+                val leading = pool.submit(Callable { leadingTarget.run() })
+                MysqlLockWait.awaitBlocked(
+                    leading,
+                    notReachedMessage = "선행 최종 승인이 두 번째 PDM 범위 잠금 대기에 도달하지 않았습니다.",
+                    waitingDescription = "선행 최종 승인이 첫 번째 범위를 잠근 채 두 번째 범위 잠금에서 대기 중",
+                ) { scopeLockCount() == 1 }
+
+                val trailing = pool.submit(Callable { trailingTarget.run() })
+                MysqlLockWait.awaitBlocked(
+                    trailing,
+                    notReachedMessage = "후행 최종 승인이 PDM 범위 잠금 대기에 도달하지 않았습니다.",
+                    waitingDescription = "후행 최종 승인이 첫 번째 PDM 범위 잠금에서 대기 중",
+                ) { scopeLockCount() == 2 }
+
+                assertThat(leading.isDone).describedAs("외부 잠금 해제 전까지 선행 승인도 대기 상태여야 합니다.").isFalse()
+                holder.rollback()
+
+                leading.get(20, TimeUnit.SECONDS) to trailing.get(20, TimeUnit.SECONDS)
             }
-            race(prepare(parts), prepare(parts.reversed())).forEach { it.expect(200) }
+
+            leadingReply.expect(200)
+            trailingReply.expect(200)
+            listOf(leadingTarget, trailingTarget).forEach { target ->
+                assertThat(pinnedParts(target.projectId, target.gateId))
+                    .containsExactlyInAnyOrderElementsOf(parts.map { it.revisionId })
+            }
+        }
+
+        val parts = listOf(firstScope.releasedPart(), secondScope.releasedPart())
+        val forward = prepare(parts)
+        val reverse = prepare(parts.reversed())
+        race(forward.run, reverse.run).forEach { it.expect(200) }
+        listOf(forward, reverse).forEach { target ->
+            assertThat(pinnedParts(target.projectId, target.gateId))
+                .containsExactlyInAnyOrderElementsOf(parts.map { it.revisionId })
         }
     }
 
@@ -203,8 +255,10 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
         submit()
     }
 
-    private fun pinnedParts(): List<String> =
-        get("$path/gates/$gate/baseline")["items"].filter { it["ref"]["module"].asText() == "PDM" }.map { it["ref"]["revisionId"].asText() }
+    private fun pinnedParts(projectId: String = id, gateId: String = gate): List<String> =
+        get("/projects/$projectId/gates/$gateId/baseline")["items"]
+            .filter { it["ref"]["module"].asText() == "PDM" }
+            .map { it["ref"]["revisionId"].asText() }
 
     /** 최종 승인을 시작하고 PDM 범위 잠금에서 기다릴 때까지 지켜본다. */
     private fun approveUntilScopeLock(): Future<Reply> {
@@ -220,8 +274,8 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
         return approved
     }
 
-    private fun Connection.lockScope() = prepareStatement("select id from pdm_scope where id = ? for update").use {
-        it.setString(1, pdm.id)
-        it.execute()
+    private fun Connection.lockScope(scopeId: String = pdm.id) = prepareStatement("select id from pdm_scope where id = ? for update").use {
+        it.setString(1, scopeId)
+        it.executeQuery().use { rows -> check(rows.next()) { "pdm_scope 행이 없습니다: $scopeId" } }
     }
 }
