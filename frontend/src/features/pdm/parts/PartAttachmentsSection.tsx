@@ -18,7 +18,19 @@ import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import { lifecycleTone } from '../common/PdmRevisionBadge';
 import { formatFileSize, formatPdmRevisionLabel, toDisplayError, triggerBrowserDownload } from '../common/pdmHelpers';
 
-const PDF_TYPE = 'application/pdf';
+/** 서버와 같이 파일 이름의 확장자로 형식을 가른다. STEP은 미리 보지 않고 내려받기만 한다. */
+type AttachmentFormat = 'PDF' | 'STEP';
+
+const CONTENT_TYPES: Record<AttachmentFormat, string> = {
+  PDF: 'application/pdf',
+  STEP: 'application/octet-stream',
+};
+
+function attachmentFormat(fileName: string): AttachmentFormat | null {
+  const name = fileName.toLowerCase();
+  if (name.endsWith('.pdf')) return 'PDF';
+  return name.endsWith('.step') || name.endsWith('.stp') ? 'STEP' : null;
+}
 
 interface Props {
   scopeId: string;
@@ -39,10 +51,10 @@ interface Preview {
   attachment: PartAttachment;
 }
 
-/** 응답이 PDF일 때만 화면에서 쓴다. Blob 형식을 고정해 다른 문서로 해석되지 않게 한다. */
-function asPdf(download: DocumentDownload): Blob | null {
-  return download.contentType?.split(';')[0].trim().toLowerCase() === PDF_TYPE
-    ? download.blob.slice(0, download.blob.size, PDF_TYPE)
+/** 응답이 그 형식일 때만 화면에서 쓴다. Blob 형식을 고정해 다른 문서로 해석되지 않게 한다. */
+function asTyped(download: DocumentDownload, type: string): Blob | null {
+  return download.contentType?.split(';')[0].trim().toLowerCase() === type
+    ? download.blob.slice(0, download.blob.size, type)
     : null;
 }
 
@@ -56,10 +68,10 @@ export const PartAttachmentsSection: React.FC<Props> = (props) => {
     return <Attachments key={`${props.partId}:${props.revisionId}:${identity}`} {...props} />;
   }
   return (
-    <section className="flex flex-wrap items-center justify-between gap-2" aria-label="PDF 첨부">
+    <section className="flex flex-wrap items-center justify-between gap-2" aria-label="PDF·STEP 첨부">
       <div>
-        <h3 className="text-sm font-semibold text-[#161616]">PDF 첨부</h3>
-        <p className="text-[11px] text-[#525252]">이 개정에 고정한 문서 Vault PDF를 확인합니다.</p>
+        <h3 className="text-sm font-semibold text-[#161616]">PDF·STEP 첨부</h3>
+        <p className="text-[11px] text-[#525252]">이 개정에 고정한 문서 Vault의 PDF와 STEP 파일을 확인합니다.</p>
       </div>
       <Button variant="tertiary" size="sm" data-testid="pdm-part-attachments-open" onClick={() => setOpenedBy(identity)}>
         첨부 보기
@@ -103,11 +115,19 @@ const Attachments: React.FC<Props> = ({
     targetId: `part-attachment-unlink:${partId}:${revisionId}`,
     send: (attachmentId, version, ctx) => pdmApi.unlinkPartAttachment(scopeId, partId, revisionId, attachmentId, version, ctx),
   });
-  const content = useScopedMutation<{ attachmentId: string; disposition: 'inline' | 'attachment' }, DocumentDownload>({
+  const content = useScopedMutation<{ attachmentId: string; format: AttachmentFormat; disposition: 'inline' | 'attachment' }, DocumentDownload>({
     scopeId,
     targetId: `part-attachment-content:${partId}:${revisionId}`,
     send: (input, _version, ctx) =>
-      pdmApi.getPartAttachmentContent(scopeId, partId, revisionId, input.attachmentId, input.disposition, ctx),
+      pdmApi.getPartAttachmentContent(
+        scopeId,
+        partId,
+        revisionId,
+        input.attachmentId,
+        input.disposition,
+        CONTENT_TYPES[input.format],
+        ctx,
+      ),
   });
 
   const attachments = query.data?.items ?? [];
@@ -128,11 +148,12 @@ const Attachments: React.FC<Props> = ({
   const open = async (attachment: PartAttachment, disposition: 'inline' | 'attachment') => {
     setMessage(null);
     content.clearError();
-    const outcome = await content.run({ attachmentId: attachment.id, disposition }, 0);
+    const format = attachmentFormat(attachment.file.fileName) ?? 'PDF';
+    const outcome = await content.run({ attachmentId: attachment.id, format, disposition }, 0);
     if (outcome.kind !== 'applied') return;
-    const blob = asPdf(outcome.result);
+    const blob = asTyped(outcome.result, CONTENT_TYPES[format]);
     if (!blob) {
-      setMessage('PDF가 아닌 응답이라 열지 않았습니다.');
+      setMessage(format === 'PDF' ? 'PDF가 아닌 응답이라 열지 않았습니다.' : 'STEP 파일이 아닌 응답이라 내려받지 않았습니다.');
       return;
     }
     if (disposition === 'inline') {
@@ -145,10 +166,10 @@ const Attachments: React.FC<Props> = ({
   const actionError = unlink.error ?? content.error;
 
   return (
-    <section className="space-y-2" aria-label="PDF 첨부" data-testid="pdm-part-attachments">
+    <section className="space-y-2" aria-label="PDF·STEP 첨부" data-testid="pdm-part-attachments">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-[#161616]">PDF 첨부</h3>
+          <h3 className="text-sm font-semibold text-[#161616]">PDF·STEP 첨부</h3>
           <p className="text-[11px] text-[#525252]">
             문서 Vault의 고정 개정을 연결합니다. 문서가 새로 개정돼도 연결한 파일은 바뀌지 않으며, 발행 여부는 표시만 합니다.
           </p>
@@ -179,14 +200,15 @@ const Attachments: React.FC<Props> = ({
       )}
 
       {query.status === 'loading' ? (
-        <LoadingState label="PDF 첨부를 불러오는 중입니다..." />
+        <LoadingState label="첨부를 불러오는 중입니다..." />
       ) : !query.data ? null : attachments.length === 0 ? (
-        <EmptyState title="첨부한 PDF가 없습니다." />
+        <EmptyState title="첨부한 PDF가 없습니다." description="문서 Vault의 PDF와 STEP 파일을 연결할 수 있습니다." />
       ) : (
         <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-part-attachment-list">
           {attachments.map((attachment) => {
             const rev = attachment.documentRevision;
             const released = rev.state === 'RELEASED';
+            const format = attachmentFormat(attachment.file.fileName) ?? 'PDF';
             return (
               <li key={attachment.id} className="p-2.5 space-y-1.5" data-testid={`pdm-part-attachment-${attachment.id}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -196,20 +218,22 @@ const Attachments: React.FC<Props> = ({
                     </span>
                     <StatusBadge
                       tone={lifecycleTone(rev.state)}
-                      label={released ? 'PDF 발행본' : `PDF 미발행 (${LIFECYCLE_LABELS[rev.state]})`}
+                      label={released ? `${format} 발행본` : `${format} 미발행 (${LIFECYCLE_LABELS[rev.state]})`}
                     />
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="tertiary"
-                      size="sm"
-                      data-testid={`pdm-part-attachment-preview-${attachment.id}`}
-                      disabled={content.pending}
-                      onClick={() => void open(attachment, 'inline')}
-                    >
-                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                      미리보기
-                    </Button>
+                    {format === 'PDF' && (
+                      <Button
+                        variant="tertiary"
+                        size="sm"
+                        data-testid={`pdm-part-attachment-preview-${attachment.id}`}
+                        disabled={content.pending}
+                        onClick={() => void open(attachment, 'inline')}
+                      >
+                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        미리보기
+                      </Button>
+                    )}
                     <Button
                       variant="tertiary"
                       size="sm"
@@ -284,7 +308,7 @@ const Attachments: React.FC<Props> = ({
   );
 };
 
-/** 문서와 PDF 파일이 있는 개정을 골라 연결한다. 형식 검사는 서버가 최종 판단한다. */
+/** 문서와 PDF나 STEP 파일이 있는 개정을 골라 연결한다. 형식 검사는 서버가 최종 판단한다. */
 const LinkForm: React.FC<{
   scopeId: string;
   partId: string;
@@ -332,7 +356,7 @@ const LinkForm: React.FC<{
     setDocumentRevisionId('');
   }
   const candidates = (documentsQuery.data?.items ?? []).filter((doc) => !attachedIds.has(doc.id));
-  const versions = (versionsQuery.data?.items ?? []).filter((item) => item.file?.fileName.toLowerCase().endsWith('.pdf'));
+  const versions = (versionsQuery.data?.items ?? []).filter((item) => item.file && attachmentFormat(item.file.fileName));
   const selected = versions.find((item) => item.revision.revisionId === documentRevisionId) ?? null;
 
   const submit = async (event: React.FormEvent) => {
@@ -352,7 +376,7 @@ const LinkForm: React.FC<{
       onSubmit={(event) => void submit(event)}
       data-testid="pdm-part-attachment-link-form"
     >
-      <p className="text-xs font-semibold text-[#161616]">Vault 문서 PDF 연결</p>
+      <p className="text-xs font-semibold text-[#161616]">Vault 문서 PDF·STEP 연결</p>
       <ErrorBanner
         error={toDisplayError(link.error)}
         onReload={() => {
@@ -389,7 +413,7 @@ const LinkForm: React.FC<{
         </div>
         <div className="min-w-[200px] flex-1">
           <label htmlFor="pdm-part-attachment-revision" className="block text-xs text-[#525252] mb-1">
-            PDF 개정
+            PDF·STEP 개정
           </label>
           <select
             id="pdm-part-attachment-revision"
@@ -420,11 +444,11 @@ const LinkForm: React.FC<{
           disabledReason={blockedReason ?? undefined}
         >
           <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-          {link.pending ? '연결 중...' : 'PDF 연결'}
+          {link.pending ? '연결 중...' : '문서 연결'}
         </Button>
       </div>
       {documentId !== '' && versionsQuery.status === 'ready' && versions.length === 0 && (
-        <p className="text-[11px] text-[#525252]">이 문서에는 PDF 파일이 있는 개정이 없습니다.</p>
+        <p className="text-[11px] text-[#525252]">이 문서에는 PDF나 STEP 파일이 있는 개정이 없습니다.</p>
       )}
       {blockedReason && <p className="text-[11px] text-[#525252]">{blockedReason}</p>}
     </form>
