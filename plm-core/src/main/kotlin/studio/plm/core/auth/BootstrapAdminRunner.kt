@@ -8,6 +8,7 @@ import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import studio.plm.core.cache.AfterCommitCacheEvictor
 import studio.plm.core.common.Normalizers
 import studio.plm.core.time.nowUtc
 import studio.plm.core.user.CoreUser
@@ -30,6 +31,7 @@ class BootstrapAdminRunner(
     private val users: CoreUserRepository,
     private val credentials: CoreUserCredentialRepository,
     private val passwordHasher: PasswordHasher,
+    private val cacheEvictor: AfterCommitCacheEvictor,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) : ApplicationRunner {
@@ -73,6 +75,7 @@ class BootstrapAdminRunner(
                         passwordUpdatedAt = clock.nowUtc(),
                     ),
                 )
+                cacheEvictor.evictUser(normalizedLogin)
                 true
             },
         )

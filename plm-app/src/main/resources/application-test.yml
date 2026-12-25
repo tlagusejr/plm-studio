@@ -16,6 +16,9 @@ plm:
   auth:
     bcrypt-strength: 4
     cookie-secure: false
+  cache:
+    provider: none
+    warmup-enabled: false
   pdm:
     vault:
       enabled: true

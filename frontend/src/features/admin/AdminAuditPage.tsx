@@ -23,6 +23,19 @@ function describe({ action, beforeState, afterState }: Audit): string {
       return '비활성화';
     case 'USER_REACTIVATED':
       return '재활성화';
+    case 'CACHE_EVICT':
+      return afterState ? `캐시 초기화 (${afterState.replace(/^caches=/, '')})` : '캐시 초기화';
+    case 'CACHE_EVICT_ALL':
+      return '전체 캐시 초기화';
+    case 'CACHE_WARMUP':
+    case 'CACHE_WARMUP_ALL': {
+      const prefix = action === 'CACHE_WARMUP_ALL' ? '전체 캐시 워밍업' : '캐시 워밍업';
+      const parsed = /^warmed=(\d+),\s*failed=(\d+),\s*skipped=(\d+),\s*loaded=(\d+)$/.exec(afterState ?? '');
+      if (parsed) {
+        return `${prefix}: 성공 ${parsed[1]}개, 실패 ${parsed[2]}개, 건너뜀 ${parsed[3]}개, 적재 ${parsed[4]}건`;
+      }
+      return afterState ? `${prefix} (${afterState})` : prefix;
+    }
     default:
       // 모르는 action은 숨기지 않고 받은 그대로 보여 준다.
       return beforeState || afterState ? `${action}: ${beforeState ?? '—'} → ${afterState ?? '—'}` : action;
@@ -38,6 +51,12 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const nameOf = (userId: string) => {
     const user = usersQuery.data?.items.find((u) => u.id === userId);
     return user ? `${user.displayName} (${user.login})` : userDisplayName(userId);
+  };
+  const targetOf = (audit: Audit) => {
+    if (audit.subjectRef.entityType === 'CACHE') {
+      return audit.subjectRef.entityId === 'ALL' ? '캐시 전체 (ALL)' : `캐시 (${audit.subjectRef.entityId})`;
+    }
+    return nameOf(audit.subjectRef.entityId);
   };
   const loading = auditQuery.status === 'loading' || usersQuery.status === 'loading';
   const items = auditQuery.data?.items;
@@ -83,7 +102,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
                   <tr key={audit.id} className="border-b border-[#e0e0e0]" data-testid={`admin-audit-row-${audit.id}`}>
                     <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">{formatUtcDateTime(audit.occurredAt)}</td>
                     <td className="cell-name py-3 px-4">{nameOf(audit.actorId)}</td>
-                    <td className="cell-name py-3 px-4">{nameOf(audit.subjectRef.entityId)}</td>
+                    <td className="cell-name py-3 px-4">{targetOf(audit)}</td>
                     <td className="cell-name py-3 px-4">{describe(audit)}</td>
                   </tr>
                 ))}

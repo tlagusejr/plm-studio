@@ -10,6 +10,8 @@ import studio.plm.core.auth.CoreAuthSessionRepository
 import studio.plm.core.auth.CoreUserCredential
 import studio.plm.core.auth.CoreUserCredentialRepository
 import studio.plm.core.auth.PasswordHasher
+import studio.plm.core.cache.AfterCommitCacheEvictor
+import studio.plm.core.cache.CacheAdminService
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ExternalArtifactRef
 import studio.plm.core.common.ModuleCodes
@@ -43,6 +45,7 @@ class UserAdminService(
     private val authSessions: CoreAuthSessionRepository,
     private val credentials: CoreUserCredentialRepository,
     private val passwordHasher: PasswordHasher,
+    private val cacheEvictor: AfterCommitCacheEvictor,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
@@ -58,7 +61,7 @@ class UserAdminService(
     @Transactional(readOnly = true)
     fun audit(actor: Actor): List<AuditView> {
         actor.requireAdmin()
-        return audit.list(SCOPE)
+        return audit.listScopes(ModuleCodes.CORE, ADMIN_AUDIT_SCOPES)
     }
 
     fun create(
@@ -131,6 +134,7 @@ class UserAdminService(
             val change = apply(user)
             users.flush()
             record(actor, user, change.action, change.before, change.after)
+            cacheEvictor.evictUser(user.login)
         }
         user
     }
@@ -168,6 +172,7 @@ class UserAdminService(
         const val INACTIVE = "INACTIVE"
         const val SELF_CHANGE = "자신의 관리자 권한은 내리거나 비활성화할 수 없습니다. 다른 관리자가 바꿔야 합니다."
         val SCOPE = ScopeRef(ModuleCodes.CORE, "USERS")
+        val ADMIN_AUDIT_SCOPES = listOf(SCOPE.id, CacheAdminService.SCOPE.id)
     }
 }
 

@@ -6,6 +6,7 @@ import {
   Box,
   CheckSquare,
   ClipboardList,
+  Database,
   FileText,
   FolderKanban,
   GitBranch,
@@ -39,6 +40,7 @@ const ADMIN_NAV = [
   { to: '/admin/users', label: '사용자', icon: Users },
   { to: '/admin/audit', label: '변경 기록', icon: History },
   { to: '/admin/monitoring', label: '운영·모니터링', icon: Activity },
+  { to: '/admin/cache', label: '캐시 관리', icon: Database },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
