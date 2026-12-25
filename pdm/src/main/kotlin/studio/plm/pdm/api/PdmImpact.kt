@@ -29,7 +29,11 @@ data class EcoImpactItem(
     val lineChanges: List<BomDiffEntry>?,
 )
 
-/** 저장된 ECO의 대상별 영향. 저장하지 않고 조회할 때마다 계산한다. */
+/**
+ * 저장된 ECO의 대상별 영향. 조회할 때마다 계산하고, 상신할 때는 계산한 값을 근거([EcoImpactEvidence])로 저장한다.
+ *
+ * 여기서 쓰는 타입은 근거의 저장 형식이기도 하다. 필드를 더할 때는 기본값을 두고, 필드나 enum 값을 빼거나 이름을 바꾸지 않는다.
+ */
 data class EcoImpact(
     val ecoId: String,
     /** 전개 상한에 걸려 [EcoImpactStatus.PARTIAL]인 대상이 있다. */

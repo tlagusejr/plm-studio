@@ -194,6 +194,49 @@ class EcoImpactSnapshotHttpTest : BomTreeDepthFixture() {
     }
 
     @Test
+    fun `이미 저장된 형식 1의 근거를 계속 읽는다`() {
+        val shared = Shared()
+        val approvalId = submit(shared.eco)
+        // 이 문자열은 고치지 않는다. 읽지 못하게 됐다면 응답 타입의 변경이 저장된 근거를 깨뜨린 것이다.
+        val stored = """
+            {"impact": {"ecoId": "eco-1", "partial": true, "items": [
+              {"target": {"entityType": "PART", "entityId": "p-1", "number": "A", "name": "품목 A", "usage": null,
+                "from": {"revisionId": "r-1", "revisionLabel": "A", "iteration": 1, "state": "RELEASED"},
+                "to": {"revisionId": "r-2", "revisionLabel": "B", "iteration": 1, "state": "IN_REVIEW"}},
+               "status": "PARTIAL", "supersededBomRevisionIds": ["br-1"], "lineChanges": null,
+               "usedIn": [{"steps": [{"bomId": "b-1", "bomRevisionId": "br-1", "usage": "EBOM", "revisionLabel": "A", "iteration": 1,
+                 "state": "RELEASED", "rootPartId": "p-2", "rootPartNumber": "B", "rootPartRevisionId": "r-3", "lineKey": "k-1", "quantity": "2"}]}]},
+              {"target": {"entityType": "BOM", "entityId": "b-1", "number": "B", "name": "품목 B", "usage": "EBOM", "from": null,
+                "to": {"revisionId": "br-2", "revisionLabel": "B", "iteration": 1, "state": "IN_REVIEW"}},
+               "status": "CALCULATED", "usedIn": null, "supersededBomRevisionIds": null,
+               "lineChanges": [{"lineKey": "k-1", "kinds": ["ADDED"], "before": null,
+                 "after": {"lineKey": "k-1", "sortNo": 1, "childPartId": "p-1", "childPartNumber": "A", "childPartName": "품목 A",
+                   "childPartRevisionId": "r-1", "childPartRevisionLabel": "A", "childPartIteration": 1, "childBomId": null,
+                   "childBomRevisionId": null, "childBomUsage": null, "quantity": "2", "unit": "EA", "note": null}}]}]},
+             "rootPartNames": {"r-3": "품목 B"}}
+        """.trimIndent()
+        jdbc.update("update pdm_eco_impact set content = ? where approval_id = ?", stored, approvalId)
+
+        val evidence = evidence(shared.eco, approvalId)
+
+        val expected = mapper.readTree(stored)
+        assertThat(evidence["impact"]).isEqualTo(expected["impact"])
+        assertThat(evidence["rootPartNames"]).isEqualTo(expected["rootPartNames"])
+    }
+
+    @Test
+    fun `상신한 뒤 대상의 이름을 바꿔도 근거에는 저장 당시 이름이 남는다`() {
+        val document = write(scope, "POST", "/documents", mapOf("number" to "DOC", "title" to "도면"), scope.editor, 201)
+        val change = eco(item("DOCUMENT", document))
+        val approvalId = submit(change)
+        decide(approvalId, "reject", scope.approver, mapOf("comment" to "제목 수정"))
+        write(scope, "PUT", "/documents/${document.id}", mapOf("title" to "바뀐 도면"), scope.editor)
+
+        assertThat(get(scope, "/ecos/$change")["item"]["items"].single()["name"].asText()).isEqualTo("바뀐 도면")
+        assertThat(evidence(change, approvalId)["impact"]["items"].single()["target"]["name"].asText()).isEqualTo("도면")
+    }
+
+    @Test
     fun `상한에 걸려도 상신하고 일부만 계산됐음을 남긴다`() {
         // 한 단에 품목을 두 번씩 넣어 단마다 경로를 두 배로 만든다.
         val leaf = part("L")
