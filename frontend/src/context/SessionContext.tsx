@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, isAbortError, plmApi, toApiError, type RequestContext } from '../api/client';
-import type { Project, User } from '../api/types';
+import type { Project, User, UserList } from '../api/types';
 
 const STORAGE_KEY = 'plm_studio_demo_user';
 
@@ -8,10 +8,14 @@ export interface SessionContextValue {
   demoUsers: User[];
   demoAvailable: boolean;
   demoLoading: boolean;
+  /** 전환 목록과 비활성 사용자의 이름을 다시 읽는다. 실패하면 기존 목록을 두고 false를 준다. */
+  refreshDemoUsers: () => Promise<boolean>;
   currentLogin: string;
   currentUser: User | null;
   meLoading: boolean;
   meError: ApiError | null;
+  /** 지금 사용자의 역할과 프로젝트 목록을 다시 읽는다. */
+  refreshMe: () => void;
   sessionEpoch: number;
   projects: Project[];
   refreshProjects: () => Promise<Project[]>;
@@ -37,18 +41,22 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   initialLogin,
 }) => {
   const [demoUsers, setDemoUsers] = useState<User[]>([]);
+  const [inactiveUsers, setInactiveUsers] = useState<User[]>([]);
   const [demoAvailable, setDemoAvailable] = useState<boolean>(true);
   const [demoLoading, setDemoLoading] = useState<boolean>(true);
   const [currentLogin, setCurrentLogin] = useState<string>(() => initialLogin ?? readInitialLogin());
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [meLoading, setMeLoading] = useState<boolean>(true);
   const [meError, setMeError] = useState<ApiError | null>(null);
+  const [meReadCount, setMeReadCount] = useState<number>(0);
   const [sessionEpoch, setSessionEpoch] = useState<number>(0);
   const [projects, setProjects] = useState<Project[]>([]);
 
   const abortControllerRef = useRef<AbortController>(new AbortController());
   const epochRef = useRef<number>(0);
   const loginRef = useRef<string>(currentLogin);
+  const demoRequestRef = useRef<number>(0);
+  const demoAppliedRef = useRef<number>(0);
 
   loginRef.current = currentLogin;
 
@@ -59,18 +67,37 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     };
   }, []);
 
+  /** 늦게 온 이전 목록이 나중에 읽은 목록을 덮지 않게 한다. */
+  const applyDemoUsers = useCallback((request: number, list: UserList) => {
+    if (request < demoAppliedRef.current) return;
+    demoAppliedRef.current = request;
+    setDemoAvailable(true);
+    setDemoUsers(list.items);
+    setInactiveUsers(list.inactiveItems ?? []);
+  }, []);
+
+  const refreshDemoUsers = useCallback(async (): Promise<boolean> => {
+    const request = ++demoRequestRef.current;
+    try {
+      applyDemoUsers(request, await plmApi.listDemoUsers());
+      return true;
+    } catch {
+      return false;
+    }
+  }, [applyDemoUsers]);
+
   // Load demo users once on mount
   useEffect(() => {
     const ctrl = new AbortController();
     let active = true;
+    const request = ++demoRequestRef.current;
     setDemoLoading(true);
 
     plmApi
       .listDemoUsers(ctrl.signal)
       .then((res) => {
         if (!active) return;
-        setDemoAvailable(true);
-        setDemoUsers(res.items);
+        applyDemoUsers(request, res);
         if (res.items.length > 0 && !res.items.some((u) => u.login.toLowerCase() === loginRef.current.toLowerCase())) {
           const fallback = res.items.find((u) => u.login === 'pm')?.login ?? res.items[0].login;
           loginRef.current = fallback;
@@ -92,7 +119,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       active = false;
       ctrl.abort();
     };
-  }, []);
+  }, [applyDemoUsers]);
 
   const refreshProjects = useCallback(async (): Promise<Project[]> => {
     const epoch = epochRef.current;
@@ -108,7 +135,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     }
   }, [getRequestContext]);
 
-  // Fetch /me and project list whenever currentLogin or sessionEpoch changes
+  // Fetch /me and project list whenever currentLogin or sessionEpoch changes, or refreshMe is called
   useEffect(() => {
     const epoch = epochRef.current;
     const ctx = getRequestContext();
@@ -134,7 +161,9 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       });
 
     void refreshProjects();
-  }, [currentLogin, sessionEpoch, getRequestContext, refreshProjects]);
+  }, [currentLogin, sessionEpoch, meReadCount, getRequestContext, refreshProjects]);
+
+  const refreshMe = useCallback(() => setMeReadCount((n) => n + 1), []);
 
   const switchUser = useCallback((nextLogin: string) => {
     const normalized = nextLogin.trim().toLowerCase();
@@ -165,12 +194,12 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const userDisplayName = useCallback(
     (userId: string | null | undefined): string => {
       if (!userId) return '미배정';
-      const found = demoUsers.find((u) => u.id === userId);
+      const found = demoUsers.find((u) => u.id === userId) ?? inactiveUsers.find((u) => u.id === userId);
       if (found) return `${found.displayName} (${found.login})`;
       if (currentUser && currentUser.id === userId) return `${currentUser.displayName} (${currentUser.login})`;
       return userId.slice(0, 8);
     },
-    [demoUsers, currentUser],
+    [demoUsers, inactiveUsers, currentUser],
   );
 
   const value = useMemo<SessionContextValue>(
@@ -178,10 +207,12 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       demoUsers,
       demoAvailable,
       demoLoading,
+      refreshDemoUsers,
       currentLogin,
       currentUser,
       meLoading,
       meError,
+      refreshMe,
       sessionEpoch,
       projects,
       refreshProjects,
@@ -193,10 +224,12 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       demoUsers,
       demoAvailable,
       demoLoading,
+      refreshDemoUsers,
       currentLogin,
       currentUser,
       meLoading,
       meError,
+      refreshMe,
       sessionEpoch,
       projects,
       refreshProjects,

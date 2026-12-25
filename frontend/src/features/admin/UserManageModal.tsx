@@ -1,0 +1,171 @@
+import React, { useState } from 'react';
+import { adminApi } from '../../api/admin';
+import { SYSTEM_ROLE_LABELS } from '../../api/labels';
+import type { AdminUser, SystemRole, UserWork } from '../../api/types';
+import { Button, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../components/CarbonUI';
+import { useScopedQuery } from '../../hooks';
+import { isStaleVersion, toDisplayError } from '../pdm/common/pdmHelpers';
+import { AdminGrantConfirm } from './AdminGrantConfirm';
+import { UserWorkSummary } from './UserWorkSummary';
+import { useForbidden } from './useForbidden';
+
+export type UserChange = { kind: 'role'; systemRole: SystemRole } | { kind: 'active'; active: boolean };
+
+const SELF_REASON = '자신의 관리자 권한은 내리거나 비활성화할 수 없습니다. 다른 관리자가 바꿔야 합니다.';
+
+/**
+ * 한 사용자의 역할과 활성 상태를 바꾸는 창. `user`는 창을 열 때(또는 최신 상태를 불러왔을 때) 본 값이고, 저장은 그 버전으로 보낸다.
+ */
+export const UserManageModal: React.FC<{
+  user: AdminUser;
+  isSelf: boolean;
+  pending: boolean;
+  error: unknown;
+  /** 충돌 뒤 최신 상태를 읽는 중이다. */
+  loadingLatest: boolean;
+  /** 최신 상태를 읽지 못한 오류. */
+  latestError: unknown;
+  onSave: (change: UserChange) => void;
+  onLoadLatest: () => void;
+  onDismissError: () => void;
+  onClose: () => void;
+  onForbidden: () => void;
+}> = ({ user, isSelf, pending, error, loadingLatest, latestError, onSave, onLoadLatest, onDismissError, onClose, onForbidden }) => {
+  const [role, setRole] = useState<SystemRole>(user.systemRole);
+  const [grantConfirmed, setGrantConfirmed] = useState(false);
+  const [latestAsked, setLatestAsked] = useState(false);
+  const canDeactivate = user.active && !isSelf;
+  const workQuery = useScopedQuery<UserWork>({
+    scopeId: null,
+    targetId: `admin-user-work:${user.id}`,
+    enabled: canDeactivate,
+    load: (ctx) => adminApi.getUserWork(user.id, ctx),
+  });
+  useForbidden(onForbidden, workQuery.error);
+
+  const stale = isStaleVersion(error);
+  // 낡은 버전으로는 다시 보내지 않는다. 최신 상태를 본 뒤 사용자가 직접 다시 저장한다.
+  const blocked = pending || loadingLatest || stale;
+  const grantsAdmin = role === 'ADMIN' && user.systemRole !== 'ADMIN';
+  // 다시 읽는 중이거나 실패하면 앞서 읽은 결과로 판단하지 않는다.
+  const work = workQuery.status === 'ready' ? workQuery.data : null;
+
+  const chooseRole = (next: SystemRole) => {
+    setRole(next);
+    setGrantConfirmed(false);
+  };
+  const loadLatest = () => {
+    setLatestAsked(true);
+    onLoadLatest();
+    void workQuery.reload();
+  };
+
+  return (
+    <Modal open title={`${user.displayName} 관리`} subtitle={user.login} onClose={onClose} testId="user-manage-modal">
+      <ErrorBanner error={toDisplayError(error)} onReload={loadLatest} onDismiss={stale ? undefined : onDismissError} />
+      {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
+      {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
+      {latestAsked && !stale && !loadingLatest && (
+        <p role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616]" data-testid="user-manage-latest">
+          최신 상태를 불러왔습니다. 고른 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.
+        </p>
+      )}
+      {isSelf && (
+        <p className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616]" data-testid="user-manage-self">
+          {SELF_REASON}
+        </p>
+      )}
+
+      <section aria-label="역할" className="space-y-3">
+        <div>
+          <label htmlFor="admin-user-role" className="block text-xs font-semibold text-[#161616] mb-1">
+            시스템 역할
+          </label>
+          <select
+            id="admin-user-role"
+            data-testid="admin-user-role"
+            value={role}
+            disabled={isSelf}
+            onChange={(e) => chooseRole(e.target.value as SystemRole)}
+            className="carbon-input"
+          >
+            {(['USER', 'ADMIN'] as const).map((value) => (
+              <option key={value} value={value}>
+                {SYSTEM_ROLE_LABELS[value]}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-[#525252]" data-testid="admin-user-current-role">
+            지금 역할: {SYSTEM_ROLE_LABELS[user.systemRole]}
+          </p>
+        </div>
+        {grantsAdmin && <AdminGrantConfirm checked={grantConfirmed} onChange={setGrantConfirmed} />}
+        <div className="flex flex-col sm:flex-row sm:justify-end">
+          <Button
+            data-testid="admin-user-role-save"
+            disabled={isSelf || blocked || role === user.systemRole || (grantsAdmin && !grantConfirmed)}
+            disabledReason={isSelf ? SELF_REASON : undefined}
+            onClick={() => onSave({ kind: 'role', systemRole: role })}
+          >
+            {pending ? '저장 중...' : '역할 저장'}
+          </Button>
+        </div>
+      </section>
+
+      <section aria-label="활성 상태" className="space-y-3 border-t border-[#e0e0e0] pt-4">
+        <div className="flex items-center gap-2">
+          <h3 className="text-xs font-semibold text-[#161616]">상태</h3>
+          <ActiveBadge active={user.active} />
+        </div>
+        {user.active ? (
+          <>
+            {canDeactivate && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-[#161616]">비활성화하기 전에 볼 남은 일</h4>
+                {work ? (
+                  <UserWorkSummary work={work} />
+                ) : workQuery.status === 'error' ? (
+                  <div className="space-y-2" data-testid="user-work-error">
+                    <ErrorBanner error={toDisplayError(workQuery.error)} />
+                    <p className="text-xs text-[#525252]">남은 일을 확인하지 못해 비활성화할 수 없습니다.</p>
+                    <Button variant="tertiary" size="sm" onClick={() => void workQuery.reload()} data-testid="user-work-retry">
+                      남은 일 다시 읽기
+                    </Button>
+                  </div>
+                ) : (
+                  <LoadingState label="남은 일을 읽는 중입니다..." />
+                )}
+              </div>
+            )}
+            <div className="flex flex-col sm:flex-row sm:justify-end">
+              <Button
+                variant="danger"
+                data-testid="admin-user-deactivate"
+                disabled={!canDeactivate || blocked || !work}
+                disabledReason={isSelf ? SELF_REASON : !work ? '남은 일을 다 읽은 뒤에 할 수 있습니다.' : undefined}
+                onClick={() => onSave({ kind: 'active', active: false })}
+              >
+                {pending ? '저장 중...' : '비활성화'}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-xs text-[#525252]">
+              재활성화하면 같은 login과 역할, 멤버 자격으로 돌아옵니다. 역할을 낮추려면 먼저 위에서 저장하세요.
+            </p>
+            <div className="flex flex-col sm:flex-row sm:justify-end">
+              <Button data-testid="admin-user-reactivate" disabled={blocked} onClick={() => onSave({ kind: 'active', active: true })}>
+                {pending ? '저장 중...' : '재활성화'}
+              </Button>
+            </div>
+          </>
+        )}
+      </section>
+    </Modal>
+  );
+};
+
+export const ActiveBadge: React.FC<{ active: boolean }> = ({ active }) => (
+  <StatusBadge tone={active ? 'success' : 'neutral'} label={active ? '활성' : '비활성'} />
+);

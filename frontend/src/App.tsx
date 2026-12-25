@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { LoadingState } from './components/CarbonUI';
 import { SessionProvider } from './context/SessionContext';
+import { AdminPage } from './features/admin/AdminPage';
 import { PdmEcnPage } from './features/pdm/change/PdmEcnPage';
 import { PdmEcoPage } from './features/pdm/change/PdmEcoPage';
 import { PdmEcrPage } from './features/pdm/change/PdmEcrPage';
@@ -42,6 +43,9 @@ export const AppRoutes: React.FC = () => (
       <Route path="/pdm/ecr" element={<PdmEcrPage />} />
       <Route path="/pdm/eco" element={<PdmEcoPage />} />
       <Route path="/pdm/ecn" element={<PdmEcnPage />} />
+      <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
+      <Route path="/admin/users" element={<AdminPage tab="users" />} />
+      <Route path="/admin/audit" element={<AdminPage tab="audit" />} />
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   </AppShell>
