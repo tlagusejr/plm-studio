@@ -72,7 +72,7 @@ class SqlCountCapture {
     private val sequence = AtomicLong()
     private val connectionIds = AtomicLong()
 
-    // 컨텍스트를 함께 쓰는 테스트의 기록이 계속 쌓인다. 추가할 때 앞의 기록을 복사하면 할당량을 재는 테스트의 값이 실행 순서에 따라 커진다.
+    // 테스트 메서드 경계에서 clear()로 비우지만, 한 테스트 안에서도 복사 비용 없이 기록하도록 큐를 쓴다.
     private val log = ConcurrentLinkedQueue<SqlEvent>()
 
     fun wrap(target: DataSource): DataSource = proxy(DataSource::class.java) { method, args ->
@@ -91,6 +91,7 @@ class SqlCountCapture {
 
     fun since(mark: Long): SqlCaptureResult = SqlCaptureResult(log.filter { it.sequence > mark }.sortedBy { it.sequence })
 
+    /** 누적된 기록을 비운다. [sequence]는 되돌리지 않아 이후 [mark]·[since]도 단조 증가 순서를 유지한다. */
     fun clear() = log.clear()
 
     private fun record(connectionId: Long, type: SqlEventType, sql: String? = null) {

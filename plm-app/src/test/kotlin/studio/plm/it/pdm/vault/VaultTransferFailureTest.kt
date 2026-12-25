@@ -67,9 +67,11 @@ class VaultTransferFailureTest : PdmFixture() {
 
     private lateinit var scope: Scope
 
-    /** 같은 파일의 문서 내려받기와 품목 PDF 첨부 본문. */
+    /** 같은 파일의 문서 내려받기, 품목 PDF 첨부, 품목 STEP 첨부 본문. */
     private lateinit var urls: List<String>
+    private lateinit var expectedBytes: List<ByteArray>
     private val bytes = ByteArray(FILE_SIZE) { 'x'.code.toByte() }.also { "%PDF-1.7\n".toByteArray().copyInto(it) }
+    private val stepBytes = ByteArray(FILE_SIZE) { 's'.code.toByte() }.also { "ISO-10303-21;\n".toByteArray().copyInto(it) }
 
     @BeforeEach
     fun setUp() {
@@ -83,26 +85,51 @@ class VaultTransferFailureTest : PdmFixture() {
         ).expect(200)
         scope.version = uploaded["scopeVersion"].asLong()
         val documentRevisionId = uploaded["result"]["latestRevisionId"].asText()
+        val stepDocumentId = write(scope, "POST", "/documents", mapOf("number" to "S-$number", "title" to "모델"), scope.editor, 201)["id"].asText()
+        write(scope, "POST", "/documents/$stepDocumentId/checkout", null)
+        val stepUploaded = upload(
+            "${scope.path}/documents/$stepDocumentId/checkin", scope.editor, scope.version,
+            MockMultipartFile("file", "모델.step", "model/step", stepBytes),
+        ).expect(200)
+        scope.version = stepUploaded["scopeVersion"].asLong()
+        val stepRevisionId = stepUploaded["result"]["latestRevisionId"].asText()
         val part = write(scope, "POST", "/parts", mapOf("number" to "P-$number", "name" to "부품", "unit" to "EA"), scope.editor, 201)
         val attachments = "/parts/${part["id"].asText()}/revisions/${part["latestRevisionId"].asText()}/attachments"
         val attachmentId = write(
             scope, "POST", attachments, mapOf("documentId" to documentId, "documentRevisionId" to documentRevisionId), scope.editor, 201,
         )["id"].asText()
-        urls = listOf("/documents/$documentId/revisions/$documentRevisionId/content", "$attachments/$attachmentId/content")
-            .map { "/api/v1${scope.path}$it" }
+        val stepAttachmentId = write(
+            scope, "POST", attachments, mapOf("documentId" to stepDocumentId, "documentRevisionId" to stepRevisionId), scope.editor, 201,
+        )["id"].asText()
+        urls = listOf(
+            "/documents/$documentId/revisions/$documentRevisionId/content",
+            "$attachments/$attachmentId/content",
+            "$attachments/$stepAttachmentId/content",
+        ).map { "/api/v1${scope.path}$it" }
+        expectedBytes = listOf(bytes, bytes, stepBytes)
         vault.bodies.clear()
         FINISHED.set(0)
     }
 
     @ParameterizedTest
-    @CsvSource("READ_ERROR, 0, READ_ERROR", "READ_ERROR, 1, READ_ERROR", "TRUNCATED, 0, 짧아졌습니다", "TRUNCATED, 1, 짧아졌습니다")
+    @CsvSource(
+        "READ_ERROR, 0, READ_ERROR",
+        "READ_ERROR, 1, READ_ERROR",
+        "READ_ERROR, 2, READ_ERROR",
+        "TRUNCATED, 0, 짧아졌습니다",
+        "TRUNCATED, 1, 짧아졌습니다",
+        "TRUNCATED, 2, 짧아졌습니다",
+    )
     fun `보내다가 파일을 읽지 못하면 오류 문구를 붙이지 않고 연결을 끊는다`(kind: Break, path: Int, logged: String, output: CapturedOutput) {
         vault.breakAt = kind to HALF
         val reply = receive(urls[path])
 
         assertThat(reply.head).startsWith("HTTP/1.1 200").contains("Content-Length: $FILE_SIZE")
+        if (path == 2) {
+            assertThat(reply.head).contains("Content-Type: application/octet-stream").contains("Content-Disposition: attachment;")
+        }
         assertThat(reply.body.size).isPositive().isLessThanOrEqualTo(HALF)
-        assertThat(reply.body).isEqualTo(bytes.copyOf(reply.body.size))
+        assertThat(reply.body).isEqualTo(expectedBytes[path].copyOf(reply.body.size))
         if (kind == Break.READ_ERROR) {
             assertThatThrownBy { client.send(request(urls[path]), HttpResponse.BodyHandlers.ofByteArray()) }.isInstanceOf(IOException::class.java)
         }
@@ -149,7 +176,9 @@ class VaultTransferFailureTest : PdmFixture() {
         assertThat(output.all).doesNotContain(" ERROR ", "\tat ")
 
         vault.breakAt = null
-        urls.forEach { assertThat(client.send(request(it), HttpResponse.BodyHandlers.ofByteArray()).body()).isEqualTo(bytes) }
+        urls.forEachIndexed { index, url ->
+            assertThat(client.send(request(url), HttpResponse.BodyHandlers.ofByteArray()).body()).isEqualTo(expectedBytes[index])
+        }
         assertClosed()
     }
 
