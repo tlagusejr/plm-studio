@@ -475,6 +475,21 @@ describe('PDM 위반과 기준선', () => {
     expect(bom).not.toHaveTextContent('확인 필요');
   });
 
+  it('조건을 재확인한 뒤 문제의 대상을 제거하면 예전 확인 결과가 남지 않는다', async () => {
+    overrides.push({
+      method: 'GET',
+      path: /\/gates\/pa-g\/check$/,
+      respond: () => json({ projectVersion: 8, eligible: false, violations: [PDM_VIOLATION] }),
+    });
+    await openGates();
+    await user.click(screen.getByTestId('check-gate-btn-PLAN'));
+    expect(await screen.findByTestId('gate-violations-PLAN')).toHaveTextContent(PDM_VIOLATION.message);
+
+    await user.click(planCard().getByRole('button', { name: '품목 ACT-100 제거' }));
+
+    await waitFor(() => expect(screen.queryByTestId('gate-violations-PLAN')).not.toBeInTheDocument());
+  });
+
   it('최종 승인이 막히면 이유를 연결 없이 보여 주고 결재는 대기로 남는다', async () => {
     const approval: Approval = {
       id: 'app-1',

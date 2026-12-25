@@ -152,7 +152,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         {sortedGates.map((gate) => {
           const check = checkResults[gate.id];
-          const violations = check ? check.violations : gate.violations;
+          // 확인한 뒤 PDM 대상 등을 바꿔 게이트를 새로 읽었으면 예전 확인 결과를 쓰지 않는다.
+          const violations = check && check.projectVersion >= gatesVersion ? check.violations : gate.violations;
           const isCurrent = gate.status === 'OPEN' || gate.status === 'IN_REVIEW';
 
           return (
