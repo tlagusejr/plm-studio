@@ -17,12 +17,12 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
-import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
-import { draftConflict } from '../common/pdmDraftState';
+import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
+import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
@@ -369,13 +369,9 @@ const EcoDetailPanel: React.FC<{
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const targetId = `eco:${ecoId}`;
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [discardOpen, setDiscardOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
 
   useEffect(() => {
-    setValidationError(null);
-    setDiscardOpen(false);
     setSubmitOpen(false);
   }, [scoped.id, ecoId, sessionEpoch]);
 
@@ -397,51 +393,29 @@ const EcoDetailPanel: React.FC<{
         ? item.status
         : null;
 
-  const snapshot = editable && detailQuery.data ? { value: toDraftValue(detailQuery.data.item), version: detailQuery.data.scopeVersion } : null;
-  const draft = useVersionedDraft<EcoDraftValue>({ scopeId: scoped.id, targetId, snapshot });
-  const save = useScopedMutation<EcoPut, PdmWriteResponse<Eco>>({
+  const editor = usePdmDraftSave<Eco, EcoDraftValue, EcoPut>({
     scopeId: scoped.id,
     targetId,
+    detailQuery,
+    editable,
+    toValue: toDraftValue,
+    validate: (value) => validateRequiredText(value.title, '제목', TITLE_MAX) ?? validateReason(value.reason),
+    toPayload: (value) => ({
+      title: value.title.trim(),
+      reason: value.reason.trim() || null,
+      items: toEcoItemInputs(value.items),
+    }),
     send: (payload, version, ctx) => pdmApi.putEco(scoped.id, ecoId, payload, version, ctx),
+    reloadAfterSave: async () => {
+      await detailQuery.reload();
+      await listQuery.reload();
+    },
     onLateScopeChange: () => {
       void detailQuery.reload();
       void listQuery.reload();
     },
   });
-
-  const stale = isStaleVersion(save.error);
-  const conflict = draftConflict(stale, draft.remote);
-  const validationSummary = validationError ?? (save.error && !stale ? toDisplayError(save.error) : null);
-
-  const submitSave = async () => {
-    setValidationError(null);
-    if (!draft.value) return;
-    const error = validateRequiredText(draft.value.title, '제목', TITLE_MAX) ?? validateReason(draft.value.reason);
-    if (error) {
-      setValidationError(error);
-      return;
-    }
-    const submitted = draft.submission();
-    if (!submitted) return;
-    const outcome = await save.run(
-      {
-        title: submitted.value.title.trim(),
-        reason: submitted.value.reason.trim() || null,
-        items: toEcoItemInputs(submitted.value.items),
-      },
-      submitted.baseVersion,
-    );
-    if (outcome.kind === 'applied') {
-      draft.markSaved(submitted, {
-        value: toDraftValue(outcome.result.result),
-        version: outcome.result.scopeVersion,
-      });
-      await detailQuery.reload();
-      await listQuery.reload();
-    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
-      await detailQuery.reload();
-    }
-  };
+  const { draft, conflict } = editor;
 
   const addItem = (input: EcoDraftItem): string | null => {
     if (!draft.value) return '초안을 불러오는 중입니다.';
@@ -462,7 +436,7 @@ const EcoDetailPanel: React.FC<{
     !draft.dirty &&
     !conflict &&
     draft.value.items.length > 0 &&
-    !save.pending;
+    !editor.pending;
   const submitDisabledReason = !editable
     ? '소유자만 DRAFT ECO를 상신할 수 있습니다.'
     : draft.dirty
@@ -578,7 +552,7 @@ const EcoDetailPanel: React.FC<{
               className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
               onSubmit={(e) => {
                 e.preventDefault();
-                void submitSave();
+                void editor.submit();
               }}
               data-testid="pdm-eco-edit-form"
             >
@@ -586,33 +560,11 @@ const EcoDetailPanel: React.FC<{
                 <h3 className="text-sm font-semibold text-[#161616]">ECO 초안 편집</h3>
                 <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
                   {draft.dirty && <span data-testid="pdm-eco-dirty-indicator">수정됨</span>}
-                  {save.pending && <span>저장 중...</span>}
+                  {editor.pending && <span>저장 중...</span>}
                   <span className="font-mono-num">기준 v{draft.baseVersion}</span>
                 </div>
               </div>
-              {conflict && (
-                <PdmDraftConflictNotice
-                  kind={conflict.kind}
-                  remoteVersion={conflict.remoteVersion}
-                  reloading={detailQuery.status === 'refreshing'}
-                  onReload={() => void detailQuery.reload()}
-                  onRebase={() => {
-                    draft.rebase();
-                    save.clearError();
-                    setValidationError(null);
-                  }}
-                  onDiscard={() => setDiscardOpen(true)}
-                />
-              )}
-              {validationSummary && !conflict && (
-                <ErrorBanner
-                  error={validationSummary}
-                  onDismiss={() => {
-                    setValidationError(null);
-                    save.clearError();
-                  }}
-                />
-              )}
+              <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
               <div>
                 <label htmlFor="pdm-eco-edit-title" className="block text-xs font-semibold text-[#161616] mb-1">
                   제목
@@ -706,17 +658,17 @@ const EcoDetailPanel: React.FC<{
                   size="sm"
                   type="submit"
                   data-testid="pdm-eco-save-btn"
-                  disabled={!draft.dirty || save.pending || !!conflict}
+                  disabled={!draft.dirty || editor.pending || !!conflict}
                   disabledReason={conflict ? '충돌을 먼저 해결하세요.' : !draft.dirty ? '변경된 내용이 없습니다.' : undefined}
                 >
-                  {save.pending ? '저장 중...' : '초안 저장'}
+                  {editor.pending ? '저장 중...' : '초안 저장'}
                 </Button>
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-eco-discard-btn"
-                  disabled={!draft.dirty || save.pending}
-                  onClick={() => setDiscardOpen(true)}
+                  disabled={!draft.dirty || editor.pending}
+                  onClick={() => editor.setDiscardOpen(true)}
                 >
                   변경 버리기
                 </Button>
@@ -784,27 +736,9 @@ const EcoDetailPanel: React.FC<{
         </div>
       )}
 
-      <Modal open={discardOpen} title="변경 내용을 버릴까요?" onClose={() => setDiscardOpen(false)} testId="pdm-eco-discard-modal">
-        <p className="text-sm text-[#161616]">저장하지 않은 ECO 초안 변경을 버리고 최신 서버 내용으로 되돌립니다.</p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={() => setDiscardOpen(false)}>
-            취소
-          </Button>
-          <Button
-            variant="danger"
-            size="md"
-            data-testid="pdm-eco-discard-confirm"
-            onClick={() => {
-              draft.discard();
-              save.clearError();
-              setValidationError(null);
-              setDiscardOpen(false);
-            }}
-          >
-            버리기
-          </Button>
-        </div>
-      </Modal>
+      <PdmDiscardDraftModal editor={editor} testIdPrefix="pdm-eco">
+        저장하지 않은 ECO 초안 변경을 버리고 최신 서버 내용으로 되돌립니다.
+      </PdmDiscardDraftModal>
 
       <ChangeSubmitModal
         entity="ECO"

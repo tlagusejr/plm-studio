@@ -24,9 +24,9 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
-import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
-import { draftConflict, revisionLockedReason } from '../common/pdmDraftState';
+import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
+import { revisionLockedReason } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { lifecycleTone, PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
@@ -36,6 +36,7 @@ import {
   toDisplayError,
   validateRequiredText,
 } from '../common/pdmHelpers';
+import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
@@ -405,8 +406,6 @@ const PartDetailPanel: React.FC<{
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
   const targetId = `part:${partId}:${revisionParam ?? 'latest'}`;
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [discardOpen, setDiscardOpen] = useState(false);
   const [revisionModal, setRevisionModal] = useState<RevisionChange | null>(null);
   /** 개정 창을 열 때의 최신 개정. 다시 읽은 뒤 달라졌으면 이미 다른 개정이 생긴 것이다. */
   const [revisionBaseId, setRevisionBaseId] = useState<string | null>(null);
@@ -415,8 +414,6 @@ const PartDetailPanel: React.FC<{
   const [whereUsedUsage, setWhereUsedUsage] = useState<BomUsageFilter>('EBOM');
 
   useEffect(() => {
-    setValidationError(null);
-    setDiscardOpen(false);
     setRevisionModal(null);
     setRevisionNote('');
   }, [scoped.id, partId, revisionParam, sessionEpoch]);
@@ -443,75 +440,39 @@ const PartDetailPanel: React.FC<{
   const lockedReason = revisionLockedReason(permissions, item);
   const editable = lockedReason === null;
 
-  const snapshot =
-    editable && detailQuery.data
-      ? {
-          value: {
-            name: detailQuery.data.item.name,
-            description: detailQuery.data.item.description ?? '',
-            unit: detailQuery.data.item.unit,
-          },
-          version: detailQuery.data.scopeVersion,
-        }
-      : null;
-  const draft = useVersionedDraft<PartFormValue>({
+  const editor = usePdmDraftSave<Part, PartFormValue, PartPut>({
     scopeId: scoped.id,
     targetId,
-    snapshot,
-  });
-  const save = useScopedMutation<PartPut, PdmWriteResponse<Part>>({
-    scopeId: scoped.id,
-    targetId,
+    detailQuery,
+    editable,
+    toValue: (part) => ({ name: part.name, description: part.description ?? '', unit: part.unit }),
+    validate: (value) =>
+      validateRequiredText(value.name, '이름', 200) ??
+      validateRequiredText(value.unit, '단위', 16) ??
+      (value.description.length > 2000 ? '설명은 2000자 이하여야 합니다.' : null),
+    toPayload: (value) => ({
+      name: value.name.trim(),
+      description: value.description.trim() || null,
+      unit: value.unit.trim(),
+    }),
     send: (payload, version, ctx) => pdmApi.putPart(scoped.id, partId, payload, version, ctx),
+    reloadAfterSave: async () => {
+      await detailQuery.reload();
+      await revisionsQuery.reload();
+      await listQuery.reload();
+    },
     onLateScopeChange: () => {
       void detailQuery.reload();
       void listQuery.reload();
     },
   });
-
-  const stale = isStaleVersion(save.error);
-  const conflict = draftConflict(stale, draft.remote);
-  const validationSummary = validationError ?? (save.error && !stale ? toDisplayError(save.error) : null);
+  const { draft, conflict } = editor;
 
   const showRevision = (revisionId: string | null) => {
     const next = new URLSearchParams(searchParams);
     if (revisionId) next.set('revision', revisionId);
     else next.delete('revision');
     setSearchParams(next);
-  };
-
-  const submitSave = async () => {
-    setValidationError(null);
-    if (!draft.value) return;
-    const nameError = validateRequiredText(draft.value.name, '이름', 200);
-    const unitError = validateRequiredText(draft.value.unit, '단위', 16);
-    const descriptionError = draft.value.description.length > 2000 ? '설명은 2000자 이하여야 합니다.' : null;
-    if (nameError || unitError || descriptionError) {
-      setValidationError(nameError ?? unitError ?? descriptionError);
-      return;
-    }
-    const submitted = draft.submission();
-    if (!submitted) return;
-    const outcome = await save.run(
-      {
-        name: submitted.value.name.trim(),
-        description: submitted.value.description.trim() || null,
-        unit: submitted.value.unit.trim(),
-      },
-      submitted.baseVersion,
-    );
-    if (outcome.kind === 'applied') {
-      const saved = outcome.result.result;
-      draft.markSaved(submitted, {
-        value: { name: saved.name, description: saved.description ?? '', unit: saved.unit },
-        version: outcome.result.scopeVersion,
-      });
-      await detailQuery.reload();
-      await revisionsQuery.reload();
-      await listQuery.reload();
-    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
-      await detailQuery.reload();
-    }
   };
 
   const revisionMutation = useScopedMutation<PdmRevisionCreate, PdmWriteResponse<Part>>({
@@ -585,7 +546,7 @@ const PartDetailPanel: React.FC<{
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-part-new-iteration-btn"
-                  disabled={!!draft.dirty || !!conflict || save.pending || revisionMutation.pending}
+                  disabled={!!draft.dirty || !!conflict || editor.pending || revisionMutation.pending}
                   disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
                   onClick={() => openRevisionModal('NEW_ITERATION')}
                 >
@@ -598,7 +559,7 @@ const PartDetailPanel: React.FC<{
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-part-new-revision-btn"
-                  disabled={!!draft.dirty || !!conflict || save.pending || revisionMutation.pending}
+                  disabled={!!draft.dirty || !!conflict || editor.pending || revisionMutation.pending}
                   disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
                   onClick={() => openRevisionModal('NEW_REVISION')}
                 >
@@ -624,7 +585,7 @@ const PartDetailPanel: React.FC<{
               className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
               onSubmit={(e) => {
                 e.preventDefault();
-                void submitSave();
+                void editor.submit();
               }}
               data-testid="pdm-part-edit-form"
             >
@@ -632,29 +593,12 @@ const PartDetailPanel: React.FC<{
                 <h3 className="text-sm font-semibold text-[#161616]">초안 편집</h3>
                 <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
                   {draft.dirty && <span data-testid="pdm-part-dirty-indicator">수정됨</span>}
-                  {save.pending && <span data-testid="pdm-part-saving-indicator">저장 중...</span>}
+                  {editor.pending && <span data-testid="pdm-part-saving-indicator">저장 중...</span>}
                   <span className="font-mono-num">기준 v{draft.baseVersion}</span>
                 </div>
               </div>
 
-              {conflict && (
-                <PdmDraftConflictNotice
-                  kind={conflict.kind}
-                  remoteVersion={conflict.remoteVersion}
-                  reloading={detailQuery.status === 'refreshing'}
-                  onReload={() => void detailQuery.reload()}
-                  onRebase={() => {
-                    draft.rebase();
-                    save.clearError();
-                    setValidationError(null);
-                  }}
-                  onDiscard={() => setDiscardOpen(true)}
-                />
-              )}
-
-              {validationSummary && !conflict && (
-                <ErrorBanner error={validationSummary} onDismiss={() => { setValidationError(null); save.clearError(); }} />
-              )}
+              <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
 
               <div>
                 <label htmlFor="pdm-part-edit-name" className="block text-xs font-semibold text-[#161616] mb-1">
@@ -708,7 +652,7 @@ const PartDetailPanel: React.FC<{
                   size="sm"
                   type="submit"
                   data-testid="pdm-part-save-btn"
-                  disabled={!draft.dirty || save.pending || !!conflict}
+                  disabled={!draft.dirty || editor.pending || !!conflict}
                   disabledReason={
                     conflict
                       ? '충돌을 먼저 해결하세요.'
@@ -717,14 +661,14 @@ const PartDetailPanel: React.FC<{
                         : undefined
                   }
                 >
-                  {save.pending ? '저장 중...' : '저장'}
+                  {editor.pending ? '저장 중...' : '저장'}
                 </Button>
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-part-discard-btn"
-                  disabled={!draft.dirty || save.pending}
-                  onClick={() => setDiscardOpen(true)}
+                  disabled={!draft.dirty || editor.pending}
+                  onClick={() => editor.setDiscardOpen(true)}
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   변경 버리기
@@ -742,7 +686,7 @@ const PartDetailPanel: React.FC<{
             blockedReason={
               draft.dirty || conflict
                 ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.'
-                : save.pending || revisionMutation.pending
+                : editor.pending || revisionMutation.pending
                   ? '다른 저장이 끝난 뒤 다시 시도하세요.'
                   : null
             }
@@ -909,32 +853,9 @@ const PartDetailPanel: React.FC<{
         </div>
       )}
 
-      <Modal
-        open={discardOpen}
-        title="변경 내용을 버릴까요?"
-        onClose={() => setDiscardOpen(false)}
-        testId="pdm-part-discard-modal"
-      >
-        <p className="text-sm text-[#161616]">저장하지 않은 초안을 버리고 최신 서버 내용으로 되돌립니다.</p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={() => setDiscardOpen(false)}>
-            취소
-          </Button>
-          <Button
-            variant="danger"
-            size="md"
-            data-testid="pdm-part-discard-confirm"
-            onClick={() => {
-              draft.discard();
-              save.clearError();
-              setValidationError(null);
-              setDiscardOpen(false);
-            }}
-          >
-            버리기
-          </Button>
-        </div>
-      </Modal>
+      <PdmDiscardDraftModal editor={editor} testIdPrefix="pdm-part">
+        저장하지 않은 초안을 버리고 최신 서버 내용으로 되돌립니다.
+      </PdmDiscardDraftModal>
 
       <Modal
         open={revisionModal !== null}

@@ -22,12 +22,12 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
-import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
-import { draftConflict } from '../common/pdmDraftState';
+import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
+import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
@@ -326,14 +326,10 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const targetId = `ecr:${ecrId}`;
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [discardOpen, setDiscardOpen] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [ecoOpen, setEcoOpen] = useState(false);
 
   useEffect(() => {
-    setValidationError(null);
-    setDiscardOpen(false);
     setSubmitOpen(false);
     setEcoOpen(false);
   }, [scoped.id, ecrId, sessionEpoch]);
@@ -357,55 +353,32 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
           ? 'NOT_OWNER'
           : null;
 
-  const snapshot =
-    editable && detailQuery.data ? { value: toDraftValue(detailQuery.data.item), version: detailQuery.data.scopeVersion } : null;
-  const draft = useVersionedDraft<EcrDraftValue>({ scopeId: scoped.id, targetId, snapshot });
   const reloadBoth = async () => {
     await detailQuery.reload();
     await listQuery.reload();
   };
-  const save = useScopedMutation<EcrPut, PdmWriteResponse<Ecr>>({
+  const editor = usePdmDraftSave<Ecr, EcrDraftValue, EcrPut>({
     scopeId: scoped.id,
     targetId,
+    detailQuery,
+    editable,
+    toValue: toDraftValue,
+    validate: (value) =>
+      validateRequiredText(value.title, '제목', TITLE_MAX) ?? validateRequiredText(value.reason, '요청 사유', REASON_MAX),
+    toPayload: (value) => ({
+      title: value.title.trim(),
+      reason: value.reason.trim(),
+      items: value.items.map((entry) => ({
+        entityType: entry.entityType,
+        entityId: entry.entityId,
+        revisionId: entry.revision.revisionId,
+      })),
+    }),
     send: (payload, version, ctx) => pdmApi.putEcr(scoped.id, ecrId, payload, version, ctx),
+    reloadAfterSave: reloadBoth,
     onLateScopeChange: () => void reloadBoth(),
   });
-
-  const stale = isStaleVersion(save.error);
-  const conflict = draftConflict(stale, draft.remote);
-  const validationSummary = validationError ?? (save.error && !stale ? toDisplayError(save.error) : null);
-
-  const submitSave = async () => {
-    setValidationError(null);
-    if (!draft.value) return;
-    const error =
-      validateRequiredText(draft.value.title, '제목', TITLE_MAX) ??
-      validateRequiredText(draft.value.reason, '요청 사유', REASON_MAX);
-    if (error) {
-      setValidationError(error);
-      return;
-    }
-    const submitted = draft.submission();
-    if (!submitted) return;
-    const outcome = await save.run(
-      {
-        title: submitted.value.title.trim(),
-        reason: submitted.value.reason.trim(),
-        items: submitted.value.items.map((entry) => ({
-          entityType: entry.entityType,
-          entityId: entry.entityId,
-          revisionId: entry.revision.revisionId,
-        })),
-      },
-      submitted.baseVersion,
-    );
-    if (outcome.kind === 'applied') {
-      draft.markSaved(submitted, { value: toDraftValue(outcome.result.result), version: outcome.result.scopeVersion });
-      await reloadBoth();
-    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
-      await detailQuery.reload();
-    }
-  };
+  const { draft, conflict } = editor;
 
   const addItem = (input: EcrItem): string | null => {
     if (!draft.value) return '초안을 불러오는 중입니다.';
@@ -417,7 +390,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
   };
 
   const canSubmit =
-    fresh && editable && !!draft.value && !draft.dirty && !conflict && draft.value.items.length > 0 && !save.pending;
+    fresh && editable && !!draft.value && !draft.dirty && !conflict && draft.value.items.length > 0 && !editor.pending;
   const submitDisabledReason = !editable
     ? '소유자만 DRAFT ECR을 상신할 수 있습니다.'
     : draft.dirty
@@ -556,7 +529,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
           className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
           onSubmit={(e) => {
             e.preventDefault();
-            void submitSave();
+            void editor.submit();
           }}
           data-testid="pdm-ecr-edit-form"
         >
@@ -564,33 +537,11 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
             <h3 className="text-sm font-semibold text-[#161616]">ECR 초안 편집</h3>
             <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
               {draft.dirty && <span data-testid="pdm-ecr-dirty-indicator">수정됨</span>}
-              {save.pending && <span>저장 중...</span>}
+              {editor.pending && <span>저장 중...</span>}
               <span className="font-mono-num">기준 v{draft.baseVersion}</span>
             </div>
           </div>
-          {conflict && (
-            <PdmDraftConflictNotice
-              kind={conflict.kind}
-              remoteVersion={conflict.remoteVersion}
-              reloading={detailQuery.status === 'refreshing'}
-              onReload={() => void detailQuery.reload()}
-              onRebase={() => {
-                draft.rebase();
-                save.clearError();
-                setValidationError(null);
-              }}
-              onDiscard={() => setDiscardOpen(true)}
-            />
-          )}
-          {validationSummary && !conflict && (
-            <ErrorBanner
-              error={validationSummary}
-              onDismiss={() => {
-                setValidationError(null);
-                save.clearError();
-              }}
-            />
-          )}
+          <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
           <div>
             <label htmlFor="pdm-ecr-edit-title" className="block text-xs font-semibold text-[#161616] mb-1">
               제목
@@ -666,17 +617,17 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
               size="sm"
               type="submit"
               data-testid="pdm-ecr-save-btn"
-              disabled={!draft.dirty || save.pending || !!conflict}
+              disabled={!draft.dirty || editor.pending || !!conflict}
               disabledReason={conflict ? '충돌을 먼저 해결하세요.' : !draft.dirty ? '변경된 내용이 없습니다.' : undefined}
             >
-              {save.pending ? '저장 중...' : '초안 저장'}
+              {editor.pending ? '저장 중...' : '초안 저장'}
             </Button>
             <Button
               variant="tertiary"
               size="sm"
               data-testid="pdm-ecr-discard-btn"
-              disabled={!draft.dirty || save.pending}
-              onClick={() => setDiscardOpen(true)}
+              disabled={!draft.dirty || editor.pending}
+              onClick={() => editor.setDiscardOpen(true)}
             >
               변경 버리기
             </Button>
@@ -717,27 +668,9 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
         </section>
       )}
 
-      <Modal open={discardOpen} title="변경 내용을 버릴까요?" onClose={() => setDiscardOpen(false)} testId="pdm-ecr-discard-modal">
-        <p className="text-sm text-[#161616]">저장하지 않은 ECR 초안 변경을 버리고 최신 서버 내용으로 되돌립니다.</p>
-        <div className="flex justify-end gap-2">
-          <Button variant="tertiary" size="md" onClick={() => setDiscardOpen(false)}>
-            취소
-          </Button>
-          <Button
-            variant="danger"
-            size="md"
-            data-testid="pdm-ecr-discard-confirm"
-            onClick={() => {
-              draft.discard();
-              save.clearError();
-              setValidationError(null);
-              setDiscardOpen(false);
-            }}
-          >
-            버리기
-          </Button>
-        </div>
-      </Modal>
+      <PdmDiscardDraftModal editor={editor} testIdPrefix="pdm-ecr">
+        저장하지 않은 ECR 초안 변경을 버리고 최신 서버 내용으로 되돌립니다.
+      </PdmDiscardDraftModal>
 
       <ChangeSubmitModal
         entity="ECR"
