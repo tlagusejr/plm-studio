@@ -120,7 +120,10 @@ npm run dev
 ./gradlew clean check :plm-app:bootJar --warning-mode all
 
 # 실제 MySQL 8.0 계약 테스트 (전용 스키마 plm_test, DB_URL·DB_USER·DB_PASSWORD 필요)
+# 주의: 테스트가 지정한 plm_test 스키마를 비우므로 운영·공유 DB에는 절대 실행하지 마세요.
 ./gradlew verifyMysqlTestXml
 ```
+
+> **주의**: MySQL 계약 테스트(`verifyMysqlTestXml`, `:plm-app:testMysql`)는 지정한 `plm_test` 스키마를 비웁니다. 반드시 일회용 테스트 전용 스키마에만 연결하고 운영·공유 DB에는 실행하지 마세요.
 
 H2 테스트 결과는 MySQL 검증을 대신하지 않습니다. CI의 `mysql-8.0` 작업이 PR과 `main`마다 MySQL 8.0.40 빈 스키마에서 `:plm-app:testMysql`을 실행합니다.
