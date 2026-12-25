@@ -7,11 +7,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.dao.DataAccessException
 import studio.plm.it.pdm.PdmReply
 import java.sql.Connection
-import java.sql.SQLException
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /** ECR의 실제 MySQL 8.0 검증. 마이그레이션 제약, 1:1 원자 연결, 최종 승인과의 직렬화, 중복 롤백, 정규 ID를 다룬다. */
@@ -131,7 +129,7 @@ class MysqlPdmEcrTest : MysqlPdmFixture() {
                     holder.insertEco(number)
                     val mark = sql.mark()
                     val pending = executor.submit(Callable { createEco(ecr.id, number) })
-                    awaitBlocked(pending) { sql.since(mark).statements.any { it.isInsert && it.touches("pdm_eco") } }
+                    MysqlLockWait.awaitBlocked(pending) { sql.since(mark).statements.any { it.isInsert && it.touches("pdm_eco") } }
                     holder.commit()
                     pending.get(20, TimeUnit.SECONDS)
                 } finally {
@@ -222,42 +220,6 @@ class MysqlPdmEcrTest : MysqlPdmFixture() {
      * ECR 행을 다른 연결이 잠근 동안 [first]가 범위 잠금을 쥔 채 ECR 잠금에서 멈추고, [second]가 범위 잠금에서 기다리게 한다.
      * 잠금을 풀면 항상 [first]가 먼저 끝난다.
      */
-    private fun inOrder(ecrId: String, first: () -> PdmReply, second: () -> PdmReply): Pair<PdmReply, PdmReply> {
-        val executor = Executors.newFixedThreadPool(2)
-        try {
-            return dataSource.connection.use { holder ->
-                holder.autoCommit = false
-                try {
-                    holder.prepareStatement("select id from pdm_ecr where id = ? for update").use {
-                        it.setString(1, ecrId)
-                        it.executeQuery().use { rows -> if (!rows.next()) throw SQLException("ECR 행이 없습니다.") }
-                    }
-                    val mark = sql.mark()
-                    fun lockQueries(table: String) = sql.since(mark).statements.count { it.isForUpdate && it.touches(table) }
-                    val leading = executor.submit(Callable { first() })
-                    awaitBlocked(leading) { lockQueries("pdm_ecr") == 1 }
-                    val trailing = executor.submit(Callable { second() })
-                    awaitBlocked(trailing) { lockQueries("pdm_scope") == 2 }
-                    assertThat(leading.isDone).isFalse()
-                    holder.rollback()
-                    leading.get(20, TimeUnit.SECONDS) to trailing.get(20, TimeUnit.SECONDS)
-                } finally {
-                    holder.rollback()
-                }
-            }
-        } finally {
-            executor.shutdownNow()
-        }
-    }
-
-    /** [reached]의 SQL이 실행을 시작한 뒤에도 [pending]이 끝나지 않고 기다리는지 확인한다. */
-    private fun awaitBlocked(pending: Future<*>, reached: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
-        while (!reached()) {
-            check(System.nanoTime() < deadline && !pending.isDone) { "요청이 기대한 SQL에 도달하지 않았습니다." }
-            Thread.sleep(20)
-        }
-        Thread.sleep(300)
-        assertThat(pending.isDone).describedAs("잠금에서 기다리는 중").isFalse()
-    }
+    private fun inOrder(ecrId: String, first: () -> PdmReply, second: () -> PdmReply): Pair<PdmReply, PdmReply> =
+        MysqlLockWait.runInLockOrder(dataSource, sql, "pdm_ecr", ecrId, first, second)
 }

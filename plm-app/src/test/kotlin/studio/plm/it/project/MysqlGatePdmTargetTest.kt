@@ -18,6 +18,7 @@ import studio.plm.core.gate.GateContext
 import studio.plm.core.gate.GateVerificationHook
 import studio.plm.core.revision.RevisionStateChangedEvent
 import studio.plm.core.testkit.SqlCaptureConfiguration
+import studio.plm.it.mysql.MysqlLockWait
 import studio.plm.pms.api.fake.EnableApprovalScopeProbe
 import java.sql.Connection
 import java.util.concurrent.Callable
@@ -174,17 +175,12 @@ class MysqlGatePdmTargetTest : GatePdmTargetFixture() {
         assign(pdm.releasedPart())
         prepareEvidence()
 
-        val denied = dataSource.connection.use { holder ->
-            holder.autoCommit = false
-            try {
-                holder.execute("select id from pdm_scope where id = ? for update", pdm.id)
-                val submitted = submitUntilScopeLock()
-                holder.execute("delete from pdm_scope_member where scope_id = ? and user_id = ?", pdm.id, uid(pm))
-                holder.commit()
-                submitted.get(20, TimeUnit.SECONDS)
-            } finally {
-                holder.rollback()
-            }
+        val denied = MysqlLockWait.holdingConnection(dataSource) { holder ->
+            holder.execute("select id from pdm_scope where id = ? for update", pdm.id)
+            val submitted = submitUntilScopeLock()
+            holder.execute("delete from pdm_scope_member where scope_id = ? and user_id = ?", pdm.id, uid(pm))
+            holder.commit()
+            submitted.get(20, TimeUnit.SECONDS)
         }
 
         assertThat(denied.expect(403)["code"].asText()).isEqualTo("FORBIDDEN")
@@ -196,14 +192,9 @@ class MysqlGatePdmTargetTest : GatePdmTargetFixture() {
     fun mysqlSubmitReportsLockConflictWhenTheScopeStaysLocked() {
         assign(pdm.releasedPart())
         prepareEvidence()
-        dataSource.connection.use { holder ->
-            holder.autoCommit = false
-            try {
-                holder.execute("select id from pdm_scope where id = ? for update", pdm.id)
-                unchanged { assertThat(submitGate().expect(409)["code"].asText()).isEqualTo("LOCK_CONFLICT") }
-            } finally {
-                holder.rollback()
-            }
+        MysqlLockWait.holdingConnection(dataSource) { holder ->
+            holder.execute("select id from pdm_scope where id = ? for update", pdm.id)
+            unchanged { assertThat(submitGate().expect(409)["code"].asText()).isEqualTo("LOCK_CONFLICT") }
         }
         submitGate().expect(200)
     }
@@ -226,13 +217,13 @@ class MysqlGatePdmTargetTest : GatePdmTargetFixture() {
     private fun submitUntilScopeLock(): Future<Reply> {
         val mark = sql.mark()
         val submitted = pool.submit(Callable { submitGate() })
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
-        while (sql.since(mark).statements.none { it.isForUpdate && it.touches("pdm_scope") }) {
-            check(System.nanoTime() < deadline && !submitted.isDone) { "상신이 PDM 범위 잠금에 도달하지 않았습니다." }
-            Thread.sleep(20)
+        MysqlLockWait.awaitBlocked(
+            submitted,
+            notReachedMessage = "상신이 PDM 범위 잠금에 도달하지 않았습니다.",
+            waitingDescription = "상신이 범위 잠금에서 기다리는 중",
+        ) {
+            sql.since(mark).statements.any { it.isForUpdate && it.touches("pdm_scope") }
         }
-        Thread.sleep(300)
-        assertThat(submitted.isDone).describedAs("상신이 범위 잠금에서 기다리는 중").isFalse()
         return submitted
     }
 

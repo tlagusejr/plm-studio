@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
 import studio.plm.PlmStudioApplication
 import studio.plm.core.testkit.SqlCaptureConfiguration
+import studio.plm.it.mysql.MysqlLockWait
 import studio.plm.pms.api.PmsRefs
 import studio.plm.pms.api.fake.EnableApprovalScopeProbe
 import java.sql.Connection
@@ -164,15 +165,10 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
     @Test
     fun mysqlApprovalReportsLockConflictWhenTheScopeStaysLocked() {
         submittedPart()
-        dataSource.connection.use { holder ->
-            holder.autoCommit = false
-            try {
-                holder.lockScope()
-                unchanged { assertThat(approve().expect(409)["code"].asText()).isEqualTo("LOCK_CONFLICT") }
-                assertPending()
-            } finally {
-                holder.rollback()
-            }
+        MysqlLockWait.holdingConnection(dataSource) { holder ->
+            holder.lockScope()
+            unchanged { assertThat(approve().expect(409)["code"].asText()).isEqualTo("LOCK_CONFLICT") }
+            assertPending()
         }
         approve().expect(200)
     }
@@ -185,21 +181,16 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
         pdm.rerelease(part)
         assertThat(approve().expect(409)["violations"].single()["entityId"].asText()).isEqualTo(part.id)
 
-        val blocked = dataSource.connection.use { holder ->
-            holder.autoCommit = false
-            try {
-                holder.lockScope()
-                val approved = approveUntilScopeLock()
-                holder.prepareStatement("delete from pdm_scope_member where scope_id = ? and user_id = ?").use {
-                    it.setString(1, pdm.id)
-                    it.setString(2, uid(qa))
-                    it.executeUpdate()
-                }
-                holder.commit()
-                approved.get(20, TimeUnit.SECONDS).expect(409)
-            } finally {
-                holder.rollback()
+        val blocked = MysqlLockWait.holdingConnection(dataSource) { holder ->
+            holder.lockScope()
+            val approved = approveUntilScopeLock()
+            holder.prepareStatement("delete from pdm_scope_member where scope_id = ? and user_id = ?").use {
+                it.setString(1, pdm.id)
+                it.setString(2, uid(qa))
+                it.executeUpdate()
             }
+            holder.commit()
+            approved.get(20, TimeUnit.SECONDS).expect(409)
         }
 
         assertThat(blocked["violations"].single()["code"].asText()).isEqualTo("HOOK_VIOLATION")
@@ -219,13 +210,13 @@ class MysqlGatePdmBaselineTest : GatePdmTargetFixture() {
     private fun approveUntilScopeLock(): Future<Reply> {
         val mark = sql.mark()
         val approved = pool.submit(Callable { approve() })
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
-        while (sql.since(mark).statements.none { it.isForUpdate && it.touches("pdm_scope") }) {
-            check(System.nanoTime() < deadline && !approved.isDone) { "최종 승인이 PDM 범위 잠금에 도달하지 않았습니다." }
-            Thread.sleep(20)
+        MysqlLockWait.awaitBlocked(
+            approved,
+            notReachedMessage = "최종 승인이 PDM 범위 잠금에 도달하지 않았습니다.",
+            waitingDescription = "최종 승인이 범위 잠금에서 기다리는 중",
+        ) {
+            sql.since(mark).statements.any { it.isForUpdate && it.touches("pdm_scope") }
         }
-        Thread.sleep(300)
-        assertThat(approved.isDone).describedAs("최종 승인이 범위 잠금에서 기다리는 중").isFalse()
         return approved
     }
 

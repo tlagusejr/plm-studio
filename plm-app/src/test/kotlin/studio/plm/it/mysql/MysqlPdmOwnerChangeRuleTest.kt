@@ -36,15 +36,10 @@ class MysqlPdmOwnerChangeRuleTest : MysqlPdmFixture() {
 
     @Test
     fun mysqlPdmOwnerChangeRuleLockTimeoutIsLockConflict() {
-        dataSource.connection.use { holder ->
-            holder.autoCommit = false
-            try {
-                holder.execute("select id from pdm_scope where id = ? for update")
-                call("PUT", "${scope.path}/owner-change-rule", scope.manager, scope.version, mapOf("rule" to MANAGER_ONLY))
-                    .expect(409, "LOCK_CONFLICT")
-            } finally {
-                holder.rollback()
-            }
+        MysqlLockWait.holdingConnection(dataSource) { holder ->
+            holder.execute("select id from pdm_scope where id = ? for update")
+            call("PUT", "${scope.path}/owner-change-rule", scope.manager, scope.version, mapOf("rule" to MANAGER_ONLY))
+                .expect(409, "LOCK_CONFLICT")
         }
         assertThat(get(scope)["ownerChangeRule"].asText()).isEqualTo(DEFAULT)
         assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(scope.version)
@@ -57,24 +52,20 @@ class MysqlPdmOwnerChangeRuleTest : MysqlPdmFixture() {
         val audits = get(scope, "/audit")["items"]
         val executor = Executors.newSingleThreadExecutor()
         val waited = try {
-            dataSource.connection.use { holder ->
-                holder.autoCommit = false
-                try {
-                    holder.execute("update pdm_scope set owner_change_rule = 'MANAGER_ONLY', version = version + 1 where id = ?")
-                    val mark = sql.mark()
-                    val pending = executor.submit(Callable { changeOwner(target.id, scope.editor) })
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-                    while (sql.since(mark).statements.none { it.isForUpdate && it.touches("pdm_scope") }) {
-                        check(System.nanoTime() < deadline && !pending.isDone) { "요청이 범위 잠금에 도달하지 않았습니다." }
-                        Thread.sleep(20)
-                    }
-                    Thread.sleep(300)
-                    assertThat(pending.isDone).describedAs("범위 잠금에서 기다리는 중").isFalse()
-                    holder.commit()
-                    pending.get(20, TimeUnit.SECONDS)
-                } finally {
-                    holder.rollback()
+            MysqlLockWait.holdingConnection(dataSource) { holder ->
+                holder.execute("update pdm_scope set owner_change_rule = 'MANAGER_ONLY', version = version + 1 where id = ?")
+                val mark = sql.mark()
+                val pending = executor.submit(Callable { changeOwner(target.id, scope.editor) })
+                MysqlLockWait.awaitBlocked(
+                    pending,
+                    notReachedMessage = "요청이 범위 잠금에 도달하지 않았습니다.",
+                    waitingDescription = "범위 잠금에서 기다리는 중",
+                    reachTimeoutSeconds = 3,
+                ) {
+                    sql.since(mark).statements.any { it.isForUpdate && it.touches("pdm_scope") }
                 }
+                holder.commit()
+                pending.get(20, TimeUnit.SECONDS)
             }
         } finally {
             executor.shutdownNow()
