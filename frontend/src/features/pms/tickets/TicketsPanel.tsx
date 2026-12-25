@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Edit2, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { plmApi, type ApiError, type RequestContext } from '../../../api/client';
 import {
   ALLOWED_TICKET_TRANSITIONS,
   SEVERITY_LABELS,
@@ -22,6 +22,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, Tabl
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
 import { useProjectQuery } from '../common/useProjectQuery';
+import { useProjectSave } from '../common/useProjectSave';
 
 interface TicketsPanelProps {
   project: Project;
@@ -72,7 +73,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   onRemoteVersionDetected,
   onReloadProject,
 }) => {
-  const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
+  const { currentUser, sessionEpoch, userDisplayName } = useSession();
 
   const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
@@ -99,10 +100,6 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const [probability, setProbability] = useState<number>(3);
   const [impact, setImpact] = useState<number>(3);
   const [status, setStatus] = useState<TicketStatus>('OPEN');
-  const [saving, setSaving] = useState(false);
-
-  // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
-  const formSeqRef = useRef(0);
 
   useEffect(() => {
     setModalOpen(false);
@@ -149,6 +146,16 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   });
   const tickets = ticketList?.items ?? [];
 
+  const saveOptions = {
+    setError,
+    reload: async () => {
+      await loadTickets();
+      await onReloadProject?.();
+    },
+  };
+  const form = useProjectSave(saveOptions);
+  const rowAction = useProjectSave(saveOptions);
+
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
     for (const g of gates) map.set(g.id, g);
@@ -165,7 +172,6 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const canEditTicket = (t: Ticket) => !isReadOnly && (isPm || (isMember && t.ownerId === currentUser?.id));
 
   const openCreateModal = () => {
-    setError(null);
     setEditing(null);
     setModalBaseVersion(ticketsVersion);
     setKind('ISSUE');
@@ -179,13 +185,11 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setProbability(3);
     setImpact(3);
     setStatus('OPEN');
-    formSeqRef.current += 1;
-    setSaving(false);
+    form.startForm();
     setModalOpen(true);
   };
 
   const openEditModal = (t: Ticket) => {
-    setError(null);
     setEditing(t);
     setModalBaseVersion(ticketsVersion);
     setKind(t.kind);
@@ -199,84 +203,66 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setProbability(t.probability ?? 3);
     setImpact(t.impact ?? 3);
     setStatus(t.status);
-    formSeqRef.current += 1;
-    setSaving(false);
+    form.startForm();
     setModalOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSaving(true);
-    const formSeq = formSeqRef.current;
-    const isSameForm = () => formSeqRef.current === formSeq;
-    try {
-      const ver = modalBaseVersion;
-      if (!editing) {
-        const res = await plmApi.createTicket(
-          project.id,
-          {
-            kind,
-            title: title.trim(),
-            description: description.trim() || null,
-            ownerId: isPm ? ownerId : (currentUser?.id ?? ownerId),
-            gateId: gateId || null,
-            severity,
-            blocking: isPm ? blocking : false,
-            dueDate: dueDate || null,
-            probability: kind === 'RISK' ? probability : null,
-            impact: kind === 'RISK' ? impact : null,
-          },
-          ver,
-          getRequestContext(),
-        );
-        setTicketsVersion(res.projectVersion);
-      } else {
-        const patch: Record<string, unknown> = {
+  const sendTicket = (ctx: RequestContext) => {
+    if (!editing) {
+      return plmApi.createTicket(
+        project.id,
+        {
+          kind,
           title: title.trim(),
           description: description.trim() || null,
+          ownerId: isPm ? ownerId : (currentUser?.id ?? ownerId),
+          gateId: gateId || null,
           severity,
+          blocking: isPm ? blocking : false,
           dueDate: dueDate || null,
-        };
-        if (editing.kind === 'RISK') {
-          patch.probability = probability;
-          patch.impact = impact;
-        }
-        if (status !== editing.status) {
-          patch.status = status;
-        }
-        if (isPm) {
-          if (!keepsInactive(ownerId, editing.ownerId)) patch.ownerId = ownerId;
-          patch.gateId = gateId || null;
-          patch.blocking = blocking;
-        }
-        const res = await plmApi.updateTicket(project.id, editing.id, patch, ver, getRequestContext());
-        setTicketsVersion(res.projectVersion);
-      }
-      if (isSameForm()) setModalOpen(false);
-      await loadTickets();
-      if (onReloadProject) await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
-      recheckAfter(err);
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (isSameForm()) setSaving(false);
+          probability: kind === 'RISK' ? probability : null,
+          impact: kind === 'RISK' ? impact : null,
+        },
+        modalBaseVersion,
+        ctx,
+      );
     }
+    const patch: Record<string, unknown> = {
+      title: title.trim(),
+      description: description.trim() || null,
+      severity,
+      dueDate: dueDate || null,
+    };
+    if (editing.kind === 'RISK') {
+      patch.probability = probability;
+      patch.impact = impact;
+    }
+    if (status !== editing.status) {
+      patch.status = status;
+    }
+    if (isPm) {
+      if (!keepsInactive(ownerId, editing.ownerId)) patch.ownerId = ownerId;
+      patch.gateId = gateId || null;
+      patch.blocking = blocking;
+    }
+    return plmApi.updateTicket(project.id, editing.id, patch, modalBaseVersion, ctx);
   };
 
-  const handleQuickPatch = async (t: Ticket, patch: { status?: TicketStatus; blocking?: boolean }) => {
-    setError(null);
-    try {
-      const res = await plmApi.updateTicket(project.id, t.id, patch, ticketsVersion, getRequestContext());
-      setTicketsVersion(res.projectVersion);
-      await loadTickets();
-      if (onReloadProject) await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err)) return;
-      setError(err instanceof ApiError ? err : String(err));
-    }
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    void form.save(sendTicket, {
+      onSaved: (res, isSameForm) => {
+        setTicketsVersion(res.projectVersion);
+        if (isSameForm) setModalOpen(false);
+      },
+      onFailed: recheckAfter,
+    });
   };
+
+  const handleQuickPatch = (t: Ticket, patch: { status?: TicketStatus; blocking?: boolean }) =>
+    rowAction.save((ctx) => plmApi.updateTicket(project.id, t.id, patch, ticketsVersion, ctx), {
+      onSaved: (res) => setTicketsVersion(res.projectVersion),
+    });
 
   return (
     <div className="space-y-4" data-testid="tickets-panel">
@@ -721,8 +707,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             <Button variant="tertiary" onClick={() => setModalOpen(false)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={saving || rechooseOwner !== null} data-testid="save-ticket-btn">
-              {saving ? '저장 중...' : editing ? '티켓 저장' : '티켓 등록'}
+            <Button type="submit" variant="primary" disabled={form.saving || rechooseOwner !== null} data-testid="save-ticket-btn">
+              {form.saving ? '저장 중...' : editing ? '티켓 저장' : '티켓 등록'}
             </Button>
           </div>
         </form>
