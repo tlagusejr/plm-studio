@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2, UserPlus, Ban, Save } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { plmApi, type ApiError } from '../../../api/client';
 import { formatUtcDateTime, ROLE_LABELS } from '../../../api/labels';
 import type { Member, Project, ProjectRole, Violation } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
 import { useProjectQuery } from '../common/useProjectQuery';
+import { useProjectSave } from '../common/useProjectSave';
 import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
 
 interface OverviewTabProps {
@@ -37,7 +38,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   onReloadAll,
   onNavigateViolation,
 }) => {
-  const { demoUsers, sessionEpoch, getRequestContext, userDisplayName, isInactiveUser } = useSession();
+  const { demoUsers, sessionEpoch, userDisplayName, isInactiveUser } = useSession();
   const { memberLabel, recheckAfter } = useMemberChoices();
 
   // Form fields bound strictly to the rendered snapshot's version (formBaseVersion)
@@ -45,22 +46,23 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const [startDate, setStartDate] = useState(project.startDate);
   const [endDate, setEndDate] = useState(project.endDate);
   const [formBaseVersion, setFormBaseVersion] = useState<number>(project.projectVersion);
-  const [savingMeta, setSavingMeta] = useState(false);
 
   const [addUserId, setAddUserId] = useState('');
   const [addRole, setAddRole] = useState<ProjectRole>('MEMBER');
-  const [memberBusy, setMemberBusy] = useState(false);
   const [nextOwner, setNextOwner] = useState<Member | null>(null);
 
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelBaseVersion, setCancelBaseVersion] = useState<number>(project.projectVersion);
   const [cancelReason, setCancelReason] = useState('');
-  const [cancelling, setCancelling] = useState(false);
 
   const [actionError, setActionError] = useState<ApiError | string | null>(null);
 
-  const epochRef = useRef(sessionEpoch);
-  const projectIdRef = useRef(project.id);
+  // 셋은 서로를 막지 않는다. 창을 닫았다 다시 열어도 앞선 저장이 끝날 때까지 누를 수 없게 startForm을 부르지 않는다.
+  const saveOptions = { setError: setActionError, reload: () => onReloadAll() };
+  const metaSave = useProjectSave(saveOptions);
+  const memberSave = useProjectSave(saveOptions);
+  const cancelSave = useProjectSave(saveOptions);
+
   // Snapshot that the current draft started from; dirty drafts keep both input values and formBaseVersion
   const baseSnapshotRef = useRef({
     name: project.name,
@@ -71,8 +73,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const draftSeqRef = useRef(0);
   const lastProjectIdRef = useRef(project.id);
   const lastExplicitReloadRef = useRef(explicitReloadToken);
-  epochRef.current = sessionEpoch;
-  projectIdRef.current = project.id;
   formValuesRef.current = { name, startDate, endDate };
 
   const syncFormToProject = useCallback((p: Project) => {
@@ -135,105 +135,47 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const audits = trace?.audits ?? [];
   const links = trace?.links ?? [];
 
-  const handleSaveMeta = async (e: React.FormEvent) => {
+  const handleSaveMeta = (e: React.FormEvent) => {
     e.preventDefault();
-    setActionError(null);
-    setSavingMeta(true);
-    const reqEpoch = epochRef.current;
-    const reqProjectId = project.id;
     const saveDraftSeq = draftSeqRef.current;
-    try {
-      const res = await plmApi.updateProject(
-        project.id,
-        { name: name.trim(), startDate, endDate },
-        formBaseVersion,
-        getRequestContext(),
-      );
-      if (epochRef.current !== reqEpoch || projectIdRef.current !== reqProjectId) return;
-      if (draftSeqRef.current === saveDraftSeq) {
-        syncFormToProject({ ...res.result, projectVersion: res.projectVersion });
-      }
-      await onReloadAll();
-    } catch (err) {
-      if (isAbortError(err) || epochRef.current !== reqEpoch || projectIdRef.current !== reqProjectId) return;
-      setActionError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (epochRef.current === reqEpoch && projectIdRef.current === reqProjectId) {
-        setSavingMeta(false);
-      }
-    }
+    void metaSave.save(
+      (ctx) => plmApi.updateProject(project.id, { name: name.trim(), startDate, endDate }, formBaseVersion, ctx),
+      {
+        onSaved: (res) => {
+          if (draftSeqRef.current === saveDraftSeq) syncFormToProject({ ...res.result, projectVersion: res.projectVersion });
+        },
+      },
+    );
   };
 
-  const handleCancelProject = async (e: React.FormEvent) => {
+  const handleCancelProject = (e: React.FormEvent) => {
     e.preventDefault();
     if (!cancelReason.trim()) {
       setActionError('프로젝트 취소 사유를 입력하세요.');
       return;
     }
-    setActionError(null);
-    setCancelling(true);
-    try {
-      await plmApi.cancelProject(
-        project.id,
-        { reason: cancelReason.trim() },
-        cancelBaseVersion,
-        getRequestContext(),
-      );
-      setCancelOpen(false);
-      setCancelReason('');
-      await onReloadAll();
-    } catch (err) {
-      if (isAbortError(err)) return;
-      setActionError(err instanceof ApiError ? err : String(err));
-    } finally {
-      setCancelling(false);
-    }
+    void cancelSave.save((ctx) => plmApi.cancelProject(project.id, { reason: cancelReason.trim() }, cancelBaseVersion, ctx), {
+      onSaved: () => {
+        setCancelOpen(false);
+        setCancelReason('');
+      },
+    });
   };
 
-  const handlePutMember = async (userId: string, role: ProjectRole) => {
-    setActionError(null);
-    setMemberBusy(true);
-    try {
-      await plmApi.putMember(project.id, userId, { role }, membersVersion, getRequestContext());
-      setAddUserId('');
-      await onReloadAll();
-    } catch (err) {
-      if (isAbortError(err)) return;
-      setActionError(err instanceof ApiError ? err : String(err));
-    } finally {
-      setMemberBusy(false);
-    }
-  };
+  const handlePutMember = (userId: string, role: ProjectRole) =>
+    memberSave.save((ctx) => plmApi.putMember(project.id, userId, { role }, membersVersion, ctx), {
+      onSaved: () => setAddUserId(''),
+    });
 
   const handleChangeOwner = async (userId: string) => {
-    setActionError(null);
-    setMemberBusy(true);
-    try {
-      await plmApi.putProjectOwner(project.id, { ownerId: userId }, membersVersion, getRequestContext());
-      await onReloadAll();
-    } catch (err) {
-      if (isAbortError(err)) return;
-      recheckAfter(err);
-      setActionError(err instanceof ApiError ? err : String(err));
-    } finally {
-      setMemberBusy(false);
-      setNextOwner(null);
-    }
+    await memberSave.save((ctx) => plmApi.putProjectOwner(project.id, { ownerId: userId }, membersVersion, ctx), {
+      onFailed: recheckAfter,
+    });
+    setNextOwner(null);
   };
 
-  const handleDeleteMember = async (userId: string) => {
-    setActionError(null);
-    setMemberBusy(true);
-    try {
-      await plmApi.deleteMember(project.id, userId, membersVersion, getRequestContext());
-      await onReloadAll();
-    } catch (err) {
-      if (isAbortError(err)) return;
-      setActionError(err instanceof ApiError ? err : String(err));
-    } finally {
-      setMemberBusy(false);
-    }
-  };
+  const handleDeleteMember = (userId: string) =>
+    memberSave.save((ctx) => plmApi.deleteMember(project.id, userId, membersVersion, ctx));
 
   const nonMemberUsers = useMemo(() => {
     const existing = new Set(members.map((m) => m.userId));
@@ -348,9 +290,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
             {isPm && !isReadOnly ? (
               <div className="flex justify-end">
-                <Button type="submit" variant="primary" size="sm" disabled={savingMeta} data-testid="save-project-meta-btn">
+                <Button type="submit" variant="primary" size="sm" disabled={metaSave.saving} data-testid="save-project-meta-btn">
                   <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                  {savingMeta ? '저장 중...' : '변경 저장'}
+                  {metaSave.saving ? '저장 중...' : '변경 저장'}
                 </Button>
               </div>
             ) : (
@@ -405,7 +347,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 variant="secondary"
                 size="sm"
                 data-testid="member-add-btn"
-                disabled={!addUserId || memberBusy}
+                disabled={!addUserId || memberSave.saving}
                 onClick={() => void handlePutMember(addUserId, addRole)}
               >
                 <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -440,7 +382,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                             aria-label={`${m.displayName} 역할 변경`}
                             data-testid={`member-role-select-${m.userId}`}
                             value={m.role}
-                            disabled={memberBusy}
+                            disabled={memberSave.saving}
                             onChange={(e) => void handlePutMember(m.userId, e.target.value as ProjectRole)}
                             className="bg-[#f4f4f4] border border-[#c6c6c6] px-2 py-1 text-xs"
                           >
@@ -462,7 +404,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={memberBusy}
+                              disabled={memberSave.saving}
                               data-testid="project-give-cancel-btn"
                               onClick={() => setNextOwner(m)}
                               aria-label={`${m.displayName}에게 취소 권한 넘기기`}
@@ -477,7 +419,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  disabled={memberBusy}
+                                  disabled={memberSave.saving}
                                   data-testid={`member-make-owner-${m.userId}`}
                                   onClick={() => setNextOwner(m)}
                                   aria-label={`${m.displayName}에게 소유자 넘기기`}
@@ -488,7 +430,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                disabled={memberBusy}
+                                disabled={memberSave.saving}
                                 onClick={() => void handleDeleteMember(m.userId)}
                                 aria-label={`${m.displayName} 해제`}
                                 className="text-[#da1e28]"
@@ -592,11 +534,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             </Button>
             <Button
               variant="primary"
-              disabled={memberBusy}
+              disabled={memberSave.saving}
               data-testid="project-owner-change-submit"
               onClick={() => nextOwner && void handleChangeOwner(nextOwner.userId)}
             >
-              {memberBusy ? '바꾸는 중...' : nextOwner?.userId === project.ownerId ? '취소 권한 넘기기' : '소유자 변경'}
+              {memberSave.saving ? '바꾸는 중...' : nextOwner?.userId === project.ownerId ? '취소 권한 넘기기' : '소유자 변경'}
             </Button>
           </div>
         </div>
@@ -630,8 +572,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <Button variant="tertiary" onClick={() => setCancelOpen(false)}>
               닫기
             </Button>
-            <Button type="submit" variant="danger" disabled={cancelling} data-testid="confirm-cancel-project-btn">
-              {cancelling ? '취소 처리 중...' : '프로젝트 취소 확정'}
+            <Button type="submit" variant="danger" disabled={cancelSave.saving} data-testid="confirm-cancel-project-btn">
+              {cancelSave.saving ? '취소 처리 중...' : '프로젝트 취소 확정'}
             </Button>
           </div>
         </form>

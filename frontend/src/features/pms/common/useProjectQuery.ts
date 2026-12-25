@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { ApiError, isAbortError, type RequestContext } from '../../../api/client';
+import { isAbortError, type ApiError, type RequestContext } from '../../../api/client';
 import { useScopedQuery, type ScopedQuery } from '../../../hooks';
+import { toBannerError } from './bannerError';
 
 export interface ProjectQueryOptions<T> {
   projectId: string;
@@ -46,7 +47,7 @@ export function useProjectQuery<T>({
         if (!ctx.signal?.aborted) callbacksRef.current.onLoaded?.(data);
         return data;
       } catch (err) {
-        if (!ctx.signal?.aborted && !isAbortError(err)) callbacksRef.current.onFailed?.(err instanceof ApiError ? err : String(err));
+        if (!ctx.signal?.aborted && !isAbortError(err)) callbacksRef.current.onFailed?.(toBannerError(err));
         throw err;
       }
     },

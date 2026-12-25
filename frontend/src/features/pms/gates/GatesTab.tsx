@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle, ShieldAlert, Send, RefreshCw, BookmarkCheck } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { isAbortError, plmApi, type ApiError } from '../../../api/client';
 import {
   formatUtcDateTime,
   GATE_STATUS_LABELS,
@@ -12,7 +12,9 @@ import type { Gate, GateCheck, Member, Project, Violation } from '../../../api/t
 import { isNavigableViolation } from '../../../api/violations';
 import { Button, ErrorBanner, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { toBannerError } from '../common/bannerError';
 import { useApproverSelection } from '../common/useApproverSelection';
+import { useProjectSave } from '../common/useProjectSave';
 import { GateBaselinePanel } from './GateBaselinePanel';
 import { GatePdmTargets } from './GatePdmTargets';
 
@@ -67,10 +69,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     rechooseApprovers,
     recheckAfter,
   } = useApproverSelection(members, currentUser?.id);
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | string | null>(null);
-  // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
-  const formSeqRef = useRef(0);
+  const form = useProjectSave({ setError, reload: onReloadAll });
 
   useEffect(() => {
     setSubmitGate(null);
@@ -91,43 +91,30 @@ export const GatesTab: React.FC<GatesTabProps> = ({
       setCheckResults((prev) => ({ ...prev, [gate.id]: res }));
     } catch (err) {
       if (isAbortError(err)) return;
-      setError(err instanceof ApiError ? err : String(err));
+      setError(toBannerError(err));
     } finally {
       setCheckingGateId(null);
     }
   };
 
-  const handleSubmitGate = async (e: React.FormEvent) => {
+  const handleSubmitGate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!submitGate) return;
     if (selectedApprovers.length === 0) {
       setError('최소 1명의 결재자를 선택하세요.');
       return;
     }
-    setError(null);
-    setSubmitting(true);
-    const formSeq = formSeqRef.current;
-    const isSameForm = () => formSeqRef.current === formSeq;
-    try {
-      await plmApi.submitGate(
-        project.id,
-        submitGate.id,
-        { approverIds: selectedApprovers },
-        submitBaseVersion,
-        getRequestContext(),
-      );
-      if (isSameForm()) {
-        setSubmitGate(null);
-        setSelectedApprovers([]);
-      }
-      await onReloadAll();
-    } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
-      recheckAfter(err);
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (isSameForm()) setSubmitting(false);
-    }
+    void form.save(
+      (ctx) => plmApi.submitGate(project.id, submitGate.id, { approverIds: selectedApprovers }, submitBaseVersion, ctx),
+      {
+        onSaved: (_, isSameForm) => {
+          if (!isSameForm) return;
+          setSubmitGate(null);
+          setSelectedApprovers([]);
+        },
+        onFailed: recheckAfter,
+      },
+    );
   };
 
   const sortedGates = useMemo(() => [...gates].sort((a, b) => a.seq - b.seq), [gates]);
@@ -311,10 +298,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                       size="sm"
                       data-testid={`open-submit-gate-btn-${gate.stage}`}
                       onClick={() => {
-                        setError(null);
+                        form.startForm();
                         setSelectedApprovers([]);
-                        formSeqRef.current += 1;
-                        setSubmitting(false);
                         setSubmitBaseVersion(gatesVersion);
                         setSubmitGate(gate);
                       }}
@@ -388,10 +373,10 @@ export const GatesTab: React.FC<GatesTabProps> = ({
             <Button
               type="submit"
               variant="primary"
-              disabled={submitting || selectedApprovers.length === 0 || rechooseApprovers !== null}
+              disabled={form.saving || selectedApprovers.length === 0 || rechooseApprovers !== null}
               data-testid="confirm-submit-gate-btn"
             >
-              {submitting ? '상신 중...' : '결재 상신'}
+              {form.saving ? '상신 중...' : '결재 상신'}
             </Button>
           </div>
         </form>

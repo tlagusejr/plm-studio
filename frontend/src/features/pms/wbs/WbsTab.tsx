@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -8,7 +8,7 @@ import {
   Trash2,
   RefreshCw,
 } from 'lucide-react';
-import { ApiError, isAbortError, plmApi } from '../../../api/client';
+import { plmApi, type ApiError, type RequestContext } from '../../../api/client';
 import { getBusinessTodayIso } from '../../../api/dateUtils';
 import { formatPercent } from '../../../api/labels';
 import type { Dependency, Member, Project, Task, Wbs } from '../../../api/types';
@@ -16,6 +16,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } fro
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
 import { useProjectQuery } from '../common/useProjectQuery';
+import { useProjectSave } from '../common/useProjectSave';
 
 const ROW_HEIGHT = 44;
 
@@ -94,7 +95,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   onRemoteVersionDetected,
   onReloadProject,
 }) => {
-  const { currentUser, sessionEpoch, getRequestContext } = useSession();
+  const { currentUser, sessionEpoch } = useSession();
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
 
   const [error, setError] = useState<ApiError | string | null>(null);
@@ -113,17 +114,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const [endDate, setEndDate] = useState(project.endDate);
   const [weight, setWeight] = useState<string>('1');
   const [progress, setProgress] = useState<string>('0');
-  const [savingTask, setSavingTask] = useState(false);
 
   // Dependency Modal
   const [depModalOpen, setDepModalOpen] = useState(false);
   const [depBaseVersion, setDepBaseVersion] = useState<number>(project.projectVersion);
   const [predId, setPredId] = useState('');
   const [succId, setSuccId] = useState('');
-  const [savingDep, setSavingDep] = useState(false);
-
-  // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
-  const formSeqRef = useRef(0);
 
   useEffect(() => {
     setShowOverdueOnly(overdueOnly);
@@ -154,6 +150,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     },
     onFailed: setError,
   });
+
+  const saveOptions = {
+    setError,
+    reload: async () => {
+      await loadWbs();
+      await onReloadProject();
+    },
+  };
+  // 작업 창과 의존선 창은 함께 열리지 않으므로 하나를 같이 쓴다.
+  const form = useProjectSave(saveOptions);
+  const rowAction = useProjectSave(saveOptions);
 
   const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;
 
@@ -251,7 +258,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   };
 
   const openCreateTask = (defaultParentId: string | null = null) => {
-    setError(null);
     setEditingTask(null);
     setTaskBaseVersion(snapshotVersion());
     setTitle('');
@@ -262,13 +268,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setEndDate(project.endDate);
     setWeight('1');
     setProgress('0');
-    formSeqRef.current += 1;
-    setSavingTask(false);
+    form.startForm();
     setTaskModalOpen(true);
   };
 
   const openEditTask = (task: Task) => {
-    setError(null);
     setEditingTask(task);
     setTaskBaseVersion(snapshotVersion());
     setTitle(task.title);
@@ -279,128 +283,83 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setEndDate(task.endDate);
     setWeight(String(task.weight));
     setProgress(String(task.progress));
-    formSeqRef.current += 1;
-    setSavingTask(false);
+    form.startForm();
     setTaskModalOpen(true);
   };
 
   const canMemberEditProgress = (task: Task): boolean =>
     !isReadOnly && isMember && !isPm && task.isLeaf && task.assigneeId === currentUser?.id;
 
-  const handleSaveTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSavingTask(true);
-    const formSeq = formSeqRef.current;
-    const isSameForm = () => formSeqRef.current === formSeq;
-    try {
-      const ver = taskBaseVersion;
-      if (!editingTask) {
-        await plmApi.createTask(
-          project.id,
-          {
-            title: title.trim(),
-            parentId: parentId || null,
-            sortNo: Number(sortNo) || 0,
-            assigneeId: assigneeId || null,
-            startDate,
-            endDate,
-            weight: Number(weight) || 1,
-            progress: Number(progress) || 0,
-          },
-          ver,
-          getRequestContext(),
-        );
-      } else if (!isPm && isMember) {
-        await plmApi.updateTask(
-          project.id,
-          editingTask.id,
-          { progress: Number(progress) },
-          ver,
-          getRequestContext(),
-        );
-      } else {
-        const patch: Record<string, unknown> = {
+  const sendTask = (ctx: RequestContext) => {
+    if (!editingTask) {
+      return plmApi.createTask(
+        project.id,
+        {
           title: title.trim(),
           parentId: parentId || null,
           sortNo: Number(sortNo) || 0,
-          ...(keepsInactive(assigneeId, editingTask.assigneeId) ? {} : { assigneeId: assigneeId || null }),
+          assigneeId: assigneeId || null,
+          startDate,
+          endDate,
           weight: Number(weight) || 1,
-        };
-        if (editingTask.isLeaf) {
-          patch.startDate = startDate;
-          patch.endDate = endDate;
-          patch.progress = Number(progress);
-        }
-        await plmApi.updateTask(project.id, editingTask.id, patch, ver, getRequestContext());
-      }
-      if (isSameForm()) setTaskModalOpen(false);
-      await loadWbs();
-      await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
-      recheckAfter(err);
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (isSameForm()) setSavingTask(false);
+          progress: Number(progress) || 0,
+        },
+        taskBaseVersion,
+        ctx,
+      );
     }
+    if (!isPm && isMember) {
+      return plmApi.updateTask(project.id, editingTask.id, { progress: Number(progress) }, taskBaseVersion, ctx);
+    }
+    const patch: Record<string, unknown> = {
+      title: title.trim(),
+      parentId: parentId || null,
+      sortNo: Number(sortNo) || 0,
+      ...(keepsInactive(assigneeId, editingTask.assigneeId) ? {} : { assigneeId: assigneeId || null }),
+      weight: Number(weight) || 1,
+    };
+    if (editingTask.isLeaf) {
+      patch.startDate = startDate;
+      patch.endDate = endDate;
+      patch.progress = Number(progress);
+    }
+    return plmApi.updateTask(project.id, editingTask.id, patch, taskBaseVersion, ctx);
   };
 
-  const handleDeleteTask = async (task: Task) => {
-    setError(null);
-    try {
-      await plmApi.deleteTask(project.id, task.id, snapshotVersion(), getRequestContext());
-      await loadWbs();
-      await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err)) return;
-      setError(err instanceof ApiError ? err : String(err));
-    }
+  const handleSaveTask = (e: React.FormEvent) => {
+    e.preventDefault();
+    void form.save(sendTask, {
+      onSaved: (_, isSameForm) => {
+        if (isSameForm) setTaskModalOpen(false);
+      },
+      onFailed: recheckAfter,
+    });
   };
 
-  const handleCreateDependency = async (e: React.FormEvent) => {
+  const handleDeleteTask = (task: Task) =>
+    rowAction.save((ctx) => plmApi.deleteTask(project.id, task.id, snapshotVersion(), ctx));
+
+  const handleCreateDependency = (e: React.FormEvent) => {
     e.preventDefault();
     if (!predId || !succId) {
       setError('선행 작업과 후행 작업을 모두 선택하세요.');
       return;
     }
-    setError(null);
-    setSavingDep(true);
-    const formSeq = formSeqRef.current;
-    const isSameForm = () => formSeqRef.current === formSeq;
-    try {
-      await plmApi.createDependency(
-        project.id,
-        { predecessorId: predId, successorId: succId },
-        depBaseVersion,
-        getRequestContext(),
-      );
-      if (isSameForm()) {
-        setDepModalOpen(false);
-        setPredId('');
-        setSuccId('');
-      }
-      await loadWbs();
-      await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (isSameForm()) setSavingDep(false);
-    }
+    void form.save(
+      (ctx) => plmApi.createDependency(project.id, { predecessorId: predId, successorId: succId }, depBaseVersion, ctx),
+      {
+        onSaved: (_, isSameForm) => {
+          if (!isSameForm) return;
+          setDepModalOpen(false);
+          setPredId('');
+          setSuccId('');
+        },
+      },
+    );
   };
 
-  const handleDeleteDependency = async (dep: Dependency) => {
-    setError(null);
-    try {
-      await plmApi.deleteDependency(project.id, dep.id, snapshotVersion(), getRequestContext());
-      await loadWbs();
-      await onReloadProject();
-    } catch (err) {
-      if (isAbortError(err)) return;
-      setError(err instanceof ApiError ? err : String(err));
-    }
-  };
+  const handleDeleteDependency = (dep: Dependency) =>
+    rowAction.save((ctx) => plmApi.deleteDependency(project.id, dep.id, snapshotVersion(), ctx));
 
   const rechooseAssignee = rechooseMessage([assigneeId], editingTask?.assigneeId);
   const isMemberOnlyEdit = Boolean(editingTask && !isPm && isMember);
@@ -438,10 +397,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 size="sm"
                 data-testid="open-add-dependency-btn"
                 onClick={() => {
-                  setError(null);
                   setDepBaseVersion(snapshotVersion());
-                  formSeqRef.current += 1;
-                  setSavingDep(false);
+                  form.startForm();
                   setDepModalOpen(true);
                 }}
               >
@@ -936,8 +893,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             <Button variant="tertiary" onClick={() => setTaskModalOpen(false)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={savingTask || rechooseAssignee !== null} data-testid="save-task-btn">
-              {savingTask ? '저장 중...' : editingTask ? '작업 저장' : '작업 생성'}
+            <Button type="submit" variant="primary" disabled={form.saving || rechooseAssignee !== null} data-testid="save-task-btn">
+              {form.saving ? '저장 중...' : editingTask ? '작업 저장' : '작업 생성'}
             </Button>
           </div>
         </form>
@@ -1000,8 +957,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             <Button variant="tertiary" onClick={() => setDepModalOpen(false)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={savingDep} data-testid="save-dep-btn">
-              {savingDep ? '추가 중...' : 'FS 연결 추가'}
+            <Button type="submit" variant="primary" disabled={form.saving} data-testid="save-dep-btn">
+              {form.saving ? '추가 중...' : 'FS 연결 추가'}
             </Button>
           </div>
         </form>
