@@ -1,5 +1,6 @@
 package studio.plm.pdm.api
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionChange
 import studio.plm.core.revision.RevisionView
@@ -138,6 +139,11 @@ data class BomLineView(
     val quantity: String,
     val unit: String,
     val note: String?,
+    /** 하위로 고정한 BOM 개정의 이름과 반복 번호. 고정하지 않은 행과 이 필드가 없던 때 저장한 ECO 영향 근거에서는 필드를 뺀다. */
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val childBomRevisionLabel: String? = null,
+    @field:JsonInclude(JsonInclude.Include.NON_NULL)
+    val childBomIteration: Int? = null,
 )
 
 data class BomDetail(

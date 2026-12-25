@@ -740,8 +740,9 @@ class BomService(
         val partsById = parts.findAllById(rows.map { it.childPartId }.toSet()).associateBy { it.id }
         val revisionIds = rows.map { it.childPartRevisionId }.toSet()
         val attributes = partRevisions.findAllById(revisionIds).associateBy { it.id }
-        val coreRevisions = revisions.findAll(revisionIds)
         val childBomRevisionIds = rows.mapNotNull { it.childBomRevisionId }.toSet()
+        // 품목 개정과 하위 BOM 개정의 이름을 한 번에 읽는다.
+        val coreRevisions = revisions.findAll(revisionIds + childBomRevisionIds)
         val childBomIds = if (childBomRevisionIds.isEmpty()) {
             emptyMap()
         } else {
@@ -756,6 +757,7 @@ class BomService(
             val part = partsById[row.childPartId] ?: throw PlmException.notFound("자품목을 찾을 수 없습니다.")
             val attribute = attributes[row.childPartRevisionId] ?: throw PlmException.notFound("자품목 개정을 찾을 수 없습니다.")
             val core = coreRevisions[row.childPartRevisionId] ?: throw PlmException.notFound("자품목 개정을 찾을 수 없습니다.")
+            val childBom = row.childBomRevisionId?.let { coreRevisions[it] }
             row.id to BomLineView(
                 lineKey = row.lineKey,
                 sortNo = row.sortNo,
@@ -771,6 +773,8 @@ class BomService(
                 quantity = PdmQuantity.format(row.quantity),
                 unit = row.unit,
                 note = row.note,
+                childBomRevisionLabel = childBom?.revisionLabel,
+                childBomIteration = childBom?.iteration,
             )
         }
     }

@@ -1,6 +1,7 @@
 package studio.plm.it.pdm.change
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -222,6 +223,28 @@ class EcoImpactSnapshotHttpTest : BomTreeDepthFixture() {
         val expected = mapper.readTree(stored)
         assertThat(evidence["impact"]).isEqualTo(expected["impact"])
         assertThat(evidence["rootPartNames"]).isEqualTo(expected["rootPartNames"])
+    }
+
+    @Test
+    fun `하위 BOM의 개정 이름을 근거에 남기고 이름이 없던 예전 근거는 없는 채로 읽는다`() {
+        val shared = Shared()
+        release(listOf("BOM" to shared.nextB), mapOf(shared.bomB.id to shared.bomB))
+        val nextC = revise("BOM", shared.bomC, root = shared.c)
+        val switched = line(shared.b, shared.nextB) + ("lineKey" to nextC["lines"].single()["lineKey"].asText())
+        write(scope, "PUT", "/boms/${nextC.id}", mapOf("rootPartRevisionId" to shared.c.revisionId, "lines" to listOf(switched)), scope.editor)
+        val change = eco(item("BOM", nextC, shared.bomC))
+        val approvalId = submit(change)
+        fun sides() = evidence(change, approvalId)["impact"]["items"].single()["lineChanges"].single().let { listOf(it["before"], it["after"]) }
+
+        assertThat(sides().map { it["childBomRevisionLabel"].asText() to it["childBomIteration"].asInt() }).containsExactly("A" to 1, "B" to 1)
+
+        // 두 필드를 더하기 전에 저장한 근거의 모양이다.
+        val content = mapper.readTree(jdbc.queryForObject("select content from pdm_eco_impact where approval_id = ?", String::class.java, approvalId))
+        content.findParents("childBomRevisionLabel").forEach { (it as ObjectNode).remove(listOf("childBomRevisionLabel", "childBomIteration")) }
+        jdbc.update("update pdm_eco_impact set content = ? where approval_id = ?", mapper.writeValueAsString(content), approvalId)
+        assertThat(evidence(change, approvalId)["impact"]).isEqualTo(content["impact"])
+        assertThat(sides().map { it["childBomRevisionId"].asText() }).containsExactly(shared.bomB.revisionId, shared.nextB.revisionId)
+        assertThat(sides()).noneMatch { it.has("childBomRevisionLabel") || it.has("childBomIteration") }
     }
 
     @Test
