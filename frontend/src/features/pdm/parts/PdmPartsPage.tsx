@@ -849,7 +849,7 @@ const PartDetailPanel: React.FC<{
                   <ol className="space-y-2">
                     {whereUsedQuery.data?.items.map((path, index) => (
                       <li
-                        key={path.steps.map((s) => `${s.bomId}:${s.lineKey}`).join('>')}
+                        key={path.steps.map((s) => `${s.bomRevisionId}:${s.lineKey}`).join('>')}
                         data-testid={`pdm-where-used-path-${index}`}
                         className="border border-[#e0e0e0] p-2.5 text-xs space-y-1.5"
                       >

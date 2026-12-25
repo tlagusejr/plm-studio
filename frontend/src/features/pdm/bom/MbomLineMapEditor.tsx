@@ -176,7 +176,7 @@ export const MbomLineMapEditor: React.FC<{
                 data-testid="pdm-mbom-unmapped-sources"
               >
                 {unmappedSources.map((item) => (
-                  <li key={item.line.lineKey} className="p-2 break-all">
+                  <li key={item.line.lineKey} className="p-2 [overflow-wrap:anywhere]">
                     {sourceText(item)}
                   </li>
                 ))}
@@ -278,7 +278,7 @@ const LineRow = React.memo<LineRowProps>(
       <li ref={rowRef} className={`p-2.5 text-xs space-y-2 ${open ? 'bg-[#edf5ff]' : 'bg-white'}`} data-testid={`pdm-mbom-map-row-${line.lineKey}`}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1 basis-56 space-y-1">
-            <p className="font-mono-num text-[#161616] break-all">
+            <p className="font-mono-num text-[#161616] [overflow-wrap:anywhere]">
               #{no} {partText(line)} · {line.quantity} {line.unit}
             </p>
             {line.childBomRevisionId && line.childBomUsage && (
@@ -287,7 +287,7 @@ const LineRow = React.memo<LineRowProps>(
               </p>
             )}
             {links.length > 0 && (
-              <ul className="text-[#525252] font-mono-num break-all" aria-label="연결된 원본 행">
+              <ul className="text-[#525252] font-mono-num [overflow-wrap:anywhere]" aria-label="연결된 원본 행">
                 {links.map((key) => {
                   const item = sourceByKey.get(key);
                   return <li key={key}>← 원본 {item ? sourceText(item) : key}</li>;
@@ -415,7 +415,7 @@ const LinePanel: React.FC<
                   data-testid={`pdm-mbom-map-source-${key}`}
                   onChange={(e) => actions.link(line.lineKey, key, e.target.checked)}
                 />
-                <span className="min-w-0 break-all">
+                <span className="min-w-0 [overflow-wrap:anywhere]">
                   <span className="font-mono-num text-[#161616]">{sourceText(item)}</span>{' '}
                   <span className="text-[#525252]">{used === 0 ? '연결 안 됨' : `MBOM 행 ${used}개와 연결됨`}</span>
                 </span>
