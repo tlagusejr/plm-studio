@@ -554,7 +554,3 @@ export function locateMappingViolations(violations: readonly Violation[] | undef
     return lineKey ? { ...violation, entityId: lineKey } : violation;
   });
 }
-
-export function sortLinesForDisplay(lines: BomDraftLine[]): BomDraftLine[] {
-  return lines;
-}
