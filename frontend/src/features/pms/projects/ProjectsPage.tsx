@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, Trash2 } from 'lucide-react';
-import { ApiError, isAbortError, plmApi, toApiError } from '../../../api/client';
+import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import { formatPercent, PROJECT_STATUS_LABELS, ROLE_LABELS, STAGE_SHORT } from '../../../api/labels';
 import type { Project, ProjectMemberInput, ProjectRole, ProjectStatus } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useProjectSave } from '../common/useProjectSave';
 
 export const ProjectsPage: React.FC = () => {
   const { currentUser, demoUsers, sessionEpoch, getRequestContext, refreshProjects } = useSession();
@@ -28,29 +29,21 @@ export const ProjectsPage: React.FC = () => {
   const [members, setMembers] = useState<ProjectMemberInput[]>([]);
   const [newMemberUserId, setNewMemberUserId] = useState('');
   const [newMemberRole, setNewMemberRole] = useState<ProjectRole>('MEMBER');
-  const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<ApiError | string | null>(null);
 
   const epochRef = useRef(sessionEpoch);
   epochRef.current = sessionEpoch;
-  // Bumped when the create form opens or closes and on leaving the page: a late response must not navigate then
-  const formSeqRef = useRef(0);
-  useEffect(
-    () => () => {
-      formSeqRef.current += 1;
-    },
-    [],
-  );
+  // Restarted when the create form opens or closes and on leaving the page: a late response must not navigate then
+  const form = useProjectSave({ setError: setFormError });
+  useEffect(() => () => form.startForm(), []);
   const setCreateForm = (open: boolean) => {
-    formSeqRef.current += 1;
-    setSubmitting(false);
+    form.startForm();
     setCreateOpen(open);
   };
 
   // Close open modal immediately when user switches
   useEffect(() => {
     setCreateForm(false);
-    setFormError(null);
   }, [sessionEpoch]);
 
   const loadProjects = useCallback(async () => {
@@ -95,43 +88,42 @@ export const ProjectsPage: React.FC = () => {
     setNewMemberUserId('');
   };
 
-  const handleCreateSubmit = async (e: React.FormEvent) => {
+  const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setFormError(null);
     if (!code.trim() || !name.trim()) {
       setFormError('프로젝트 코드와 이름을 입력하세요.');
       return;
     }
-    setSubmitting(true);
-    const formSeq = formSeqRef.current;
-    const isSameForm = () => formSeqRef.current === formSeq;
-    try {
-      const created = await plmApi.createProject(
-        {
-          code: code.trim(),
-          name: name.trim(),
-          startDate,
-          endDate,
-          members,
+    void form.save(
+      async (ctx) => {
+        const created = await plmApi.createProject(
+          {
+            code: code.trim(),
+            name: name.trim(),
+            startDate,
+            endDate,
+            members,
+          },
+          ctx,
+        );
+        // 옮겨 가기 전에 상단의 프로젝트 목록부터 맞춘다.
+        await refreshProjects();
+        return created;
+      },
+      {
+        onSaved: (created, isSameForm) => {
+          if (!isSameForm) {
+            void loadProjects();
+            return;
+          }
+          setCreateOpen(false);
+          setCode('');
+          setName('');
+          setMembers([]);
+          navigate(`/projects/${created.id}`);
         },
-        getRequestContext(),
-      );
-      await refreshProjects();
-      if (!isSameForm()) {
-        void loadProjects();
-        return;
-      }
-      setCreateOpen(false);
-      setCode('');
-      setName('');
-      setMembers([]);
-      navigate(`/projects/${created.id}`);
-    } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
-      setFormError(err instanceof ApiError ? err : String(err));
-    } finally {
-      if (isSameForm()) setSubmitting(false);
-    }
+      },
+    );
   };
 
   return (
@@ -145,10 +137,7 @@ export const ProjectsPage: React.FC = () => {
           variant="primary"
           size="md"
           data-testid="open-create-project-btn"
-          onClick={() => {
-            setFormError(null);
-            setCreateForm(true);
-          }}
+          onClick={() => setCreateForm(true)}
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           새 프로젝트 생성
@@ -413,8 +402,8 @@ export const ProjectsPage: React.FC = () => {
             <Button variant="tertiary" onClick={() => setCreateForm(false)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={submitting} data-testid="submit-create-project-btn">
-              {submitting ? '생성 중...' : '프로젝트 생성'}
+            <Button type="submit" variant="primary" disabled={form.saving} data-testid="submit-create-project-btn">
+              {form.saving ? '생성 중...' : '프로젝트 생성'}
             </Button>
           </div>
         </form>

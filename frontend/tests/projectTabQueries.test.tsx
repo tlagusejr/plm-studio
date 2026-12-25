@@ -77,6 +77,15 @@ const LIST_TABS = [
   { tab: 'deliverables', root: 'deliverables-tab', path: '/projects/pa/deliverables', row: 'deliverable-row-pa-d1', loading: /산출물 목록을 불러오는 중/ },
   { tab: 'tickets', root: 'tickets-panel', path: '/projects/pa/tickets', row: 'ticket-row-pa-k1', loading: /이슈\/리스크 목록을 불러오는 중/ },
 ];
+/** 목록에서 바로 하는 저장. */
+const saveFromList: Record<string, () => Promise<void>> = {
+  wbs: () => click('wbs-delete-pa-t1'),
+  deliverables: async () => {
+    await click('edit-deliverable-btn-pa-d1');
+    await click('save-slot-btn');
+  },
+  tickets: () => click('toggle-blocking-btn-pa-k1'),
+};
 const only = (path: string) => new RegExp(`^${path}$`);
 
 describe.each(LIST_TABS)('$tab 목록 조회', ({ tab, root, path, row, loading }) => {
@@ -144,6 +153,23 @@ describe.each(LIST_TABS)('$tab 목록 조회', ({ tab, root, path, row, loading 
     await slow.fail(500, 'INTERNAL_ERROR', '늦은 실패');
     expect(screen.queryByText(/늦은 실패/)).not.toBeInTheDocument();
     expect(screen.getByTestId(row)).toBeInTheDocument();
+  });
+
+  it('밀려난 조회가 더 새 버전으로 늦게 성공해도 저장 버전은 화면의 목록을 따른다', async () => {
+    await open(`/projects/pa?tab=${tab}`);
+    const slow = backend.hold('GET', only(path));
+    await refresh(root);
+    await refresh(root);
+    await settle();
+    bumpServer(6);
+    await slow.succeed();
+
+    // 화면은 v5 목록이다. v6으로 보내면 남의 변경을 충돌 없이 덮어쓴다.
+    await saveFromList[tab]();
+    await settle();
+    expect(backend.writes().map((w) => w.ifMatch)).toEqual(['"5"']);
+    expect(screen.getAllByTestId('stale-version-banner').length).toBeGreaterThan(0);
+    expect(banner()).not.toBeInTheDocument();
   });
 
   it.each(['프로젝트', '사용자'])('%s를 바꾼 뒤 늦게 온 응답은 새 화면에 나타나지 않는다', async (kind) => {
