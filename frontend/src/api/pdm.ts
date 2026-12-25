@@ -219,7 +219,7 @@ export const pdmApi = {
     );
   },
 
-  // Part PDF attachments (4)
+  // Part PDF/STEP attachments (4)
   listPartAttachments(
     scopeId: string,
     partId: string,
@@ -262,11 +262,12 @@ export const pdmApi = {
     revisionId: string,
     attachmentId: string,
     disposition: 'inline' | 'attachment',
+    contentType: string,
     ctx: RequestContext,
   ): Promise<DocumentDownload> {
     return requestBlob(
       withQuery(`${attachmentsPath(scopeId, partId, revisionId)}/${encodeURIComponent(attachmentId)}/content`, { disposition }),
-      { ctx, accept: fileAccept('application/pdf') },
+      { ctx, accept: fileAccept(contentType) },
     );
   },
 

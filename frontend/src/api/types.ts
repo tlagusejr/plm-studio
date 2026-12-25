@@ -603,7 +603,7 @@ export interface PartAttachmentLink {
   documentRevisionId: string;
 }
 
-/** 품목 개정의 PDF 첨부. 문서 개정·파일·SHA-256은 연결할 때의 값으로 고정된다. */
+/** 품목 개정의 PDF·STEP 첨부. 형식은 파일 이름의 확장자로 구분한다. 문서 개정·파일·SHA-256은 연결할 때의 값으로 고정된다. */
 export interface PartAttachment {
   id: string;
   partRevisionId: string;

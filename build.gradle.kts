@@ -73,6 +73,8 @@ subprojects {
         // 통합 테스트가 Spring 컨텍스트 여러 개를 함께 캐시한다. 기본 512MB에서는 마지막 컨텍스트를 만들다 메모리가 모자란다.
         maxHeapSize = "1g"
         jvmArgs("-Dfile.encoding=UTF-8", "-Duser.language=ko", "-XX:+EnableDynamicAgentLoading", "-XX:TieredStopAtLevel=1")
+        // C1만 쓰면 코드 캐시 기본값이 48MB다. 다 차면 VirtualMachineError가 나고 클래스의 남은 테스트가 건너뛴 것으로 끝난다.
+        jvmArgs("-XX:ReservedCodeCacheSize=128m")
         testLogging {
             events("failed", "skipped")
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
