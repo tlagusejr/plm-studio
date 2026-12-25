@@ -15,6 +15,7 @@ class PmsDecisionHandler(
     private val steps: ApprovalStepRepository,
     private val quality: QualityRead,
     private val gateAccess: GateAccessService,
+    private val pdmTargets: GatePdmTargetService,
     private val engine: ApprovalEngine,
 ) : ApprovalDecisionHandler {
     override fun supports(scopeModule: String) = scopeModule == ModuleCodes.PMS
@@ -30,6 +31,8 @@ class PmsDecisionHandler(
         }
         locked.requireActive()
         requireCurrentSubject(request, locked)
+        // PDM 쓰기는 범위를 먼저 잠그고 결재 요청을 잠근다. 같은 순서가 되도록 엔진이 요청을 잠그기 전에 잠근다.
+        if (isFinalGateApproval(command, request)) pdmTargets.lockForFinalApproval(gateAccess.get(scope.id, request.subjectId), actor)
         val view = engine.decide(approvalId, scope, decision, actor, comment)
         ApprovalDecisionResult(scope, projects.finishWrite(scope.id), view)
     }
@@ -45,6 +48,17 @@ class PmsDecisionHandler(
         val line = steps.findAllByRequestIdInOrderByRequestIdAscSeqAsc(listOf(command.approvalId))
         // The current step can advance while waiting for the lock. The engine checks it after the version.
         if (line.none { it.approverId == userId }) throw PlmException.forbidden()
+    }
+
+    /**
+     * 이 결정으로 게이트가 통과하는지. 중간 승인·반려·회수와 순번이 아닌 사람의 승인은 PDM을 보지 않는다.
+     *
+     * 프로젝트를 잠근 뒤라 순번은 바뀌지 않는다. 권한은 엔진이 다시 확인한다.
+     */
+    private fun isFinalGateApproval(command: ApprovalDecisionCommand, request: ApprovalRequest): Boolean {
+        if (command.decision != ApprovalDecision.APPROVE || request.subjectType != PmsRefs.GATE) return false
+        val last = steps.findAllByRequestIdInOrderByRequestIdAscSeqAsc(listOf(request.id)).last()
+        return request.currentSeq == last.seq && last.approverId == command.actor.userId
     }
 
     /** 결재 대상이 현재 게이트이거나 현재 게이트에서 결재 중인 산출물이어야 한다. */
@@ -93,11 +107,16 @@ class GateApprovalHandler(
 
     override fun onApproved(context: ApprovalTransitionContext) {
         val gate = pending(context)
-        pdmTargets.requireFinalApprovalSupported(context.approvalId)
         val refs = rules.verify(gate, context.actor).requireEligible()
         val project = projects.project(gate.projectId)
         val next = gates.findByProjectIdAndSeq(project.id, gate.seq + 1)
-        val result = chain.pass(GatePassContext(context.scope, gate.id, gate.stage.name, context.actor.userId, refs))
+        val targets = pdmTargets.requireSealed(gate)
+        val result = try {
+            chain.pass(GatePassContext(context.scope, gate.id, gate.stage.name, context.actor.userId, refs, targets))
+        } catch (e: PlmException) {
+            throw pdmTargets.hideTargets(e, targets)
+        }
+        check(result.revisionRefs.containsAll(targets.map { it.ref })) { "지정한 PDM 대상이 기준선에 담기지 않았습니다." }
         gate.baselineId = result.baselineId
         gate.activeRequestId = null
         gate.passedAt = context.occurredAt

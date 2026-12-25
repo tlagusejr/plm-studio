@@ -110,22 +110,19 @@ class GateBaselineHttpTest : ProjectFixture() {
     }
 
     @Test
-    fun `모르는 유형의 항목도 유형과 ID로 보여 준다`() {
+    fun `모르는 유형의 항목은 접근 제한 표시로만 알린다`() {
         passGate()
         val known = get(url)["items"].single()
         val part = ExternalArtifactRef(ModuleCodes.PDM, "PART", UUID.randomUUID().toString())
         val revisionId = pin(part)
 
-        val items = get(url)["items"]
+        val baseline = get(url)
 
-        assertThat(items).hasSize(2)
-        assertThat(items).contains(known)
-        val unknown = items.single { it["ref"]["module"].asText() == "PDM" }
-        assertThat(unknown["ref"]["entityType"].asText()).isEqualTo("PART")
-        assertThat(unknown["ref"]["entityId"].asText()).isEqualTo(part.entityId)
-        assertThat(unknown["ref"]["revisionId"].asText()).isEqualTo(revisionId)
-        assertThat(unknown["name"].isNull).isTrue()
-        assertThat(unknown["revisionLabel"].isNull).isTrue()
+        val item = baseline["items"].single()
+        assertThat(item["ref"]).isEqualTo(known["ref"])
+        assertThat(item["name"]).isEqualTo(known["name"])
+        assertThat(baseline["hasRestrictedItems"].asBoolean()).isTrue()
+        assertThat(baseline.toString()).doesNotContain("PDM", "PART", part.entityId, revisionId)
     }
 
     @Test

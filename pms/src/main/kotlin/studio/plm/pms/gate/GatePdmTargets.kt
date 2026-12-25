@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.EntityIds
+import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.ExpectedVersion
 import studio.plm.core.common.ExternalArtifactRef
 import studio.plm.core.common.ModuleCodes
@@ -32,6 +33,7 @@ import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.gate.GateTarget
 import studio.plm.core.gate.GateTargetCandidate
+import studio.plm.core.gate.GateTargetInfo
 import studio.plm.core.gate.GateTargetSource
 import studio.plm.core.persistence.ImmutableEntity
 import studio.plm.core.persistence.VersionedEntity
@@ -83,6 +85,7 @@ class GatePdmEvidence(val requestId: String, target: GateTarget) : ImmutableEnti
     val targetId: String = target.ref.entityId
     val revisionId: String = requireNotNull(target.ref.revisionId)
     val pdmScopeId: String = target.scopeId
+    val target: GateTarget get() = GateTarget(ExternalArtifactRef(targetModule, targetType.name, targetId, revisionId), pdmScopeId)
     override fun getId() = key
 }
 
@@ -92,7 +95,7 @@ interface GatePdmTargetRepository : JpaRepository<GatePdmTarget, String> {
 }
 
 interface GatePdmEvidenceRepository : JpaRepository<GatePdmEvidence, String> {
-    fun existsByRequestId(requestId: String): Boolean
+    fun findAllByRequestIdOrderByTargetTypeAscTargetIdAsc(requestId: String): List<GatePdmEvidence>
 }
 
 data class GatePdmTargetCreate(val entityType: GatePdmTargetType, val entityId: String, val revisionId: String?)
@@ -106,7 +109,7 @@ data class GatePdmTargetView(
 data class GatePdmTargetsResponse(val projectVersion: Long, val items: List<GatePdmTargetView>, val hasRestrictedItems: Boolean)
 
 /**
- * 게이트의 PDM 대상 지정·해제·조회와 상신 때의 확인.
+ * 게이트의 PDM 대상 지정·해제·조회와 상신·최종 승인 때의 확인.
  *
  * PDM은 core의 [GateTargetSource]로만 만난다. 등록된 구현이 없으면 볼 수도 지정할 수도 없는 것으로 본다.
  */
@@ -202,28 +205,60 @@ class GatePdmTargetService(
      * 읽을 수 있는 대상만 상세를 주고, 나머지는 몇 개든 일반 위반 하나로 알린다. 통과한 게이트는 부르지 않는다.
      */
     fun violations(gate: Gate, actor: Actor): List<Violation> {
-        val current = targetsOf(gate)
+        val current = if (gate.status == GateStatus.IN_REVIEW) sealed(gate) ?: return listOf(restricted()) else targetsOf(gate)
         if (current.isEmpty()) return emptyList()
         val source = source()
         val problems = source?.problems(current) ?: current.associate { it.ref to ViolationCode.EVIDENCE_CHANGED }
         val readable = source?.describe(current, actor)?.keys.orEmpty()
-        return problems.filterKeys { it in readable }.map { (ref, code) -> violation(ref, code) } + when {
-            gate.status == GateStatus.IN_REVIEW -> listOf(approvalNotSupported())
-            problems.keys.any { it !in readable } -> listOf(Violation(ViolationCode.HOOK_VIOLATION, "접근이 제한된 PDM 대상의 조건이 맞지 않습니다."))
-            else -> emptyList()
-        }
+        return violations(problems, readable)
     }
 
     /**
-     * PDM 대상이 있는 요청의 최종 승인을 막는다. 기준선에 PDM 개정을 함께 고정하기 전에는 통과시킬 수 없다.
+     * 최종 승인 전에 상신 때 고정한 대상 전체를 잠그고 여전히 최신 발행본인지 확인한다. 아니면 409 GATE_BLOCKED다.
      *
-     * #21이 이 자리를 상신 때 고정한 목록의 실제 검증으로 바꾼다.
+     * 프로젝트를 잠근 뒤, 이 트랜잭션에서 PDM 객체를 읽거나 결재 요청을 잠그기 전에 부른다. 결재자가 PDM을 볼 수 없어도
+     * 전체를 확인하고, 볼 수 없는 대상의 문제는 일반 위반 하나로만 알린다.
      */
-    fun requireFinalApprovalSupported(requestId: String) {
-        if (evidence.existsByRequestId(requestId)) throw PlmException.gateBlocked(listOf(approvalNotSupported()))
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun lockForFinalApproval(gate: Gate, actor: Actor) {
+        val targets = requireSealed(gate)
+        if (targets.isEmpty()) return
+        val source = source() ?: throw PlmException.gateBlocked(listOf(restricted()))
+        val (problems, readable) = try {
+            source.lockSealed(targets, actor)
+        } catch (e: PlmException) {
+            // 대상이 사라졌거나 다른 범위로 옮겨졌다. 유형이 드러나는 원래 메시지는 알리지 않는다.
+            throw PlmException(ErrorCode.GATE_BLOCKED, PlmException.gateBlocked(emptyList()).message, listOf(restricted()), e)
+        }
+        if (problems.isNotEmpty()) throw PlmException.gateBlocked(violations(problems, readable))
     }
 
-    private fun approvalNotSupported() = Violation(ViolationCode.HOOK_VIOLATION, "PDM 대상이 있는 게이트는 아직 최종 승인할 수 없습니다.")
+    /** 결재 중인 게이트가 상신 때 고정한 대상. 게이트의 지정 목록과 다르면 통과시키지 않는다. */
+    fun requireSealed(gate: Gate): List<GateTarget> = sealed(gate) ?: throw PlmException.gateBlocked(listOf(restricted()))
+
+    /** 기준선을 저장하다 난 위반에서 [targets]의 ID를 빼고 일반 위반 하나로 바꾼다. */
+    fun hideTargets(error: PlmException, targets: List<GateTarget>): PlmException {
+        val ids = targets.map { it.ref.entityId }.toSet()
+        val (hidden, shown) = error.violations.partition { it.entityId in ids }
+        return if (hidden.isEmpty()) error else PlmException(error.code, error.message, shown + restricted(), error)
+    }
+
+    /** 고정된 PDM 개정의 표시 정보. [actor]가 읽을 수 없는 것은 빠진다. */
+    fun describePinned(refs: List<ExternalArtifactRef>, actor: Actor): Map<ExternalArtifactRef, GateTargetInfo> =
+        source()?.describePinned(refs, actor).orEmpty()
+
+    /** 읽을 수 있는 대상은 상세를, 나머지는 몇 개든 일반 위반 하나를 준다. */
+    private fun violations(problems: Map<ExternalArtifactRef, ViolationCode>, readable: Set<ExternalArtifactRef>): List<Violation> {
+        val shown = problems.filterKeys { it in readable }.map { (ref, code) -> violation(ref, code) }
+        return if (shown.size < problems.size) shown + restricted() else shown
+    }
+
+    private fun restricted() = Violation(ViolationCode.HOOK_VIOLATION, "접근이 제한된 PDM 대상의 조건이 맞지 않습니다.")
+
+    private fun sealed(gate: Gate): List<GateTarget>? {
+        val sealed = gate.activeRequestId?.let(evidence::findAllByRequestIdOrderByTargetTypeAscTargetIdAsc).orEmpty().map { it.target }
+        return sealed.takeIf { it.toSet() == targetsOf(gate).toSet() }
+    }
 
     private fun targetNotFound() = PlmException.notFound("지정할 PDM 대상을 찾을 수 없습니다.")
 
