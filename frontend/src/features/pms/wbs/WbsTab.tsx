@@ -9,12 +9,13 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
-import { createLinkedAbortController, getBusinessTodayIso } from '../../../api/dateUtils';
+import { getBusinessTodayIso } from '../../../api/dateUtils';
 import { formatPercent } from '../../../api/labels';
 import type { Dependency, Member, Project, Task, Wbs } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { useProjectQuery } from '../common/useProjectQuery';
 
 const ROW_HEIGHT = 44;
 
@@ -96,8 +97,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const { currentUser, sessionEpoch, getRequestContext } = useSession();
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
 
-  const [wbs, setWbs] = useState<Wbs | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [showOverdueOnly, setShowOverdueOnly] = useState<boolean>(overdueOnly);
@@ -123,13 +122,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const [succId, setSuccId] = useState('');
   const [savingDep, setSavingDep] = useState(false);
 
-  const epochRef = useRef(sessionEpoch);
-  const projectIdRef = useRef(project.id);
-  const wbsSeqRef = useRef(0);
   // Bumped whenever a form opens, so a late response for a dismissed form cannot touch the one opened after it
   const formSeqRef = useRef(0);
-  epochRef.current = sessionEpoch;
-  projectIdRef.current = project.id;
 
   useEffect(() => {
     setShowOverdueOnly(overdueOnly);
@@ -143,39 +137,23 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setError(null);
   }, [sessionEpoch]);
 
-  const loadWbs = useCallback(async () => {
-    const reqEpoch = epochRef.current;
-    const reqProjectId = project.id;
-    const seq = ++wbsSeqRef.current;
-    const isCurrent = () =>
-      wbsSeqRef.current === seq &&
-      epochRef.current === reqEpoch &&
-      projectIdRef.current === reqProjectId;
-    const baseCtx = getRequestContext();
-    const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
-    const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
-
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await plmApi.getWbs(reqProjectId, ctx);
-      if (!isCurrent()) return;
-      setWbs(res);
-      if (res.projectVersion > project.projectVersion) {
-        onRemoteVersionDetected(res.projectVersion);
-      }
-    } catch (err) {
-      if (isAbortError(err) || !isCurrent()) return;
-      setError(err instanceof ApiError ? err : String(err));
-    } finally {
-      cleanup();
-      if (isCurrent()) setLoading(false);
-    }
-  }, [project.id, project.projectVersion, getRequestContext, onRemoteVersionDetected]);
-
-  useEffect(() => {
-    void loadWbs();
-  }, [loadWbs, sessionEpoch]);
+  const {
+    data: wbs,
+    loading,
+    reload: loadWbs,
+  } = useProjectQuery<Wbs>({
+    projectId: project.id,
+    targetId: 'wbs',
+    reloadKey: project.projectVersion,
+    load: (ctx) => {
+      setError(null);
+      return plmApi.getWbs(project.id, ctx);
+    },
+    onLoaded: (res) => {
+      if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
+    },
+    onFailed: setError,
+  });
 
   const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;
 
