@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { adminApi } from '../../api/admin';
 import { SYSTEM_ROLE_LABELS } from '../../api/labels';
 import type { AdminUser, SystemRole, UserWork } from '../../api/types';
@@ -50,6 +50,13 @@ export const UserManageModal: React.FC<{
   // 다시 읽는 중이거나 실패하면 앞서 읽은 결과로 판단하지 않는다.
   const work = workQuery.status === 'ready' ? workQuery.data : null;
 
+  // 안내는 창 맨 위에 있다. 남은 일이 길면 아래에서 누른 사람에게 보이지 않으므로 초점과 함께 스크롤을 옮긴다.
+  const messageRef = useRef<HTMLDivElement | null>(null);
+  const latestLoaded = latestAsked && !stale && !loadingLatest;
+  useEffect(() => {
+    if (error || latestError || latestLoaded) messageRef.current?.focus();
+  }, [error, latestError, latestLoaded]);
+
   const chooseRole = (next: SystemRole) => {
     setRole(next);
     setGrantConfirmed(false);
@@ -62,14 +69,16 @@ export const UserManageModal: React.FC<{
 
   return (
     <Modal open title={`${user.displayName} 관리`} subtitle={user.login} onClose={onClose} testId="user-manage-modal">
-      <ErrorBanner error={toDisplayError(error)} onReload={loadLatest} onDismiss={stale ? undefined : onDismissError} />
-      {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
-      {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
-      {latestAsked && !stale && !loadingLatest && (
-        <p role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616]" data-testid="user-manage-latest">
-          최신 상태를 불러왔습니다. 고른 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.
-        </p>
-      )}
+      <div ref={messageRef} tabIndex={-1} className="space-y-4 empty:hidden focus:outline-none" data-testid="user-manage-messages">
+        <ErrorBanner error={toDisplayError(error)} onReload={loadLatest} onDismiss={stale ? undefined : onDismissError} />
+        {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
+        {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
+        {latestLoaded && (
+          <p role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616]" data-testid="user-manage-latest">
+            최신 상태를 불러왔습니다. 고른 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.
+          </p>
+        )}
+      </div>
       {isSelf && (
         <p className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616]" data-testid="user-manage-self">
           {SELF_REASON}

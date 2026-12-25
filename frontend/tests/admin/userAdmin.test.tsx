@@ -337,8 +337,12 @@ describe('사용자 관리 창', () => {
     await screen.findByText(NO_WORK);
     server.change('kim', { active: false });
     await user.click(screen.getByTestId('admin-user-deactivate'));
-    await user.click(await screen.findByTestId('stale-reload-btn'));
+    // 안내가 창 맨 위에 있어도 아래에서 누른 사람이 볼 수 있게 초점을 옮긴다.
+    await screen.findByTestId('stale-reload-btn');
+    expect(screen.getByTestId('user-manage-messages')).toHaveFocus();
+    await user.click(screen.getByTestId('stale-reload-btn'));
     expect(await screen.findByTestId('admin-user-reactivate')).toBeEnabled();
+    expect(screen.getByTestId('user-manage-messages')).toHaveFocus();
     expect(screen.queryByTestId('admin-user-deactivate')).not.toBeInTheDocument();
   });
 
