@@ -172,6 +172,24 @@ interface PdmBomLineRepository : JpaRepository<PdmBomLine, String> {
 
     @Query(
         """
+        select distinct new studio.plm.pdm.bom.BomEdge(l.bomRevisionId, r.rootPartId, l.childPartId, l.childBomRevisionId)
+        from PdmBomLine l, PdmBomRevision r, PdmBomView v
+        where l.bomRevisionId = r.id and r.bomId = v.id and v.scopeId = :scopeId
+        """,
+    )
+    fun findEdgesInScope(@Param("scopeId") scopeId: String): List<BomEdge>
+
+    @Query(
+        """
+        select distinct new studio.plm.pdm.bom.BomEdge(l.bomRevisionId, r.rootPartId, l.childPartId, l.childBomRevisionId)
+        from PdmBomLine l, PdmBomRevision r, PdmBomView v
+        where l.bomRevisionId = r.id and r.bomId = v.id and v.scopeId = :scopeId and v.usage = :usage
+        """,
+    )
+    fun findEdgesInScopeByUsage(@Param("scopeId") scopeId: String, @Param("usage") usage: BomUsage): List<BomEdge>
+
+    @Query(
+        """
         select l from PdmBomLine l, PdmBomRevision r, PdmBomView v
         where l.bomRevisionId = r.id and r.bomId = v.id and v.scopeId = :scopeId and v.usage = :usage
         """,
