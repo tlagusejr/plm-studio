@@ -8,7 +8,7 @@ import java.sql.CallableStatement
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.Statement
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
 import javax.sql.DataSource
 
@@ -71,7 +71,8 @@ class SqlCaptureResult(val events: List<SqlEvent>) {
 class SqlCountCapture {
     private val sequence = AtomicLong()
     private val connectionIds = AtomicLong()
-    private val log = CopyOnWriteArrayList<SqlEvent>()
+    /** 컨텍스트를 함께 쓰는 테스트의 기록이 계속 쌓인다. 더할 때마다 전체를 복사하는 목록을 쓰면 뒤 테스트일수록 메모리를 많이 쓴다. */
+    private val log = ConcurrentLinkedQueue<SqlEvent>()
 
     fun wrap(target: DataSource): DataSource = proxy(DataSource::class.java) { method, args ->
         val result = method.call(target, args)
