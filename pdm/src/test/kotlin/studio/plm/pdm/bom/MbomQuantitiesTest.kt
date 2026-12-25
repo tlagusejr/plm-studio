@@ -45,6 +45,23 @@ class MbomQuantitiesTest {
         assertThat(result.flatMap { listOf(it.sourceTotal, it.mbomTotal) }).containsOnlyNulls()
     }
 
+    @Test
+    fun `행이 많아도 묶음마다 전체 행을 다시 읽지 않는다`() {
+        class Counted(private val rows: List<PdmBomLine>) : AbstractList<PdmBomLine>() {
+            var reads = 0
+            override val size get() = rows.size
+            override fun get(index: Int) = rows[index].also { reads++ }
+        }
+        val size = 2_000
+        val sources = Counted(List(size) { line("e$it", "X.1", "1") })
+        val mbom = Counted(List(size) { line("m$it", "X.1", "1") })
+
+        val result = MbomQuantities.compare(List(size) { MbomLineMapping("m$it", "e$it") }, sources, mbom)
+
+        assertThat(result.map { it.lineKeys.single() to it.sourceLineKeys.single() }).isEqualTo(List(size) { "m$it" to "e$it" })
+        assertThat(sources.reads + mbom.reads).isLessThanOrEqualTo(size * 5)
+    }
+
     private fun compare(mbom: List<PdmBomLine>, vararg mappings: Pair<String, String>) =
         MbomQuantities.compare(mappings.map { (line, sourceLine) -> MbomLineMapping(line, sourceLine) }, source, mbom)
 

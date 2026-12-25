@@ -187,6 +187,8 @@ internal object MbomQuantities {
     fun compare(mappings: List<MbomLineMapping>, sourceLines: List<PdmBomLine>, mbomLines: List<PdmBomLine>): List<MbomQuantityComparison> {
         val toSource = mappings.groupBy({ it.lineKey }, { it.sourceLineKey })
         val toLine = mappings.groupBy({ it.sourceLineKey }, { it.lineKey })
+        val sourceIndex = sourceLines.withIndex().associateBy { it.value.lineKey }
+        val lineIndex = mbomLines.withIndex().associateBy { it.value.lineKey }
         val seen = mutableSetOf<String>()
         return mbomLines.map { it.lineKey }.filter { it in toSource }.mapNotNull { start ->
             if (!seen.add(start)) return@mapNotNull null
@@ -199,9 +201,13 @@ internal object MbomQuantities {
                     pending += it
                 }
             }
-            comparison(sourceLines.filter { it.lineKey in sourceKeys }, mbomLines.filter { it.lineKey in keys })
+            comparison(sourceIndex.inOrder(sourceKeys), lineIndex.inOrder(keys))
         }
     }
+
+    /** 묶음마다 전체 행을 훑지 않도록 묶음의 행만 찾아 원래 순서로 놓는다. */
+    private fun Map<String, IndexedValue<PdmBomLine>>.inOrder(keys: Set<String>): List<PdmBomLine> =
+        keys.mapNotNull(::get).sortedBy { it.index }.map { it.value }
 
     private fun comparison(source: List<PdmBomLine>, mbom: List<PdmBomLine>): MbomQuantityComparison {
         val comparable = (source + mbom).map { it.childPartRevisionId to it.unit }.distinct().size == 1
