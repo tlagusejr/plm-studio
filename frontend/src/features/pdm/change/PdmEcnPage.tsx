@@ -93,7 +93,7 @@ const EcnWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{ecn.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{ecn.number}</span>
                       <StatusBadge tone="success" label="발행됨" />
                     </div>
                     <p className="text-xs text-[#161616]">{ecn.title}</p>
@@ -143,7 +143,7 @@ const EcnDetail: React.FC<{
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{ecn.number}</span>
+                <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{ecn.number}</span>
                 <StatusBadge tone="success" label="발행됨 · 변경 불가" />
               </div>
               <h2 className="text-lg font-semibold text-[#161616] mt-1">{ecn.title}</h2>

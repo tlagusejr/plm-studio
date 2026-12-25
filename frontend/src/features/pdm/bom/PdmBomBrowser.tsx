@@ -213,7 +213,7 @@ const BomWorkspace: React.FC<{
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">
+                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">
                         {bom.rootPartNumber}
                       </span>
                       <PdmRevisionBadge revision={bom.revision} />
