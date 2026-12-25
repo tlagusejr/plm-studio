@@ -1,6 +1,6 @@
 # 게이트 PDM 기준선 설계 (#19)
 
-> 결정된 설계 (2026-12-25, 오너). 코드 기준은 `main` `cdd0739`다. 기준선 조회(#18, PR #57)는 이미 `main`에 있다. #20이 지정·상신·감사 조회를 구현했고(SQL `V202612230021`), 최종 승인의 검증과 기준선 저장은 #21, 화면은 #22가 구현한다.
+> 결정된 설계 (2026-12-25, 오너). 코드 기준은 `main` `cdd0739`다. 기준선 조회(#18, PR #57)는 이미 `main`에 있다. #20이 지정·상신·감사 조회를(SQL `V202612230021`), #21이 최종 승인의 검증과 기준선 저장을 구현했고 화면은 #22가 구현한다.
 
 ## 1. 결정 요약
 
@@ -32,7 +32,7 @@
 - pms/.../gate/Gate.kt와 pms/src/main/resources/db/migration/pms/V202612220200__pms_project_gate.sql의 pms_gate_evidence는 request_id + deliverable_id + revision_id. 산출물 FK/계약을 유지하며 PDM을 억지로 넣지 않는다.
 - plm-core/src/main/kotlin/studio/plm/core/gate/GateSpi.kt: GateVerificationHook은 읽기만, GatePassParticipant는 쓰기 트랜잭션에서 확정 개정을 추가한다. GateServices.kt의 마지막 BaselineGatePassParticipant만 기준선 저장, RELEASED·ownerRef 일치·객체 중복 검사. 이미 통과한 기준선에는 항목을 추가하지 않는다.
 - plm-app/src/test/kotlin/studio/plm/ArchitectureRulesTest.kt 및 PdmArchitectureRulesTest.kt: PMS/PDM 직접 의존 금지, 앱은 PDM api만 사용. 범용 계약 DTO/포트는 core, PMS는 전용 테이블 및 gate 생명주기, PDM은 scope/마스터/개정 조회·검증·잠금을 구현한다. 구현 어댑터는 PDM 내부 shared(유형별 포트를 통해) 또는 앱 조립 계층에 둔다. core에 PDM 구현 의존이나 분기 추가 금지.
-- `GateService.baseline`은 지금 모르는 유형의 ref를 그대로 준다(이름과 개정 표시만 null). #21은 PDM 항목을 저장하기 전에 이 응답을 바꾼다.
+- `GateService.baseline`은 산출물만 있으면 #18의 응답을 그대로 준다. 다른 항목이 있으면 `GatePdmBaseline` 형식으로 읽을 수 있는 항목(BOM은 `usage` 포함)만 주고, 나머지는 모르는 유형까지 `hasRestrictedItems: true` 하나로 알린다.
 - `ProjectService.audit`은 프로젝트 읽기 권한만 확인하고 `subjectRef`를 가리지 않았다. #20이 함께 바꿨다.
 
 ### 논리 저장 계약 (DDL 아님)
@@ -86,6 +86,7 @@ PDM 소스의 shared/PdmScopeService.kt와 api/PdmTypes.kt는 PMS 연결 없는 
 2. 대상 scope ID를 중복 제거 후 정규 ID 오름차순으로 모두 잠근다. 정확한 소속을 잠금 후 확인한다. 이때 PdmAccess.lockForWrite는 PDM 멤버 필요·finishWrite 강제·scopeVersion 증가를 요구하므로 호출하지 않는다. 내부 게이트 검증 전용 lock/read 포트(MANDATORY, PESSIMISTIC_WRITE, scope 잠금일 뿐 쓰기 없음)로 구현한다. 공개 조회/쓰기 API나 사용자 서비스에 일반 우회 포트를 제공하지 않는다. 대상 집합은 gate+active request에 결박하고 게이트 권한 확인 후에만 내부 호출.
 3. 범위→유형→마스터 ID→개정 ID 오름차순으로 PDM release coordinator의 순서를 맞춰 잠근다. 최신 발행 확인은 해당 마스터가 잡힌 뒤 현재 커밋을 보는 locking/current read로 확인한다. MySQL REPEATABLE READ에서 프로젝트 선행 일반 읽기가 오래된 snapshot을 고정할 수 있으므로 단순 findLatestReleased 또는 이미 관리 중인 Hibernate 엔티티 캐시만 믿지 않는다. 필요한 잠금 쿼리/refresh와 트랜잭션 범위를 #21에서 증명한다. PDM 최신 RELEASED ID, core revision owner, 상태, scope를 모두 대조.
 4. 상신은 검증 후 ApprovalEngine.submit→기존 산출물 evidence + PDM evidence 저장. 최종 승인에서는 PmsDecisionHandler에서 위 잠금/대조를 **engine.decide 전에** 준비. 기존 ApprovalEngine가 요청→단계를 잠그고 현재 순번을 재검증한다. 프로젝트 root가 있으므로 현재 요청은 동시 변경되지 않는다. 중간 승인 및 반려/회수는 PDM 발행 변경을 이유로 막지 않으므로 반려/정정이 가능하다.
+   구현(#21): 마지막 순번의 결재자가 승인할 때만 `GatePdmTargetService.lockForFinalApproval`이 `GateTargetSource.lockSealed`를 부른다. 고정한 목록이 게이트의 지정 목록과 다르거나 대상이 그 범위에 없으면 일반 위반으로 막는다. 막힌 이유의 상세는 범위를 잠근 뒤 커밋된 멤버로 다시 확인한 사람에게만 준다. 확인을 마친 목록은 트랜잭션에 묶어 두고, `PdmGatePassParticipant`는 그 목록과 `GatePassContext.targets`가 같을 때만 기준선에 더한다.
 5. GateApprovalHandler.onApproved는 기존 산출물 검증 후, PDM 참여자가 같은 트랜잭션에서 잠금/검증한 스냅샷을 GatePassContext에 추가한다. GateVerificationHook에 보여 주는 링크는 기존 가시성의 보조 정보일 뿐 필수 대상 근거 아님. PDM 참여자가 잠금 없이 호출되거나 snapshot 준비 실패/수량 불일치/중복이면 실패 닫힘. 참여자는 core 기본 참여자보다 먼저, PDM 상태변경·감사·scopeVersion 증가 없음. BaselineGatePassParticipant→gate PASSED/project 단계 변경→approval audit→project finishWrite 모두 한 트랜잭션이다. AFTER_COMMIT 통지에는 성공 커밋만 사용. core의 `BaselineGatePassParticipant` 위반은 `entityId`를, `GatePassedEvent.revisionRefs`는 전체 ref를 담는다. PDM 대상이 core 검사에서 실패해도 권한 없는 사용자에게는 4절의 일반 메시지로 바꿔 응답하고, 이벤트를 외부로 보낼 때는 PDM ref를 가린다(지금 `main`의 제품 코드에는 이 이벤트의 구독자가 없다).
 6. 실패는 RuntimeException 전달로 전체 롤백한다. 프로젝트 버전, 결재 단계/요청, gate/status, 기준선, 성공 감사, PDM 버전/상태 모두 변경 없음. 성공하면 PMS projectVersion만 정확히 +1. PDM을 검증하기 위한 잠금은 쓰기가 아님(버전 변화 없음).
 
@@ -105,7 +106,7 @@ PDM 소스의 shared/PdmScopeService.kt와 api/PdmTypes.kt는 PMS 연결 없는 
 
 근거: plm-core/.../common/ErrorCodes.kt, PlmException.gateBlocked, plm-app/.../web/PersistenceExceptionClassifier.kt. 새로운 enum이나 OpenAPI 변경은 본 조사에서 하지 않는다. 기존 hook의 위반 값은 표시 권한과 검증 전체를 구분하고, 비가시 항목 수·정확한 원인을 유출하지 않는다. 스냅샷을 볼 수 있는 PM의 실패 상세는 해당 대상 권한을 다시 확인한 후만 제공.
 
-`GET /gates`와 `/check`의 결과는 잠금 없는 참고 값이며 PDM 대상의 최신성도 확인한다. 읽을 수 있는 사람에게 주는 PDM 위반에는 `field: "pdmTargets"`를 넣어 산출물 위반과 구분하고, 권한 없는 조회자에게는 `entityId` 없는 일반 위반 `HOOK_VIOLATION` 하나만 준다. #21 전까지는 PDM 대상이 있는 결재 중인 게이트에도 최종 승인할 수 없다는 같은 형식의 위반 하나를 준다.
+`GET /gates`와 `/check`의 결과는 잠금 없는 참고 값이며 PDM 대상의 최신성도 확인한다. 읽을 수 있는 사람에게 주는 PDM 위반에는 `field: "pdmTargets"`를 넣어 산출물 위반과 구분하고, 권한 없는 조회자에게는 `entityId` 없는 일반 위반 `HOOK_VIOLATION` 하나만 준다. 결재 중인 게이트는 상신 때 고정한 목록을 확인한다. 최종 승인의 409도 같은 형식이다.
 
 ## 5. 합성 시나리오와 후속 수락 조건
 

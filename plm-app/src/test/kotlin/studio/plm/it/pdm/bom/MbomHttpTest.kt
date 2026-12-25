@@ -246,7 +246,7 @@ class MbomHttpTest(
     }
 
     @Test
-    fun `MBOM의 일반 저장과 새 개정은 권한과 버전 다음에 400이고 아무것도 바뀌지 않는다`() {
+    fun `MBOM의 일반 저장은 권한과 버전 다음에 400이고 새 개정은 권한과 버전 다음에 원본과 대응을 복사한다`() {
         val made = Released()
         val mbom = createMbom(made.bomR)
         val put = mapOf("rootPartRevisionId" to made.r.revisionId, "lines" to listOf(line(made.y)))
@@ -259,10 +259,15 @@ class MbomHttpTest(
             send(scope.viewer, scope.version).expect(403)
             send(scope.editor2, scope.version).expect(403)
             send(scope.editor, scope.version - 1).expect(409, "STALE_VERSION")
+            if (method == "POST") return@forEach
             rejected(send(scope.editor, scope.version), "usage", "OUT_OF_RANGE")
         }
 
         assertThat(state()).isEqualTo(before)
+
+        val next = write(scope, "POST", "/boms/${mbom.id}/revisions", revision, scope.editor, 201)
+        assertThat(next["revision"]["iteration"].asInt()).isEqualTo(2)
+        listOf("source", "lines", "lineMappings").forEach { assertThat(next[it]).describedAs(it).isEqualTo(mbom[it]) }
     }
 
     @Test

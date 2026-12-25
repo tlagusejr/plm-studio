@@ -295,11 +295,13 @@ class GatePdmTargetHttpTest : GatePdmTargetFixture() {
     }
 
     @Test
-    fun `결재자가 여럿이면 중간 승인은 되고 마지막 승인만 막힌다`() {
+    fun `결재 중에 새 발행본이 나와도 중간 승인은 되고 마지막 승인만 막힌다`() {
         val second = login().also { write("$path/members/${uid(it)}", mapOf("role" to "APPROVER"), 200, "PUT") }
-        assign(pdm.releasedPart())
+        val part = pdm.releasedPart()
+        assign(part)
         prepareEvidence()
         approval = write("$path/gates/$gate/submit", mapOf("approverIds" to listOf(uid(qa), uid(second))), 200)["id"].asText()
+        pdm.rerelease(part)
 
         write("/approvals/$approval/approve", emptyMap<String, Any>(), 200, login = qa)
 
@@ -309,24 +311,18 @@ class GatePdmTargetHttpTest : GatePdmTargetFixture() {
     }
 
     @Test
-    fun `PDM 대상이 있는 요청의 최종 승인은 막히고 반려와 회수는 된다`() {
+    fun `PDM 대상이 있는 요청도 반려와 회수가 되고 상신한 목록은 남는다`() {
         val part = pdm.releasedPart()
         assign(part)
         submit()
         val first = approval
 
-        val blocked = unchanged { approve().expect(409) }
-
-        assertThat(blocked["code"].asText()).isEqualTo("GATE_BLOCKED")
-        assertThat(blocked["violations"].single()["code"].asText()).isEqualTo("HOOK_VIOLATION")
-        assertThat(blocked["violations"].single().has("entityId")).isFalse()
-        assertThat(blocked.toString()).doesNotContain(part.id, part.revisionId, pdm.id)
         assertPending()
-        // 결재 중에는 누가 봐도 아직 통과할 수 없다고 나온다.
+        // 최신 발행본 그대로면 결재 중에도 통과할 수 있다고 나온다.
         for (login in listOf(pm, qa)) {
             val check = get("$path/gates/$gate/check", login)
-            assertThat(check["eligible"].asBoolean()).isFalse()
-            assertThat(check.codes()).containsExactly("HOOK_VIOLATION")
+            assertThat(check["eligible"].asBoolean()).isTrue()
+            assertThat(check.codes()).isEmpty()
         }
 
         write("/approvals/$first/reject", mapOf("comment" to "다시"), 200, login = qa)

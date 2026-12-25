@@ -540,7 +540,7 @@ paths:
       tags: [boms]
       operationId: putBom
       summary: 초안 라인 전체 저장
-      description: '소유자만 최신 IN_WORK 개정을 바꾼다. 순환은 409 BOM_CYCLE + COMPONENT_CYCLE, 하위 참조와 품목 불일치, 하위로 고정한 MBOM은 400 + COMPONENT_MISMATCH. MBOM에는 쓸 수 없고 400 + OUT_OF_RANGE(field=usage)다. 실패하면 아무 라인도 바뀌지 않는다.'
+      description: '소유자만 최신 IN_WORK 개정을 바꾼다. 순환은 409 BOM_CYCLE + COMPONENT_CYCLE, 하위 참조와 품목 불일치, 하위로 고정한 MBOM은 400 + COMPONENT_MISMATCH. MBOM에는 쓸 수 없고 400 + OUT_OF_RANGE(field=usage)이며 putMbom을 쓴다. 실패하면 아무 라인도 바뀌지 않는다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -554,6 +554,33 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/mbom:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    put:
+      tags: [boms]
+      operationId: putMbom
+      summary: MBOM 초안의 라인과 원본 대응 전체 저장
+      description: '소유자만 최신 IN_WORK MBOM 개정을 바꾼다. 라인과 대응을 함께 교체하며 실패하면 아무것도 바뀌지 않는다. 기존 라인은 lineKey, 새 라인은 clientLineId 중 하나만 갖는다. 라인 하나에 원본 라인 여럿, 원본 라인 하나에 라인 여럿을 대응시킬 수 있고 대응이 없어도 된다. 저장할 라인에 없는 대상과 원본 개정에 없는 라인은 400 REFERENCE_NOT_FOUND, 같은 대응이나 임시 ID를 두 번 보내면 400 DUPLICATE_VALUE, 발행되지 않은 EBOM을 하위로 고정하면 400 COMPONENT_NOT_RELEASED, EBOM이면 400 + OUT_OF_RANGE(field=usage)다. 순환은 409 BOM_CYCLE이며 이 개정을 고정한 상위 MBOM까지 본다. 원본 개정은 바꿀 수 없고 본문에 담아도 쓰지 않는다. 수량 차이와 대응이 없는 라인은 저장을 막지 않고 응답의 bom으로 알린다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MbomPut'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/MbomSaveResult'}}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -580,7 +607,7 @@ paths:
       tags: [boms]
       operationId: createBomRevision
       summary: 새 반복·개정
-      description: '조건은 품목과 같다. 라인을 lineKey까지 복사하고 루트 개정은 본문 값으로 고정한다. MBOM에는 아직 쓸 수 없고 400 + OUT_OF_RANGE(field=usage)다.'
+      description: '조건은 품목과 같다. 라인을 lineKey까지 복사하고 루트 개정은 본문 값으로 고정한다. MBOM은 원본 개정과 라인 대응도 복사하며 이전 개정의 대응은 바뀌지 않는다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -666,6 +693,28 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/BomDiff'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/source-diff:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [boms]
+      operationId: getMbomSourceDiff
+      summary: MBOM 원본과 새 EBOM 발행본 비교
+      description: 'MBOM 개정이 고정한 원본과 같은 EBOM의 다른 발행 개정의 직접 행을 개정 비교와 같은 규칙으로 비교하고, 바뀐 원본 행마다 대응된 MBOM 행을 준다. 읽기만 한다. 대상의 최신 발행본이 원본과 같으면 NO_NEW_REVISION, 다른 개정인데 차이가 없으면 NO_CHANGE, 아니면 CHANGES다. EBOM의 bomId처럼 원본이 없으면 404다. 다른 EBOM의 개정은 400 COMPONENT_MISMATCH, 발행되지 않은 개정은 400 COMPONENT_NOT_RELEASED, 새 발행본이 있는데 원본 자신을 고르면 400 OUT_OF_RANGE다(field=targetEbomRevisionId). 없거나 다른 범위의 개정은 404다.'
+      parameters:
+        - {name: mbomRevisionId, in: query, required: false, description: '생략하면 MBOM의 최신 개정', schema: {type: string}}
+        - {name: targetEbomRevisionId, in: query, required: false, description: '생략하면 원본 EBOM의 최신 발행 개정', schema: {type: string}}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/MbomSourceDiff'}}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -1592,6 +1641,47 @@ components:
       properties:
         sourceBomId: {type: string}
         sourceRevisionId: {type: string}
+    MbomLineInput:
+      type: object
+      description: 'lineKey와 clientLineId 중 하나만 있어야 한다.'
+      required: [sortNo, childPartId, childPartRevisionId, quantity, unit]
+      properties:
+        lineKey: {nullable: true, type: string}
+        clientLineId: {nullable: true, description: '새 라인의 임시 ID. 요청 안에서 유일하다.', type: string, minLength: 1, maxLength: 36}
+        sortNo: {type: integer}
+        childPartId: {type: string}
+        childPartRevisionId: {type: string}
+        childBomRevisionId: {nullable: true, type: string}
+        quantity: {type: string}
+        unit: {type: string}
+        note: {nullable: true, type: string}
+    MbomMappingInput:
+      type: object
+      description: '저장할 라인 하나와 원본 라인 하나의 대응. 기존 라인은 targetLineKey, 새 라인은 clientLineId로 가리키며 둘 중 하나만 있어야 한다.'
+      required: [sourceLineKey]
+      properties:
+        targetLineKey: {nullable: true, type: string}
+        clientLineId: {nullable: true, type: string}
+        sourceLineKey: {type: string}
+    MbomPut:
+      type: object
+      required: [rootPartRevisionId, lines, mappings]
+      properties:
+        rootPartRevisionId: {type: string}
+        lines: {type: array, items: {$ref: '#/components/schemas/MbomLineInput'}}
+        mappings: {type: array, items: {$ref: '#/components/schemas/MbomMappingInput'}}
+    MbomCreatedLine:
+      type: object
+      required: [clientLineId, lineKey]
+      properties:
+        clientLineId: {type: string}
+        lineKey: {type: string}
+    MbomSaveResult:
+      type: object
+      required: [bom, createdLines]
+      properties:
+        bom: {$ref: '#/components/schemas/BomDetail'}
+        createdLines: {description: '새 라인마다 요청의 임시 ID와 서버가 발급한 lineKey.', type: array, items: {$ref: '#/components/schemas/MbomCreatedLine'}}
     BomCreate:
       type: object
       required: [rootPartId, rootPartRevisionId]
@@ -1677,6 +1767,31 @@ components:
         fromRevisionId: {type: string}
         toRevisionId: {type: string}
         entries: {type: array, items: {$ref: '#/components/schemas/BomDiffEntry'}}
+    MbomSourceDiffStatus:
+      type: string
+      enum:
+        - NO_NEW_REVISION
+        - NO_CHANGE
+        - CHANGES
+    MbomSourceDiffEntry:
+      type: object
+      required: [sourceLineKey, kinds, before, after, lineKeys]
+      properties:
+        sourceLineKey: {type: string}
+        kinds: {type: array, items: {$ref: '#/components/schemas/BomDiffKind'}}
+        before: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
+        after: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
+        lineKeys: {description: '영향받는 MBOM 행. 대응이 없으면 비어 있고 새 원본 행은 언제나 비어 있다.', type: array, items: {type: string}}
+    MbomSourceDiff:
+      type: object
+      required: [bomId, mbomRevisionId, source, target, status, entries]
+      properties:
+        bomId: {type: string}
+        mbomRevisionId: {type: string}
+        source: {$ref: '#/components/schemas/MbomSourceView'}
+        target: {$ref: '#/components/schemas/MbomSourceView'}
+        status: {$ref: '#/components/schemas/MbomSourceDiffStatus'}
+        entries: {type: array, items: {$ref: '#/components/schemas/MbomSourceDiffEntry'}}
     DocumentFileView:
       type: object
       required: [fileName, sizeBytes, sha256, mimeType]

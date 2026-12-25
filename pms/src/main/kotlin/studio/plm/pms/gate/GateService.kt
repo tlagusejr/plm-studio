@@ -29,13 +29,24 @@ data class GateResponse(
 data class GateCheck(val projectVersion: Long, val eligible: Boolean, val violations: List<GateViolation>)
 
 /** 통과한 게이트의 기준선. 통과할 때 고정한 개정만 담고 최신 개정은 보지 않는다. */
+sealed interface GateBaselineResult
+
+/** PMS 산출물만 고정한 기준선. */
 data class GateBaselineResponse(
     val projectVersion: Long, val baselineId: String, val gateId: String, val createdBy: String, val createdAt: Instant,
     val items: List<GateBaselineItem>,
-)
+) : GateBaselineResult
 
-/** 아는 유형(PMS 산출물)만 이름과 개정 표시를 채운다. 모르는 유형은 [ref]만 담고 나머지는 null이다. */
 data class GateBaselineItem(val ref: ExternalArtifactRef, val name: String?, val revisionLabel: String?)
+
+/** PDM 대상도 고정한 기준선. 읽을 수 없는 항목은 몇 개든 [hasRestrictedItems]로만 알린다. */
+data class GatePdmBaselineResponse(
+    val projectVersion: Long, val baselineId: String, val gateId: String, val createdBy: String, val createdAt: Instant,
+    val items: List<GatePdmBaselineItem>, val hasRestrictedItems: Boolean,
+) : GateBaselineResult
+
+/** [usage]는 BOM만 값이 있다. */
+data class GatePdmBaselineItem(val ref: ExternalArtifactRef, val name: String?, val revisionLabel: String?, val usage: String?)
 
 data class GateSubmit(val approverIds: List<String>)
 data class Verification(val refs: List<ExternalArtifactRef>, val violations: List<Violation>) {
@@ -126,7 +137,7 @@ class GateService(
         return GateCheck(scope.version, issues.isEmpty(), issues)
     }
 
-    fun baseline(id: String, gateId: String, actor: Actor): GateBaselineResponse {
+    fun baseline(id: String, gateId: String, actor: Actor): GateBaselineResult {
         val scope = projects.requireRead(id, actor)
         val gate = access.get(id, gateId)
         val baselineId = gate.baselineId ?: throw PlmException.notFound("아직 통과하지 않은 게이트입니다.")
@@ -134,11 +145,17 @@ class GateService(
         val pinned = baseline.items.filter { it.module == ModuleCodes.PMS && it.entityType == PmsRefs.DELIVERABLE }
         val titles = quality.deliverableTitles(id, pinned.map { it.entityId }.toSet())
         val pinnedRevisions = revisions.findAll(pinned.mapNotNull { it.revisionId })
-        val items = baseline.items.map { ref ->
-            if (ref in pinned) GateBaselineItem(ref, titles[ref.entityId], pinnedRevisions[ref.revisionId]?.revisionLabel)
-            else GateBaselineItem(ref, null, null)
+        val deliverables = pinned.associateWith { GateBaselineItem(it, titles[it.entityId], pinnedRevisions[it.revisionId]?.revisionLabel) }
+        if (pinned.size == baseline.items.size)
+            return GateBaselineResponse(scope.version, baseline.id, gate.id, baseline.createdBy, baseline.createdAt, deliverables.values.toList())
+        // 산출물이 아닌 항목은 읽을 수 있다고 확인된 것만 담는다. 모르는 유형도 접근 제한으로 본다.
+        val pdm = pdmTargets.describePinned(baseline.items - pinned.toSet(), actor)
+        val items = baseline.items.mapNotNull { ref ->
+            deliverables[ref]?.let { GatePdmBaselineItem(ref, it.name, it.revisionLabel, null) }
+                ?: pdm[ref]?.let { GatePdmBaselineItem(ref, it.name, it.revisionLabel, it.usage) }
         }
-        return GateBaselineResponse(scope.version, baseline.id, gate.id, baseline.createdBy, baseline.createdAt, items)
+        return GatePdmBaselineResponse(scope.version, baseline.id, gate.id, baseline.createdBy, baseline.createdAt, items,
+            hasRestrictedItems = items.size < baseline.items.size)
     }
 
     @Transactional

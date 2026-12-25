@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
@@ -22,13 +23,21 @@ import studio.plm.core.revision.RevisionChange
 import studio.plm.core.revision.RevisionService
 import studio.plm.core.user.Actor
 import studio.plm.pdm.api.BomDetail
+import studio.plm.pdm.api.BomLineInput
+import studio.plm.pdm.api.BomPut
+import studio.plm.pdm.api.BomRevisionCreate
 import studio.plm.pdm.api.BomSummary
 import studio.plm.pdm.api.BomUsage
 import studio.plm.pdm.api.BomUsageFilter
 import studio.plm.pdm.api.MbomCreate
+import studio.plm.pdm.api.MbomCreatedLine
+import studio.plm.pdm.api.MbomLineInput
 import studio.plm.pdm.api.MbomLineMapping
+import studio.plm.pdm.api.MbomMappingInput
+import studio.plm.pdm.api.MbomPut
 import studio.plm.pdm.api.MbomQuantityComparison
 import studio.plm.pdm.api.MbomQuantityState
+import studio.plm.pdm.api.MbomSaveResult
 import studio.plm.pdm.api.MbomSourceView
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmItemResponse
@@ -42,7 +51,7 @@ import studio.plm.pdm.shared.displayLabel
 import java.math.BigDecimal
 import java.util.UUID
 
-/** 발행된 EBOM 개정을 원본으로 고정한 MBOM의 생성과, BOM 목록·상세에 더하는 원본 정보. */
+/** 발행된 EBOM 개정을 원본으로 고정한 MBOM의 생성과 저장과 새 개정, BOM 목록·상세에 더하는 원본 정보. */
 @Service
 class MbomService(
     private val access: PdmAccess,
@@ -119,6 +128,131 @@ class MbomService(
         return PdmWriteResponse(scopeId, version, get(scopeId, bom.id, revision.id, actor).item)
     }
 
+    /** 라인과 대응을 한 트랜잭션에서 바꾼다. 일반 저장과 같은 순서로 권한과 버전과 상태를 확인한다. */
+    @Transactional
+    fun put(scopeId: String, bomId: String, actor: Actor, expected: Long, input: MbomPut): PdmWriteResponse<MbomSaveResult> {
+        val lineInputs = input.lines.map { it.toBomLine() }
+        val draft = service.openDraft(scopeId, bomId, actor, expected, BomPut(input.rootPartRevisionId, lineInputs), BomUsage.MBOM)
+        requireLineIds(input.lines)
+        val validated = service.validateLines(scopeId, lineInputs, draft)
+        requireReleasedEboms(lineInputs)
+        val revisionId = draft.row.id
+        val source = sources.findById(revisionId).orElseThrow { PlmException.notFound("MBOM의 원본을 찾을 수 없습니다.") }
+        val targets = requireMappings(input, lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(source.ebomRevisionId).map { it.lineKey }.toSet())
+        requireAcyclic(scopeId, draft, lineInputs)
+
+        val before = maps.findLinks(revisionId).toSet()
+        // 새 라인은 아직 키가 없어 이미 있는 대응일 수 없다.
+        val kept = targets.mapNotNullTo(mutableSetOf()) { (index, sourceKey) -> input.lines[index].lineKey?.let { MbomLineMapping(it, sourceKey) } }
+        val removed = before - kept
+        // 지울 라인을 가리키는 대응은 FK 때문에 라인보다 먼저 지운다. 대응을 하나라도 잃는 라인은 전부 지우고 남길 것을 다시 넣는다.
+        val cleared = removed.mapTo(mutableSetOf()) { it.lineKey }
+        cleared.chunked(DELETE_CHUNK).forEach { maps.deleteLinks(revisionId, it) }
+        val saved = service.saveLines(scopeId, draft, input.rootPartRevisionId, validated, actor)
+        val after = targets.map { (index, sourceKey) -> MbomLineMapping(saved.lineKeys[index], sourceKey) }
+        val added = after.filter { it !in before }
+        maps.saveAllAndFlush(after.filter { it !in before || it.lineKey in cleared }.map { PdmMbomLineMap(PdmMbomLineMapId(revisionId, it.lineKey, it.sourceLineKey), source.ebomRevisionId) })
+        if (added.isNotEmpty() || removed.isNotEmpty()) {
+            audit.record(
+                actor.userId,
+                PdmRefs.scope(scopeId),
+                PdmRefs.ref(PdmRefs.BOM, bomId),
+                "MBOM_MAPPINGS_UPDATED",
+                beforeState = "mappings=${before.size}",
+                afterState = "mappings=${after.size}; added=${added.size}; removed=${removed.size}",
+            )
+        }
+        val created = input.lines.mapIndexedNotNull { index, line -> line.clientLineId?.let { MbomCreatedLine(it, saved.lineKeys[index]) } }
+        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), MbomSaveResult(withSource(saved.detail), created))
+    }
+
+    /** 새 반복이나 개정. MBOM이면 원본 개정과 대응도 같은 라인 키로 복사하며 이전 개정의 것은 그대로 둔다. */
+    @Transactional
+    fun createRevision(scopeId: String, bomId: String, actor: Actor, expected: Long, input: BomRevisionCreate): PdmWriteResponse<BomDetail> {
+        val created = service.createRevision(scopeId, bomId, actor, expected, input, ::copySource)
+        return if (created.result.usage == BomUsage.MBOM) created.copy(result = withSource(created.result)) else created
+    }
+
+    private fun copySource(fromRevisionId: String, toRevisionId: String) {
+        val source = sources.findById(fromRevisionId).orElseThrow { PlmException.notFound("MBOM의 원본을 찾을 수 없습니다.") }
+        sources.saveAndFlush(PdmMbomSource(toRevisionId, source.ebomRevisionId))
+        maps.saveAllAndFlush(
+            maps.findAllByIdMbomRevisionId(fromRevisionId)
+                .map { PdmMbomLineMap(PdmMbomLineMapId(toRevisionId, it.id.mbomLineKey, it.id.ebomLineKey), it.ebomRevisionId) },
+        )
+    }
+
+    private fun MbomLineInput.toBomLine() =
+        BomLineInput(lineKey, sortNo, childPartId, childPartRevisionId, childBomRevisionId, quantity, unit, note)
+
+    /** 기존 라인은 라인 키만, 새 라인은 요청 안에서 유일한 임시 ID만 갖는다. */
+    private fun requireLineIds(inputs: List<MbomLineInput>) {
+        val seen = mutableSetOf<String>()
+        inputs.forEachIndexed { index, input ->
+            val field = "lines[$index].clientLineId"
+            val id = input.clientLineId
+            if (id == null) {
+                if (input.lineKey == null) throw PlmException.invalidInput(ViolationCode.REQUIRED, field, "새 라인에는 임시 ID가 필요합니다.")
+                return@forEachIndexed
+            }
+            if (input.lineKey != null) throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, field, "기존 라인에는 임시 ID를 쓸 수 없습니다.")
+            if (id.isBlank() || id.length > 36) throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, field, "임시 ID는 1~36자입니다.")
+            if (!seen.add(id)) throw PlmException.invalidInput(ViolationCode.DUPLICATE_VALUE, field, "임시 ID가 중복됐습니다.")
+        }
+    }
+
+    private fun requireReleasedEboms(inputs: List<BomLineInput>) {
+        val open = structure.unreleasedEboms(inputs.mapNotNull { it.childBomRevisionId }.toSet()).toSet()
+        val index = inputs.indexOfFirst { it.childBomRevisionId in open }
+        if (index >= 0) {
+            throw PlmException.invalidInput(
+                ViolationCode.COMPONENT_NOT_RELEASED,
+                "lines[$index].childBomRevisionId",
+                "MBOM의 하위로는 이미 발행된 EBOM 개정만 고정할 수 있습니다.",
+            )
+        }
+    }
+
+    /** 대응마다 요청 라인의 번호와 원본 라인 키. 요청에 없는 라인과 원본 개정에 없는 라인은 거절한다. */
+    private fun requireMappings(input: MbomPut, sourceKeys: Set<String>): List<Pair<Int, String>> {
+        val byKey = mutableMapOf<String, Int>()
+        val byClientId = mutableMapOf<String, Int>()
+        input.lines.forEachIndexed { index, line ->
+            line.lineKey?.let { byKey[it] = index }
+            line.clientLineId?.let { byClientId[it] = index }
+        }
+        val seen = mutableSetOf<Pair<Int, String>>()
+        return input.mappings.mapIndexed { index, mapping ->
+            val prefix = "mappings[$index]"
+            if ((mapping.targetLineKey == null) == (mapping.clientLineId == null)) {
+                val code = if (mapping.targetLineKey == null) ViolationCode.REQUIRED else ViolationCode.INVALID_FORMAT
+                throw PlmException.invalidInput(code, "$prefix.targetLineKey", "라인 키와 임시 ID 중 하나로 라인을 가리켜야 합니다.")
+            }
+            val line = if (mapping.targetLineKey != null) byKey[mapping.targetLineKey] else byClientId[mapping.clientLineId]
+            if (line == null) {
+                val field = if (mapping.targetLineKey != null) "targetLineKey" else "clientLineId"
+                throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, "$prefix.$field", "저장할 라인에 없는 대상입니다.")
+            }
+            if (mapping.sourceLineKey !in sourceKeys) {
+                throw PlmException.invalidInput(ViolationCode.REFERENCE_NOT_FOUND, "$prefix.sourceLineKey", "원본 개정에 없는 라인 키입니다.")
+            }
+            (line to mapping.sourceLineKey).also {
+                if (!seen.add(it)) throw PlmException.invalidInput(ViolationCode.DUPLICATE_VALUE, prefix, "대응이 중복됐습니다.")
+            }
+        }
+    }
+
+    private fun requireAcyclic(scopeId: String, draft: BomDraft, inputs: List<BomLineInput>) {
+        val children = inputs.map { MbomChild(it.childPartId, it.childBomRevisionId) }
+        val cyclic = structure.cyclicChildren(scopeId, draft.bom.rootPartId, children, excludeRevisionId = draft.row.id)
+        if (cyclic.isEmpty()) return
+        throw PlmException(
+            ErrorCode.BOM_CYCLE,
+            "MBOM에 직접·간접 순환을 만들 수 없습니다.",
+            cyclic.map { Violation(ViolationCode.COMPONENT_CYCLE, "품목 순환을 만들 수 없습니다.", "lines[$it].childPartId", children[it].partId) },
+        )
+    }
+
     private fun requireAcyclic(scopeId: String, rootPartId: String, sourceLines: List<PdmBomLine>) {
         val cyclic = structure.cyclicChildren(scopeId, rootPartId, sourceLines.map { MbomChild(it.childPartId, it.childBomRevisionId) })
         if (cyclic.isEmpty()) return
@@ -177,6 +311,9 @@ class MbomService(
     }
 }
 
+/** 질의 하나에 넣는 라인 키의 수. */
+private const val DELETE_CHUNK = 1000
+
 /** 대응으로 이어진 행끼리 묶어 양쪽 수량의 합을 비교한다. DB를 읽지 않는다. */
 internal object MbomQuantities {
     /**
@@ -187,6 +324,8 @@ internal object MbomQuantities {
     fun compare(mappings: List<MbomLineMapping>, sourceLines: List<PdmBomLine>, mbomLines: List<PdmBomLine>): List<MbomQuantityComparison> {
         val toSource = mappings.groupBy({ it.lineKey }, { it.sourceLineKey })
         val toLine = mappings.groupBy({ it.sourceLineKey }, { it.lineKey })
+        val sourceIndex = sourceLines.withIndex().associateBy { it.value.lineKey }
+        val lineIndex = mbomLines.withIndex().associateBy { it.value.lineKey }
         val seen = mutableSetOf<String>()
         return mbomLines.map { it.lineKey }.filter { it in toSource }.mapNotNull { start ->
             if (!seen.add(start)) return@mapNotNull null
@@ -199,9 +338,13 @@ internal object MbomQuantities {
                     pending += it
                 }
             }
-            comparison(sourceLines.filter { it.lineKey in sourceKeys }, mbomLines.filter { it.lineKey in keys })
+            comparison(sourceIndex.inOrder(sourceKeys), lineIndex.inOrder(keys))
         }
     }
+
+    /** 묶음마다 전체 행을 훑지 않도록 묶음의 행만 찾아 원래 순서로 놓는다. */
+    private fun Map<String, IndexedValue<PdmBomLine>>.inOrder(keys: Set<String>): List<PdmBomLine> =
+        keys.mapNotNull(::get).sortedBy { it.index }.map { it.value }
 
     private fun comparison(source: List<PdmBomLine>, mbom: List<PdmBomLine>): MbomQuantityComparison {
         val comparable = (source + mbom).map { it.childPartRevisionId to it.unit }.distinct().size == 1
@@ -218,10 +361,14 @@ internal object MbomQuantities {
 }
 
 @RestController
-@RequestMapping("/api/v1/pdm/scopes/{scopeId}/boms/mbom")
+@RequestMapping("/api/v1/pdm/scopes/{scopeId}/boms")
 class MbomController(private val service: MbomService) {
-    @PostMapping
+    @PostMapping("/mbom")
     @ResponseStatus(HttpStatus.CREATED)
     fun create(@PathVariable scopeId: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: MbomCreate) =
         service.create(scopeId, actor, expected.value, input)
+
+    @PutMapping("/{bomId}/mbom")
+    fun put(@PathVariable scopeId: String, @PathVariable bomId: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: MbomPut) =
+        service.put(scopeId, bomId, actor, expected.value, input)
 }

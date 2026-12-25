@@ -182,6 +182,31 @@ data class MbomQuantityComparison(
 /** 원본으로 고정할 발행된 EBOM 개정. 루트 품목과 용도는 서버가 정한다. */
 data class MbomCreate(val sourceBomId: String, val sourceRevisionId: String)
 
+/** MBOM 라인. 기존 라인은 [lineKey]를, 새 라인은 [clientLineId]를 보낸다. 둘 중 하나만 있어야 한다. */
+data class MbomLineInput(
+    val lineKey: String? = null,
+    /** 요청 안에서만 쓰는 새 라인의 임시 ID. 서버가 발급한 키와 짝지어 돌려준다. */
+    val clientLineId: String? = null,
+    val sortNo: Int,
+    val childPartId: String,
+    val childPartRevisionId: String,
+    val childBomRevisionId: String? = null,
+    val quantity: String,
+    val unit: String,
+    val note: String? = null,
+)
+
+/** 요청에 담긴 라인 하나와 원본 라인 하나의 대응. 기존 라인은 [targetLineKey]로, 새 라인은 [clientLineId]로 가리킨다. */
+data class MbomMappingInput(val targetLineKey: String? = null, val clientLineId: String? = null, val sourceLineKey: String)
+
+/** 최신 IN_WORK MBOM 개정의 루트 개정과 라인과 대응 전체를 한 번에 교체한다. 원본 개정은 바꿀 수 없다. */
+data class MbomPut(val rootPartRevisionId: String, val lines: List<MbomLineInput>, val mappings: List<MbomMappingInput>)
+
+data class MbomCreatedLine(val clientLineId: String, val lineKey: String)
+
+/** 저장한 MBOM과, 새 라인마다 요청의 임시 ID와 서버가 발급한 라인 키. */
+data class MbomSaveResult(val bom: BomDetail, val createdLines: List<MbomCreatedLine>)
+
 data class BomCreate(val rootPartId: String, val rootPartRevisionId: String, val usage: BomUsage = BomUsage.EBOM)
 
 data class BomLineInput(
@@ -244,6 +269,30 @@ data class BomDiffEntry(
 )
 
 data class BomDiff(val bomId: String, val fromRevisionId: String, val toRevisionId: String, val entries: List<BomDiffEntry>)
+
+/** 원본 비교의 결과. 비교할 새 발행본이 없는 것과 발행본은 있는데 행 차이가 없는 것을 구분한다. */
+enum class MbomSourceDiffStatus { NO_NEW_REVISION, NO_CHANGE, CHANGES }
+
+/** 원본 EBOM의 바뀐 행 하나와, 그 행에 대응된 MBOM 행. */
+data class MbomSourceDiffEntry(
+    /** 원본 EBOM의 라인 키. EBOM 개정을 넘어 유지된다. */
+    val sourceLineKey: String,
+    val kinds: List<BomDiffKind>,
+    val before: BomLineView?,
+    val after: BomLineView?,
+    /** 영향받는 MBOM 행(MBOM의 행 순). 대응이 없으면 빈 목록이고, 새 원본 행은 언제나 비어 있다. */
+    val lineKeys: List<String>,
+)
+
+/** MBOM 개정이 고정한 원본 [source]와 같은 EBOM의 발행 개정 [target]의 직접 행 비교. */
+data class MbomSourceDiff(
+    val bomId: String,
+    val mbomRevisionId: String,
+    val source: MbomSourceView,
+    val target: MbomSourceView,
+    val status: MbomSourceDiffStatus,
+    val entries: List<MbomSourceDiffEntry>,
+)
 
 // ---- 문서 (B) ----
 
