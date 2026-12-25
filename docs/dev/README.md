@@ -1,0 +1,87 @@
+# 개발자 · AI 에이전트 내부 문서 안내
+
+이 디렉터리(`docs/dev/`)는 저장소 곳곳에 기존 경로 그대로 남아 있는 **개발자·AI 에이전트용 작업 규칙, 아키텍처·HTTP·화면 계약, 설계서, 테스트·마이그레이션 기준선, 기술 점검 문서**를 한눈에 찾기 위한 입구입니다.
+
+> 기존 내부 문서들의 경로는 테스트·빌드·게이트 스크립트와 기존 링크 호환성을 위해 옮기거나 삭제하지 않았습니다.
+> 오너·사용자·운영자를 위한 문서는 [사람이 읽는 문서 안내 (`docs/guide/README.md`)](../guide/README.md)를 참고하세요.
+
+## 1. 에이전트 · 협업 · 브랜치 규칙
+
+| 문서 | 역할 |
+|---|---|
+| [AGENTS.md](../../AGENTS.md) | 저장소에서 작업하는 AI 에이전트·개발자가 가장 먼저 읽는 핵심 규칙(기준 문서, 모듈, 검증 명령, 쓰기 트랜잭션 규칙, 머지 조건) |
+| [CLAUDE.md](../../CLAUDE.md) | Claude 세션 진입 안내 (`AGENTS.md` 참조) |
+| [docs/BRANCHING.md](../BRANCHING.md) | 브랜치 전략, worktree 규칙, PR 머지 조건(`integration-gate`·`mysql-8.0`·별도 Opus 읽기 전용 검토), merge commit 강제 |
+
+## 2. 설계 · UI 디자인 기준
+
+| 문서 | 역할 |
+|---|---|
+| [docs/DESIGN-v1.2.md](../DESIGN-v1.2.md) | 1차 PMS 착수 확정 설계서(모듈·확장 SPI, DB 스키마·트랜잭션·버전 단일화, HTTP 규칙) |
+| [DESIGN.md](../../DESIGN.md) | IBM Carbon Design System 기반 UI 색상·타이포그래피·레이아웃 토큰 및 린트 기준 |
+| [docs/gate-pdm-baseline.md](../gate-pdm-baseline.md) | 게이트 PDM 기준선 기능(#19~#22)의 결정 사항, 논리 저장 계약, 권한·마스킹, 잠금·검증 사슬, 오류 계약 |
+| [docs/pdm/mbom.md](../pdm/mbom.md) | MBOM 업무 규칙(#23~#27), 용도별(EBOM/MBOM) 동작 표, 순환·역조회 규칙, 데이터 계약 |
+
+## 3. 구현 · API · 화면 계약
+
+| 문서 | 역할 |
+|---|---|
+| [docs/openapi.yaml](../openapi.yaml) | PMS·공통 결재함·관리자 HTTP API OpenAPI 3.0.3 계약 |
+| [docs/pdm/CONTRACT.md](../pdm/CONTRACT.md) | PDM 2차 공통 계약(파일 경계, HTTP 규칙, 오류 코드, 권한·소유자 변경 규칙, 데이터·잠금·게이트 검증 기준) |
+| [docs/pdm/openapi.yaml](../pdm/openapi.yaml) | PDM HTTP API OpenAPI 3.0.3 계약 |
+| [docs/pdm/ui-contract.md](../pdm/ui-contract.md) | 프론트엔드 공통 훅(`useScopedQuery`·`useScopedMutation`·`useVersionedDraft`)과 `BomView` 컴포넌트 계약 |
+| [frontend/src/features/pdm/bom-view/README.md](../../frontend/src/features/pdm/bom-view/README.md) | `BomView` 순수 표현 컴포넌트 공개 진입점, 컨테이너 연결 예시, 접근성·반응형 계약 요약 |
+| [docs/dev/wave2-contract.md](wave2-contract.md) | 이전 `README.md`에서 분리한 1차 Wave 2 구현 계약 전문 (역사적 참고 문서) |
+
+## 4. 스키마 계약 SQL · 테스트 기준선 파일
+
+> 기준선 JSON 파일과 스키마 계약 SQL은 승인 없이 수정하지 않습니다.
+
+| 파일 | 검증 대상 및 도구 |
+|---|---|
+| [docs/test-baseline.json](../test-baseline.json) | Gradle JUnit XML 기준선 (`./gradlew check`, `verifyTestBaseline`, `verifyMysqlTestXml`) |
+| [docs/pdm/results-baseline.json](../pdm/results-baseline.json) | 통합 게이트 테스트 건수 하한 (`tools/gates/verify_results.py`) |
+| [docs/pdm/frozen-tests.json](../pdm/frozen-tests.json) | 삭제·약화 금지 고정 테스트 목록 (`tools/gates/verify_results.py`) |
+| [docs/pdm/required-cases.json](../pdm/required-cases.json) | 필수 시나리오 사례 목록 (`tools/gates/verify_results.py`) |
+| [docs/pdm/migration-baselines.json](../pdm/migration-baselines.json) | 동결된 Flyway SQL 기준 커밋 목록 (`tools/gates/migration_gate.py`) |
+| [docs/pdm/bom-schema-contract.sql](../pdm/bom-schema-contract.sql) | EBOM 기준 DDL 계약 (`PdmBomSchemaContractTest`, Flyway 미실행) |
+| [docs/pdm/bom-mbom-extension.sql](../pdm/bom-mbom-extension.sql) | MBOM 확장 DDL 계약 예시 (`PdmBomSchemaContractTest`, Flyway 미실행) |
+
+## 5. 배포 · 데이터 점검 기술 문서
+
+| 문서 | 역할 |
+|---|---|
+| [docs/bootjar-smoke.md](../bootjar-smoke.md) | 일회용 Docker MySQL 8.0.40 환경에서 `bootJar` 노출 경로·`prod` 보호 API·기동 거부 확인 절차 |
+| [docs/predeploy-checks.md](../predeploy-checks.md) | 읽기 전용 SQL(`tools/checks/*.sql`)을 사용한 배포 전 ECO·BOM 깊이 점검 방법과 대응 절차 |
+| [docs/pdm/owner-change-rule-deploy.md](../pdm/owner-change-rule-deploy.md) | `V202612230020` 배포 시 무중단 동시 기동 금지 이유와 DDL 부분 실패 복구 절차 |
+
+## 6. 개발자 주요 검증 명령
+
+저장소 루트에서 실행합니다(Windows PowerShell은 `./gradlew` 대신 `.\gradlew.bat` 사용).
+
+```bash
+# 1) W1 단독 커밋 검증
+./gradlew :plm-core:test :pms:compileKotlin :pms:compileTestFixturesKotlin :plm-app:test \
+  --tests "studio.plm.ArchitectureRulesTest" --tests "studio.plm.it.core.*" --warning-mode all
+./gradlew verifyTestBaseline -PtestBaselineStage=wave1
+
+# 2) 통합 검증: 전체 테스트·기준선·bootJar 내용 검증
+./gradlew clean check :plm-app:bootJar --warning-mode all
+
+# 3) 통합 게이트 스크립트 (Python 3.12+ 필요, 산출물은 .local/ 아래에 생성)
+python tools/gates/integration.py --stage wave1
+python tools/gates/integration.py --stage integration --base <동결 SHA>
+
+# 4) 실제 MySQL 8.0 계약 테스트 (전용 스키마 plm_test, DB_URL·DB_USER·DB_PASSWORD 필요)
+./gradlew verifyMysqlTestXml
+```
+
+프론트엔드(`frontend/`) 검증:
+
+```bash
+cd frontend
+npm ci
+npm run test:run
+npm run build
+npm run e2e
+```
