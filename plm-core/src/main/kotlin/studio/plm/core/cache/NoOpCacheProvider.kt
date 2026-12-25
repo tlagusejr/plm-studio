@@ -23,6 +23,8 @@ class NoOpCacheProvider(
 
     override fun put(cacheName: String, key: String, value: Any) = Unit
 
+    override fun putIfCurrent(cacheName: String, key: String, value: Any, expectedGeneration: Long): Boolean = false
+
     override fun evict(cacheName: String, key: String) = Unit
 
     override fun evictAll(cacheName: String) = Unit

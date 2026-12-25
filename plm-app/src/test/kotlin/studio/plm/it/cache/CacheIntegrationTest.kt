@@ -38,7 +38,12 @@ import studio.plm.core.user.UserService
 import studio.plm.it.core.CoreItApplication
 import studio.plm.it.core.CoreIntegrationTest
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @CoreIntegrationTest
 @AutoConfigureObservability
@@ -361,18 +366,19 @@ class CacheIntegrationTest(
         val created = users.create(login, "경합 비활성 대상", SystemRole.USER)
         val adminActor = users.findActiveActor("admin")!!
 
-        // 워밍업의 DB 조회 직후, 첫 put이 옛 스냅샷을 넣기 직전에 비활성화를 커밋시켜 경합을 결정적으로 재현한다.
+        // 워밍업의 DB 조회 직후, 첫 putIfCurrent 직전에 비활성화를 커밋시켜 경합을 결정적으로 재현한다.
         val fired = AtomicBoolean(false)
         val interceptingProvider = object : PlmCacheProvider by cacheProvider {
-            override fun put(cacheName: String, key: String, value: Any) {
+            override fun putIfCurrent(cacheName: String, key: String, value: Any, expectedGeneration: Long): Boolean {
                 if (cacheName == PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN && fired.compareAndSet(false, true)) {
                     userAdmin.changeActive(adminActor, created.id, 0L, false)
                 }
-                cacheProvider.put(cacheName, key, value)
+                return cacheProvider.putIfCurrent(cacheName, key, value, expectedGeneration)
             }
         }
-        UserCacheWarmupContributor(coreUsers, interceptingProvider).warmup()
+        val storedCount = UserCacheWarmupContributor(coreUsers, interceptingProvider).warmup()
         assertThat(fired.get()).isTrue()
+        assertThat(storedCount).isZero()
 
         mvc.get("/api/v1/me") { header("X-Demo-User", login) }.andExpect {
             status { isUnauthorized() }
@@ -389,15 +395,16 @@ class CacheIntegrationTest(
 
         val fired = AtomicBoolean(false)
         val interceptingProvider = object : PlmCacheProvider by cacheProvider {
-            override fun put(cacheName: String, key: String, value: Any) {
+            override fun putIfCurrent(cacheName: String, key: String, value: Any, expectedGeneration: Long): Boolean {
                 if (cacheName == PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN && fired.compareAndSet(false, true)) {
                     userAdmin.changeRole(adminActor, created.id, 0L, SystemRole.USER)
                 }
-                cacheProvider.put(cacheName, key, value)
+                return cacheProvider.putIfCurrent(cacheName, key, value, expectedGeneration)
             }
         }
-        UserCacheWarmupContributor(coreUsers, interceptingProvider).warmup()
+        val storedCount = UserCacheWarmupContributor(coreUsers, interceptingProvider).warmup()
         assertThat(fired.get()).isTrue()
+        assertThat(storedCount).isZero()
 
         mvc.get("/api/v1/admin/cache/stats") { header("X-Demo-User", login) }.andExpect {
             status { isForbidden() }
@@ -407,6 +414,105 @@ class CacheIntegrationTest(
             status { isOk() }
             jsonPath("$.systemRole") { value("USER") }
         }
+    }
+
+    @Test
+    @Order(100)
+    fun `동시 사용자 변경 20스레드와 조회 10스레드가 겹쳐도 커넥션 풀 교착이나 500 없이 완료된다`() {
+        val suffix = UUID.randomUUID().toString().take(6)
+        val writerCount = 20
+        val readerCount = 10
+        // 쓰기 스레드마다 독립 관리자·대상 쌍을 사용해 행 잠금 직렬화를 피하고
+        // HikariCP 커넥션 풀(기본 10)과 Caffeine 캐시 키 경합을 최대화한다.
+        val pairs = (0 until writerCount).map { idx ->
+            val adminLogin = "stress-adm-$suffix-$idx"
+            val targetLogin = "stress-usr-$suffix-$idx"
+            users.create(adminLogin, "스트레스 관리자 $idx", SystemRole.ADMIN)
+            val target = users.create(targetLogin, "스트레스 대상 $idx", SystemRole.USER)
+            Triple(adminLogin, target.id, targetLogin)
+        }
+        val targetLogins = pairs.map { it.third }
+
+        val startLatch = CountDownLatch(1)
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        val completedWrites = AtomicInteger(0)
+        val completedReads = AtomicInteger(0)
+        val serverErrors = AtomicInteger(0)
+        val unexpectedStatuses = AtomicInteger(0)
+
+        val pool = Executors.newFixedThreadPool(writerCount + readerCount)
+        val startedAt = System.nanoTime()
+        try {
+            val writerFutures = pairs.map { (adminLogin, targetId, _) ->
+                pool.submit(
+                    Callable {
+                        startLatch.await(5, TimeUnit.SECONDS)
+                        var version = 0L
+                        var makeAdmin = true
+                        while (System.nanoTime() < deadlineNanos) {
+                            val role = if (makeAdmin) "ADMIN" else "USER"
+                            val status = mvc.put("/api/v1/admin/users/$targetId/role") {
+                                header("X-Demo-User", adminLogin)
+                                header("If-Match", "\"$version\"")
+                                contentType = MediaType.APPLICATION_JSON
+                                content = """{"systemRole":"$role"}"""
+                            }.andReturn().response.status
+                            when {
+                                status == 200 -> {
+                                    version++
+                                    makeAdmin = !makeAdmin
+                                    completedWrites.incrementAndGet()
+                                }
+                                status >= 500 -> serverErrors.incrementAndGet()
+                                else -> unexpectedStatuses.incrementAndGet()
+                            }
+                        }
+                    },
+                )
+            }
+
+            val readerFutures = (0 until readerCount).map { readerIdx ->
+                pool.submit(
+                    Callable {
+                        startLatch.await(5, TimeUnit.SECONDS)
+                        var cursor = readerIdx
+                        while (System.nanoTime() < deadlineNanos) {
+                            val login = targetLogins[cursor % targetLogins.size]
+                            cursor++
+                            val status = mvc.get("/api/v1/me") {
+                                header("X-Demo-User", login)
+                            }.andReturn().response.status
+                            when {
+                                status == 200 -> completedReads.incrementAndGet()
+                                status >= 500 -> serverErrors.incrementAndGet()
+                                else -> unexpectedStatuses.incrementAndGet()
+                            }
+                        }
+                    },
+                )
+            }
+
+            startLatch.countDown()
+            (writerFutures + readerFutures).forEach { it.get(15, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+        val stressTargetIds = pairs.map { it.second }
+        jdbc.update(
+            "delete from core_audit_log where subject_id in (${stressTargetIds.joinToString(",") { "?" }})",
+            *stressTargetIds.toTypedArray(),
+        )
+        println(
+            "CACHE_STRESS_RESULT elapsedMs=$elapsedMs writes=${completedWrites.get()} reads=${completedReads.get()} " +
+                "serverErrors=${serverErrors.get()} unexpected=${unexpectedStatuses.get()}",
+        )
+        assertThat(serverErrors.get()).describedAs("HTTP 5xx count (elapsed=${elapsedMs}ms)").isZero()
+        assertThat(unexpectedStatuses.get()).describedAs("unexpected non-200 count (elapsed=${elapsedMs}ms)").isZero()
+        assertThat(completedWrites.get()).describedAs("completed writes (elapsed=${elapsedMs}ms)").isGreaterThan(0)
+        assertThat(completedReads.get()).describedAs("completed reads (elapsed=${elapsedMs}ms)").isGreaterThan(0)
+        assertThat(elapsedMs).describedAs("stress test must finish without 30s pool deadlock").isLessThan(15_000L)
     }
 
     @Test

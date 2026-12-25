@@ -93,9 +93,10 @@ class SpringCacheManagerPlmCacheProvider(
             return existing.get() as T?
         }
         misses.computeIfAbsent(cacheName) { LongAdder() }.increment()
+        val genBefore = evictionGeneration(cacheName)
         val loaded = loader()
         if (loaded != null) {
-            cache.put(key, loaded)
+            putIfCurrent(cacheName, key, loaded, genBefore)
         }
         return loaded
     }

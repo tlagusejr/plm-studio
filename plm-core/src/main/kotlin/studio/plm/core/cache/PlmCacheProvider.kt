@@ -30,6 +30,17 @@ interface PlmCacheProvider {
     /** 워밍업 등 사전 적재 용도. */
     fun put(cacheName: String, key: String, value: Any)
 
+    /**
+     * 해당 캐시 슬롯의 현재 무효화 세대가 [expectedGeneration]과 일치할 때만 값을 원자적으로 적재한다.
+     *
+     * 적재에 성공하면 `true`, 그사이 무효화가 발생해 stale 값 쓰기를 건너뛰었으면 `false`를 반환한다.
+     */
+    fun putIfCurrent(cacheName: String, key: String, value: Any, expectedGeneration: Long): Boolean {
+        if (evictionGeneration(cacheName) != expectedGeneration) return false
+        put(cacheName, key, value)
+        return true
+    }
+
     fun evict(cacheName: String, key: String)
 
     fun evictAll(cacheName: String)

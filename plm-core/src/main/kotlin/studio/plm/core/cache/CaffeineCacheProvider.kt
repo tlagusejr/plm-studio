@@ -46,17 +46,46 @@ class CaffeineCacheProvider(
     @Suppress("UNCHECKED_CAST")
     override fun <T : Any> getOrLoad(cacheName: String, key: String, loader: () -> T?): T? {
         val cache = requireCache(cacheName)
-        return cache.get(key) { loader() } as T?
+        // getIfPresent는 recordStats()/Micrometer hit·miss를 기록하되 키 잠금을 잡지 않는다.
+        // loader()(DB I/O)를 반드시 캐시 잠금 밖에서 실행해 HikariCP 커넥션 풀 ↔ 캐시 키 잠금 교착을 차단한다.
+        val hit = cache.getIfPresent(key)
+        if (hit != null) return hit as T
+
+        val genBefore = evictionGeneration(cacheName)
+        val loaded = loader()
+        if (loaded != null) {
+            putIfCurrent(cacheName, key, loaded, genBefore)
+        }
+        return loaded
     }
 
     override fun put(cacheName: String, key: String, value: Any) {
         requireCache(cacheName).put(key, value)
     }
 
+    override fun putIfCurrent(cacheName: String, key: String, value: Any, expectedGeneration: Long): Boolean {
+        val cache = requireCache(cacheName)
+        val gen = generations.getValue(cacheName)
+        var stored = false
+        cache.asMap().compute(key) { _, existing ->
+            if (gen.get() == expectedGeneration) {
+                stored = true
+                value
+            } else {
+                existing
+            }
+        }
+        return stored
+    }
+
     override fun evict(cacheName: String, key: String) {
         val cache = requireCache(cacheName)
-        generations.getValue(cacheName).incrementAndGet()
-        cache.invalidate(key)
+        val gen = generations.getValue(cacheName)
+        // 순수 인메모리 compute 안에서 세대 증가와 키 삭제를 원자적으로 수행해 putIfCurrent와 직렬화한다.
+        cache.asMap().compute(key) { _, _ ->
+            gen.incrementAndGet()
+            null
+        }
         cache.cleanUp()
     }
 

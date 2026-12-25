@@ -178,4 +178,23 @@ class AfterCommitCacheEvictorTest {
         assertThat(service.findActiveActor("admin")?.login).isEqualTo("admin")
         assertThat(provider.statsFor(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN)!!.estimatedSize).isEqualTo(1L)
     }
+
+    @Test
+    fun `getOrLoad는 loader 실행 중 동시 evict가 발생하면 stale 값을 캐시에 적재하지 않는다`() {
+        val (provider, _) = newFixture()
+        val loaded = provider.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "alice") {
+            // loader(DB I/O)가 캐시 잠금 밖에서 실행되는 동안 동시 무효화가 발생해도 교착 없이 세대가 올라간다.
+            provider.evict(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "alice")
+            "stale-v1"
+        }
+        assertThat(loaded).isEqualTo("stale-v1")
+        // 세대가 달라졌으므로 stale-v1은 캐시에 저장되지 않았고, 다음 조회가 최신 값을 로드한다.
+        var reloads = 0
+        val fresh = provider.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "alice") {
+            reloads++
+            "fresh-v2"
+        }
+        assertThat(fresh).isEqualTo("fresh-v2")
+        assertThat(reloads).isEqualTo(1)
+    }
 }
