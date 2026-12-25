@@ -557,6 +557,36 @@ describe('상신 당시 영향 근거', () => {
     expect(within(region).queryAllByRole('button')).toHaveLength(0);
   });
 
+  const steps = (count: number) => ({ steps: Array.from({ length: count }, (_, i) => step({ bomId: `bom-${i}` })) });
+  const changes = (count: number) =>
+    impactItem({
+      target: target({ entityType: 'BOM', entityId: 'B-1', number: 'B-1' }),
+      usedIn: null,
+      supersededBomRevisionIds: null,
+      lineChanges: Array.from({ length: count }, (_, i) => ({ lineKey: `k${i}`, kinds: ['ADDED' as const], before: null, after: makeLine() })),
+    });
+
+  it.each([
+    { name: '경로 3건', items: [usedPart('P-1', { usedIn: [steps(1), steps(1), steps(1)] })], collapsed: false },
+    { name: '경로 4건', items: [usedPart('P-1', { usedIn: [steps(1), steps(1), steps(1), steps(1)] })], collapsed: true },
+    { name: '3단계 경로 1건', items: [usedPart('P-1', { usedIn: [steps(3)] })], collapsed: false },
+    { name: '4단계 경로 1건', items: [usedPart('P-1', { usedIn: [steps(4)] })], collapsed: true },
+    { name: '바뀐 행 3건', items: [changes(3)], collapsed: false },
+    { name: '바뀐 행 4건', items: [changes(4)], collapsed: true },
+    { name: '두 대상의 경로 1건과 바뀐 행 2건', items: [usedPart('P-1'), changes(2)], collapsed: false },
+    { name: '두 대상의 경로 1건과 바뀐 행 3건', items: [usedPart('P-1'), changes(3)], collapsed: true },
+  ])('대상이 한두 개일 때 $name: 접힘 $collapsed', async ({ items, collapsed }) => {
+    serveEvidence(() => evidenceResponse(items));
+    openInbox();
+
+    const region = await evidenceRegion();
+    expect(await within(region).findAllByRole('listitem', { name: / 영향$/ })).toHaveLength(items.length);
+    const toggles = within(region).queryAllByRole('button');
+    expect(toggles).toHaveLength(collapsed ? items.length : 0);
+    for (const toggle of toggles) expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(region).queryAllByRole('list', { name: /^(상위 경로|BOM 행 차이)$/ })).toHaveLength(collapsed ? 0 : items.length);
+  });
+
   it('펼친 채로 승인하면 펼친 상태가 남는다', async () => {
     serveEvidence(() => evidenceResponse([usedPart('P-1'), usedPart('P-2'), usedPart('P-3')]));
     openInbox();

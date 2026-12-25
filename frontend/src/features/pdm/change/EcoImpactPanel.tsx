@@ -22,8 +22,9 @@ import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
 /** 처음 그리는 경로·행 수와 "더 보기" 한 번에 늘리는 수. 상한(20,000단계)까지의 응답을 한꺼번에 그리지 않는다. */
 export const IMPACT_FIRST_ROWS = 20;
 export const IMPACT_MORE_ROWS = 50;
-/** 저장된 근거의 대상이 이 수 이상이면 대상마다 한 줄 요약으로 접는다. */
+/** 저장된 근거의 대상이 이 수 이상이거나 펼쳐질 행이 이 수 이상이면 대상마다 한 줄 요약으로 접는다. */
 export const IMPACT_COLLAPSE_TARGETS = 3;
+export const IMPACT_COLLAPSE_ROWS = 4;
 
 const LINK = 'text-[#0f62fe] underline underline-offset-2';
 /** 긴 번호·이름은 칸 안에서 줄을 바꾼다. */
@@ -134,13 +135,23 @@ export const EcoImpactPanel: React.FC<{
   );
 };
 
+/** 펼쳤을 때 그릴 행 수. 경로는 단계마다 한 줄씩 차지하므로 단계로 센다. */
+function openRows(items: EcoImpactItem[]): number {
+  return items.reduce(
+    (sum, item) => sum + (item.usedIn ?? []).reduce((steps, path) => steps + path.steps.length, 0) + (item.lineChanges?.length ?? 0),
+    0,
+  );
+}
+
+const shouldCollapse = (items: EcoImpactItem[]) => items.length >= IMPACT_COLLAPSE_TARGETS || openRows(items) >= IMPACT_COLLAPSE_ROWS;
+
 /** 영향의 내용만 그린다. 지금 계산한 값과 상신할 때 저장한 근거가 같이 쓴다. */
 export const EcoImpactResult: React.FC<{
   scopeId: string;
   impact: EcoImpact;
   /** 경로의 rootPartRevisionId → 품목 이름. 저장된 근거에만 있다. */
   rootPartNames?: Record<string, string> | null;
-  /** 대상이 여러 개면 한 줄 요약으로 접는다. 결재 버튼이 멀리 밀리지 않아야 하는 화면에서 쓴다. */
+  /** 대상이나 행이 많으면 한 줄 요약으로 접는다. 결재 버튼이 멀리 밀리지 않아야 하는 화면에서 쓴다. */
   collapsible?: boolean;
 }> = ({ scopeId, impact, rootPartNames = null, collapsible = false }) => (
   <>
@@ -151,7 +162,7 @@ export const EcoImpactResult: React.FC<{
     )}
     {impact.items.length === 0 ? (
       <p className="text-xs text-[#525252]">저장된 변경 대상이 없어 계산할 영향이 없습니다.</p>
-    ) : collapsible && impact.items.length >= IMPACT_COLLAPSE_TARGETS ? (
+    ) : collapsible && shouldCollapse(impact.items) ? (
       <CollapsedTargets scopeId={scopeId} items={impact.items} rootPartNames={rootPartNames} />
     ) : (
       <ul className="space-y-3">
