@@ -221,7 +221,10 @@ class EcoImpactSnapshotHttpTest : BomTreeDepthFixture() {
         val evidence = evidence(shared.eco, approvalId)
 
         val expected = mapper.readTree(stored)
-        assertThat(evidence["impact"]).isEqualTo(expected["impact"])
+        assertThat(evidence["approvalId"].asText()).isEqualTo(approvalId)
+        assertThat(evidence["ecoId"].asText()).isEqualTo(shared.eco)
+        // 형식 1의 모든 필수 필드와 값·배열 크기는 빠짐없이 일치해야 하며, 추후 허용된 선택 필드가 추가돼도 v1 필드는 깨지지 않는다.
+        assertMatchesV1(evidence["impact"], expected["impact"], "impact")
         assertThat(evidence["rootPartNames"]).isEqualTo(expected["rootPartNames"])
     }
 
@@ -284,6 +287,27 @@ class EcoImpactSnapshotHttpTest : BomTreeDepthFixture() {
     }
 
     private fun evidence(ecoId: String, approvalId: String): JsonNode = get(scope, "/ecos/$ecoId/approvals/$approvalId/impact")["item"]
+
+    /** [expected]에 있는 모든 v1 필드와 타입·값·배열 순서를 그대로 재귀 검증한다. */
+    private fun assertMatchesV1(actual: JsonNode, expected: JsonNode, path: String) {
+        when {
+            expected.isObject -> {
+                assertThat(actual.isObject).describedAs(path).isTrue()
+                expected.properties().forEach { (field, expectedValue) ->
+                    assertThat(actual.has(field)).describedAs("$path.$field").isTrue()
+                    assertMatchesV1(actual.get(field), expectedValue, "$path.$field")
+                }
+            }
+            expected.isArray -> {
+                assertThat(actual.isArray).describedAs(path).isTrue()
+                assertThat(actual.size()).describedAs(path).isEqualTo(expected.size())
+                for (i in 0 until expected.size()) {
+                    assertMatchesV1(actual[i], expected[i], "$path[$i]")
+                }
+            }
+            else -> assertThat(actual).describedAs(path).isEqualTo(expected)
+        }
+    }
 
     private fun paths(item: JsonNode): List<List<String>> = item["usedIn"].map { path -> path["steps"].map { it["rootPartNumber"].asText() } }
 

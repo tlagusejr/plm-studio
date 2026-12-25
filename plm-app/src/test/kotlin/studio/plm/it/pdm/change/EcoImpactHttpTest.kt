@@ -184,6 +184,39 @@ class EcoImpactHttpTest : BomTreeDepthFixture() {
     }
 
     @Test
+    fun `과거 EBOM 개정을 MBOM만 고정하고 최신 EBOM은 고정하지 않으면 영향 역조회 결과에서 제외된다`() {
+        val shared = Shared()
+        // C의 발행된 EBOM(A.1)을 원본으로 MBOM을 만들고 발행한다. 이 MBOM은 B의 과거 EBOM(A.1)을 고정한다.
+        val mbomC = write(
+            scope, "POST", "/boms/mbom",
+            mapOf("sourceBomId" to shared.bomC.id, "sourceRevisionId" to shared.bomC.revisionId), scope.editor, 201,
+        )
+        release(listOf("BOM" to mbomC))
+        val releasedMbom = get(scope, "/boms/${mbomC.id}")["item"]
+        assertThat(releasedMbom["revision"]["state"].asText()).isEqualTo("RELEASED")
+        assertThat(releasedMbom["source"]["ebomRevisionId"].asText()).isEqualTo(shared.bomC.revisionId)
+        assertThat(releasedMbom["lines"].single()["childBomRevisionId"].asText()).isEqualTo(shared.bomB.revisionId)
+
+        // B의 새 개정은 A를 빼고 F를 넣으며, C의 최신 EBOM은 B의 새 개정으로 갈아탄다.
+        val f = part("F")
+        release(listOf("PART" to f))
+        val secondB = repin(shared.bomB, shared.b, line(f))
+        repin(shared.bomC, shared.c, line(shared.b, secondB))
+        // D만 아직 과거 B를 고정하는 동안에는 D 경로만 나오고 MBOM 경로는 나오지 않는다.
+        val beforeRepinD = impact(shared.eco)["items"].single()
+        assertThat(paths(beforeRepinD)).containsExactly(listOf("B", "D"))
+        assertThat(superseded(beforeRepinD)).containsExactly(shared.bomB.revisionId)
+
+        // D까지 B의 새 개정으로 갈아타면 과거 B(A.1)를 고정하는 것은 발행된 MBOM뿐이다.
+        repin(shared.bomD, shared.d, line(shared.b, secondB))
+
+        val item = impact(shared.eco)["items"].single()
+        assertThat(item["status"].asText()).isEqualTo("CALCULATED")
+        assertThat(item["usedIn"]).isEmpty()
+        assertThat(superseded(item)).isEmpty()
+    }
+
+    @Test
     fun `BOM 대상은 개정 비교와 같은 직속 행 차이를 보여 준다`() {
         val shared = Shared()
         val h = part("H")

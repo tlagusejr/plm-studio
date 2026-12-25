@@ -384,12 +384,29 @@ class PartAttachmentHttpTest : PdmFixture() {
         val warm = createPart()
         open(warm, link(warm, pdfDocument()))
 
+        val smallPart = createPart()
+        val smallBytes = pdfBytes("small")
+        val smallDoc = pdfDocument(smallBytes)
+        lateinit var smallAttachmentId: String
+        val smallLinkBytes = allocatedBytes { smallAttachmentId = link(smallPart, smallDoc) }
+        var smallSent = 0L
+        val smallOpenBytes = allocatedBytes { smallSent = open(smallPart, smallAttachmentId) }
+        assertThat(smallSent).isEqualTo(smallBytes.size.toLong())
+
         val part = createPart()
         val doc = pdfDocument(ByteArray(20 * 1024 * 1024).also { pdfBytes("limit").copyInto(it) })
         lateinit var attachmentId: String
-        assertThat(allocatedBytes { attachmentId = link(part, doc) }).isLessThan(ALLOCATION_LIMIT)
+        val largeLinkBytes = allocatedBytes { attachmentId = link(part, doc) }
+        assertThat(largeLinkBytes).isLessThan(ALLOCATION_LIMIT)
+        assertThat(largeLinkBytes - smallLinkBytes)
+            .describedAs("20MiB와 작은 PDF의 link 힙 할당 증분")
+            .isLessThan(DELTA_ALLOCATION_LIMIT)
         var sent = 0L
-        assertThat(allocatedBytes { sent = open(part, attachmentId) }).isLessThan(ALLOCATION_LIMIT)
+        val largeOpenBytes = allocatedBytes { sent = open(part, attachmentId) }
+        assertThat(largeOpenBytes).isLessThan(ALLOCATION_LIMIT)
+        assertThat(largeOpenBytes - smallOpenBytes)
+            .describedAs("20MiB와 작은 PDF의 open 힙 할당 증분")
+            .isLessThan(DELTA_ALLOCATION_LIMIT)
         assertThat(sent).isEqualTo(20L * 1024 * 1024)
 
         // 기록보다 커진 저장 파일은 읽기 전에 크기로 거절한다.
@@ -584,5 +601,7 @@ class PartAttachmentHttpTest : PdmFixture() {
         // 앞서 돈 테스트에 따라 같은 코드의 할당량이 바뀌어 8MiB를 가끔 넘었다.
         // 파일이 20MiB라 통째로 올리면 12MiB로도 여전히 실패한다.
         const val ALLOCATION_LIMIT = 12L * 1024 * 1024
+        /** 작은 PDF 대비 20MiB PDF 처리 시 허용하는 힙 할당 증분 상한(20MiB보다 훨씬 작음). */
+        const val DELTA_ALLOCATION_LIMIT = 4L * 1024 * 1024
     }
 }
