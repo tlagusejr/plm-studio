@@ -59,7 +59,7 @@ function install(diff: (req: MockRequest) => Response, extra?: (req: MockRequest
   return requests;
 }
 
-const panel = () => <MbomSourceDiffPanel scopeId="scope-1" bomId="mbom-1" mbomRevisionId="m-a1" lines={mbomLines} />;
+const panel = () => <MbomSourceDiffPanel scopeId="scope-1" bomId="mbom-1" mbomRevisionId="m-a1" scopeVersion={9} lines={mbomLines} />;
 
 afterEach(() => {
   vi.restoreAllMocks();

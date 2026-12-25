@@ -1,6 +1,12 @@
 import type { Violation } from './types';
 
+/** 게이트에 지정한 PDM 개정의 위반. entityId가 품목·BOM이라 산출물 화면으로 연결하지 않는다. */
+export function isPdmTargetViolation(v: Violation): boolean {
+  return v.field === 'pdmTargets';
+}
+
 export function violationToUrl(projectId: string, v: Violation): string | null {
+  if (isPdmTargetViolation(v)) return null;
   const base = `/projects/${encodeURIComponent(projectId)}`;
 
   switch (v.code) {
@@ -37,6 +43,7 @@ export function violationToUrl(projectId: string, v: Violation): string | null {
 }
 
 export function isNavigableViolation(v: Violation): boolean {
+  if (isPdmTargetViolation(v)) return false;
   return (
     v.code === 'REQUIRED_DELIVERABLE_MISSING' ||
     v.code === 'DELIVERABLE_NOT_APPROVED' ||

@@ -9,10 +9,12 @@ import {
   VIOLATION_LABELS,
 } from '../../../api/labels';
 import type { Gate, GateCheck, Member, Project, Violation } from '../../../api/types';
+import { isNavigableViolation } from '../../../api/violations';
 import { Button, ErrorBanner, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useApproverSelection } from '../common/useApproverSelection';
 import { GateBaselinePanel } from './GateBaselinePanel';
+import { GatePdmTargets } from './GatePdmTargets';
 
 interface GatesTabProps {
   project: Project;
@@ -150,7 +152,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         {sortedGates.map((gate) => {
           const check = checkResults[gate.id];
-          const violations = check ? check.violations : gate.violations;
+          // 확인한 뒤 PDM 대상 등을 바꿔 게이트를 새로 읽었으면 예전 확인 결과를 쓰지 않는다.
+          const violations = check && check.projectVersion >= gatesVersion ? check.violations : gate.violations;
           const isCurrent = gate.status === 'OPEN' || gate.status === 'IN_REVIEW';
 
           return (
@@ -229,6 +232,18 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                   </div>
                 )}
 
+                {isCurrent && (
+                  <GatePdmTargets
+                    projectId={project.id}
+                    gate={gate}
+                    gatesVersion={gatesVersion}
+                    violations={violations}
+                    canEdit={gate.status === 'OPEN' && isPm && !isReadOnly}
+                    onRemoteVersionDetected={onRemoteVersionDetected}
+                    onReloadAll={onReloadAll}
+                  />
+                )}
+
                 {/* Violations / Readiness */}
                 {isCurrent && (
                   <div className="border-t border-[#e0e0e0] pt-3 space-y-2">
@@ -255,14 +270,16 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                               {VIOLATION_LABELS[v.code] ?? v.code}
                             </p>
                             <p className="text-[#161616] mt-0.5">{v.message}</p>
-                            <button
-                              type="button"
-                              data-testid={`violation-deeplink-${v.code}${v.entityId ? `-${v.entityId}` : ''}`}
-                              onClick={() => onNavigateViolation(v)}
-                              className="mt-1.5 text-[#0f62fe] hover:underline inline-flex items-center gap-1 font-medium"
-                            >
-                              해당 항목으로 이동 <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                            </button>
+                            {isNavigableViolation(v) && (
+                              <button
+                                type="button"
+                                data-testid={`violation-deeplink-${v.code}${v.entityId ? `-${v.entityId}` : ''}`}
+                                onClick={() => onNavigateViolation(v)}
+                                className="mt-1.5 text-[#0f62fe] hover:underline inline-flex items-center gap-1 font-medium"
+                              >
+                                해당 항목으로 이동 <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            )}
                           </li>
                         ))}
                       </ul>

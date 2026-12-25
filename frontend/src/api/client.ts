@@ -18,6 +18,10 @@ import type {
   GateBaseline,
   GateCheck,
   GateList,
+  GatePdmBaseline,
+  GatePdmTargetCreate,
+  GatePdmTargetList,
+  GatePdmTargetWriteResult,
   LinkList,
   MemberList,
   MemberPut,
@@ -326,7 +330,7 @@ export const plmApi = {
     );
   },
 
-  // Gates (4)
+  // Gates (7)
   listGates(projectId: string, ctx: RequestContext): Promise<GateList> {
     return requestJson<GateList>(`/projects/${encodeURIComponent(projectId)}/gates`, { ctx });
   },
@@ -336,10 +340,40 @@ export const plmApi = {
       { ctx },
     );
   },
-  getGateBaseline(projectId: string, gateId: string, ctx: RequestContext): Promise<GateBaseline> {
-    return requestJson<GateBaseline>(
+  getGateBaseline(projectId: string, gateId: string, ctx: RequestContext): Promise<GateBaseline | GatePdmBaseline> {
+    return requestJson<GateBaseline | GatePdmBaseline>(
       `/projects/${encodeURIComponent(projectId)}/gates/${encodeURIComponent(gateId)}/baseline`,
       { ctx },
+    );
+  },
+  listGatePdmTargets(projectId: string, gateId: string, ctx: RequestContext): Promise<GatePdmTargetList> {
+    return requestJson<GatePdmTargetList>(
+      `/projects/${encodeURIComponent(projectId)}/gates/${encodeURIComponent(gateId)}/pdm-targets`,
+      { ctx },
+    );
+  },
+  addGatePdmTarget(
+    projectId: string,
+    gateId: string,
+    payload: GatePdmTargetCreate,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<GatePdmTargetWriteResult> {
+    return requestJson<GatePdmTargetWriteResult>(
+      `/projects/${encodeURIComponent(projectId)}/gates/${encodeURIComponent(gateId)}/pdm-targets`,
+      { method: 'POST', body: payload, ifMatchVersion: version, ctx },
+    );
+  },
+  deleteGatePdmTarget(
+    projectId: string,
+    gateId: string,
+    targetId: string,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<DeleteWriteResult> {
+    return requestJson<DeleteWriteResult>(
+      `/projects/${encodeURIComponent(projectId)}/gates/${encodeURIComponent(gateId)}/pdm-targets/${encodeURIComponent(targetId)}`,
+      { method: 'DELETE', ifMatchVersion: version, ctx },
     );
   },
   submitGate(projectId: string, gateId: string, payload: SubmitRequest, version: number, ctx: RequestContext): Promise<ApprovalWriteResult> {

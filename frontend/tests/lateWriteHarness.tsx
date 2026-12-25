@@ -226,6 +226,9 @@ export class FakeBackend {
     if (method === 'GET') {
       if (!section) return json(s.project);
       if (section === 'members') return json({ projectVersion: version(), items: s.members });
+      if (section === 'gates' && sub === 'pdm-targets') {
+        return json({ projectVersion: version(), items: [], hasRestrictedItems: false });
+      }
       if (section === 'gates') return json({ projectVersion: version(), items: s.gates });
       if (section === 'wbs') return json({ projectVersion: version(), progress: 0, tasks: s.tasks, dependencies: [] });
       if (section === 'tickets') return json({ projectVersion: version(), items: s.tickets });
