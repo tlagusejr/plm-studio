@@ -11,9 +11,16 @@ import studio.plm.app.web.ExpectedVersionArgumentResolver
 @Configuration
 class WebConfiguration(private val actorInterceptor: ActorInterceptor) : WebMvcConfigurer {
 
-    /** /api/v1 전체를 보호한다. 공개 경로는 데모 사용자 목록 하나이며 꺼지면 컨트롤러가 404를 낸다. */
+    /** /api/v1 전체를 보호한다. 공개 경로는 인증 진입점과 데모 사용자 목록뿐이다. */
     override fun addInterceptors(registry: InterceptorRegistry) {
-        registry.addInterceptor(actorInterceptor).addPathPatterns("/api/v1/**").excludePathPatterns("/api/v1/demo/users")
+        registry.addInterceptor(actorInterceptor)
+            .addPathPatterns("/api/v1/**")
+            .excludePathPatterns(
+                "/api/v1/demo/users",
+                "/api/v1/auth/mode",
+                "/api/v1/auth/login",
+                "/api/v1/auth/logout",
+            )
     }
 
     override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {

@@ -1,17 +1,32 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, isAbortError, plmApi, toApiError, type RequestContext } from '../api/client';
+import { authApi, type AuthUser } from '../api/auth';
+import {
+  ApiError,
+  isAbortError,
+  plmApi,
+  setUnauthenticatedListener,
+  toApiError,
+  type RequestContext,
+} from '../api/client';
 import type { Project, User, UserList } from '../api/types';
 
 const STORAGE_KEY = 'plm_studio_demo_user';
+const SESSION_EXPIRED_MESSAGE = '세션이 만료되었거나 종료되었습니다. 다시 로그인해 주세요.';
+const LOGOUT_FAILED_MESSAGE = '로그아웃하지 못했습니다. 다시 시도하세요.';
 
 export interface SessionContextValue {
   demoUsers: User[];
   demoAvailable: boolean;
   demoLoading: boolean;
+  /** 초기 데모 모드 판별이 끝났는지 여부. */
+  authModeReady: boolean;
   /** 전환 목록과 비활성 사용자의 이름을 다시 읽는다. 실패하면 기존 목록을 두고 false를 준다. */
   refreshDemoUsers: () => Promise<boolean>;
   currentLogin: string;
   currentUser: User | null;
+  mustChangePassword: boolean;
+  authNotice: string | null;
+  clearAuthNotice: () => void;
   meLoading: boolean;
   meError: ApiError | null;
   /** 지금 사용자의 역할과 프로젝트 목록을 다시 읽는다. */
@@ -20,6 +35,9 @@ export interface SessionContextValue {
   projects: Project[];
   refreshProjects: () => Promise<Project[]>;
   switchUser: (login: string) => void;
+  loginWithPassword: (login: string, password: string) => Promise<AuthUser>;
+  logout: () => Promise<void>;
+  markPasswordChanged: (updatedUser?: AuthUser) => void;
   getRequestContext: () => RequestContext;
   userDisplayName: (userId: string | null | undefined) => string;
   /** 비활성으로 확인된 사용자인지. 서버가 비활성 목록을 주지 않으면 아무도 비활성으로 보지 않는다. */
@@ -46,6 +64,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const [inactiveUsers, setInactiveUsers] = useState<User[]>([]);
   const [demoAvailable, setDemoAvailable] = useState<boolean>(true);
   const [demoLoading, setDemoLoading] = useState<boolean>(true);
+  const [authModeReady, setAuthModeReady] = useState<boolean>(initialLogin !== undefined);
   const [{ initial: resolvedInitialLogin, fromStorage }] = useState(() => {
     if (initialLogin !== undefined) return { initial: initialLogin, fromStorage: false };
     const saved = readSavedLogin();
@@ -53,6 +72,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   });
   const [currentLogin, setCurrentLogin] = useState<string>(resolvedInitialLogin);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [mustChangePassword, setMustChangePassword] = useState<boolean>(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [meLoading, setMeLoading] = useState<boolean>(true);
   const [meError, setMeError] = useState<ApiError | null>(null);
   const [meReadCount, setMeReadCount] = useState<number>(0);
@@ -62,15 +83,20 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const abortControllerRef = useRef<AbortController>(new AbortController());
   const epochRef = useRef<number>(0);
   const loginRef = useRef<string>(currentLogin);
+  const currentUserRef = useRef<User | null>(null);
+  const demoAvailableRef = useRef<boolean>(true);
   const hasExplicitLoginRef = useRef<boolean>(fromStorage);
   const demoRequestRef = useRef<number>(0);
   const demoAppliedRef = useRef<number>(0);
+  const skipNextAuthFetchRef = useRef<boolean>(false);
 
   loginRef.current = currentLogin;
+  currentUserRef.current = currentUser;
+  demoAvailableRef.current = demoAvailable;
 
   const getRequestContext = useCallback((): RequestContext => {
     return {
-      demoUser: loginRef.current,
+      demoUser: demoAvailableRef.current ? loginRef.current : undefined,
       signal: abortControllerRef.current.signal,
     };
   }, []);
@@ -79,7 +105,15 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const applyDemoUsers = useCallback((request: number, list: UserList) => {
     if (request < demoAppliedRef.current) return;
     demoAppliedRef.current = request;
+    demoAvailableRef.current = true;
     setDemoAvailable(true);
+    setDemoUsers(list.items);
+    setInactiveUsers(list.inactiveItems ?? []);
+  }, []);
+
+  const applyAuthUsers = useCallback((request: number, list: UserList) => {
+    if (request < demoAppliedRef.current) return;
+    demoAppliedRef.current = request;
     setDemoUsers(list.items);
     setInactiveUsers(list.inactiveItems ?? []);
   }, []);
@@ -87,14 +121,43 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const refreshDemoUsers = useCallback(async (): Promise<boolean> => {
     const request = ++demoRequestRef.current;
     try {
-      applyDemoUsers(request, await plmApi.listDemoUsers());
+      if (demoAvailableRef.current) {
+        applyDemoUsers(request, await plmApi.listDemoUsers());
+      } else {
+        applyAuthUsers(request, await authApi.listUsers(abortControllerRef.current.signal));
+      }
       return true;
     } catch {
       return false;
     }
-  }, [applyDemoUsers]);
+  }, [applyDemoUsers, applyAuthUsers]);
 
-  // Load demo users once on mount
+  // 실로그인 모드에서 사용 중 보호 API가 401을 받으면 즉시 세션을 비우고 LoginPage로 전환한다.
+  useEffect(() => {
+    setUnauthenticatedListener((path) => {
+      if (demoAvailableRef.current) return;
+      if (path === '/auth/login' || path === '/auth/logout' || path === '/auth/me') return;
+      if (!currentUserRef.current) return;
+
+      abortControllerRef.current.abort();
+      abortControllerRef.current = new AbortController();
+      epochRef.current += 1;
+      skipNextAuthFetchRef.current = true;
+      currentUserRef.current = null;
+      setCurrentUser(null);
+      setMustChangePassword(false);
+      setProjects([]);
+      setDemoUsers([]);
+      setInactiveUsers([]);
+      setMeError(null);
+      setMeLoading(false);
+      setAuthNotice(SESSION_EXPIRED_MESSAGE);
+      setSessionEpoch(epochRef.current);
+    });
+    return () => setUnauthenticatedListener(null);
+  }, []);
+
+  // Load demo users once on mount to detect whether demo mode is enabled
   useEffect(() => {
     const ctrl = new AbortController();
     let active = true;
@@ -120,12 +183,16 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       .catch((err) => {
         if (!active || isAbortError(err)) return;
         if (err instanceof ApiError && err.status === 404) {
+          demoAvailableRef.current = false;
           setDemoAvailable(false);
           setDemoUsers([]);
         }
       })
       .finally(() => {
-        if (active) setDemoLoading(false);
+        if (active) {
+          setDemoLoading(false);
+          setAuthModeReady(true);
+        }
       });
 
     return () => {
@@ -148,8 +215,60 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     }
   }, [getRequestContext]);
 
-  // Fetch /me and project list whenever currentLogin or sessionEpoch changes, or refreshMe is called
+  // Fetch /me (demo mode) or /auth/me (real auth mode) after auth mode is ready
   useEffect(() => {
+    if (!authModeReady) return;
+
+    if (!demoAvailable) {
+      if (skipNextAuthFetchRef.current) {
+        skipNextAuthFetchRef.current = false;
+        return;
+      }
+      const epoch = epochRef.current;
+      const signal = abortControllerRef.current.signal;
+      setMeLoading(true);
+      setMeError(null);
+
+      authApi
+        .getMe(signal)
+        .then((user) => {
+          if (epochRef.current !== epoch) return;
+          loginRef.current = user.login;
+          currentUserRef.current = user;
+          setCurrentLogin(user.login);
+          setCurrentUser(user);
+          setMustChangePassword(Boolean(user.mustChangePassword));
+          setMeError(null);
+          void refreshProjects();
+          void refreshDemoUsers();
+        })
+        .catch((err) => {
+          if (isAbortError(err) || epochRef.current !== epoch) return;
+          const hadUser = currentUserRef.current !== null;
+          currentUserRef.current = null;
+          setCurrentUser(null);
+          setMustChangePassword(false);
+          setProjects([]);
+          setDemoUsers([]);
+          setInactiveUsers([]);
+          const apiErr = toApiError(err);
+          if (apiErr.status === 401) {
+            setMeError(null);
+            if (hadUser) {
+              setAuthNotice(SESSION_EXPIRED_MESSAGE);
+            }
+          } else {
+            setMeError(apiErr);
+          }
+        })
+        .finally(() => {
+          if (epochRef.current === epoch) {
+            setMeLoading(false);
+          }
+        });
+      return;
+    }
+
     const epoch = epochRef.current;
     const ctx = getRequestContext();
     setMeLoading(true);
@@ -159,12 +278,16 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       .getMe(ctx)
       .then((user) => {
         if (epochRef.current !== epoch) return;
+        currentUserRef.current = user;
         setCurrentUser(user);
+        setMustChangePassword(false);
         setMeError(null);
       })
       .catch((err) => {
         if (isAbortError(err) || epochRef.current !== epoch) return;
+        currentUserRef.current = null;
         setCurrentUser(null);
+        setMustChangePassword(false);
         setMeError(toApiError(err));
       })
       .finally(() => {
@@ -174,9 +297,14 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       });
 
     void refreshProjects();
-  }, [currentLogin, sessionEpoch, meReadCount, getRequestContext, refreshProjects]);
+  }, [authModeReady, demoAvailable, currentLogin, sessionEpoch, meReadCount, getRequestContext, refreshProjects, refreshDemoUsers]);
 
-  const refreshMe = useCallback(() => setMeReadCount((n) => n + 1), []);
+  const refreshMe = useCallback(() => {
+    skipNextAuthFetchRef.current = false;
+    setMeReadCount((n) => n + 1);
+  }, []);
+
+  const clearAuthNotice = useCallback(() => setAuthNotice(null), []);
 
   const switchUser = useCallback((nextLogin: string) => {
     const normalized = nextLogin.trim().toLowerCase();
@@ -188,8 +316,10 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     epochRef.current += 1;
 
     // 3. Clear cached project list & user immediately
+    currentUserRef.current = null;
     setProjects([]);
     setCurrentUser(null);
+    setMustChangePassword(false);
     setMeError(null);
 
     // 4. Persist to sessionStorage
@@ -203,6 +333,68 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     loginRef.current = normalized;
     setCurrentLogin(normalized);
     setSessionEpoch(epochRef.current);
+  }, []);
+
+  const loginWithPassword = useCallback(
+    async (login: string, password: string): Promise<AuthUser> => {
+      const user = await authApi.login({ login, password });
+      abortControllerRef.current.abort();
+      abortControllerRef.current = new AbortController();
+      epochRef.current += 1;
+      skipNextAuthFetchRef.current = true;
+      loginRef.current = user.login;
+      currentUserRef.current = user;
+      setCurrentLogin(user.login);
+      setCurrentUser(user);
+      setMustChangePassword(Boolean(user.mustChangePassword));
+      setAuthNotice(null);
+      setMeError(null);
+      setMeLoading(false);
+      setSessionEpoch(epochRef.current);
+      void refreshProjects();
+      void refreshDemoUsers();
+      return user;
+    },
+    [refreshProjects, refreshDemoUsers],
+  );
+
+  const logout = useCallback(async (): Promise<void> => {
+    try {
+      await authApi.logout();
+    } catch (err) {
+      const apiErr = toApiError(err);
+      // 401은 이미 세션이 없거나 만료된 상태이므로 로그아웃 완료로 처리하고, 그 외 오류는 로그인 상태를 유지한 채 알린다.
+      if (apiErr.status !== 401) {
+        throw new ApiError(apiErr.status, {
+          code: apiErr.code,
+          message: LOGOUT_FAILED_MESSAGE,
+          traceId: apiErr.traceId,
+          violations: apiErr.violations,
+        });
+      }
+    }
+    abortControllerRef.current.abort();
+    abortControllerRef.current = new AbortController();
+    epochRef.current += 1;
+    skipNextAuthFetchRef.current = true;
+    currentUserRef.current = null;
+    setProjects([]);
+    setDemoUsers([]);
+    setInactiveUsers([]);
+    setCurrentUser(null);
+    setMustChangePassword(false);
+    setAuthNotice(null);
+    setMeError(null);
+    setMeLoading(false);
+    setSessionEpoch(epochRef.current);
+  }, []);
+
+  const markPasswordChanged = useCallback((updatedUser?: AuthUser) => {
+    setMustChangePassword(false);
+    if (updatedUser) {
+      currentUserRef.current = updatedUser;
+      setCurrentUser(updatedUser);
+    }
   }, []);
 
   const userDisplayName = useCallback(
@@ -223,9 +415,13 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       demoUsers,
       demoAvailable,
       demoLoading,
+      authModeReady,
       refreshDemoUsers,
       currentLogin,
       currentUser,
+      mustChangePassword,
+      authNotice,
+      clearAuthNotice,
       meLoading,
       meError,
       refreshMe,
@@ -233,6 +429,9 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       projects,
       refreshProjects,
       switchUser,
+      loginWithPassword,
+      logout,
+      markPasswordChanged,
       getRequestContext,
       userDisplayName,
       isInactiveUser,
@@ -241,9 +440,13 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       demoUsers,
       demoAvailable,
       demoLoading,
+      authModeReady,
       refreshDemoUsers,
       currentLogin,
       currentUser,
+      mustChangePassword,
+      authNotice,
+      clearAuthNotice,
       meLoading,
       meError,
       refreshMe,
@@ -251,6 +454,9 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       projects,
       refreshProjects,
       switchUser,
+      loginWithPassword,
+      logout,
+      markPasswordChanged,
       getRequestContext,
       userDisplayName,
       isInactiveUser,

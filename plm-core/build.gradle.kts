@@ -10,6 +10,7 @@ dependencies {
     implementation(libs.caffeine)
     implementation(libs.micrometer.core)
     implementation(libs.kotlin.reflect)
+    implementation(libs.spring.security.crypto)
 
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.junit.jupiter)

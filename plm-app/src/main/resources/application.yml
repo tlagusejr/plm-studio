@@ -78,6 +78,15 @@ plm:
   demo-mode:
     enabled: false
     seed: false
+  auth:
+    bcrypt-strength: ${PLM_AUTH_BCRYPT_STRENGTH:10}
+    session-ttl-hours: ${PLM_AUTH_SESSION_TTL_HOURS:12}
+    cookie-secure: ${PLM_AUTH_COOKIE_SECURE:false}
+    max-failed-attempts: ${PLM_AUTH_MAX_FAILED_ATTEMPTS:5}
+    lock-minutes: ${PLM_AUTH_LOCK_MINUTES:15}
+    bootstrap-admin-login: ${PLM_BOOTSTRAP_ADMIN_LOGIN:}
+    bootstrap-admin-password: ${PLM_BOOTSTRAP_ADMIN_PASSWORD:}
+    demo-password: ${PLM_DEMO_PASSWORD:}
   observability:
     slow-request-threshold-ms: ${PLM_SLOW_REQUEST_THRESHOLD_MS:1000}
     ring-buffer-size: ${PLM_OBSERVABILITY_BUFFER_SIZE:100}

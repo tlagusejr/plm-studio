@@ -22,7 +22,15 @@ import studio.plm.core.user.UserWork
 import studio.plm.core.user.UserWorkService
 import studio.plm.pms.api.ItemsResponse
 
-data class AdminUserCreate(val login: String, val displayName: String, val systemRole: SystemRole)
+data class AdminUserCreate(
+    val login: String,
+    val displayName: String,
+    val systemRole: SystemRole,
+    val initialPassword: String? = null,
+) {
+    override fun toString(): String =
+        "AdminUserCreate(login=$login, displayName=$displayName, systemRole=$systemRole, initialPassword=***)"
+}
 
 data class AdminUserRolePut(val systemRole: SystemRole)
 
@@ -46,7 +54,7 @@ class AdminUserController(private val users: UserAdminService, private val work:
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
     fun create(actor: Actor, @RequestBody input: AdminUserCreate): AdminUser =
-        users.create(actor, input.login, input.displayName, input.systemRole)
+        users.create(actor, input.login, input.displayName, input.systemRole, input.initialPassword)
 
     @PutMapping("/users/{userId}/role")
     fun putRole(@PathVariable userId: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: AdminUserRolePut): AdminUser =

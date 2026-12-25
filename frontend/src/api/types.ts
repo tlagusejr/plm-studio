@@ -130,6 +130,7 @@ export interface AdminUserCreate {
   login: string;
   displayName: string;
   systemRole: SystemRole;
+  initialPassword?: string;
 }
 
 export type UserWorkKind = 'SOLE_MANAGER' | 'DECISION' | 'SUBMISSION' | 'CHECKOUT' | 'OWNERSHIP' | 'ASSIGNMENT';

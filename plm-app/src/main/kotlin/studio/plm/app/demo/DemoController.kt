@@ -1,8 +1,11 @@
 package studio.plm.app.demo
 
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import studio.plm.app.auth.AuthCookieSupport
 import studio.plm.app.config.DemoModeProperties
 import studio.plm.core.common.PlmException
 import studio.plm.core.user.Actor
@@ -14,12 +17,23 @@ data class DemoUsersResponse(val items: List<UserView>, val inactiveItems: List<
 
 @RestController
 @RequestMapping("/api/v1")
-class DemoController(private val demo: DemoModeProperties, private val users: UserService) {
+class DemoController(
+    private val demo: DemoModeProperties,
+    private val users: UserService,
+    private val cookies: AuthCookieSupport,
+) {
 
-    /** 데모 모드에서만 공개한다. 꺼져 있으면 존재를 드러내지 않고 404다. */
+    /**
+     * 데모 모드에서만 공개한다. 꺼져 있으면 존재를 드러내지 않고 404다.
+     * 이전 실로그인 모드의 PLM_SESSION·PLM_CSRF 쿠키가 남아 있으면 유효 여부와 상관없이 삭제 쿠키를 내려
+     * 로컬 데모 전환 상자가 이전 쿠키 사용자에 덮이거나 401에 갇히지 않게 한다.
+     */
     @GetMapping("/demo/users")
-    fun demoUsers(): DemoUsersResponse {
+    fun demoUsers(request: HttpServletRequest, response: HttpServletResponse): DemoUsersResponse {
         if (!demo.enabled) throw PlmException.notFound("요청한 경로를 찾을 수 없습니다.")
+        if (cookies.hasAuthCookies(request)) {
+            cookies.clearAuthCookies(response)
+        }
         val (active, inactive) = users.listByActive()
         return DemoUsersResponse(active, inactive)
     }

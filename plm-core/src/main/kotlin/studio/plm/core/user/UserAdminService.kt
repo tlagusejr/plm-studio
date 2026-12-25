@@ -6,6 +6,10 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.audit.AuditView
+import studio.plm.core.auth.CoreAuthSessionRepository
+import studio.plm.core.auth.CoreUserCredential
+import studio.plm.core.auth.CoreUserCredentialRepository
+import studio.plm.core.auth.PasswordHasher
 import studio.plm.core.cache.AfterCommitCacheEvictor
 import studio.plm.core.cache.CacheAdminService
 import studio.plm.core.common.EntityIds
@@ -14,6 +18,8 @@ import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ScopeRef
 import studio.plm.core.event.TransactionGuard
+import studio.plm.core.time.nowUtc
+import java.time.Clock
 
 /** 관리자 화면의 사용자. version은 사용자마다 따로이며 다음 쓰기의 If-Match 값이다. */
 data class AdminUser(
@@ -36,7 +42,11 @@ class UserAdminService(
     private val users: CoreUserRepository,
     private val creator: UserService,
     private val audit: AuditLogService,
+    private val authSessions: CoreAuthSessionRepository,
+    private val credentials: CoreUserCredentialRepository,
+    private val passwordHasher: PasswordHasher,
     private val cacheEvictor: AfterCommitCacheEvictor,
+    private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) {
     private val tx = TransactionTemplate(transactionManager)
@@ -54,12 +64,35 @@ class UserAdminService(
         return audit.listScopes(ModuleCodes.CORE, ADMIN_AUDIT_SCOPES)
     }
 
-    fun create(actor: Actor, login: String, displayName: String, systemRole: SystemRole): AdminUser {
+    fun create(
+        actor: Actor,
+        login: String,
+        displayName: String,
+        systemRole: SystemRole,
+        initialPassword: String? = null,
+    ): AdminUser {
         UserService.requireValid(login, displayName)
+        val rawPassword = initialPassword?.takeIf { it.isNotEmpty() }
+        val passwordHash = if (rawPassword != null) {
+            passwordHasher.validatePolicy(rawPassword, "initialPassword")
+            passwordHasher.encode(rawPassword)
+        } else {
+            null
+        }
         return write(actor) {
             lock(actor)
             val id = creator.create(login, displayName, systemRole).id
             val user = users.findById(id).orElseThrow()
+            if (passwordHash != null) {
+                credentials.saveAndFlush(
+                    CoreUserCredential(
+                        userId = user.id,
+                        passwordHash = passwordHash,
+                        mustChangePassword = true,
+                        passwordUpdatedAt = clock.nowUtc(),
+                    ),
+                )
+            }
             record(actor, user, "USER_CREATED", null, "login=${user.login}, role=${user.systemRole}")
             user
         }
@@ -79,6 +112,7 @@ class UserAdminService(
                 Change("USER_REACTIVATED", INACTIVE, ACTIVE)
             } else {
                 user.deactivate()
+                authSessions.revokeAllActiveByUserId(user.id, clock.nowUtc())
                 Change("USER_DEACTIVATED", ACTIVE, INACTIVE)
             }
         }

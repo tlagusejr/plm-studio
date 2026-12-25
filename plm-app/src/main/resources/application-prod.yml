@@ -12,6 +12,9 @@ plm:
   demo-mode:
     enabled: false
     seed: false
+  auth:
+    bcrypt-strength: ${PLM_AUTH_BCRYPT_STRENGTH:12}
+    cookie-secure: ${PLM_AUTH_COOKIE_SECURE:true}
   pdm:
     vault:
       enabled: false

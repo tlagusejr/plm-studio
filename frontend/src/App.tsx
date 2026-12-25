@@ -1,9 +1,10 @@
 import React, { Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { LoadingState } from './components/CarbonUI';
-import { SessionProvider } from './context/SessionContext';
+import { SessionProvider, useSession } from './context/SessionContext';
 import { UnsavedChangesProvider } from './context/UnsavedChangesContext';
 import { AdminPage } from './features/admin/AdminPage';
+import { LoginPage } from './features/auth/LoginPage';
 import { PdmEcnPage } from './features/pdm/change/PdmEcnPage';
 import { PdmEcoPage } from './features/pdm/change/PdmEcoPage';
 import { PdmEcrPage } from './features/pdm/change/PdmEcrPage';
@@ -20,8 +21,31 @@ import { AppShell } from './shell/AppShell';
 // D 파일 부재로 다른 라우트 테스트가 깨지지 않게 하며, 실제 경로는 features/pdm/bom/PdmBomPage가 연결한다.
 const PdmBomPage = React.lazy(() => import('./features/pdm/bom/PdmBomPage'));
 
-export const AppRoutes: React.FC = () => (
-  <UnsavedChangesProvider>
+const AppContent: React.FC = () => {
+  const { demoAvailable, authModeReady, meLoading, currentUser } = useSession();
+
+  if (!authModeReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#f4f4f4] p-4">
+        <LoadingState label="인증 상태를 확인하는 중입니다..." />
+      </div>
+    );
+  }
+
+  if (!demoAvailable) {
+    if (meLoading) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#f4f4f4] p-4">
+          <LoadingState label="로그인 세션을 확인하는 중입니다..." />
+        </div>
+      );
+    }
+    if (!currentUser) {
+      return <LoginPage />;
+    }
+  }
+
+  return (
     <AppShell>
       <Routes>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -53,6 +77,13 @@ export const AppRoutes: React.FC = () => (
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </AppShell>
+  );
+};
+
+/** UnsavedChangesProvider는 첫 렌더에 마운트되어 BrowserRouter보다 먼저 popstate 리스너를 등록해야 한다. */
+export const AppRoutes: React.FC = () => (
+  <UnsavedChangesProvider>
+    <AppContent />
   </UnsavedChangesProvider>
 );
 
