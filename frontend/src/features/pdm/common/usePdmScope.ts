@@ -1,7 +1,8 @@
-﻿import { useCallback, useMemo } from 'react';
+﻿import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { pdmApi } from '../../../api/pdm';
 import type { PdmScope } from '../../../api/types';
+import { useSession } from '../../../context/SessionContext';
 import { useScopedQuery, type ScopedQuery } from '../../../hooks';
 
 export const PDM_ENTITY_PARAMS = [
@@ -28,9 +29,12 @@ export interface PdmScopeState {
 
 /**
  * 접근 가능한 PDM 범위 목록을 공통 조회 훅으로 읽고 URL의 `scope` 파라미터로 선택을 유지한다.
- * 사용자가 바뀌면 훅의 target key가 달라져 이전 사용자의 목록이 같은 렌더에서 사라진다.
+ * URL에 `scope`가 없더라도 같은 사용자가 직전에 보던 범위가 새 목록에 남아 있으면 그대로 두어,
+ * 앞선 코드의 범위가 추가될 때 편집 중이던 화면이 바뀌지 않게 한다.
+ * 사용자가 바뀌면 훅의 target key와 세션 키가 달라져 이전 사용자의 목록과 선택이 같은 렌더에서 사라진다.
  */
 export function usePdmScope(): PdmScopeState {
+  const { sessionEpoch, currentLogin } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = useScopedQuery({
     scopeId: null,
@@ -38,12 +42,28 @@ export function usePdmScope(): PdmScopeState {
     load: (ctx) => pdmApi.listScopes(ctx),
   });
 
+  const sessionKey = `${sessionEpoch}:${currentLogin}`;
+  const [lastScope, setLastScope] = useState<{ sessionKey: string; scopeId: string | null }>({
+    sessionKey,
+    scopeId: null,
+  });
+  const lastScopeId = lastScope.sessionKey === sessionKey ? lastScope.scopeId : null;
+
   const scopes = useMemo(() => query.data?.items ?? [], [query.data]);
   const requested = searchParams.get('scope');
   const scope = useMemo(
-    () => scopes.find((item) => item.id === requested) ?? scopes[0] ?? null,
-    [scopes, requested],
+    () =>
+      scopes.find((item) => item.id === requested) ??
+      (lastScopeId ? scopes.find((item) => item.id === lastScopeId) : undefined) ??
+      scopes[0] ??
+      null,
+    [scopes, requested, lastScopeId],
   );
+
+  const nextScopeId = scope?.id ?? null;
+  if (lastScope.sessionKey !== sessionKey || lastScope.scopeId !== nextScopeId) {
+    setLastScope({ sessionKey, scopeId: nextScopeId });
+  }
 
   const selectScope = useCallback(
     (scopeId: string) => {

@@ -413,3 +413,149 @@ describe('브라우저의 뒤로 가기', () => {
     expect(input).toHaveValue('고친 내용');
   });
 });
+
+describe('주소에 scope가 없을 때 범위 목록 재조회', () => {
+  function setupScopeReloadServer(initialByUser: Record<string, ReturnType<typeof makeScope>[]>) {
+    const byUser: Record<string, ReturnType<typeof makeScope>[]> = Object.fromEntries(
+      Object.entries(initialByUser).map(([login, items]) => [login, [...items]]),
+    );
+    const sortByCode = (items: ReturnType<typeof makeScope>[]) =>
+      [...items].sort((a, b) => a.code.localeCompare(b.code));
+    let seq = 0;
+
+    installMockFetch((req) => {
+      const login = (req.demoUser ?? 'pm').toLowerCase();
+      if (req.pathname === '/api/v1/pdm/scopes') {
+        if (req.method === 'POST') {
+          seq += 1;
+          const created = makeScope({
+            id: `scope-created-${seq}`,
+            code: req.body.code,
+            name: req.body.name,
+            scopeVersion: 0,
+          });
+          byUser[login] = sortByCode([...(byUser[login] ?? []), created]);
+          return jsonResponse(created, 201);
+        }
+        return jsonResponse({ items: sortByCode(byUser[login] ?? []) });
+      }
+      const match = /^\/api\/v1\/pdm\/scopes\/([^/]+)(\/.*)$/.exec(req.pathname);
+      if (!match) return undefined;
+      const [, scopeId, rest] = match;
+      if (rest === '/parts') {
+        const items = scopeId === 'scope-1' ? [PART.item('item-1'), PART.item('item-2')] : [];
+        return jsonResponse({ scopeVersion: 5, items });
+      }
+      if (rest === '/parts/item-1') {
+        if (scopeId !== 'scope-1') return apiErrorResponse(404, 'NOT_FOUND', '품목을 찾을 수 없습니다.');
+        return jsonResponse({ scopeVersion: 5, item: PART.item('item-1') });
+      }
+      if (rest === '/members') return jsonResponse({ scopeVersion: 5, items: [] });
+      if (req.method === 'GET') return jsonResponse({ scopeVersion: 5, items: [] });
+      return undefined;
+    });
+
+    return {
+      setScopes: (login: string, items: ReturnType<typeof makeScope>[]) => {
+        byUser[login] = sortByCode(items);
+      },
+      addScope: (login: string, scope: ReturnType<typeof makeScope>) => {
+        byUser[login] = sortByCode([...(byUser[login] ?? []), scope]);
+      },
+    };
+  }
+
+  it('UNSAVED-13 주소에 scope가 없을 때 앞선 코드의 범위가 생겨도 초안이 남는다', async () => {
+    const scope1 = makeScope({ id: 'scope-1', code: 'PDM-001', name: '첫 범위', scopeVersion: 5 });
+    const scope2 = makeScope({ id: 'scope-2', code: 'PDM-002', name: '둘째 범위', scopeVersion: 5 });
+    const server = setupScopeReloadServer({ pm: [scope1, scope2] });
+
+    renderWithProviders(<><AppRoutes /><Where /></>, { entries: ['/pdm/parts'], login: 'pm' });
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('pdm-part-row-item-1'));
+    const input = await screen.findByTestId('pdm-part-edit-name');
+    await settle();
+    expect(where()).toBe('/pdm/parts?part=item-1');
+    expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1');
+
+    edit(input, '고친 내용');
+
+    // 1) 새 범위 만들기: 앞선 코드(AAA-001)가 목록 맨 앞에 생겨도 초안과 범위가 그대로다.
+    await user.click(screen.getByTestId('pdm-open-create-scope-btn'));
+    await user.type(screen.getByTestId('pdm-scope-code-input'), 'AAA-001');
+    await user.type(screen.getByTestId('pdm-scope-name-input'), '앞선 새 범위');
+    await user.click(screen.getByTestId('pdm-create-scope-submit'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-create-scope-modal')).not.toBeInTheDocument());
+    await settle();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1');
+    expect(where()).toBe('/pdm/parts?part=item-1');
+    expect(screen.getByTestId('pdm-part-edit-name')).toBe(input);
+    expect(input).toHaveValue('고친 내용');
+
+    // 2) 범위 새로고침: 더 앞선 코드(000-002)가 추가돼도 초안과 범위가 그대로다.
+    server.addScope('pm', makeScope({ id: 'scope-002', code: '000-002', name: '초대된 범위', scopeVersion: 1 }));
+    await user.click(screen.getByTestId('pdm-scope-refresh-btn'));
+    await waitFor(() =>
+      expect(within(screen.getByTestId('pdm-scope-select')).getByRole('option', { name: /000-002/ })).toBeInTheDocument(),
+    );
+    await settle();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1');
+    expect(screen.getByTestId('pdm-part-edit-name')).toBe(input);
+    expect(input).toHaveValue('고친 내용');
+
+    // 3) 멤버·감사 열기: 더 앞선 코드(000-001)가 추가돼도 초안과 범위가 그대로다.
+    server.addScope('pm', makeScope({ id: 'scope-001', code: '000-001', name: '더 앞선 범위', scopeVersion: 1 }));
+    await user.click(screen.getByTestId('pdm-open-manage-scope-btn'));
+    const manageModal = await screen.findByTestId('pdm-scope-manage-modal');
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('pdm-scope-select')).getByRole('option', { name: /000-001/, hidden: true }),
+      ).toBeInTheDocument(),
+    );
+    await settle();
+    expect(manageModal).toHaveTextContent('PDM-001');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('pdm-scope-manage-modal')).not.toBeInTheDocument());
+    expect(dialog()).not.toBeInTheDocument();
+    expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1');
+    expect(screen.getByTestId('pdm-part-edit-name')).toBe(input);
+    expect(input).toHaveValue('고친 내용');
+  });
+
+  it('UNSAVED-14 사용자를 바꾸면 이전 사용자의 범위가 남지 않고 새 사용자의 첫 범위를 보여 준다', async () => {
+    const scope0 = makeScope({ id: 'scope-0', code: 'AAA-001', name: 'QA 첫 범위', scopeVersion: 1 });
+    const scope1 = makeScope({ id: 'scope-1', code: 'PDM-001', name: '공통 범위', scopeVersion: 5 });
+    setupScopeReloadServer({
+      pm: [scope1],
+      qa: [scope0, scope1],
+    });
+
+    renderWithProviders(<><AppRoutes /><Where /></>, { entries: ['/pdm/parts'], login: 'pm' });
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1'));
+
+    await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-0'));
+    expect(where()).toBe('/pdm/parts');
+  });
+
+  it('UNSAVED-15 보여 주던 범위가 목록에서 빠지면 남은 첫 범위로 옮기고, 범위가 없으면 빈 화면을 보여 준다', async () => {
+    const scope1 = makeScope({ id: 'scope-1', code: 'PDM-001', name: '첫 범위', scopeVersion: 5 });
+    const scope2 = makeScope({ id: 'scope-2', code: 'PDM-002', name: '둘째 범위', scopeVersion: 5 });
+    const server = setupScopeReloadServer({ pm: [scope1, scope2] });
+
+    renderWithProviders(<><AppRoutes /><Where /></>, { entries: ['/pdm/parts'], login: 'pm' });
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-1'));
+
+    server.setScopes('pm', [scope2]);
+    await user.click(screen.getByTestId('pdm-scope-refresh-btn'));
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-select')).toHaveValue('scope-2'));
+
+    server.setScopes('pm', []);
+    await user.click(screen.getByTestId('pdm-scope-refresh-btn'));
+    expect(await screen.findByText('접근 가능한 PDM 범위가 없습니다.')).toBeInTheDocument();
+  });
+});
