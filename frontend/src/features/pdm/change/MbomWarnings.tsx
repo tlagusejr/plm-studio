@@ -43,7 +43,7 @@ export interface MbomTarget {
 interface Counts {
   /** 원본 없음 행. */
   unmapped: number;
-  /** 수량이 다른 대응 묶음. 비교할 수 없는 묶음은 세지 않는다. */
+  /** 수량이 다른 묶음에 든 MBOM 행. MBOM 화면과 같은 수이며 비교할 수 없는 묶음의 행은 세지 않는다. */
   different: number;
   /** 연결되지 않은 원본 행. */
   unmappedSource: number;
@@ -54,7 +54,7 @@ type Outcome = { kind: 'ok'; counts: Counts } | { kind: 'failed' } | { kind: 'fo
 const failure = (error: unknown): Outcome => ({ kind: error instanceof ApiError && error.status === 403 ? 'forbidden' : 'failed' });
 const hasWarning = ({ unmapped, different, unmappedSource }: Counts) => unmapped + different + unmappedSource > 0;
 const countsText = ({ unmapped, different, unmappedSource }: Counts) =>
-  `원본 없음 ${unmapped}행 · 수량 차이 ${different}묶음 · 연결되지 않은 원본 ${unmappedSource}행`;
+  `원본 없음 ${unmapped}행 · 수량 차이 ${different}행 · 연결되지 않은 원본 ${unmappedSource}행`;
 
 function countsOf(bom: BomDetail): Counts | null {
   const { unmappedLineKeys, unmappedSourceLineKeys, quantityComparisons } = bom;
@@ -62,7 +62,7 @@ function countsOf(bom: BomDetail): Counts | null {
   if (!unmappedLineKeys || !unmappedSourceLineKeys || !quantityComparisons) return null;
   return {
     unmapped: unmappedLineKeys.length,
-    different: quantityComparisons.filter(({ state }) => state === 'DIFFERENT').length,
+    different: quantityComparisons.reduce((sum, { state, lineKeys }) => (state === 'DIFFERENT' ? sum + lineKeys.length : sum), 0),
     unmappedSource: unmappedSourceLineKeys.length,
   };
 }
