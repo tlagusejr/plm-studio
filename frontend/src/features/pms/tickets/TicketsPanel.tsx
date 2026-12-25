@@ -21,6 +21,7 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useMemberChoices } from '../../../hooks';
 
 interface TicketsPanelProps {
   project: Project;
@@ -176,7 +177,10 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   }, [gates]);
 
   const linkableGates = useMemo(() => gates.filter((g) => g.status !== 'PASSED'), [gates]);
-  const ownerCandidates = useMemo(() => members.filter((m) => m.role === 'PM' || m.role === 'MEMBER'), [members]);
+  const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
+  const owners = useMemo(() => members.filter((m) => m.role === 'PM' || m.role === 'MEMBER'), [members]);
+  const ownerCandidates = selectable(owners, ownerId, editing?.ownerId);
+  const rechooseOwner = rechooseMessage([ownerId], editing?.ownerId);
 
   const canCreate = !isReadOnly && (isPm || isMember);
   const canEditTicket = (t: Ticket) => !isReadOnly && (isPm || (isMember && t.ownerId === currentUser?.id));
@@ -188,7 +192,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setKind('ISSUE');
     setTitle('');
     setDescription('');
-    setOwnerId(isPm ? (ownerCandidates[0]?.userId ?? currentUser?.id ?? '') : (currentUser?.id ?? ''));
+    setOwnerId(isPm ? (selectable(owners)[0]?.userId ?? currentUser?.id ?? '') : (currentUser?.id ?? ''));
     setGateId(linkableGates.find((g) => g.status === 'OPEN')?.id ?? '');
     setSeverity('MEDIUM');
     setBlocking(false);
@@ -263,7 +267,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           patch.status = status;
         }
         if (isPm) {
-          patch.ownerId = ownerId;
+          if (!keepsInactive(ownerId, editing.ownerId)) patch.ownerId = ownerId;
           patch.gateId = gateId || null;
           patch.blocking = blocking;
         }
@@ -275,6 +279,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
       if (onReloadProject) await onReloadProject();
     } catch (err) {
       if (isAbortError(err) || !isSameForm()) return;
+      recheckAfter(err);
       setError(err instanceof ApiError ? err : String(err));
     } finally {
       if (isSameForm()) setSaving(false);
@@ -534,6 +539,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
       >
         <form onSubmit={handleSave} className="space-y-4">
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
+          <ErrorBanner error={rechooseOwner} />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -657,7 +663,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
               >
                 {ownerCandidates.map((m) => (
                   <option key={m.userId} value={m.userId}>
-                    {m.displayName}
+                    {memberLabel(m)}
                   </option>
                 ))}
               </select>
@@ -736,7 +742,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             <Button variant="tertiary" onClick={() => setModalOpen(false)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={saving} data-testid="save-ticket-btn">
+            <Button type="submit" variant="primary" disabled={saving || rechooseOwner !== null} data-testid="save-ticket-btn">
               {saving ? '저장 중...' : editing ? '티켓 저장' : '티켓 등록'}
             </Button>
           </div>

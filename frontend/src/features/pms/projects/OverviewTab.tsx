@@ -6,6 +6,7 @@ import { formatUtcDateTime, ROLE_LABELS } from '../../../api/labels';
 import type { Audit, Member, ModuleLink, Project, ProjectRole, Violation } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useMemberChoices } from '../../../hooks';
 import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
 
 interface OverviewTabProps {
@@ -36,7 +37,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   onReloadAll,
   onNavigateViolation,
 }) => {
-  const { demoUsers, sessionEpoch, getRequestContext, userDisplayName } = useSession();
+  const { demoUsers, sessionEpoch, getRequestContext, userDisplayName, isInactiveUser } = useSession();
+  const { memberLabel, recheckAfter } = useMemberChoices();
 
   // Form fields bound strictly to the rendered snapshot's version (formBaseVersion)
   const [name, setName] = useState(project.name);
@@ -237,6 +239,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       await onReloadAll();
     } catch (err) {
       if (isAbortError(err)) return;
+      recheckAfter(err);
       setActionError(err instanceof ApiError ? err : String(err));
     } finally {
       setMemberBusy(false);
@@ -452,7 +455,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   return (
                     <tr key={m.userId} className="border-b border-[#e0e0e0]" data-testid={`member-row-${m.userId}`}>
                       <td className="py-2.5 px-3 font-medium text-[#161616]">
-                        {m.displayName}
+                        {memberLabel(m)}
                         {isOwner && (
                           <span className="ml-2 text-[11px] text-[#0f62fe] border border-[#0f62fe] px-1">소유자</span>
                         )}
@@ -481,7 +484,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                       </td>
                       {isPm && !isReadOnly && (
                         <td className="py-2.5 px-3 text-right">
-                          {isOwner && project.cancelOwnerId && canCancelProject ? (
+                          {isOwner && project.cancelOwnerId && canCancelProject && !isInactiveUser(m.userId) ? (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -496,7 +499,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                             <span className="text-[#525252]">고정</span>
                           ) : (
                             <div className="flex justify-end gap-1">
-                              {m.role === 'PM' && (
+                              {m.role === 'PM' && !isInactiveUser(m.userId) && (
                                 <Button
                                   variant="ghost"
                                   size="sm"

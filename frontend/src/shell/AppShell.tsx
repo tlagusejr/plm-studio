@@ -8,10 +8,12 @@ import {
   FileText,
   FolderKanban,
   GitBranch,
+  History,
   Home,
   Layers,
   Menu,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { STAGE_LABELS } from '../api/labels';
@@ -25,6 +27,11 @@ const PDM_NAV = [
   { to: '/pdm/ecr', label: 'ECR', icon: ClipboardList },
   { to: '/pdm/eco', label: 'ECO', icon: GitBranch },
   { to: '/pdm/ecn', label: 'ECN', icon: CheckSquare },
+];
+
+const ADMIN_NAV = [
+  { to: '/admin/users', label: '사용자', icon: Users },
+  { to: '/admin/audit', label: '변경 기록', icon: History },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -144,6 +151,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             })}
           </div>
         </div>
+
+        {currentUser?.systemRole === 'ADMIN' && (
+          <div className="border-t border-[#e0e0e0] pt-4" data-testid="admin-nav">
+            <p className="px-4 pb-2 text-xs font-semibold text-[#525252]">관리자</p>
+            <div className="space-y-0.5">
+              {ADMIN_NAV.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink key={item.to} to={item.to} className={navLinkClass}>
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {item.label}
+                    </span>
+                  </NavLink>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="border-t border-[#e0e0e0] bg-[#161616] text-white px-4 py-3 text-xs">

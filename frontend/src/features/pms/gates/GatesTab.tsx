@@ -63,6 +63,9 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     setApproverIds: setSelectedApprovers,
     eligibleApprovers,
     toggleApprover,
+    approverLabel,
+    rechooseApprovers,
+    recheckAfter,
   } = useApproverSelection(members, currentUser?.id);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | string | null>(null);
@@ -120,6 +123,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
       await onReloadAll();
     } catch (err) {
       if (isAbortError(err) || !isSameForm()) return;
+      recheckAfter(err);
       setError(err instanceof ApiError ? err : String(err));
     } finally {
       if (isSameForm()) setSubmitting(false);
@@ -336,6 +340,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
       >
         <form onSubmit={handleSubmitGate} className="space-y-4">
           <ErrorBanner error={error} onDismiss={() => setError(null)} onViolationClick={onNavigateViolation} />
+          <ErrorBanner error={rechooseApprovers} />
 
           {eligibleApprovers.length === 0 ? (
             <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 text-xs text-[#525252]">
@@ -362,7 +367,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                           onChange={() => toggleApprover(m.userId)}
                           data-testid={`gate-approver-checkbox-${m.userId}`}
                         />
-                        <span className="font-medium text-[#161616]">{m.displayName}</span>
+                        <span className="font-medium text-[#161616]">{approverLabel(m)}</span>
                       </span>
                       {checked ? (
                         <StatusBadge tone="info" label={`${idx + 1}차 결재`} />
@@ -383,7 +388,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
             <Button
               type="submit"
               variant="primary"
-              disabled={submitting || selectedApprovers.length === 0}
+              disabled={submitting || selectedApprovers.length === 0 || rechooseApprovers !== null}
               data-testid="confirm-submit-gate-btn"
             >
               {submitting ? '상신 중...' : '결재 상신'}

@@ -13,6 +13,7 @@ import type {
   ProjectRole,
   ProjectStatus,
   RevisionStatus,
+  SystemRole,
   TicketKind,
   TicketSeverity,
   TicketStatus,
@@ -44,6 +45,11 @@ export const ROLE_LABELS: Record<ProjectRole, string> = {
   MEMBER: '담당자',
   APPROVER: '결재자',
   VIEWER: '조회자',
+};
+
+export const SYSTEM_ROLE_LABELS: Record<SystemRole, string> = {
+  ADMIN: '관리자 (ADMIN)',
+  USER: '일반 사용자 (USER)',
 };
 
 export const GATE_STATUS_LABELS: Record<GateStatus, string> = {

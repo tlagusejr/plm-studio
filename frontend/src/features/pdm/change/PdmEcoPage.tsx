@@ -23,7 +23,7 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
+import { useMemberChoices, useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
 import { draftConflict } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -1071,6 +1071,7 @@ const EcoSubmitModal: React.FC<{
   onSubmitted: () => Promise<void> | void;
 }> = ({ open, onClose, scoped, ecoId, baseVersion, onSubmitted }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
+  const { selectable, memberLabel, rechooseMessage, recheckAfter } = useMemberChoices();
   const [selected, setSelected] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -1093,7 +1094,11 @@ const EcoSubmitModal: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, sessionEpoch, ecoId]);
 
-  const approvers = (membersQuery.data?.items ?? []).filter((m) => m.role === 'APPROVER');
+  const approvers = selectable(
+    (membersQuery.data?.items ?? []).filter((m) => m.role === 'APPROVER'),
+    ...selected,
+  );
+  const rechooseApprovers = rechooseMessage(selected);
 
   const submit = async () => {
     setFormError(null);
@@ -1108,6 +1113,8 @@ const EcoSubmitModal: React.FC<{
     const outcome = await submitMutation.run({ approverIds: selected }, baseVersion);
     if (outcome.kind === 'applied') {
       await onSubmitted();
+    } else if (outcome.kind === 'failed') {
+      recheckAfter(outcome.error);
     }
   };
 
@@ -1116,6 +1123,7 @@ const EcoSubmitModal: React.FC<{
       <div className="space-y-4">
         <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
         <ErrorBanner error={toDisplayError(submitMutation.error)} />
+        <ErrorBanner error={rechooseApprovers} />
         {formError && (
           <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-eco-submit-error">
             {formError}
@@ -1149,7 +1157,7 @@ const EcoSubmitModal: React.FC<{
                       }
                     />
                     <span>
-                      {member.displayName} ({member.userId})
+                      {memberLabel(member)} ({member.userId})
                       {self ? ' · 자기결재 불가' : ''}
                     </span>
                   </label>
@@ -1171,7 +1179,7 @@ const EcoSubmitModal: React.FC<{
           <Button
             variant="primary"
             size="md"
-            disabled={submitMutation.pending || baseVersion === null}
+            disabled={submitMutation.pending || baseVersion === null || rechooseApprovers !== null}
             data-testid="pdm-eco-submit-confirm"
             onClick={() => void submit()}
           >

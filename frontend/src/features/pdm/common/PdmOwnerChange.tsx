@@ -5,7 +5,7 @@ import { pdmApi } from '../../../api/pdm';
 import type { PdmOwnedEntityType, PdmOwner, PdmScope, PdmWriteResponse } from '../../../api/types';
 import { Button, ErrorBanner, LoadingState, Modal } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { useMemberChoices, useScopedMutation, useScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError } from './pdmHelpers';
 import { pdmPermissions } from './usePdmScope';
 
@@ -28,6 +28,7 @@ export const PdmOwnerChange: React.FC<{
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [open, setOpen] = useState(false);
   const [nextOwnerId, setNextOwnerId] = useState('');
+  const { selectable, memberLabel, rechooseMessage, recheckAfter } = useMemberChoices();
 
   useEffect(() => {
     setOpen(false);
@@ -48,9 +49,13 @@ export const PdmOwnerChange: React.FC<{
 
   if (!pdmPermissions(scoped, currentUser?.id).canChangeOwner(ownerId)) return null;
 
-  const candidates = (membersQuery.data?.items ?? []).filter(
-    (m) => m.userId !== ownerId && (m.role === 'MANAGER' || (m.role === 'EDITOR' && entityType !== 'SCOPE')),
+  const candidates = selectable(
+    (membersQuery.data?.items ?? []).filter(
+      (m) => m.userId !== ownerId && (m.role === 'MANAGER' || (m.role === 'EDITOR' && entityType !== 'SCOPE')),
+    ),
+    nextOwnerId,
   );
+  const rechooseOwner = rechooseMessage([nextOwnerId]);
   const close = () => {
     setOpen(false);
     setNextOwnerId('');
@@ -61,8 +66,9 @@ export const PdmOwnerChange: React.FC<{
     if (outcome.kind === 'applied') {
       close();
       await onChanged();
-    } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
-      await onChanged();
+    } else if (outcome.kind === 'failed') {
+      recheckAfter(outcome.error);
+      if (isStaleVersion(outcome.error)) await onChanged();
     }
   };
 
@@ -70,6 +76,7 @@ export const PdmOwnerChange: React.FC<{
     <div className="space-y-4">
       <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
       <ErrorBanner error={toDisplayError(change.error)} onDismiss={change.clearError} />
+      <ErrorBanner error={rechooseOwner} />
       <p className="text-xs text-[#525252]">현재 소유자 {userDisplayName(ownerId)}</p>
       {membersQuery.status === 'loading' ? (
         <LoadingState label="멤버를 불러오는 중입니다..." />
@@ -88,7 +95,7 @@ export const PdmOwnerChange: React.FC<{
             <option value="">{candidates.length === 0 ? '넘길 수 있는 멤버 없음' : '멤버 선택'}</option>
             {candidates.map((m) => (
               <option key={m.userId} value={m.userId}>
-                {m.displayName} ({PDM_ROLE_LABELS[m.role]})
+                {memberLabel(m)} ({PDM_ROLE_LABELS[m.role]})
               </option>
             ))}
           </select>
@@ -105,7 +112,7 @@ export const PdmOwnerChange: React.FC<{
           variant="primary"
           size="md"
           data-testid="pdm-owner-change-submit"
-          disabled={!nextOwnerId || change.pending}
+          disabled={!nextOwnerId || change.pending || rechooseOwner !== null}
           onClick={() => void submit()}
         >
           {change.pending ? '바꾸는 중...' : '소유자 변경'}

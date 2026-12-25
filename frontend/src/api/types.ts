@@ -110,7 +110,51 @@ export interface User {
 }
 
 export interface UserList {
+  /** 활성 사용자. 전환 목록과 멤버 선택에는 이것만 쓴다. */
   items: User[];
+  /** 비활성 사용자. 이름을 보여 주고 선택지에서 빼는 데만 쓴다. 이 값을 주지 않는 서버에서는 빈 목록으로 읽는다. */
+  inactiveItems?: User[];
+}
+
+export interface AdminUser extends User {
+  active: boolean;
+  /** 사용자마다 따로 오르는 버전. If-Match로 보낸다. */
+  version: number;
+}
+
+export interface AdminUserList {
+  items: AdminUser[];
+}
+
+export interface AdminUserCreate {
+  login: string;
+  displayName: string;
+  systemRole: SystemRole;
+}
+
+export type UserWorkKind = 'SOLE_MANAGER' | 'DECISION' | 'SUBMISSION' | 'CHECKOUT' | 'OWNERSHIP' | 'ASSIGNMENT';
+
+export interface UserWorkItem {
+  subjectRef: ArtifactRef;
+  scopeRef: { module: string; id: string };
+  title: string;
+  /** 프로젝트 코드나 PDM 범위 코드. 결재는 null이다. */
+  context: string | null;
+}
+
+export interface UserWorkGroup {
+  kind: UserWorkKind;
+  module: string;
+  entityType: string;
+  /** 전체 개수. samples는 이 가운데 최대 5건이다. */
+  total: number;
+  samples: UserWorkItem[];
+}
+
+export interface UserWork {
+  userId: string;
+  /** 0건인 묶음은 오지 않는다. */
+  groups: UserWorkGroup[];
 }
 
 export interface Project {
@@ -479,6 +523,11 @@ export interface Audit {
 
 export interface AuditList {
   projectVersion: number;
+  items: Audit[];
+}
+
+/** 사용자 변경 기록. 프로젝트에 속하지 않아 projectVersion이 없다. */
+export interface AdminAuditList {
   items: Audit[];
 }
 

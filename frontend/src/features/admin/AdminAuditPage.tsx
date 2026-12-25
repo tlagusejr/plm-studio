@@ -1,0 +1,97 @@
+import React from 'react';
+import { adminApi } from '../../api/admin';
+import { formatUtcDateTime, SYSTEM_ROLE_LABELS } from '../../api/labels';
+import type { AdminAuditList, AdminUserList, Audit } from '../../api/types';
+import { Button, EmptyState, ErrorBanner, LoadingState, TableScroll } from '../../components/CarbonUI';
+import { useSession } from '../../context/SessionContext';
+import { useScopedQuery } from '../../hooks';
+import { toDisplayError } from '../pdm/common/pdmHelpers';
+import { useForbidden } from './useForbidden';
+
+const roleLabel = (role: string | null): string =>
+  role === 'ADMIN' || role === 'USER' ? SYSTEM_ROLE_LABELS[role] : (role ?? '—');
+
+function describe({ action, beforeState, afterState }: Audit): string {
+  switch (action) {
+    case 'USER_CREATED': {
+      const created = /^login=(.*), role=(.*)$/.exec(afterState ?? '');
+      return created ? `사용자 추가: login ${created[1]}, 역할 ${roleLabel(created[2])}` : `사용자 추가: ${afterState ?? '—'}`;
+    }
+    case 'USER_ROLE_CHANGED':
+      return `역할 변경: ${roleLabel(beforeState)} → ${roleLabel(afterState)}`;
+    case 'USER_DEACTIVATED':
+      return '비활성화';
+    case 'USER_REACTIVATED':
+      return '재활성화';
+    default:
+      // 모르는 action은 숨기지 않고 받은 그대로 보여 준다.
+      return beforeState || afterState ? `${action}: ${beforeState ?? '—'} → ${afterState ?? '—'}` : action;
+  }
+}
+
+export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbidden }) => {
+  const { userDisplayName } = useSession();
+  const auditQuery = useScopedQuery<AdminAuditList>({ scopeId: null, targetId: 'admin-audit', load: adminApi.listAudit });
+  const usersQuery = useScopedQuery<AdminUserList>({ scopeId: null, targetId: 'admin-audit-users', load: adminApi.listUsers });
+  useForbidden(onForbidden, auditQuery.error, usersQuery.error);
+
+  const nameOf = (userId: string) => {
+    const user = usersQuery.data?.items.find((u) => u.id === userId);
+    return user ? `${user.displayName} (${user.login})` : userDisplayName(userId);
+  };
+  const loading = auditQuery.status === 'loading' || usersQuery.status === 'loading';
+  const items = auditQuery.data?.items;
+
+  return (
+    <div className="space-y-4" data-testid="admin-audit-page">
+      <p className="text-xs text-[#525252]">최근 200건</p>
+      {auditQuery.error !== null && (
+        <div className="space-y-2">
+          <ErrorBanner error={toDisplayError(auditQuery.error)} />
+          <Button variant="tertiary" size="sm" onClick={() => void auditQuery.reload()}>
+            변경 기록 다시 읽기
+          </Button>
+        </div>
+      )}
+      {usersQuery.error !== null && (
+        <div className="space-y-2">
+          <p className="text-xs text-[#161616]">사용자 목록을 읽지 못해 일부 이름이 ID로 보일 수 있습니다.</p>
+          <ErrorBanner error={toDisplayError(usersQuery.error)} />
+          <Button variant="tertiary" size="sm" onClick={() => void usersQuery.reload()}>
+            사용자 이름 다시 읽기
+          </Button>
+        </div>
+      )}
+      {loading ? (
+        <LoadingState label="변경 기록을 불러오는 중입니다..." />
+      ) : items && items.length === 0 ? (
+        <EmptyState title="변경 기록이 없습니다." />
+      ) : (
+        items && (
+          <TableScroll label="변경 기록 표" className="border border-[#e0e0e0] bg-white">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+                  <th className="py-2.5 px-4 font-semibold">시각 (UTC)</th>
+                  <th className="py-2.5 px-4 font-semibold">한 사람</th>
+                  <th className="py-2.5 px-4 font-semibold">대상</th>
+                  <th className="py-2.5 px-4 font-semibold">내용</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((audit) => (
+                  <tr key={audit.id} className="border-b border-[#e0e0e0]" data-testid={`admin-audit-row-${audit.id}`}>
+                    <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">{formatUtcDateTime(audit.occurredAt)}</td>
+                    <td className="cell-name py-3 px-4">{nameOf(audit.actorId)}</td>
+                    <td className="cell-name py-3 px-4">{nameOf(audit.subjectRef.entityId)}</td>
+                    <td className="cell-name py-3 px-4">{describe(audit)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        )
+      )}
+    </div>
+  );
+};
