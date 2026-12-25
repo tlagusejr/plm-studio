@@ -31,7 +31,8 @@ class EcoImpactService(
         return PdmItemResponse(scope.version, impactOf(eco))
     }
 
-    private fun impactOf(eco: PdmEco): EcoImpact {
+    /** 지금 저장된 대상과 최신 발행본으로 계산한다. 조회 권한과 필요한 잠금은 호출자가 맡는다. */
+    internal fun impactOf(eco: PdmEco): EcoImpact {
         val stored = items.findAllByEcoIdOrderBySortNoAscIdAsc(eco.id)
         val comparable = views.toReleaseItems(stored).filter { it.fromRevisionId != null }.groupBy { it.entityType }
         val usages = source.usagesOfReleased(eco.scopeId, comparable[PdmRefs.PART].orEmpty())

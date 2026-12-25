@@ -1,5 +1,7 @@
 package studio.plm.pdm.api
 
+import java.time.Instant
+
 /** ECO 대상 하나의 영향 계산 결과. */
 enum class EcoImpactStatus {
     /** 모두 계산했다. 경로가 비면 어떤 BOM의 최신 발행본도 직접이나 하위를 거쳐 쓰지 않는다는 뜻이다. */
@@ -33,6 +35,17 @@ data class EcoImpact(
     /** 전개 상한에 걸려 [EcoImpactStatus.PARTIAL]인 대상이 있다. */
     val partial: Boolean,
     val items: List<EcoImpactItem>,
+)
+
+/** 상신할 때 저장한 영향 근거. 저장 당시의 번호, 이름, 개정 표시, 상태를 그대로 보여 준다. */
+data class EcoImpactEvidence(
+    val approvalId: String,
+    val ecoId: String,
+    val submittedAt: Instant,
+    /** 이 기능이 생기기 전에 상신한 결재면 null이다. 영향이 없다는 뜻이 아니라 근거가 없다는 뜻이다. */
+    val impact: EcoImpact?,
+    /** [impact]의 경로에 나오는 루트 품목 개정 ID → 이름. 근거가 없으면 null이다. */
+    val rootPartNames: Map<String, String>?,
 )
 
 /**
