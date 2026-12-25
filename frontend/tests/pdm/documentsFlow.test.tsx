@@ -9,7 +9,7 @@ import {
   jsonResponse,
   makeRevision,
   makeScope,
-  removeBlobUrlMocks,
+  removeBlobUrlMocksAfterTest,
   renderWithProviders,
   type MockRequest,
 } from './testUtils';
@@ -126,92 +126,89 @@ describe('Document checkout/checkin/history flows', () => {
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
     Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
+    removeBlobUrlMocksAfterTest();
 
-    try {
-      renderWithProviders(<PdmDocumentsPage />, {
-        entries: ['/pdm/documents?scope=scope-1&doc=doc-1'],
-        login: 'pm',
-      });
+    renderWithProviders(<PdmDocumentsPage />, {
+      entries: ['/pdm/documents?scope=scope-1&doc=doc-1'],
+      login: 'pm',
+    });
 
-      expect(await screen.findByDisplayValue('조립 도면')).toBeInTheDocument();
-      const user = userEvent.setup();
+    expect(await screen.findByDisplayValue('조립 도면')).toBeInTheDocument();
+    const user = userEvent.setup();
 
-      // 1) 체크아웃 경합 409
-      await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
-      await waitFor(() => {
-        expect(screen.getByTestId('api-error-banner')).toHaveTextContent('CHECKOUT_CONFLICT');
-      });
-      expect(checkoutCalls).toHaveLength(1);
-      expect(checkoutCalls[0].ifMatch).toBe('"5"');
+    // 1) 체크아웃 경합 409
+    await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('api-error-banner')).toHaveTextContent('CHECKOUT_CONFLICT');
+    });
+    expect(checkoutCalls).toHaveLength(1);
+    expect(checkoutCalls[0].ifMatch).toBe('"5"');
 
-      // 2) 재시도 성공 → 체크아웃 정보 표시
-      await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
-      await screen.findByTestId('pdm-doc-checkout-info');
-      expect(screen.getByTestId('pdm-doc-checkout-info')).toHaveTextContent('박피엠');
-      expect(checkoutCalls[1].ifMatch).toBe('"5"');
+    // 2) 재시도 성공 → 체크아웃 정보 표시
+    await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
+    await screen.findByTestId('pdm-doc-checkout-info');
+    expect(screen.getByTestId('pdm-doc-checkout-info')).toHaveTextContent('박피엠');
+    expect(checkoutCalls[1].ifMatch).toBe('"5"');
 
-      // 3) 체크아웃 취소
-      await user.click(screen.getByTestId('pdm-doc-cancel-checkout-btn'));
-      await waitFor(() => {
-        expect(screen.queryByTestId('pdm-doc-checkout-info')).not.toBeInTheDocument();
-      });
+    // 3) 체크아웃 취소
+    await user.click(screen.getByTestId('pdm-doc-cancel-checkout-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('pdm-doc-checkout-info')).not.toBeInTheDocument();
+    });
 
-      // 4) 다시 체크아웃 후 20MB 초과 파일은 요청 전에 거부
-      await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
-      await screen.findByTestId('pdm-doc-checkin-form');
-      const bigFile = new File(['x'], 'big.bin', { type: 'application/octet-stream' });
-      Object.defineProperty(bigFile, 'size', { value: 20 * 1024 * 1024 + 1 });
-      const fileInput = screen.getByTestId('pdm-doc-checkin-file') as HTMLInputElement;
-      await user.upload(fileInput, bigFile);
-      await user.click(screen.getByTestId('pdm-doc-checkin-submit'));
-      expect(await screen.findByTestId('pdm-doc-validation-error')).toHaveTextContent('FILE_TOO_LARGE');
-      expect(checkinCalls).toHaveLength(0);
+    // 4) 다시 체크아웃 후 20MB 초과 파일은 요청 전에 거부
+    await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
+    await screen.findByTestId('pdm-doc-checkin-form');
+    const bigFile = new File(['x'], 'big.bin', { type: 'application/octet-stream' });
+    Object.defineProperty(bigFile, 'size', { value: 20 * 1024 * 1024 + 1 });
+    const fileInput = screen.getByTestId('pdm-doc-checkin-file') as HTMLInputElement;
+    await user.upload(fileInput, bigFile);
+    await user.click(screen.getByTestId('pdm-doc-checkin-submit'));
+    expect(await screen.findByTestId('pdm-doc-validation-error')).toHaveTextContent('FILE_TOO_LARGE');
+    expect(checkinCalls).toHaveLength(0);
 
-      // 5) 첫 체크인 multipart
-      const file1 = new File(['hello'], 'spec.txt', { type: 'text/plain' });
-      await user.upload(screen.getByTestId('pdm-doc-checkin-file'), file1);
-      await user.type(screen.getByTestId('pdm-doc-checkin-note'), '첫 체크인');
-      await user.click(screen.getByTestId('pdm-doc-checkin-submit'));
-      await waitFor(() => expect(checkinCalls).toHaveLength(1));
-      expect(checkinCalls[0]).toMatchObject({ fileName: 'spec.txt', note: '첫 체크인', size: 5 });
-      await waitFor(() => {
-        expect(screen.getByTestId('pdm-doc-current-file')).toHaveTextContent('spec.txt');
-      });
+    // 5) 첫 체크인 multipart
+    const file1 = new File(['hello'], 'spec.txt', { type: 'text/plain' });
+    await user.upload(screen.getByTestId('pdm-doc-checkin-file'), file1);
+    await user.type(screen.getByTestId('pdm-doc-checkin-note'), '첫 체크인');
+    await user.click(screen.getByTestId('pdm-doc-checkin-submit'));
+    await waitFor(() => expect(checkinCalls).toHaveLength(1));
+    expect(checkinCalls[0]).toMatchObject({ fileName: 'spec.txt', note: '첫 체크인', size: 5 });
+    await waitFor(() => {
+      expect(screen.getByTestId('pdm-doc-current-file')).toHaveTextContent('spec.txt');
+    });
+    expect(screen.getByTestId('pdm-doc-current-file')).toHaveTextContent('sha-v1');
+
+    // 6) 두 번째 체크인은 새 반복 A.2 생성
+    await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
+    await screen.findByTestId('pdm-doc-checkin-form');
+    const file2 = new File(['hello2'], 'spec_v2.txt', { type: 'text/plain' });
+    await user.upload(screen.getByTestId('pdm-doc-checkin-file'), file2);
+    await user.click(screen.getByTestId('pdm-doc-checkin-submit'));
+    await waitFor(() => expect(checkinCalls).toHaveLength(2));
+    expect(checkinCalls[1]).toMatchObject({ fileName: 'spec_v2.txt' });
+    await waitFor(() => {
+      expect(screen.getByTestId('pdm-doc-current-file')).toHaveTextContent('spec_v2.txt');
+      expect(screen.getByTestId('pdm-doc-versions-list')).toHaveTextContent('A.2');
+      expect(screen.getByTestId('pdm-doc-versions-list')).toHaveTextContent('A.1');
+    });
+
+    // 7) 과거 버전 A.1 보기 → 고정 개정 내용/SHA 확인, 편집 불가
+    await user.click(screen.getByTestId('pdm-doc-version-view-rev-a1'));
+    await waitFor(() => {
       expect(screen.getByTestId('pdm-doc-current-file')).toHaveTextContent('sha-v1');
+    });
+    expect(screen.getByTestId('pdm-doc-readonly-reason')).toHaveTextContent('최신 개정만 편집할 수 있습니다');
+    expect(screen.getByText('과거 개정')).toBeInTheDocument();
 
-      // 6) 두 번째 체크인은 새 반복 A.2 생성
-      await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
-      await screen.findByTestId('pdm-doc-checkin-form');
-      const file2 = new File(['hello2'], 'spec_v2.txt', { type: 'text/plain' });
-      await user.upload(screen.getByTestId('pdm-doc-checkin-file'), file2);
-      await user.click(screen.getByTestId('pdm-doc-checkin-submit'));
-      await waitFor(() => expect(checkinCalls).toHaveLength(2));
-      expect(checkinCalls[1]).toMatchObject({ fileName: 'spec_v2.txt' });
-      await waitFor(() => {
-        expect(screen.getByTestId('pdm-doc-current-file')).toHaveTextContent('spec_v2.txt');
-        expect(screen.getByTestId('pdm-doc-versions-list')).toHaveTextContent('A.2');
-        expect(screen.getByTestId('pdm-doc-versions-list')).toHaveTextContent('A.1');
-      });
-
-      // 7) 과거 버전 A.1 보기 → 고정 개정 내용/SHA 확인, 편집 불가
-      await user.click(screen.getByTestId('pdm-doc-version-view-rev-a1'));
-      await waitFor(() => {
-        expect(screen.getByTestId('pdm-doc-current-file')).toHaveTextContent('sha-v1');
-      });
-      expect(screen.getByTestId('pdm-doc-readonly-reason')).toHaveTextContent('최신 개정만 편집할 수 있습니다');
-      expect(screen.getByText('과거 개정')).toBeInTheDocument();
-
-      // 8) 과거 버전 다운로드
-      await user.click(screen.getByTestId('pdm-doc-download-rev-a1'));
-      await waitFor(() => expect(downloadCalls).toHaveLength(1));
-      expect(createObjectURL).toHaveBeenCalled();
-      await waitFor(() => {
-        expect(screen.getByTestId('pdm-doc-download-status')).toHaveTextContent('spec_v1.txt');
-        expect(screen.getByTestId('pdm-doc-download-status')).toHaveTextContent('A.1 이전 버전');
-      });
-    } finally {
-      await removeBlobUrlMocks();
-    }
+    // 8) 과거 버전 다운로드
+    await user.click(screen.getByTestId('pdm-doc-download-rev-a1'));
+    await waitFor(() => expect(downloadCalls).toHaveLength(1));
+    expect(createObjectURL).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.getByTestId('pdm-doc-download-status')).toHaveTextContent('spec_v1.txt');
+      expect(screen.getByTestId('pdm-doc-download-status')).toHaveTextContent('A.1 이전 버전');
+    });
   });
 
   it('calls the latest version latest and shows the server guidance when a stored file is damaged', async () => {
@@ -237,22 +234,19 @@ describe('Document checkout/checkin/history flows', () => {
     });
     Object.defineProperty(URL, 'createObjectURL', { value: vi.fn(() => 'blob:test-url'), configurable: true });
     Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
+    removeBlobUrlMocksAfterTest();
 
-    try {
-      renderWithProviders(<PdmDocumentsPage />, { entries: ['/pdm/documents?scope=scope-1&doc=doc-1'], login: 'pm' });
-      const user = userEvent.setup();
+    renderWithProviders(<PdmDocumentsPage />, { entries: ['/pdm/documents?scope=scope-1&doc=doc-1'], login: 'pm' });
+    const user = userEvent.setup();
 
-      await user.click(await screen.findByTestId('pdm-doc-download-rev-a2'));
-      expect(await screen.findByTestId('pdm-doc-download-status')).toHaveTextContent('A.2 최신 버전 다운로드를 시작했습니다: spec_v2.txt');
+    await user.click(await screen.findByTestId('pdm-doc-download-rev-a2'));
+    expect(await screen.findByTestId('pdm-doc-download-status')).toHaveTextContent('A.2 최신 버전 다운로드를 시작했습니다: spec_v2.txt');
 
-      damaged = true;
-      await user.click(screen.getByTestId('pdm-doc-download-rev-a2'));
-      const banner = await screen.findByTestId('api-error-banner');
-      expect(banner).toHaveTextContent(guidance);
-      expect(banner).toHaveTextContent('trace-pdm-test');
-      expect(screen.queryByTestId('pdm-doc-download-status')).not.toBeInTheDocument();
-    } finally {
-      await removeBlobUrlMocks();
-    }
+    damaged = true;
+    await user.click(screen.getByTestId('pdm-doc-download-rev-a2'));
+    const banner = await screen.findByTestId('api-error-banner');
+    expect(banner).toHaveTextContent(guidance);
+    expect(banner).toHaveTextContent('trace-pdm-test');
+    expect(screen.queryByTestId('pdm-doc-download-status')).not.toBeInTheDocument();
   });
 });

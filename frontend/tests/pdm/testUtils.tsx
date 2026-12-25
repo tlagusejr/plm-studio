@@ -1,7 +1,7 @@
 import React from 'react';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { expect, vi } from 'vitest';
+import { expect, onTestFinished, vi } from 'vitest';
 import { SessionProvider } from '../../src/context/SessionContext';
 import type {
   BomDetail,
@@ -331,23 +331,46 @@ export const TestBomView: React.FC<BomViewProps> = (props) => {
 };
 
 /**
- * 테스트가 넣은 Blob URL 대역(vi.fn)을 지운다.
- * 내려받기는 1초 뒤 타이머에서 URL을 해제하므로, 바로 지우면 그 타이머가 없는 함수를 불러 실행이 실패한다.
- * 화면을 내려 미리보기 URL을 해제하고, 만든 URL이 모두 해제된 뒤에 지운다.
+ * 테스트가 넣은 Blob URL 대역에 만든 URL과 해제한 URL의 기록을 붙이고, 대역을 지우는 함수를 돌려준다.
+ * 공통 정리(setup.ts)의 vi.restoreAllMocks가 vi.fn의 호출 기록을 비우므로 따로 적는다.
  */
-export async function removeBlobUrlMocks() {
-  const create = vi.mocked(URL.createObjectURL);
-  const revoke = vi.mocked(URL.revokeObjectURL);
-  try {
-    cleanup();
-    await waitFor(
-      () => {
-        for (const { value } of create.mock.results) expect(revoke).toHaveBeenCalledWith(value);
-      },
-      { timeout: 3000 },
-    );
-  } finally {
-    Reflect.deleteProperty(URL, 'createObjectURL');
-    Reflect.deleteProperty(URL, 'revokeObjectURL');
-  }
+export function trackBlobUrlMocks() {
+  const { createObjectURL, revokeObjectURL } = URL;
+  const pending: string[] = [];
+  const replace = (name: 'createObjectURL' | 'revokeObjectURL', value: unknown) =>
+    Object.defineProperty(URL, name, { value, configurable: true, writable: true });
+  replace('createObjectURL', (blob: Blob) => {
+    const url = createObjectURL(blob);
+    pending.push(url);
+    return url;
+  });
+  replace('revokeObjectURL', (url: string) => {
+    revokeObjectURL(url);
+    const index = pending.indexOf(url);
+    if (index >= 0) pending.splice(index, 1);
+  });
+
+  /**
+   * 내려받기는 1초 뒤 타이머에서 URL을 해제하므로, 바로 지우면 그 타이머가 없는 함수를 불러 실행이 실패한다.
+   * 화면을 내려 미리보기 URL을 해제하고, 만든 횟수만큼 모두 해제된 뒤에 지운다. 같은 URL을 여러 번 만들어도 횟수로 센다.
+   */
+  return async function removeBlobUrlMocks(timeout = 3000) {
+    try {
+      cleanup();
+      await waitFor(() => expect(pending, '해제되지 않은 Blob URL').toEqual([]), { timeout });
+    } finally {
+      Reflect.deleteProperty(URL, 'createObjectURL');
+      Reflect.deleteProperty(URL, 'revokeObjectURL');
+    }
+  };
+}
+
+/**
+ * 지금 테스트가 끝나면 Blob URL 대역을 지우도록 예약한다. 테스트나 beforeEach에서 대역을 넣은 바로 뒤에 부른다.
+ * finally에서 기다리면 대기 실패가 원래 실패를 덮고, afterEach에서 기다리면 대기 실패가 공통 정리를 건너뛰게 한다.
+ * onTestFinished는 공통 정리 뒤에 실행되고, 여기서 난 실패는 원래 실패에 더해진다.
+ */
+export function removeBlobUrlMocksAfterTest() {
+  const removeBlobUrlMocks = trackBlobUrlMocks();
+  onTestFinished(() => removeBlobUrlMocks());
 }
