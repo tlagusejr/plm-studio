@@ -9,7 +9,7 @@ import {
   STAGE_SHORT,
 } from '../../../api/labels';
 import type { Deliverable, Gate, Member, Project, Revision } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useApproverSelection } from '../common/useApproverSelection';
 
@@ -489,7 +489,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
           {/* Deliverables List */}
-          <div className="xl:col-span-7 border border-[#e0e0e0] bg-white overflow-x-auto">
+          <TableScroll label="산출물 표" className="xl:col-span-7 border border-[#e0e0e0] bg-white">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
@@ -528,7 +528,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                       <td className="py-3 px-3 whitespace-nowrap font-mono-num">
                         {gate ? STAGE_SHORT[gate.stage] : '—'}
                       </td>
-                      <td className="py-3 px-3">
+                      <td className="cell-name py-3 px-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-semibold text-[#161616] text-sm">{d.title}</span>
                           {d.required && (
@@ -605,7 +605,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                 })}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
 
           {/* Revision History Detail Pane (Metadata Only — NO file download button) */}
           <section
@@ -613,10 +613,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             aria-label="산출물 개정 이력"
             data-testid="revision-history-panel"
           >
-            <div className="px-4 py-3 bg-[#f4f4f4] border-b border-[#e0e0e0] flex items-center justify-between gap-2">
+            <div className="px-4 py-3 bg-[#f4f4f4] border-b border-[#e0e0e0] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <History className="w-4 h-4 text-[#161616] shrink-0" aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-[#161616] truncate">
+                <h3 className="text-sm font-semibold text-[#161616]">
                   {selectedDeliverable ? `${selectedDeliverable.title} — 개정 이력` : '개정 이력'}
                 </h3>
               </div>

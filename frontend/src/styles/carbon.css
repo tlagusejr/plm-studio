@@ -38,6 +38,23 @@
     line-height: 1.43;
     letter-spacing: 0.16px;
     overflow-x: hidden;
+    /* 이름은 단어 단위로 줄을 바꾸고, 띄어쓰기 없는 긴 이름만 중간에서 바꿔 모두 보이게 한다. */
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  /* 표의 열이 한 글자 폭까지 줄지 않게 한다. 모자란 폭은 TableScroll 안에서 스크롤한다. */
+  th,
+  td {
+    overflow-wrap: break-word;
+  }
+
+  th {
+    white-space: nowrap;
+  }
+
+  td[colspan] {
+    overflow-wrap: anywhere;
   }
 
   button,
@@ -59,6 +76,27 @@
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
+}
+
+.cell-name,
+.cell-number {
+  min-width: 12rem;
+  overflow-wrap: anywhere;
+}
+
+.cell-number {
+  min-width: 9rem;
+}
+
+.table-scroll {
+  container-type: inline-size;
+}
+
+/* 표 전체에 걸친 안내. 표가 스크롤 영역보다 넓어도 보이는 폭 안에서 줄을 바꾸고 스크롤해도 남는다. */
+.table-note {
+  position: sticky;
+  left: 0.75rem;
+  width: calc(100cqw - 1.5rem);
 }
 
 .carbon-input {

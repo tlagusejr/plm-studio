@@ -9,7 +9,7 @@ import {
   STAGE_SHORT,
 } from '../../../api/labels';
 import type { Dashboard } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 
 export const DashboardPage: React.FC = () => {
@@ -192,7 +192,7 @@ export const DashboardPage: React.FC = () => {
                 />
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <TableScroll label="프로젝트 현황 표">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr className="border-b border-[#e0e0e0] bg-[#f4f4f4] text-xs text-[#525252]">
@@ -220,7 +220,7 @@ export const DashboardPage: React.FC = () => {
                             {p.code}
                           </Link>
                         </td>
-                        <td className="py-3 px-4 font-medium text-[#161616]">
+                        <td className="cell-name py-3 px-4 font-medium text-[#161616]">
                           <Link to={`/projects/${p.id}`} className="hover:text-[#0f62fe]">
                             {p.name}
                           </Link>
@@ -277,7 +277,7 @@ export const DashboardPage: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableScroll>
             )}
           </section>
         </>

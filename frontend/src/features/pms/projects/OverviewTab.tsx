@@ -4,7 +4,7 @@ import { ApiError, isAbortError, plmApi } from '../../../api/client';
 import { createLinkedAbortController } from '../../../api/dateUtils';
 import { formatUtcDateTime, ROLE_LABELS } from '../../../api/labels';
 import type { Audit, Member, ModuleLink, Project, ProjectRole, Violation } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
 
@@ -437,7 +437,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             </div>
           )}
 
-          <div className="overflow-x-auto">
+          <TableScroll label="멤버 표">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
@@ -528,7 +528,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 })}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </section>
       </div>
 
@@ -551,7 +551,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <EmptyState title="감사 기록이 없습니다." />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <TableScroll label="감사 기록 표">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
@@ -586,7 +586,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </section>
 

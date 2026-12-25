@@ -4,7 +4,7 @@ import { ArrowRight, RefreshCw } from 'lucide-react';
 import { formatUtcDateTime, LIFECYCLE_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type { Ecn, PdmItemResponse, PdmItemsResponse, PdmScope } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedQuery } from '../../../hooks';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -166,7 +166,7 @@ const EcnDetail: React.FC<{
               </Link>
             </div>
           </div>
-          <div className="overflow-x-auto border border-[#e0e0e0]" data-testid="pdm-ecn-items">
+          <TableScroll label="ECN 대상 표" className="border border-[#e0e0e0]" data-testid="pdm-ecn-items">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
@@ -181,21 +181,21 @@ const EcnDetail: React.FC<{
                 {ecn.items.map((entry) => (
                   <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
                     <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
-                    <td className="py-2 px-3 font-mono-num">{entry.number}</td>
-                    <td className="py-2 px-3">{entry.name}</td>
-                    <td className="py-2 px-3">
+                    <td className="cell-number py-2 px-3 font-mono-num">{entry.number}</td>
+                    <td className="cell-name py-2 px-3">{entry.name}</td>
+                    <td className="py-2 px-3 whitespace-nowrap">
                       {entry.from
                         ? `${formatPdmRevisionLabel(entry.from.revisionLabel, entry.from.iteration)} · ${LIFECYCLE_LABELS[entry.from.state]}`
                         : '—'}
                     </td>
-                    <td className="py-2 px-3">
+                    <td className="py-2 px-3 whitespace-nowrap">
                       {formatPdmRevisionLabel(entry.to.revisionLabel, entry.to.iteration)} · {LIFECYCLE_LABELS[entry.to.state]}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
           <p className="text-[11px] text-[#525252]">
             ECN은 ECO당 한 건만 생성되며 발행된 개정과 ECN 내용은 이후 바뀌지 않습니다.
           </p>

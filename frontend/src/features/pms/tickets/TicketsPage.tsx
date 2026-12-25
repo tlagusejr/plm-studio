@@ -125,8 +125,8 @@ export const TicketsPage: React.FC = () => {
           <h1 className="text-xl font-semibold text-[#161616] mt-0.5">이슈 / 리스크 관리</h1>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label htmlFor="tickets-project-select" className="text-xs font-semibold text-[#525252]">
+        <div className="flex items-center gap-2 min-w-0 max-w-full">
+          <label htmlFor="tickets-project-select" className="text-xs font-semibold text-[#525252] shrink-0">
             대상 프로젝트
           </label>
           <select
@@ -138,7 +138,7 @@ export const TicketsPage: React.FC = () => {
               next.set('projectId', e.target.value);
               setSearchParams(next);
             }}
-            className="bg-[#f4f4f4] border border-[#161616] px-3 py-1.5 text-xs text-[#161616]"
+            className="min-w-0 bg-[#f4f4f4] border border-[#161616] px-3 py-1.5 text-xs text-[#161616]"
           >
             {projects.length === 0 ? (
               <option value="">접근 가능한 프로젝트 없음</option>

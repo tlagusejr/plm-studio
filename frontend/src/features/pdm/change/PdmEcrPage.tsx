@@ -27,7 +27,7 @@ import type {
   PdmScope,
   PdmWriteResponse,
 } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../../hooks';
 import { PdmDraftConflictNotice } from '../common/PdmDraftConflictNotice';
@@ -696,7 +696,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
           {item.items.length === 0 ? (
             <EmptyState title="변경 요청 대상이 없습니다." />
           ) : (
-            <div className="overflow-x-auto border border-[#e0e0e0]" data-testid="pdm-ecr-items-table">
+            <TableScroll label="ECR 대상 표" className="border border-[#e0e0e0]" data-testid="pdm-ecr-items-table">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
@@ -710,14 +710,14 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
                   {item.items.map((entry) => (
                     <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
                       <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
-                      <td className="py-2 px-3 font-mono-num">{entry.number}</td>
-                      <td className="py-2 px-3">{entry.name}</td>
-                      <td className="py-2 px-3">{formatRevisionRef(entry.revision)}</td>
+                      <td className="cell-number py-2 px-3 font-mono-num">{entry.number}</td>
+                      <td className="cell-name py-2 px-3">{entry.name}</td>
+                      <td className="py-2 px-3 whitespace-nowrap">{formatRevisionRef(entry.revision)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           )}
         </section>
       )}

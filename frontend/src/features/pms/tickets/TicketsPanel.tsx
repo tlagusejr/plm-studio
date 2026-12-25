@@ -19,7 +19,7 @@ import type {
   TicketSeverity,
   TicketStatus,
 } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 
 interface TicketsPanelProps {
@@ -405,7 +405,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           description="필터를 조정하거나 새 이슈/리스크를 등록하세요."
         />
       ) : (
-        <div className="border border-[#e0e0e0] bg-white overflow-x-auto">
+        <TableScroll label="이슈/리스크 표" className="border border-[#e0e0e0] bg-white">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
@@ -438,7 +438,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                         label={TICKET_KIND_LABELS[t.kind]}
                       />
                     </td>
-                    <td className="py-3 px-3 min-w-[200px]">
+                    <td className="cell-name py-3 px-3">
                       <p className="font-semibold text-sm text-[#161616]">{t.title}</p>
                       {t.description && <p className="text-[#525252] mt-0.5 line-clamp-2">{t.description}</p>}
                     </td>
@@ -517,7 +517,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
               })}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
 
       {/* Create / Edit Ticket Modal */}
