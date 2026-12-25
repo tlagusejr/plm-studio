@@ -18,11 +18,6 @@ class UserService(private val users: CoreUserRepository) {
         return users.saveAndFlush(CoreUser(normalized, displayName.trim(), systemRole)).toView()
     }
 
-    @Transactional
-    fun deactivate(userId: String) {
-        users.findById(userId).orElseThrow { PlmException.notFound("사용자를 찾을 수 없습니다.") }.deactivate()
-    }
-
     /** 활성 사용자만 반환한다. 미존재와 비활성은 구분하지 않는다. */
     @Transactional(readOnly = true)
     fun findActiveActor(login: String): Actor? =

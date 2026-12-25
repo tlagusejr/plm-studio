@@ -5,6 +5,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import studio.plm.core.testkit.UserDeactivator
 import studio.plm.core.user.SystemRole
 import java.util.UUID
 import javax.sql.DataSource
@@ -13,6 +14,7 @@ import javax.sql.DataSource
 @PdmIntegrationTest
 class PdmOwnerChangeRuleHttpTest : PdmFixture() {
     @Autowired private lateinit var dataSource: DataSource
+    @Autowired private lateinit var deactivator: UserDeactivator
 
     private lateinit var scope: Scope
 
@@ -71,7 +73,7 @@ class PdmOwnerChangeRuleHttpTest : PdmFixture() {
         part("RULE-3")
         val admin = login(SystemRole.ADMIN)
         val inactive = login()
-        users.deactivate(uid(inactive))
+        deactivator.deactivate(uid(inactive))
         val before = scope.version
         val path = "${scope.path}/owner-change-rule"
         val body = mapOf("rule" to MANAGER_ONLY)
