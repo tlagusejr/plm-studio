@@ -21,7 +21,7 @@ import { AppShell } from './shell/AppShell';
 // D 파일 부재로 다른 라우트 테스트가 깨지지 않게 하며, 실제 경로는 features/pdm/bom/PdmBomPage가 연결한다.
 const PdmBomPage = React.lazy(() => import('./features/pdm/bom/PdmBomPage'));
 
-export const AppRoutes: React.FC = () => {
+const AppContent: React.FC = () => {
   const { demoAvailable, authModeReady, meLoading, currentUser } = useSession();
 
   if (!authModeReady) {
@@ -46,40 +46,45 @@ export const AppRoutes: React.FC = () => {
   }
 
   return (
-    <UnsavedChangesProvider>
-      <AppShell>
-        <Routes>
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/dashboard" element={<DashboardPage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/projects/:id" element={<ProjectDetailPage />} />
-          <Route path="/projects/:id/:tab" element={<ProjectDetailPage />} />
-          <Route path="/approvals" element={<ApprovalsPage />} />
-          <Route path="/tickets" element={<TicketsPage />} />
-          <Route path="/pdm" element={<Navigate to="/pdm/parts" replace />} />
-          <Route path="/pdm/parts" element={<PdmPartsPage />} />
-          <Route
-            path="/pdm/bom"
-            element={
-              <Suspense fallback={<LoadingState label="BOM 화면을 불러오는 중입니다..." />}>
-                <PdmBomPage />
-              </Suspense>
-            }
-          />
-          <Route path="/pdm/documents" element={<PdmDocumentsPage />} />
-          <Route path="/pdm/ecr" element={<PdmEcrPage />} />
-          <Route path="/pdm/eco" element={<PdmEcoPage />} />
-          <Route path="/pdm/ecn" element={<PdmEcnPage />} />
-          <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
-          <Route path="/admin/users" element={<AdminPage tab="users" />} />
-          <Route path="/admin/audit" element={<AdminPage tab="audit" />} />
-          <Route path="/admin/monitoring" element={<AdminPage tab="monitoring" />} />
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
-      </AppShell>
-    </UnsavedChangesProvider>
+    <AppShell>
+      <Routes>
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/projects/:id" element={<ProjectDetailPage />} />
+        <Route path="/projects/:id/:tab" element={<ProjectDetailPage />} />
+        <Route path="/approvals" element={<ApprovalsPage />} />
+        <Route path="/tickets" element={<TicketsPage />} />
+        <Route path="/pdm" element={<Navigate to="/pdm/parts" replace />} />
+        <Route path="/pdm/parts" element={<PdmPartsPage />} />
+        <Route
+          path="/pdm/bom"
+          element={
+            <Suspense fallback={<LoadingState label="BOM 화면을 불러오는 중입니다..." />}>
+              <PdmBomPage />
+            </Suspense>
+          }
+        />
+        <Route path="/pdm/documents" element={<PdmDocumentsPage />} />
+        <Route path="/pdm/ecr" element={<PdmEcrPage />} />
+        <Route path="/pdm/eco" element={<PdmEcoPage />} />
+        <Route path="/pdm/ecn" element={<PdmEcnPage />} />
+        <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
+        <Route path="/admin/users" element={<AdminPage tab="users" />} />
+        <Route path="/admin/audit" element={<AdminPage tab="audit" />} />
+        <Route path="/admin/monitoring" element={<AdminPage tab="monitoring" />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      </Routes>
+    </AppShell>
   );
 };
+
+/** UnsavedChangesProvider는 첫 렌더에 마운트되어 BrowserRouter보다 먼저 popstate 리스너를 등록해야 한다. */
+export const AppRoutes: React.FC = () => (
+  <UnsavedChangesProvider>
+    <AppContent />
+  </UnsavedChangesProvider>
+);
 
 export const App: React.FC = () => (
   <SessionProvider>
