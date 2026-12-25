@@ -30,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
+import studio.plm.core.testkit.UserDeactivator
 import studio.plm.core.user.CoreUserRepository
 import studio.plm.core.user.UserService
 import java.time.LocalDate
@@ -52,7 +53,7 @@ class ErrorContractTest(
     @TestComponent
     @RestController
     class ProbeController(
-        private val users: UserService,
+        private val deactivator: UserDeactivator,
         private val repository: CoreUserRepository,
         private val jdbc: JdbcClient,
         transactionManager: PlatformTransactionManager,
@@ -84,7 +85,7 @@ class ErrorContractTest(
         }
 
         @PostMapping("/api/v1/it/deactivate/{id}")
-        fun deactivate(@PathVariable id: String) = users.deactivate(id)
+        fun deactivate(@PathVariable id: String) = deactivator.deactivate(id)
 
         @PostMapping("/api/v1/it/duplicate-login")
         fun duplicateLogin(): Unit = tx.executeWithoutResult {

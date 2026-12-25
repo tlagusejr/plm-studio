@@ -23,8 +23,8 @@ import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionChange
 import studio.plm.core.revision.RevisionService
 import studio.plm.core.testkit.SqlCountCapture
+import studio.plm.core.testkit.UserDeactivator
 import studio.plm.core.user.SystemRole
-import studio.plm.core.user.UserService
 import studio.plm.pdm.PdmJpaTest
 import studio.plm.pdm.PdmTestData
 import studio.plm.pdm.TestScope
@@ -49,7 +49,7 @@ class PdmSharedTest(
     @Autowired private val data: PdmTestData,
     @Autowired private val access: PdmAccess,
     @Autowired private val scopes: PdmScopeService,
-    @Autowired private val users: UserService,
+    @Autowired private val deactivator: UserDeactivator,
     @Autowired private val engine: ApprovalEngine,
     @Autowired private val facade: ApprovalCommandFacade,
     @Autowired private val coordinator: PdmReleaseCoordinator,
@@ -115,7 +115,7 @@ class PdmSharedTest(
         assertCode(ErrorCode.FORBIDDEN) { data.inTx { access.lockForWrite(scope.id, data.actor("out"), stale) {} } }
         assertCode(ErrorCode.NOT_FOUND) { data.inTx { access.lockForWrite(scope.id, scope.editor, stale) { throw PlmException.notFound() } } }
         assertCode(ErrorCode.STALE_VERSION) { lock(scope.id, stale) }
-        users.deactivate(scope.editor.userId)
+        deactivator.deactivate(scope.editor.userId)
         assertCode(ErrorCode.FORBIDDEN) { lock(scope.id, scope.version) }
         assertCode(ErrorCode.FORBIDDEN) { access.requireRead(scope.id, scope.editor) }
         assertThat(access.findReadable(setOf(scope.id), scope.editor)).isEmpty()

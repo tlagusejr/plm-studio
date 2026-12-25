@@ -50,7 +50,6 @@ class PdmDocumentCheckout(
 )
 
 interface PdmDocumentRepository : JpaRepository<PdmDocument, String> {
-    fun findByScopeIdAndNumber(scopeId: String, number: String): PdmDocument?
     fun existsByScopeIdAndNumber(scopeId: String, number: String): Boolean
     fun findAllByScopeIdOrderByNumberAsc(scopeId: String): List<PdmDocument>
     fun findAllByScopeIdAndOwnerId(scopeId: String, ownerId: String): List<PdmDocument>

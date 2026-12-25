@@ -260,21 +260,7 @@ class BomService(
             CreateRevisionCommand(owner, PdmRefs.scope(scopeId), input.note, null, actor, input.change),
         )
         val row = bomRevisions.saveAndFlush(PdmBomRevision(created.id, bomId, bom.rootPartId, input.rootPartRevisionId))
-        oldLines.forEach { old ->
-            lines.save(
-                PdmBomLine(
-                    bomRevisionId = row.id,
-                    lineKey = old.lineKey,
-                    sortNo = old.sortNo,
-                    childPartId = old.childPartId,
-                    childPartRevisionId = old.childPartRevisionId,
-                    childBomRevisionId = old.childBomRevisionId,
-                    quantity = old.quantity,
-                    unit = old.unit,
-                    note = old.note,
-                ),
-            )
-        }
+        oldLines.forEach { lines.save(it.copyTo(row.id, it.lineKey)) }
         lines.flush()
         if (bom.usage == BomUsage.MBOM) copyMbom?.invoke(previous.id, row.id)
         audit.record(

@@ -8,10 +8,15 @@ import studio.plm.core.CoreJpaTest
 import studio.plm.core.CoreTestData
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
+import studio.plm.core.testkit.UserDeactivator
 import java.util.Locale
 
 @CoreJpaTest
-class UserServiceTest(@Autowired private val users: UserService, @Autowired private val data: CoreTestData) {
+class UserServiceTest(
+    @Autowired private val users: UserService,
+    @Autowired private val data: CoreTestData,
+    @Autowired private val deactivator: UserDeactivator,
+) {
 
     @Test
     fun `login은 소문자로 저장되고 대소문자가 달라도 같은 사용자다`() {
@@ -38,7 +43,7 @@ class UserServiceTest(@Autowired private val users: UserService, @Autowired priv
     @Test
     fun `비활성 사용자는 행위자로 해석하지 않는다`() {
         val actor = data.newActor()
-        users.deactivate(actor.userId)
+        deactivator.deactivate(actor.userId)
 
         assertThat(users.findActiveActor(actor.login)).isNull()
         assertThat(users.findActiveIds(listOf(actor.userId))).isEmpty()

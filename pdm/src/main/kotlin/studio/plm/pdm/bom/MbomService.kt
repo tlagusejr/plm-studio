@@ -113,7 +113,7 @@ class MbomService(
         val owner = PdmRefs.ref(PdmRefs.BOM, bom.id)
         val revision = revisions.create(CreateRevisionCommand(owner, PdmRefs.scope(scopeId), null, null, actor, RevisionChange.NEW_REVISION))
         bomRevisions.saveAndFlush(PdmBomRevision(revision.id, bom.id, rootPart.id, source.rootPartRevisionId))
-        val copies = sourceLines.associateWith { it.copyTo(revision.id) }
+        val copies = sourceLines.associateWith { it.copyTo(revision.id, UUID.randomUUID().toString()) }
         lines.saveAllAndFlush(copies.values)
         sources.saveAndFlush(PdmMbomSource(revision.id, source.id))
         maps.saveAllAndFlush(copies.map { (old, new) -> PdmMbomLineMap(PdmMbomLineMapId(revision.id, new.lineKey, old.lineKey), source.id) })
@@ -263,18 +263,6 @@ class MbomService(
             partIds.map { Violation(ViolationCode.COMPONENT_CYCLE, "품목 순환을 만들 수 없습니다.", "sourceRevisionId", it) },
         )
     }
-
-    private fun PdmBomLine.copyTo(revisionId: String) = PdmBomLine(
-        bomRevisionId = revisionId,
-        lineKey = UUID.randomUUID().toString(),
-        sortNo = sortNo,
-        childPartId = childPartId,
-        childPartRevisionId = childPartRevisionId,
-        childBomRevisionId = childBomRevisionId,
-        quantity = quantity,
-        unit = unit,
-        note = note,
-    )
 
     /** MBOM 개정 ID → 원본. */
     private fun sourceViews(revisionIds: List<String>): Map<String, MbomSourceView> {
