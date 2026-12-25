@@ -17,6 +17,7 @@ import org.springframework.web.method.support.HandlerMethodArgumentResolver
 import org.springframework.web.method.support.ModelAndViewContainer
 import org.springframework.web.servlet.HandlerInterceptor
 import studio.plm.app.config.DemoModeProperties
+import studio.plm.app.observability.SensitiveDataMasker
 import studio.plm.core.common.ExpectedVersion
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.TraceContext
@@ -24,29 +25,51 @@ import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
 import java.util.UUID
 
-/** 요청마다 서버가 traceId를 발급해 MDC와 X-Trace-Id 응답 헤더에 넣는다. 클라이언트 값은 받지 않는다. */
+/**
+ * 요청마다 서버가 UUID 36자 traceId를 발급해 X-Trace-Id 응답 헤더와 MDC에 넣는다.
+ * X-Request-Id 요청 헤더가 안전한 패턴(^[A-Za-z0-9._-]{1,64}$)에 맞으면 채택하고, 아니면 traceId를 사용한다.
+ */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 class TraceIdFilter : OncePerRequestFilter() {
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val traceId = UUID.randomUUID().toString()
+        val requestId = resolveRequestId(request, traceId)
         request.setAttribute(ATTRIBUTE, traceId)
+        request.setAttribute(REQUEST_ID_ATTRIBUTE, requestId)
         response.setHeader(HEADER, traceId)
+        response.setHeader(REQUEST_ID_HEADER, requestId)
+
         MDC.put(TraceContext.MDC_KEY, traceId)
+        MDC.put(TraceContext.REQUEST_ID_MDC_KEY, requestId)
+        MDC.put(TraceContext.HTTP_METHOD_MDC_KEY, SensitiveDataMasker.sanitizeLogValue(request.method))
+        MDC.put(TraceContext.REQUEST_PATH_MDC_KEY, SensitiveDataMasker.sanitizeLogValue(request.requestURI))
         try {
             chain.doFilter(request, response)
         } finally {
-            MDC.remove(TraceContext.MDC_KEY)
+            TraceContext.clear()
         }
+    }
+
+    private fun resolveRequestId(request: HttpServletRequest, fallback: String): String {
+        val candidate = request.getHeaders(REQUEST_ID_HEADER).toList().singleOrNull()
+        return if (candidate != null && REQUEST_ID_PATTERN.matches(candidate)) candidate else fallback
     }
 
     companion object {
         const val HEADER = "X-Trace-Id"
+        const val REQUEST_ID_HEADER = "X-Request-Id"
         private const val ATTRIBUTE = "studio.plm.traceId"
+        private const val REQUEST_ID_ATTRIBUTE = "studio.plm.requestId"
+        private val REQUEST_ID_PATTERN = Regex("^[A-Za-z0-9._-]{1,64}$")
 
         /** MDC가 비워진 오류 디스패치에서도 같은 traceId를 돌려준다. */
         fun traceIdOf(request: HttpServletRequest): String =
             TraceContext.currentTraceId() ?: request.getAttribute(ATTRIBUTE) as? String ?: UUID.randomUUID().toString()
+
+        /** MDC가 비워진 오류 디스패치에서도 같은 requestId를 돌려준다. */
+        fun requestIdOf(request: HttpServletRequest): String =
+            TraceContext.currentRequestId() ?: request.getAttribute(REQUEST_ID_ATTRIBUTE) as? String ?: traceIdOf(request)
     }
 }
 
@@ -64,6 +87,7 @@ class ActorInterceptor(private val demo: DemoModeProperties, private val users: 
         val login = headers.singleOrNull()?.takeIf { it.isNotBlank() } ?: throw PlmException.unauthenticated()
         val actor = users.findActiveActor(login) ?: throw PlmException.unauthenticated("활성 사용자가 아닙니다.")
         request.setAttribute(ACTOR_ATTRIBUTE, actor)
+        TraceContext.setUserId(actor.userId)
         return true
     }
 

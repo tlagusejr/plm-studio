@@ -48,6 +48,7 @@ export const AppRoutes: React.FC = () => (
         <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
         <Route path="/admin/users" element={<AdminPage tab="users" />} />
         <Route path="/admin/audit" element={<AdminPage tab="audit" />} />
+        <Route path="/admin/monitoring" element={<AdminPage tab="monitoring" />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </AppShell>

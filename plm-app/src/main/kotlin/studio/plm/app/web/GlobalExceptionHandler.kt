@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse
 import jakarta.validation.ConstraintViolationException
 import org.apache.catalina.connector.ClientAbortException
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -28,9 +29,12 @@ import org.springframework.web.multipart.MultipartException
 import org.springframework.web.multipart.support.MissingServletRequestPartException
 import org.springframework.web.servlet.NoHandlerFoundException
 import org.springframework.web.servlet.resource.NoResourceFoundException
+import studio.plm.app.observability.RequestLoggingFilter
+import studio.plm.app.observability.RuntimeEventRingBuffer
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.StoredFileMismatchException
+import studio.plm.core.common.TraceContext
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
 
@@ -42,11 +46,20 @@ data class ApiViolation(val code: ViolationCode, val field: String?, val entityI
 
 /** 예외를 {code,message,traceId,violations}로 바꾼다. SQL·스택·클래스명은 응답에 넣지 않는다. */
 @RestControllerAdvice
-class GlobalExceptionHandler {
+class GlobalExceptionHandler @Autowired constructor(
+    private val ringBuffer: RuntimeEventRingBuffer?,
+) {
+    constructor() : this(null)
+
     private val log = LoggerFactory.getLogger(javaClass)
 
     @ExceptionHandler(PlmException::class)
-    fun business(e: PlmException, request: HttpServletRequest) = respond(e.code, e.message, request, e.violations)
+    fun business(e: PlmException, request: HttpServletRequest): ResponseEntity<ApiError> {
+        if (e.code.httpStatus >= 500) {
+            recordServerError(request, e.code, e)
+        }
+        return respond(e.code, e.message, request, e.violations)
+    }
 
     @ExceptionHandler(MethodArgumentNotValidException::class)
     fun beanValidation(e: MethodArgumentNotValidException, request: HttpServletRequest) = invalid(
@@ -117,6 +130,7 @@ class GlobalExceptionHandler {
     @ExceptionHandler(StoredFileMismatchException::class)
     fun storedFileMismatch(e: StoredFileMismatchException, request: HttpServletRequest): ResponseEntity<ApiError> {
         logFailure(request, e)
+        recordServerError(request, ErrorCode.INTERNAL_ERROR, e)
         return respond(
             ErrorCode.INTERNAL_ERROR, "저장된 파일이 올릴 때의 내용과 달라 열 수 없습니다. 다시 시도해도 같으니 추적 ID로 담당자에게 문의하세요.", request,
         )
@@ -144,6 +158,7 @@ class GlobalExceptionHandler {
         val code = PersistenceExceptionClassifier.classify(e)
         if (code == null) {
             logFailure(request, e)
+            recordServerError(request, ErrorCode.INTERNAL_ERROR, e)
             return respond(ErrorCode.INTERNAL_ERROR, "서버 오류가 발생했습니다. 추적 ID로 문의하세요.", request)
         }
         log.info("동시성·중복 충돌 {} {} -> {} ({})", request.method, request.requestURI, code, e.javaClass.simpleName)
@@ -157,6 +172,20 @@ class GlobalExceptionHandler {
 
     private fun logFailure(request: HttpServletRequest, e: Exception) =
         log.error("처리되지 않은 예외 {} {}", request.method, request.requestURI, e)
+
+    private fun recordServerError(request: HttpServletRequest, code: ErrorCode, e: Exception) {
+        request.setAttribute(RequestLoggingFilter.ERROR_RECORDED_ATTRIBUTE, true)
+        ringBuffer?.recordError(
+            traceId = TraceIdFilter.traceIdOf(request),
+            requestId = TraceIdFilter.requestIdOf(request),
+            method = request.method,
+            path = request.requestURI,
+            status = code.httpStatus,
+            errorCode = code.name,
+            exceptionType = e.javaClass.simpleName,
+            userId = TraceContext.currentUserId(),
+        )
+    }
 
     /** 보내려던 본문의 헤더를 지운다. 서블릿에는 헤더 하나만 지우는 방법이 없어 모두 비우고 나머지를 되돌린다. */
     private fun HttpServletResponse.dropBodyHeaders() {

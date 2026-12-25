@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   AlertCircle,
   Box,
   CheckSquare,
@@ -33,6 +34,7 @@ const PDM_NAV = [
 const ADMIN_NAV = [
   { to: '/admin/users', label: '사용자', icon: Users },
   { to: '/admin/audit', label: '변경 기록', icon: History },
+  { to: '/admin/monitoring', label: '운영·모니터링', icon: Activity },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {

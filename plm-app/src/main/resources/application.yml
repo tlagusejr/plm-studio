@@ -50,6 +50,27 @@ logging:
     org.hibernate.orm.incubating: ERROR
   pattern:
     level: "%5p [%X{traceId:-}]"
+  structured:
+    format:
+      console: ""
+management:
+  endpoints:
+    web:
+      discovery:
+        enabled: false
+      exposure:
+        include: health,metrics,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+    tags:
+      application: ${spring.application.name}
 plm:
   time:
     # 지연 판정 기준일에만 쓰는 업무 시간대. DB 기록은 항상 UTC다.
@@ -57,6 +78,11 @@ plm:
   demo-mode:
     enabled: false
     seed: false
+  observability:
+    slow-request-threshold-ms: ${PLM_SLOW_REQUEST_THRESHOLD_MS:1000}
+    ring-buffer-size: ${PLM_OBSERVABILITY_BUFFER_SIZE:100}
+    metrics-token: ${PLM_METRICS_TOKEN:}
+    allow-loopback-metrics: ${PLM_ALLOW_LOOPBACK_METRICS:true}
   pdm:
     bom:
       # 트리 조회의 최대 레벨(1~5000). 넘으면 400이다. 바꾸면 재시작해야 한다.
