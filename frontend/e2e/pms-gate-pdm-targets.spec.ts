@@ -167,7 +167,7 @@ async function submitGate(page: Page, approverId: string): Promise<void> {
   await expect(page.getByTestId('gate-card-PLAN')).toContainText('결재 진행 중');
 }
 
-test('E2E-09 PDM 대상 지정 → 상신 → 새 발행본으로 승인 거절 → 다시 지정 → 승인 → 기준선 확인', async ({ page, request }) => {
+test('PDM 대상 지정 → 상신 → 새 발행본으로 승인 거절 → 다시 지정 → 승인 → 기준선 확인', async ({ page, request }) => {
   const tracker = attachRuntimeErrorTracker(page);
   const { users, scopeId, root, child, bom, rerelease, project, planGate } = await seed(request);
   const gatesUrl = `/projects/${project.id}?tab=gates`;
@@ -214,12 +214,12 @@ test('E2E-09 PDM 대상 지정 → 상신 → 새 발행본으로 승인 거절 
   // 회수하고 새 발행본으로 다시 지정한다.
   await page.goto(`/approvals?box=sent&id=${approvalId}`);
   await page.getByTestId('withdraw-approval-btn').click();
-  await expect(page.getByTestId('approval-detail')).toContainText('회수');
+  await expect(page.getByTestId('approval-detail')).toContainText('회수됨');
   await page.goto(gatesUrl);
   await targets.getByRole('button', { name: `품목 ${child.number} 제거` }).click();
   await expect(targets.getByRole('listitem')).toHaveCount(1);
   await addWithKeyboard(page, scopeId, 'PART', child.id);
-  await expect(targets.getByRole('listitem').filter({ hasText: child.number })).toContainText(released.revisionLabel);
+  await expect(targets.getByRole('listitem').filter({ hasText: child.number })).toContainText(`지정 개정 ${released.revisionLabel}`);
   await submitGate(page, users.director.id);
 
   const second = (await planGate()).activeRequestId!;
@@ -247,7 +247,7 @@ test('E2E-09 PDM 대상 지정 → 상신 → 새 발행본으로 승인 거절 
   tracker.assertClean();
 });
 
-test('E2E-10 다른 사람이 먼저 바꾼 게이트에 지정하면 다시 보내지 않고 최신 목록을 보여 준다', async ({ page, request }) => {
+test('다른 사람이 먼저 바꾼 게이트에 지정하면 다시 보내지 않고 최신 목록을 보여 준다', async ({ page, request }) => {
   const tracker = attachRuntimeErrorTracker(page);
   const { scopeId, child, bom, project, planGate } = await seed(request);
   await loginAt(page, 'pm', `/projects/${project.id}?tab=gates`);
