@@ -19,6 +19,8 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
 import org.springframework.test.web.servlet.put
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import studio.plm.core.cache.CacheAdminService
 import studio.plm.core.cache.CacheProperties
 import studio.plm.core.cache.CacheSlotStats
@@ -26,14 +28,17 @@ import studio.plm.core.cache.CacheWarmupContributor
 import studio.plm.core.cache.CacheWarmupRunner
 import studio.plm.core.cache.PlmCacheNames
 import studio.plm.core.cache.PlmCacheProvider
+import studio.plm.core.cache.UserCacheWarmupContributor
 import studio.plm.core.cache.WarmupStatus
 import studio.plm.core.testkit.SqlCountCapture
+import studio.plm.core.user.CoreUserRepository
 import studio.plm.core.user.SystemRole
 import studio.plm.core.user.UserAdminService
 import studio.plm.core.user.UserService
 import studio.plm.it.core.CoreItApplication
 import studio.plm.it.core.CoreIntegrationTest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 @CoreIntegrationTest
 @AutoConfigureObservability
@@ -53,11 +58,13 @@ class CacheIntegrationTest(
     @Autowired private val mapper: ObjectMapper,
     @Autowired private val users: UserService,
     @Autowired private val userAdmin: UserAdminService,
+    @Autowired private val coreUsers: CoreUserRepository,
     @Autowired private val cacheProvider: PlmCacheProvider,
     @Autowired private val warmupRunner: CacheWarmupRunner,
     @Autowired private val cacheProperties: CacheProperties,
     @Autowired private val sql: SqlCountCapture,
     @Autowired private val jdbc: JdbcTemplate,
+    @Autowired private val transactionManager: PlatformTransactionManager,
 ) {
 
     @Test
@@ -321,7 +328,7 @@ class CacheIntegrationTest(
         }
         assertThat(afterAllWarmup.statements).isEmpty()
 
-        // 감사 로그(CORE/CACHE) 기록 확인
+        // 감사 로그(CORE/CACHE) DB 기록 및 GET /api/v1/admin/audit API 노출 확인
         val auditActions = jdbc.queryForList(
             "select action from core_audit_log where scope_module = ? and scope_id = ? order by occurred_at",
             String::class.java,
@@ -334,6 +341,95 @@ class CacheIntegrationTest(
             CacheAdminService.ACTION_WARMUP,
             CacheAdminService.ACTION_WARMUP_ALL,
         )
+
+        val adminAuditRes = mvc.get("/api/v1/admin/audit") { header("X-Demo-User", "admin") }
+            .andExpect { status { isOk() } }
+            .andReturn().response
+        val cacheAuditItems = mapper.readTree(adminAuditRes.contentAsString)["items"]
+            .filter { it["subjectRef"]["module"].asText() == "CORE" && it["subjectRef"]["entityType"].asText() == "CACHE" }
+        assertThat(cacheAuditItems.map { it["action"].asText() }).contains(
+            CacheAdminService.ACTION_EVICT,
+            CacheAdminService.ACTION_EVICT_ALL,
+            CacheAdminService.ACTION_WARMUP,
+            CacheAdminService.ACTION_WARMUP_ALL,
+        )
+    }
+
+    @Test
+    fun `워밍업 DB 조회와 put 사이에 비활성화가 커밋되어도 옛 Actor가 남지 않고 즉시 401이다`() {
+        val login = "race-deact-${UUID.randomUUID().toString().take(8)}"
+        val created = users.create(login, "경합 비활성 대상", SystemRole.USER)
+        val adminActor = users.findActiveActor("admin")!!
+
+        // 워밍업의 DB 조회 직후, 첫 put이 옛 스냅샷을 넣기 직전에 비활성화를 커밋시켜 경합을 결정적으로 재현한다.
+        val fired = AtomicBoolean(false)
+        val interceptingProvider = object : PlmCacheProvider by cacheProvider {
+            override fun put(cacheName: String, key: String, value: Any) {
+                if (cacheName == PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN && fired.compareAndSet(false, true)) {
+                    userAdmin.changeActive(adminActor, created.id, 0L, false)
+                }
+                cacheProvider.put(cacheName, key, value)
+            }
+        }
+        UserCacheWarmupContributor(coreUsers, interceptingProvider).warmup()
+        assertThat(fired.get()).isTrue()
+
+        mvc.get("/api/v1/me") { header("X-Demo-User", login) }.andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.code") { value("UNAUTHENTICATED") }
+        }
+        assertThat(users.listActive().map { it.login }).doesNotContain(login)
+    }
+
+    @Test
+    fun `워밍업 DB 조회와 put 사이에 관리자 강등이 커밋되어도 옛 ADMIN Actor가 남지 않고 즉시 403이다`() {
+        val login = "race-demote-${UUID.randomUUID().toString().take(8)}"
+        val created = users.create(login, "경합 강등 대상", SystemRole.ADMIN)
+        val adminActor = users.findActiveActor("admin")!!
+
+        val fired = AtomicBoolean(false)
+        val interceptingProvider = object : PlmCacheProvider by cacheProvider {
+            override fun put(cacheName: String, key: String, value: Any) {
+                if (cacheName == PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN && fired.compareAndSet(false, true)) {
+                    userAdmin.changeRole(adminActor, created.id, 0L, SystemRole.USER)
+                }
+                cacheProvider.put(cacheName, key, value)
+            }
+        }
+        UserCacheWarmupContributor(coreUsers, interceptingProvider).warmup()
+        assertThat(fired.get()).isTrue()
+
+        mvc.get("/api/v1/admin/cache/stats") { header("X-Demo-User", login) }.andExpect {
+            status { isForbidden() }
+            jsonPath("$.code") { value("FORBIDDEN") }
+        }
+        mvc.get("/api/v1/me") { header("X-Demo-User", login) }.andExpect {
+            status { isOk() }
+            jsonPath("$.systemRole") { value("USER") }
+        }
+    }
+
+    @Test
+    fun `쓰기 트랜잭션 내부 조회 후 롤백되어도 미커밋 사용자가 캐시에 남지 않고 401이다`() {
+        val ghostLogin = "ghost-tx-${UUID.randomUUID().toString().take(8)}"
+        val tx = TransactionTemplate(transactionManager)
+
+        tx.executeWithoutResult { status ->
+            users.create(ghostLogin, "미커밋 유령 사용자", SystemRole.ADMIN)
+            // 쓰기 트랜잭션 내부 조회는 미커밋 행을 보되 캐시에는 적재하지 않아야 한다.
+            assertThat(users.findActiveActor(ghostLogin)?.login).isEqualTo(ghostLogin)
+            assertThat(users.findByLogin(ghostLogin)?.login).isEqualTo(ghostLogin)
+            assertThat(users.listActive().map { it.login }).contains(ghostLogin)
+            status.setRollbackOnly()
+        }
+
+        mvc.get("/api/v1/me") { header("X-Demo-User", ghostLogin) }.andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.code") { value("UNAUTHENTICATED") }
+        }
+        assertThat(users.findActiveActor(ghostLogin)).isNull()
+        assertThat(users.findByLogin(ghostLogin)).isNull()
+        assertThat(users.listActive().map { it.login }).doesNotContain(ghostLogin)
     }
 
     @Test

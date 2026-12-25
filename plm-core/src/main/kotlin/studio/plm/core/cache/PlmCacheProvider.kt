@@ -36,6 +36,14 @@ interface PlmCacheProvider {
 
     fun clearAll()
 
+    /**
+     * 캐시 슬롯별 무효화 세대 번호.
+     *
+     * `evict`/`evictAll`/`clearAll`이 캐시를 비우기 전에 세대를 먼저 증가시키므로,
+     * 워밍업 등 적재 작업이 조회 전후 세대를 비교해 동시 무효화 경합 시 stale 항목을 즉시 폐기할 수 있다.
+     */
+    fun evictionGeneration(cacheName: String): Long = 0L
+
     fun stats(): List<CacheSlotStats>
 
     fun statsFor(cacheName: String): CacheSlotStats?

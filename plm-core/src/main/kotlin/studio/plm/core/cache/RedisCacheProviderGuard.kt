@@ -9,6 +9,7 @@ import org.springframework.context.EnvironmentAware
 import org.springframework.core.env.Environment
 import org.springframework.stereotype.Component
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAdder
 
 /**
@@ -78,6 +79,7 @@ class SpringCacheManagerPlmCacheProvider(
     private val hits = ConcurrentHashMap<String, LongAdder>()
     private val misses = ConcurrentHashMap<String, LongAdder>()
     private val evictions = ConcurrentHashMap<String, LongAdder>()
+    private val generations: Map<String, AtomicLong> = PlmCacheNames.ALL.associateWith { AtomicLong(0L) }
 
     override fun cacheNames(): List<String> = PlmCacheNames.ALL
 
@@ -105,18 +107,27 @@ class SpringCacheManagerPlmCacheProvider(
     }
 
     override fun evict(cacheName: String, key: String) {
+        generations[cacheName]?.incrementAndGet()
         cacheManager.getCache(cacheName)?.evict(key)
         evictions.computeIfAbsent(cacheName) { LongAdder() }.increment()
     }
 
     override fun evictAll(cacheName: String) {
+        generations[cacheName]?.incrementAndGet()
         cacheManager.getCache(cacheName)?.clear()
         evictions.computeIfAbsent(cacheName) { LongAdder() }.increment()
     }
 
     override fun clearAll() {
-        PlmCacheNames.ALL.forEach(::evictAll)
+        generations.values.forEach { it.incrementAndGet() }
+        PlmCacheNames.ALL.forEach { name ->
+            cacheManager.getCache(name)?.clear()
+            evictions.computeIfAbsent(name) { LongAdder() }.increment()
+        }
     }
+
+    override fun evictionGeneration(cacheName: String): Long =
+        generations[cacheName]?.get() ?: 0L
 
     override fun stats(): List<CacheSlotStats> = PlmCacheNames.ALL.mapNotNull(::statsFor)
 

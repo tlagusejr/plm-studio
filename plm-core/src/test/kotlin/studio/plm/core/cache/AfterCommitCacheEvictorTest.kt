@@ -8,6 +8,11 @@ import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.AbstractPlatformTransactionManager
 import org.springframework.transaction.support.DefaultTransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
+import studio.plm.core.user.CoreUser
+import studio.plm.core.user.CoreUserRepository
+import studio.plm.core.user.SystemRole
+import studio.plm.core.user.UserService
+import java.lang.reflect.Proxy
 
 class AfterCommitCacheEvictorTest {
 
@@ -123,5 +128,54 @@ class AfterCommitCacheEvictorTest {
                 evictor.evictUser("dave")
             }
         }.doesNotThrowAnyException()
+    }
+
+    @Test
+    fun `evictUser는 USER_LIST_ACTIVE를 키 단위로 무효화하고 무효화 세대를 증가시킨다`() {
+        val calls = mutableListOf<String>()
+        val real = CaffeineCacheProvider(CacheProperties(provider = CacheProviderType.CAFFEINE))
+        val spy = object : PlmCacheProvider by real {
+            override fun evict(cacheName: String, key: String) {
+                calls += "evict:$cacheName:$key"
+                real.evict(cacheName, key)
+            }
+
+            override fun evictAll(cacheName: String) {
+                calls += "evictAll:$cacheName"
+                real.evictAll(cacheName)
+            }
+        }
+        val beforeGen = real.evictionGeneration(PlmCacheNames.USER_LIST_ACTIVE)
+        AfterCommitCacheEvictor(spy).evictUser("alice")
+
+        assertThat(calls).containsExactly(
+            "evict:${PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN}:alice",
+            "evict:${PlmCacheNames.USER_VIEW_BY_LOGIN}:alice",
+            "evict:${PlmCacheNames.USER_LIST_ACTIVE}:${PlmCacheNames.SINGLETON_KEY}",
+        )
+        assertThat(real.evictionGeneration(PlmCacheNames.USER_LIST_ACTIVE)).isEqualTo(beforeGen + 1L)
+    }
+
+    @Test
+    fun `DB가 악센트 별칭으로 다른 login 행을 돌려줘도 정확히 일치하지 않으면 반환하거나 캐싱하지 않는다`() {
+        val (provider, evictor) = newFixture()
+        val adminEntity = CoreUser("admin", "관리자", SystemRole.ADMIN, active = true)
+        val aliasRepo = Proxy.newProxyInstance(
+            CoreUserRepository::class.java.classLoader,
+            arrayOf(CoreUserRepository::class.java),
+        ) { _, method, _ ->
+            if (method.name == "findByLogin") adminEntity else throw UnsupportedOperationException(method.name)
+        } as CoreUserRepository
+
+        val service = UserService(aliasRepo, provider, evictor)
+        // MySQL utf8mb4_0900_ai_ci가 'admín' 조회에 'admin' 행을 반환하는 상황을 모사한다.
+        assertThat(service.findActiveActor("admín")).isNull()
+        assertThat(service.findByLogin("admín")).isNull()
+        assertThat(provider.statsFor(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN)!!.estimatedSize).isZero()
+        assertThat(provider.statsFor(PlmCacheNames.USER_VIEW_BY_LOGIN)!!.estimatedSize).isZero()
+
+        // 정확한 login은 정상 반환 및 캐싱된다.
+        assertThat(service.findActiveActor("admin")?.login).isEqualTo("admin")
+        assertThat(provider.statsFor(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN)!!.estimatedSize).isEqualTo(1L)
     }
 }

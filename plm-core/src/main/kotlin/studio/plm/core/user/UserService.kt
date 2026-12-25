@@ -2,6 +2,7 @@ package studio.plm.core.user
 
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import studio.plm.core.cache.AfterCommitCacheEvictor
 import studio.plm.core.cache.PlmCacheNames
 import studio.plm.core.cache.PlmCacheProvider
@@ -30,16 +31,24 @@ class UserService(
     /** 활성 사용자만 반환한다. 미존재와 비활성은 구분하지 않는다. */
     fun findActiveActor(login: String): Actor? {
         val normalized = Normalizers.login(login)
-        return cache.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, normalized) {
-            users.findByLogin(normalized)?.takeIf { it.active }?.toActor()
+        val load = {
+            users.findByLogin(normalized)
+                ?.takeIf { it.active && it.login == normalized }
+                ?.toActor()
         }
+        if (isInsideWriteTransaction()) return load()
+        return cache.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, normalized, load)
     }
 
     fun findByLogin(login: String): UserView? {
         val normalized = Normalizers.login(login)
-        return cache.getOrLoad(PlmCacheNames.USER_VIEW_BY_LOGIN, normalized) {
-            users.findByLogin(normalized)?.toView()
+        val load = {
+            users.findByLogin(normalized)
+                ?.takeIf { it.login == normalized }
+                ?.toView()
         }
+        if (isInsideWriteTransaction()) return load()
+        return cache.getOrLoad(PlmCacheNames.USER_VIEW_BY_LOGIN, normalized, load)
     }
 
     @Transactional(readOnly = true)
@@ -51,10 +60,16 @@ class UserService(
     fun findActiveIds(userIds: Collection<String>): Set<String> =
         if (userIds.isEmpty()) emptySet() else users.findAllById(userIds.toSet()).filter { it.active }.mapTo(mutableSetOf()) { it.id }
 
-    fun listActive(): List<UserView> =
-        cache.getOrLoad(PlmCacheNames.USER_LIST_ACTIVE, PlmCacheNames.SINGLETON_KEY) {
-            java.util.List.copyOf(users.findAllByActiveTrueOrderByLogin().map { it.toView() })
-        } ?: emptyList()
+    fun listActive(): List<UserView> {
+        val load = { java.util.List.copyOf(users.findAllByActiveTrueOrderByLogin().map { it.toView() }) }
+        if (isInsideWriteTransaction()) return load()
+        return cache.getOrLoad(PlmCacheNames.USER_LIST_ACTIVE, PlmCacheNames.SINGLETON_KEY, load) ?: emptyList()
+    }
+
+    /** 쓰기 트랜잭션 내부에서는 미커밋·롤백 데이터가 캐시에 적재되지 않도록 캐시를 우회한다. */
+    private fun isInsideWriteTransaction(): Boolean =
+        TransactionSynchronizationManager.isActualTransactionActive() &&
+            !TransactionSynchronizationManager.isCurrentTransactionReadOnly()
 
     /** 활성 사용자와 비활성 사용자. 한 번에 읽어 그 사이 상태가 바뀐 사람이 빠지거나 양쪽에 나오지 않게 한다. (절대 캐시하지 않는다.) */
     @Transactional(readOnly = true)

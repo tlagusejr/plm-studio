@@ -9,6 +9,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Caffeine 로컬 캐시 공급자.
@@ -24,6 +25,8 @@ class CaffeineCacheProvider(
 
     override val providerName: String = "caffeine"
     override val enabled: Boolean = true
+
+    private val generations: Map<String, AtomicLong> = PlmCacheNames.ALL.associateWith { AtomicLong(0L) }
 
     private val caches: Map<String, Cache<String, Any>> = PlmCacheNames.ALL.associateWith { name ->
         val spec = properties.specFor(name)
@@ -52,22 +55,28 @@ class CaffeineCacheProvider(
 
     override fun evict(cacheName: String, key: String) {
         val cache = requireCache(cacheName)
+        generations.getValue(cacheName).incrementAndGet()
         cache.invalidate(key)
         cache.cleanUp()
     }
 
     override fun evictAll(cacheName: String) {
         val cache = requireCache(cacheName)
+        generations.getValue(cacheName).incrementAndGet()
         cache.invalidateAll()
         cache.cleanUp()
     }
 
     override fun clearAll() {
+        generations.values.forEach { it.incrementAndGet() }
         caches.values.forEach { cache ->
             cache.invalidateAll()
             cache.cleanUp()
         }
     }
+
+    override fun evictionGeneration(cacheName: String): Long =
+        generations[cacheName]?.get() ?: throw IllegalArgumentException("알 수 없는 캐시 이름입니다: $cacheName")
 
     override fun stats(): List<CacheSlotStats> = PlmCacheNames.ALL.mapNotNull(::statsFor)
 

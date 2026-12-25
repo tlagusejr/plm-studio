@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { CacheEntryStats, CacheStatsResponse } from '../../src/api/cache';
+import type { Audit } from '../../src/api/types';
 import { apiErrorResponse, jsonResponse, stubFetch } from '../httpMocks';
 import { renderApp, settle } from '../lateWriteHarness';
+import { FakeAdminServer } from './adminHarness';
 
 interface CacheCall {
   method: string;
@@ -327,5 +329,53 @@ describe('관리자 캐시 관리 화면', () => {
 
     await lateStats.release();
     expect(screen.getByTestId('cache-provider-badge')).toHaveTextContent('프로바이더: REDIS');
+  });
+
+  it('CACHE-07 변경 기록 화면(/admin/audit)에서 CORE/CACHE 초기화·워밍업 이력이 한국어 라벨로 표시된다', async () => {
+    const server = new FakeAdminServer();
+    const cacheAudit = (
+      id: string,
+      action: string,
+      entityId: string,
+      afterState: string,
+    ): Audit => ({
+      id,
+      actorId: 'id-admin',
+      action,
+      subjectRef: { module: 'CORE', entityType: 'CACHE', entityId, revisionId: null },
+      beforeState: 'provider=caffeine',
+      afterState,
+      occurredAt: '2026-12-26T02:00:00Z',
+      traceId: 'trace-cache-audit',
+    });
+    server.audit = [
+      cacheAudit('ca4', 'CACHE_WARMUP_ALL', 'ALL', 'warmed=3, failed=0, skipped=3, loaded=7'),
+      cacheAudit('ca3', 'CACHE_WARMUP', 'active-actor-by-login', 'warmed=1, failed=0, skipped=0, loaded=7'),
+      cacheAudit('ca2', 'CACHE_EVICT_ALL', 'ALL', 'caches=active-actor-by-login,user-view-by-login'),
+      cacheAudit('ca1', 'CACHE_EVICT', 'active-actor-by-login', 'caches=active-actor-by-login'),
+    ];
+    server.install();
+
+    renderApp('/admin/audit', 'admin');
+    await screen.findByRole('region', { name: '변경 기록 표' });
+
+    const cells = (id: string) =>
+      within(screen.getByTestId(`admin-audit-row-${id}`))
+        .getAllByRole('cell')
+        .map((c) => c.textContent);
+
+    expect(cells('ca4').slice(2)).toEqual([
+      '캐시 전체 (ALL)',
+      '전체 캐시 워밍업: 성공 3개, 실패 0개, 건너뜀 3개, 적재 7건',
+    ]);
+    expect(cells('ca3').slice(2)).toEqual([
+      '캐시 (active-actor-by-login)',
+      '캐시 워밍업: 성공 1개, 실패 0개, 건너뜀 0개, 적재 7건',
+    ]);
+    expect(cells('ca2').slice(2)).toEqual(['캐시 전체 (ALL)', '전체 캐시 초기화']);
+    expect(cells('ca1').slice(2)).toEqual([
+      '캐시 (active-actor-by-login)',
+      '캐시 초기화 (active-actor-by-login)',
+    ]);
   });
 });

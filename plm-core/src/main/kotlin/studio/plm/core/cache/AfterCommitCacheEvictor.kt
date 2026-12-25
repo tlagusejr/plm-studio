@@ -41,7 +41,8 @@ class AfterCommitCacheEvictor(
         runAfterCommit("evictUser($normalizedLogin)") {
             cacheProvider.evict(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, normalizedLogin)
             cacheProvider.evict(PlmCacheNames.USER_VIEW_BY_LOGIN, normalizedLogin)
-            cacheProvider.evictAll(PlmCacheNames.USER_LIST_ACTIVE)
+            // 키 단위 evict로 동일 키 적재 중인 스레드와 직렬화해 stale 목록 재적재를 막는다.
+            cacheProvider.evict(PlmCacheNames.USER_LIST_ACTIVE, PlmCacheNames.SINGLETON_KEY)
         }
     }
 
