@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.JdbcTemplate
+import studio.plm.core.testkit.UserDeactivator
 import studio.plm.core.user.SystemRole
 import studio.plm.it.pdm.PdmFixture
 import studio.plm.it.pdm.PdmIntegrationTest
@@ -13,7 +14,10 @@ import java.util.UUID
 
 /** 남은 일의 묶음마다 세는 것과 세지 않는 것을 실제 API로 만든 자료에서 확인한다. */
 @PdmIntegrationTest
-class UserWorkHttpTest(@Autowired private val jdbc: JdbcTemplate) : PdmFixture() {
+class UserWorkHttpTest(
+    @Autowired private val jdbc: JdbcTemplate,
+    @Autowired private val deactivator: UserDeactivator,
+) : PdmFixture() {
     private lateinit var admin: String
     private lateinit var scope: Scope
 
@@ -80,7 +84,7 @@ class UserWorkHttpTest(@Autowired private val jdbc: JdbcTemplate) : PdmFixture()
         assertThat(totals(second)).isEmpty()
 
         val pmId = uid(project.pm)
-        users.deactivate(pmId)
+        deactivator.deactivate(pmId)
         assertThat(totals(second)).describedAs("다른 PM이 비활성").isEqualTo(mapOf("SOLE_MANAGER PMS/PROJECT" to 1L))
         assertThat(totalsById(pmId)).describedAs("비활성 사용자의 남은 일도 볼 수 있다").isEqualTo(mapOf("OWNERSHIP PMS/PROJECT" to 1L))
 
@@ -167,7 +171,7 @@ class UserWorkHttpTest(@Autowired private val jdbc: JdbcTemplate) : PdmFixture()
         write(scope, "PUT", "/members/${uid(scope.editor2)}", mapOf("role" to "MANAGER"), scope.manager)
         assertThat(totals(scope.manager)).isEqualTo(both - "SOLE_MANAGER PDM/SCOPE")
         assertThat(totals(scope.editor2)).isEmpty()
-        users.deactivate(uid(scope.editor2))
+        deactivator.deactivate(uid(scope.editor2))
         assertThat(totals(scope.manager)).isEqualTo(both)
         assertThat(totals(scope.editor)).isEmpty()
     }
