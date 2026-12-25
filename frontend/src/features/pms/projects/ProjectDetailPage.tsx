@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Lock } from 'lucide-react';
 import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
@@ -13,6 +13,12 @@ import type { Gate, Member, Project, Violation } from '../../../api/types';
 import { violationToUrl } from '../../../api/violations';
 import { ErrorBanner, LoadingState, RemoteUpdateBanner, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import {
+  nextProjectWriteSourceId,
+  ProjectWriteSyncContext,
+  subscribeProjectWrite,
+  type ProjectWriteSyncScope,
+} from '../common/projectWriteSync';
 import { DeliverablesTab } from '../deliverables/DeliverablesTab';
 import { GatesTab } from '../gates/GatesTab';
 import { TicketsPanel } from '../tickets/TicketsPanel';
@@ -62,14 +68,29 @@ export const ProjectDetailPage: React.FC = () => {
   const loadSeqRef = useRef(0);
   const activeAbortRef = useRef<(() => void) | null>(null);
   const pendingExplicitReloadRef = useRef(false);
+  const mountedVisitRef = useRef<number | null>(null);
+  const loadedVersionRef = useRef<number | null>(null);
+
+  const visitKey = `${sessionEpoch}:${projectId}`;
+  const visitRef = useRef<{ key: string; id: number } | null>(null);
+  if (!visitRef.current || visitRef.current.key !== visitKey) {
+    visitRef.current = { key: visitKey, id: nextProjectWriteSourceId() };
+  }
+  const activeVisitId = visitRef.current.id;
 
   epochRef.current = sessionEpoch;
   projectIdRef.current = projectId;
 
   const loadAll = useCallback(async (options?: { explicit?: boolean }) => {
     if (!projectId) return;
-    // Tabs also call this when a write completes; by then the user may be on another project or session
-    if (epochRef.current !== sessionEpoch || projectIdRef.current !== projectId) return;
+    // Tabs also call this when a write completes; by then the user may have left this route, project, or session
+    if (
+      mountedVisitRef.current === null ||
+      epochRef.current !== sessionEpoch ||
+      projectIdRef.current !== projectId
+    ) {
+      return;
+    }
 
     if (options?.explicit) {
       pendingExplicitReloadRef.current = true;
@@ -78,11 +99,13 @@ export const ProjectDetailPage: React.FC = () => {
     // Cancel any previous in-flight project detail load
     activeAbortRef.current?.();
 
+    const reqVisitId = mountedVisitRef.current;
     const reqEpoch = epochRef.current;
     const reqProjectId = projectId;
     const seq = ++loadSeqRef.current;
     const isCurrent = () =>
       loadSeqRef.current === seq &&
+      mountedVisitRef.current === reqVisitId &&
       epochRef.current === reqEpoch &&
       projectIdRef.current === reqProjectId;
     const baseCtx = getRequestContext();
@@ -103,6 +126,7 @@ export const ProjectDetailPage: React.FC = () => {
         plmApi.listGates(reqProjectId, ctx),
       ]);
       if (!isCurrent()) return;
+      loadedVersionRef.current = Math.min(proj.projectVersion, memRes.projectVersion, gateRes.projectVersion);
       setProject(proj);
       setMembers(memRes.items);
       setMembersVersion(memRes.projectVersion);
@@ -118,6 +142,7 @@ export const ProjectDetailPage: React.FC = () => {
       setRemoteDetectedVersion(maxOther > proj.projectVersion ? maxOther : null);
     } catch (err) {
       if (isAbortError(err) || !isCurrent()) return;
+      loadedVersionRef.current = null;
       pendingExplicitReloadRef.current = false;
       setProject(null);
       setMembers([]);
@@ -142,6 +167,8 @@ export const ProjectDetailPage: React.FC = () => {
 
   // Immediately clear stale project data and permissions whenever user or projectId changes
   useEffect(() => {
+    mountedVisitRef.current = activeVisitId;
+    loadedVersionRef.current = null;
     pendingExplicitReloadRef.current = false;
     setProject(null);
     setMembers([]);
@@ -154,11 +181,39 @@ export const ProjectDetailPage: React.FC = () => {
 
     void loadAll();
 
+    const unsubscribe = projectId
+      ? subscribeProjectWrite(sessionEpoch, projectId, (event) => {
+          if (event.sourceId !== null && event.sourceId === activeVisitId) return;
+          if (mountedVisitRef.current !== activeVisitId) return;
+          if (
+            event.projectVersion !== undefined &&
+            loadedVersionRef.current !== null &&
+            loadedVersionRef.current >= event.projectVersion
+          ) {
+            return;
+          }
+          void reloadAll();
+        })
+      : undefined;
+
     return () => {
+      unsubscribe?.();
+      if (mountedVisitRef.current === activeVisitId) {
+        mountedVisitRef.current = null;
+      }
       activeAbortRef.current?.();
       activeAbortRef.current = null;
     };
-  }, [loadAll, sessionEpoch, projectId]);
+  }, [loadAll, reloadAll, sessionEpoch, projectId, activeVisitId]);
+
+  const writeSyncScope = useMemo<ProjectWriteSyncScope>(
+    () => ({
+      projectId,
+      sourceId: activeVisitId,
+      isActive: () => mountedVisitRef.current === activeVisitId,
+    }),
+    [projectId, activeVisitId],
+  );
 
   const handleTabChange = (nextTab: ProjectTabKey, extra?: { highlight?: string; gateId?: string }) => {
     const nextParams = new URLSearchParams();
@@ -214,7 +269,8 @@ export const ProjectDetailPage: React.FC = () => {
   const scopeKey = `${sessionEpoch}:${project.id}`;
 
   return (
-    <div className="space-y-5" data-testid="project-detail-page">
+    <ProjectWriteSyncContext.Provider value={writeSyncScope}>
+      <div className="space-y-5" data-testid="project-detail-page">
       {/* Header */}
       <div className="border-b border-[#e0e0e0] pb-4 space-y-3">
         <Link to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
@@ -394,5 +450,6 @@ export const ProjectDetailPage: React.FC = () => {
         )}
       </div>
     </div>
+    </ProjectWriteSyncContext.Provider>
   );
 };
