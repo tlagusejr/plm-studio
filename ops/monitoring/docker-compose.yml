@@ -1,0 +1,67 @@
+# PLM Studio 독립 모니터링 스택 (Prometheus + Grafana)
+# - 공식 멀티아키텍처(linux/arm64, linux/amd64) 이미지 사용
+# - 기존 오라클 plm-mysql / plm_test 컨테이너·네트워크와 완전히 독립
+# - 127.0.0.1 루프백 바인딩 전용 (외부 포트 개방 금지, SSH 터널링으로 접근)
+name: plm-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: plm-monitoring-prometheus
+    restart: unless-stopped
+    environment:
+      PLM_METRICS_TOKEN: ${PLM_METRICS_TOKEN:?Set PLM_METRICS_TOKEN in .env}
+      PROMETHEUS_RETENTION_TIME: ${PROMETHEUS_RETENTION_TIME:-15d}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        printf '%s' "$$PLM_METRICS_TOKEN" > /tmp/metrics_token
+        exec /bin/prometheus \
+          --config.file=/etc/prometheus/prometheus.yml \
+          --storage.tsdb.path=/prometheus \
+          --storage.tsdb.retention.time="$${PROMETHEUS_RETENTION_TIME}" \
+          --web.console.libraries=/usr/share/prometheus/console_libraries \
+          --web.console.templates=/usr/share/prometheus/consoles
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - plm_prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - plm-monitoring-net
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: plm-monitoring-grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:?Set GF_SECURITY_ADMIN_USER in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:?Set GF_SECURITY_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_ROOT_URL: ${GF_SERVER_ROOT_URL:-http://127.0.0.1:3000/}
+    volumes:
+      - plm_grafana_data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - plm-monitoring-net
+
+networks:
+  plm-monitoring-net:
+    name: plm-monitoring-net
+    driver: bridge
+
+volumes:
+  plm_prometheus_data:
+    name: plm_prometheus_data
+  plm_grafana_data:
+    name: plm_grafana_data

@@ -1,0 +1,204 @@
+{
+  "uid": "plm-studio-overview",
+  "title": "PLM Studio Overview",
+  "tags": ["plm-studio", "spring-boot", "observability"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "JVM Heap Memory",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(jvm_memory_used_bytes{application=\"plm-studio\", area=\"heap\"})",
+          "legendFormat": "Heap Used"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(jvm_memory_max_bytes{application=\"plm-studio\", area=\"heap\"})",
+          "legendFormat": "Heap Max"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "JVM GC Pause Time (rate 5m)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (action, cause) (rate(jvm_gc_pause_seconds_sum{application=\"plm-studio\"}[5m]))",
+          "legendFormat": "{{action}} ({{cause}})"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "HTTP Request Rate (RPS)",
+      "gridPos": { "x": 0, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_server_requests_seconds_count{application=\"plm-studio\", uri!~\"/actuator/health.*\"}[5m]))",
+          "legendFormat": "Total RPS"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "HTTP Latency p95",
+      "gridPos": { "x": 8, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{application=\"plm-studio\", uri!~\"/actuator/health.*\"}[5m])))",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "HTTP 5xx Error Ratio",
+      "gridPos": { "x": 16, "y": 8, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_server_requests_seconds_count{application=\"plm-studio\", status=~\"5..\"}[5m])) / clamp_min(sum(rate(http_server_requests_seconds_count{application=\"plm-studio\"}[5m])), 1e-9)",
+          "legendFormat": "5xx Ratio"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HikariCP Connection Pool",
+      "gridPos": { "x": 0, "y": 16, "w": 10, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "hikaricp_connections_active{application=\"plm-studio\"}",
+          "legendFormat": "Active ({{pool}})"
+        },
+        {
+          "refId": "B",
+          "expr": "hikaricp_connections_idle{application=\"plm-studio\"}",
+          "legendFormat": "Idle ({{pool}})"
+        },
+        {
+          "refId": "C",
+          "expr": "hikaricp_connections_pending{application=\"plm-studio\"}",
+          "legendFormat": "Pending ({{pool}})"
+        },
+        {
+          "refId": "D",
+          "expr": "hikaricp_connections_max{application=\"plm-studio\"}",
+          "legendFormat": "Max ({{pool}})"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Slow Requests (plm_http_slow_requests_total)",
+      "gridPos": { "x": 10, "y": 16, "w": 7, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(plm_http_slow_requests_total{application=\"plm-studio\"})",
+          "legendFormat": "Total Slow Requests"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(increase(plm_http_slow_requests_total{application=\"plm-studio\"}[5m]))",
+          "legendFormat": "Last 5m"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Cache Hit Ratio",
+      "gridPos": { "x": 17, "y": 16, "w": 7, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (name) (rate(cache_gets_total{application=\"plm-studio\", result=\"hit\"}[5m])) / clamp_min(sum by (name) (rate(cache_gets_total{application=\"plm-studio\"}[5m])), 1e-9)",
+          "legendFormat": "{{name}} hit ratio"
+        }
+      ]
+    }
+  ]
+}

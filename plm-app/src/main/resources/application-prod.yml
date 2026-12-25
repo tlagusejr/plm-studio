@@ -4,6 +4,10 @@ spring:
   h2:
     console:
       enabled: false
+logging:
+  structured:
+    format:
+      console: logstash
 plm:
   demo-mode:
     enabled: false
