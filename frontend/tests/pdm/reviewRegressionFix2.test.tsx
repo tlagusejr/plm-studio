@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { demoSessionResponse, stubFetch } from '../httpMocks';
 import { useSession } from '../../src/context/SessionContext';
 import { PdmBomBrowser } from '../../src/features/pdm/bom/PdmBomBrowser';
 import { PdmDocumentsPage } from '../../src/features/pdm/documents/PdmDocumentsPage';
@@ -20,6 +21,7 @@ import {
   makeScope,
   renderWithProviders,
   TestBomView,
+  DEMO_USERS,
   type MockRequest,
 } from './testUtils';
 
@@ -178,6 +180,130 @@ describe('F-02 멤버 모달 409 복구', () => {
       await waitFor(() => expect(screen.queryByTestId('pdm-member-role-u-qa')).not.toBeInTheDocument());
     }
     expect(within(modal).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('멤버 행은 내부 UUID 대신 로그인명(미확인 시 8자 축약)을 표시하고, 해제 성공·실패 뒤 초점을 복원한다', async () => {
+    const unknownUuid = '12345678-90ab-cdef-1234-567890abcdef';
+    const members: PdmMember[] = [
+      { userId: 'u-pm', displayName: '박피엠', role: 'MANAGER' },
+      { userId: 'u-engineer', displayName: '김설계', role: 'EDITOR' },
+      { userId: 'u-qa', displayName: '이품질', role: 'VIEWER' },
+      { userId: unknownUuid, displayName: '외부사용자', role: 'VIEWER' },
+    ];
+    let currentMembers = [...members];
+    let version = 5;
+    let blockDelete = true;
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope({ scopeVersion: version })] });
+      if (req.pathname === `${BASE}/parts`) return jsonResponse({ scopeVersion: version, items: [] });
+      if (req.pathname === `${BASE}/members`) return jsonResponse({ scopeVersion: version, items: currentMembers });
+      const match = req.pathname.match(/\/members\/([^/]+)$/);
+      if (match && req.method === 'DELETE') {
+        if (blockDelete) return apiErrorResponse(409, 'MEMBER_IN_USE', '남은 업무가 있습니다.');
+        currentMembers = currentMembers.filter((m) => m.userId !== match[1]);
+        version += 1;
+        return jsonResponse({ scopeId: 'scope-1', scopeVersion: version, result: { id: match[1] } });
+      }
+      return undefined;
+    });
+
+    const { user, modal } = await openMembers();
+    const list = within(modal).getByTestId('pdm-member-list');
+    expect(list).toHaveTextContent('engineer');
+    expect(list).toHaveTextContent('qa');
+    expect(list).toHaveTextContent('12345678');
+    expect(list).not.toHaveTextContent(unknownUuid);
+
+    // 해제 실패 시 해당 해제 버튼으로 초점 복원
+    const removeQa = screen.getByTestId('pdm-member-remove-u-qa') as HTMLButtonElement;
+    await user.click(removeQa);
+    expect(await within(modal).findByText(/남은 업무가 있습니다/)).toBeInTheDocument();
+    await waitFor(() => expect(removeQa).toHaveFocus());
+
+    // 해제 성공 시 인접 멤버 컨트롤로 초점 복원
+    blockDelete = false;
+    await user.click(screen.getByTestId(`pdm-member-remove-${unknownUuid}`));
+    await waitFor(() => expect(screen.queryByTestId(`pdm-member-remove-${unknownUuid}`)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('pdm-member-role-u-qa')).toHaveFocus());
+
+    await user.click(screen.getByTestId('pdm-member-remove-u-qa'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-member-remove-u-qa')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('pdm-member-role-u-engineer')).toHaveFocus());
+
+    // 마지막 비소유자 해제 성공 시 멤버 추가 선택 상자로 초점 복원
+    await user.click(screen.getByTestId('pdm-member-remove-u-engineer'));
+    await waitFor(() => expect(screen.queryByTestId('pdm-member-remove-u-engineer')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('pdm-add-member-user')).toHaveFocus());
+  });
+
+  it('멤버 추가 실패 시 선택을 유지하고 데모 사용자 후보를 갱신하며, 규칙 저장 뒤 범위 재조회 실패를 모달 안에 표시한다', async () => {
+    const candidate = DEMO_USERS.find((u) => u.id === 'u-director')!;
+    let members: PdmMember[] = [
+      { userId: 'u-pm', displayName: '박피엠', role: 'MANAGER' },
+      { userId: 'u-engineer', displayName: '김설계', role: 'EDITOR' },
+    ];
+    let version = 5;
+    let failAdd = true;
+    let demoUserCalls = 0;
+    let failScopes = false;
+    stubFetch(
+      (req) => {
+        if (req.pathname === '/api/v1/demo/users') {
+          demoUserCalls += 1;
+          return jsonResponse({ items: DEMO_USERS });
+        }
+        const sessionRes = demoSessionResponse(req, DEMO_USERS);
+        if (sessionRes) return sessionRes;
+        if (req.pathname === '/api/v1/pdm/scopes') {
+          if (failScopes) return apiErrorResponse(503, 'UNAVAILABLE', '범위 재조회 실패');
+          return jsonResponse({ items: [makeScope({ scopeVersion: version, ownerChangeRule: 'MANAGER_AND_OWNER' })] });
+        }
+        if (req.pathname === `${BASE}/parts`) return jsonResponse({ scopeVersion: version, items: [] });
+        if (req.pathname === `${BASE}/members`) return jsonResponse({ scopeVersion: version, items: members });
+        if (req.pathname === `${BASE}/members/${candidate.id}` && req.method === 'PUT') {
+          if (failAdd) return apiErrorResponse(409, 'USER_INACTIVE', '비활성 사용자입니다.');
+          members = [...members, { userId: candidate.id, displayName: candidate.displayName, role: req.body.role }];
+          version += 1;
+          return jsonResponse({ scopeId: 'scope-1', scopeVersion: version, result: members[members.length - 1] });
+        }
+        if (req.pathname === `${BASE}/owner-change-rule` && req.method === 'PUT') {
+          version += 1;
+          return jsonResponse({
+            scopeId: 'scope-1',
+            scopeVersion: version,
+            result: makeScope({ scopeVersion: version, ownerChangeRule: req.body.rule }),
+          });
+        }
+        return undefined;
+      },
+      { users: false, emptyProjects: true },
+    );
+
+    renderWithProviders(<PdmPartsPage />, { entries: ['/pdm/parts?scope=scope-1'], login: 'pm' });
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('pdm-open-manage-scope-btn'));
+    const modal = await screen.findByTestId('pdm-scope-manage-modal');
+    await screen.findByTestId('pdm-member-list');
+    await waitFor(() => expect(within(modal).getByTestId('pdm-owner-change-rule')).toBeEnabled());
+
+    const selectUser = within(modal).getByTestId('pdm-add-member-user');
+    await user.selectOptions(selectUser, candidate.id);
+    const beforeDemoCalls = demoUserCalls;
+    await user.click(within(modal).getByTestId('pdm-add-member-submit'));
+    expect(await within(modal).findByText(/비활성 사용자입니다/)).toBeInTheDocument();
+    expect(selectUser).toHaveValue(candidate.id);
+    await waitFor(() => expect(demoUserCalls).toBeGreaterThan(beforeDemoCalls));
+
+    // 성공하면 선택을 비운다.
+    failAdd = false;
+    await user.click(within(modal).getByTestId('pdm-add-member-submit'));
+    await waitFor(() => expect(selectUser).toHaveValue(''));
+
+    // 규칙 저장 뒤 범위 재조회 실패 시 모달 내부에도 오류 배너를 표시한다.
+    await user.selectOptions(within(modal).getByTestId('pdm-owner-change-rule'), 'MANAGER_ONLY');
+    failScopes = true;
+    await user.click(within(modal).getByTestId('pdm-owner-change-rule-save'));
+    expect(await within(modal).findByText(/범위 재조회 실패/)).toBeInTheDocument();
   });
 });
 

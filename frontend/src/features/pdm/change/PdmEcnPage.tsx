@@ -141,7 +141,7 @@ const EcnDetail: React.FC<{
       ) : ecn ? (
         <>
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{ecn.number}</span>
                 <StatusBadge tone="success" label="발행됨 · 변경 불가" />

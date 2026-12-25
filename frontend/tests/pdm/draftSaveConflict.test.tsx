@@ -178,6 +178,7 @@ describe.each([ECO, PART, DOCUMENT])('$name 초안의 저장 충돌', (testCase)
     const { state, requests, puts, user, input, form, saveBtn, dirty, notice } = await rejectedSave(testCase);
 
     expect(notice()).toHaveTextContent('저장이 거절되었습니다 (409 STALE_VERSION)');
+    expect(notice()).toHaveTextContent('최신 서버 내용(v9) 위에 내 초안이 반영');
     expect(input()).toHaveValue(MINE);
     expect(form()).toHaveTextContent('기준 v5');
     expect(dirty()).toBeInTheDocument();
@@ -271,6 +272,7 @@ describe.each([ECO, ECR, PART, DOCUMENT])('$name 초안의 저장 요청', (test
     await user.click(screen.getByTestId(`${prefix}-discard-confirm`));
     expect(input()).toHaveValue('처음 내용');
     expect(within(form()).queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(input()).toHaveFocus());
     await settle();
     expect(requests).toEqual([]);
   });

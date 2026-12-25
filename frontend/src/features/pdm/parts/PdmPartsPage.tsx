@@ -415,12 +415,15 @@ const PartDetailPanel: React.FC<{
   const [revisionModal, setRevisionModal] = useState<RevisionChange | null>(null);
   /** 개정 창을 열 때의 최신 개정. 다시 읽은 뒤 달라졌으면 이미 다른 개정이 생긴 것이다. */
   const [revisionBaseId, setRevisionBaseId] = useState<string | null>(null);
+  /** 개정 창을 열 때의 기준 개정 라벨. 충돌 재조회로 최신 개정이 바뀌어도 부제목이 덮이지 않게 고정한다. */
+  const [revisionBaseLabel, setRevisionBaseLabel] = useState<string | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
   const [whereUsedOpen, setWhereUsedOpen] = useState(false);
   const [whereUsedUsage, setWhereUsedUsage] = useState<BomUsageFilter>('EBOM');
 
   useEffect(() => {
     setRevisionModal(null);
+    setRevisionBaseLabel(null);
     setRevisionNote('');
   }, [scoped.id, partId, revisionParam, sessionEpoch]);
 
@@ -495,6 +498,9 @@ const PartDetailPanel: React.FC<{
   const openRevisionModal = (change: RevisionChange) => {
     if (isStaleVersion(revisionMutation.error)) revisionMutation.clearError();
     setRevisionBaseId(item?.revision.revisionId ?? null);
+    setRevisionBaseLabel(
+      item ? `${item.number} ${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}` : null,
+    );
     setRevisionNote('');
     setRevisionModal(change);
   };
@@ -866,11 +872,7 @@ const PartDetailPanel: React.FC<{
       <Modal
         open={revisionModal !== null}
         title={revisionModal === 'NEW_REVISION' ? '새 개정 만들기' : '새 반복 만들기'}
-        subtitle={
-          item
-            ? `${item.number} ${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}`
-            : undefined
-        }
+        subtitle={revisionBaseLabel ?? undefined}
         onClose={() => setRevisionModal(null)}
         testId="pdm-part-revision-modal"
       >
@@ -884,7 +886,9 @@ const PartDetailPanel: React.FC<{
             <ErrorBanner error={toDisplayError(revisionMutation.error)} />
             {revisionBlocked && (
               <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-part-revision-blocked">
-                그 사이 품목의 개정이나 상태가 바뀌어 이 창에서는 만들 수 없습니다. 창을 닫고 지금 상태를 확인하세요.
+                그 사이 품목의 개정이나 상태가 바뀌어(현재{' '}
+                {formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}) 이 창에서는 만들 수
+                없습니다. 창을 닫고 지금 상태를 확인하세요.
               </p>
             )}
             <p className="text-xs text-[#525252]">

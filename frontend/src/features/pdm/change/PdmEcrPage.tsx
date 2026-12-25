@@ -684,6 +684,9 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
         description="승인해도 대상 개정은 바뀌지 않습니다. 반려·회수되면 DRAFT로 돌아가고 초안 개정 번호가 1 오릅니다."
         baseVersion={fresh ? (detailQuery.data?.scopeVersion ?? null) : null}
         missingVersionMessage="ECR을 다시 조회한 뒤 시도하세요."
+        reloading={detailQuery.status === 'refreshing'}
+        detailError={detailQuery.error}
+        onReloadDetail={() => void detailQuery.reload()}
         send={(payload, version, ctx) => pdmApi.submitEcr(scoped.id, ecrId, payload, version, ctx)}
         onRejected={reloadBoth}
         onLateScopeChange={() => void reloadBoth()}

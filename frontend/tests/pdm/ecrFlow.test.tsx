@@ -285,6 +285,7 @@ describe('ECR flows', () => {
 
   it('ECR-UI-04b 사용자 전환 뒤 늦게 도착한 저장 응답은 버려서 새 사용자 화면을 다시 읽거나 갱신하지 않는다', async () => {
     let release!: (response: Response) => void;
+    let putSent = false;
     const late = new Promise<Response>((resolve) => {
       release = resolve;
     });
@@ -295,7 +296,10 @@ describe('ECR flows', () => {
         return jsonResponse({ items: [makeScope({ myRole: req.demoUser === 'qa' ? 'APPROVER' : 'EDITOR', scopeVersion: 5 })] });
       }
       const path = req.pathname.replace('/api/v1/pdm/scopes/scope-1', '');
-      if (req.method === 'PUT' && path === '/ecrs/ecr-1') return late;
+      if (req.method === 'PUT' && path === '/ecrs/ecr-1') {
+        putSent = true;
+        return late;
+      }
       if (req.method === 'GET' && (path === '/ecrs' || path === '/ecrs/ecr-1')) {
         reads.push(path);
       }
@@ -312,7 +316,7 @@ describe('ECR flows', () => {
     await user.clear(title);
     await user.type(title, '비공개 초안');
     await user.click(screen.getByTestId('pdm-ecr-save-btn'));
-    await waitFor(() => expect(release).toBeDefined());
+    await waitFor(() => expect(putSent).toBe(true));
 
     await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
     await user.click(screen.getByTestId('unsaved-leave-btn'));

@@ -185,6 +185,7 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         onClose={() => setCreateOpen(false)}
         scope={scope}
         baseVersion={listQuery.data?.scopeVersion ?? null}
+        reloading={listQuery.status === 'refreshing'}
         onStale={() => void listQuery.reload()}
         onCreated={(eco) => {
           setCreateOpen(false);
@@ -201,9 +202,10 @@ const CreateEcoModal: React.FC<{
   onClose: () => void;
   scope: PdmScope;
   baseVersion: number | null;
+  reloading: boolean;
   onStale: () => void;
   onCreated: (eco: Eco) => void;
-}> = ({ open, onClose, scope, baseVersion, onStale, onCreated }) => {
+}> = ({ open, onClose, scope, baseVersion, reloading, onStale, onCreated }) => {
   const [number, setNumber] = useState('');
   const [title, setTitle] = useState('');
   const [reason, setReason] = useState('');
@@ -225,6 +227,7 @@ const CreateEcoModal: React.FC<{
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (reloading) return;
     if (baseVersion === null) {
       setFormError('목록을 불러온 뒤 다시 시도하세요.');
       return;
@@ -305,7 +308,13 @@ const CreateEcoModal: React.FC<{
           <Button variant="tertiary" size="md" onClick={onClose}>
             취소
           </Button>
-          <Button variant="primary" size="md" type="submit" disabled={create.pending} data-testid="pdm-create-eco-submit">
+          <Button
+            variant="primary"
+            size="md"
+            type="submit"
+            disabled={create.pending || reloading || baseVersion === null}
+            data-testid="pdm-create-eco-submit"
+          >
             {create.pending ? '만드는 중...' : 'ECO 만들기'}
           </Button>
         </div>
@@ -753,6 +762,8 @@ const EcoDetailPanel: React.FC<{
         baseVersion={detailQuery.data?.scopeVersion ?? null}
         missingVersionMessage="ECO를 다시 조회한 뒤 시도하세요."
         reloading={detailQuery.status === 'refreshing'}
+        detailError={detailQuery.error}
+        onReloadDetail={() => void detailQuery.reload()}
         showMemberDetail
         listTestId="pdm-eco-approver-list"
         send={(payload, version, ctx) => pdmApi.submitEco(scoped.id, ecoId, payload, version, ctx)}
@@ -760,6 +771,10 @@ const EcoDetailPanel: React.FC<{
           if (!isStaleVersion(error)) return;
           await detailQuery.reload();
           await listQuery.reload();
+        }}
+        onLateScopeChange={() => {
+          void detailQuery.reload();
+          void listQuery.reload();
         }}
         onSubmitted={async () => {
           setSubmitOpen(false);
@@ -781,12 +796,6 @@ const EcoItemPicker: React.FC<{
   const [pickerError, setPickerError] = useState<string | null>(null);
 
   const { targets, listLoading, listError, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
-
-  useEffect(() => {
-    setEntityId('');
-    setToRevisionId('');
-    setPickerError(null);
-  }, [entityType]);
 
   useEffect(() => {
     const list = revisionsQuery.data ?? [];
@@ -867,7 +876,12 @@ const EcoItemPicker: React.FC<{
             id="pdm-eco-item-type"
             data-testid="pdm-eco-item-type"
             value={entityType}
-            onChange={(e) => setEntityType(e.target.value as ChangeEntityType)}
+            onChange={(e) => {
+              setEntityType(e.target.value as ChangeEntityType);
+              setEntityId('');
+              setToRevisionId('');
+              setPickerError(null);
+            }}
             className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
           >
             <option value="PART">PART · 품목</option>

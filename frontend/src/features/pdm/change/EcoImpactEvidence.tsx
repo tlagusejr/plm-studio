@@ -44,7 +44,7 @@ export const ApprovalImpactNotice: React.FC<{ query: EvidenceQuery }> = ({ query
   if (notice === 'partial') {
     return (
       <p id={NOTICE_ID} role="status" className={NOTICE} data-testid="approval-impact-partial">
-        일부만 계산됨: 이 ECO의 영향은 경로가 너무 많아 일부만 계산된 채 상신됐습니다. 근거에 없는 상위 조립품도 영향을 받을 수 있습니다.
+        일부만 계산됨: 이 ECO의 영향은 전개·경로 상한을 넘어 일부만 계산된 채 상신됐습니다. 근거에 없는 상위 조립품도 영향을 받을 수 있습니다.
       </p>
     );
   }

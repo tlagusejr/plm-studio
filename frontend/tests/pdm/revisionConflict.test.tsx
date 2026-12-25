@@ -5,7 +5,19 @@ import userEvent from '@testing-library/user-event';
 import type { Part, PdmDocument, PdmRevisionView } from '../../src/api/types';
 import { PdmDocumentsPage } from '../../src/features/pdm/documents/PdmDocumentsPage';
 import { PdmPartsPage } from '../../src/features/pdm/parts/PdmPartsPage';
-import { apiErrorResponse, installMockFetch, jsonResponse, makePart, makeRevision, makeScope, renderWithProviders } from './testUtils';
+import { PdmBomBrowser } from '../../src/features/pdm/bom/PdmBomBrowser';
+import {
+  apiErrorResponse,
+  installMockFetch,
+  jsonResponse,
+  makeBomDetail,
+  makeBomTree,
+  makePart,
+  makeRevision,
+  makeScope,
+  renderWithProviders,
+  TestBomView,
+} from './testUtils';
 
 const BASE = '/api/v1/pdm/scopes/scope-1';
 const NOTE = '충돌 뒤에도 남을 메모';
@@ -149,6 +161,10 @@ describe.each(CASES)('$name 창의 버전 충돌', (testCase) => {
     await waitFor(() => expect(blocked()).toBeInTheDocument());
     expect(within(modal()).getByTestId('stale-version-banner')).toBeInTheDocument();
     expect(modal()).toHaveTextContent(label);
+    // 모달 부제목은 열 때의 기준 개정으로 고정되고, 새 개정은 막힘 안내에만 표시된다.
+    const baseLabel = `${testCase.current.revisionLabel}.${testCase.current.iteration}`;
+    expect(within(modal()).getByRole('heading', { level: 2 }).nextElementSibling).toHaveTextContent(baseLabel);
+    expect(within(modal()).getByRole('heading', { level: 2 }).nextElementSibling).not.toHaveTextContent(label);
     expect(confirm()).toBeDisabled();
     await waitFor(() =>
       expect(screen.getByTestId(testCase.kind === 'part' ? 'pdm-part-revisions-list' : 'pdm-doc-versions-list')).toHaveTextContent(label),
@@ -223,4 +239,44 @@ it('REV-CONFLICT-05 문서를 다시 읽어도 저장하지 않은 제목과 그
   expect(screen.getByTestId('pdm-doc-edit-form')).toHaveTextContent('기준 v5');
   expect(screen.getByTestId('pdm-conflict-notice')).toHaveTextContent('v7');
   expect(server.posts).toHaveLength(1);
+});
+
+it('REV-CONFLICT-06 BOM 개정 모달도 충돌 재조회로 새 개정이 생겼을 때 부제목 기준 개정을 고정한다', async () => {
+  let version = 5;
+  let revisions: PdmRevisionView[] = [RELEASED];
+  const view = () =>
+    makeBomDetail({
+      id: 'bom-1',
+      revision: revisions[0],
+      latestRevisionId: revisions[0].revisionId,
+    });
+  installMockFetch((req) => {
+    if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope({ scopeVersion: version })] });
+    if (req.pathname === `${BASE}/boms/bom-1/revisions` && req.method === 'POST') {
+      return apiErrorResponse(409, 'STALE_VERSION', '다른 사용자가 먼저 변경했습니다.');
+    }
+    if (req.pathname === `${BASE}/boms/bom-1/revisions`) return jsonResponse({ scopeVersion: version, items: revisions });
+    if (req.pathname === `${BASE}/boms/bom-1`) return jsonResponse({ scopeVersion: version, item: view() });
+    if (req.pathname === `${BASE}/boms/bom-1/tree`) {
+      return jsonResponse({ scopeVersion: version, item: makeBomTree({ bomRevisionId: revisions[0].revisionId }) });
+    }
+    if (req.pathname === `${BASE}/parts/part-root`) return jsonResponse({ scopeVersion: version, item: makePart({ id: 'part-root' }) });
+    if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: version, items: [view()] });
+    return undefined;
+  });
+
+  renderWithProviders(<PdmBomBrowser View={TestBomView} />, { entries: ['/pdm/bom?scope=scope-1&bom=bom-1'], login: 'pm' });
+  const user = userEvent.setup();
+  await user.click(await screen.findByTestId('pdm-bom-new-revision-btn'));
+  const modal = await screen.findByTestId('pdm-bom-revision-modal');
+  const subtitle = within(modal).getByRole('heading', { level: 2 }).nextElementSibling;
+  expect(subtitle).toHaveTextContent('A.1');
+
+  version = 6;
+  revisions = [B1, RELEASED];
+  await user.click(within(modal).getByTestId('pdm-bom-revision-confirm'));
+  await waitFor(() => expect(within(modal).getByTestId('pdm-bom-revision-blocked')).toBeInTheDocument());
+  expect(subtitle).toHaveTextContent('A.1');
+  expect(subtitle).not.toHaveTextContent('B.1');
+  expect(within(modal).getByTestId('pdm-bom-revision-blocked')).toHaveTextContent('B.1');
 });

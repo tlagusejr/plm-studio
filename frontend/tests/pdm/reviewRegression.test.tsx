@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useSession } from '../../src/context/SessionContext';
@@ -27,6 +27,7 @@ import {
   makeTreeNode,
   renderWithProviders,
   TestBomView,
+  trackBlobUrlMocks,
   type MockRequest,
 } from './testUtils';
 
@@ -539,9 +540,22 @@ describe('Final review C regressions', () => {
   it('C-2 최신 A.2 체크아웃 중 과거 A.1을 선택하면 체크인 UI·제출을 막고 이력·다운로드는 유지한다', async () => {
     const mock = setupDocumentMock({ pastReturnsCheckout: true });
     installMockFetch(mock.handler);
+    const origCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const origRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
     const createObjectURL = vi.fn(() => 'blob:test');
     Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
     Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
+    const removeBlobUrlMocks = trackBlobUrlMocks();
+    onTestFinished(async () => {
+      try {
+        await removeBlobUrlMocks();
+      } finally {
+        if (origCreate) Object.defineProperty(URL, 'createObjectURL', origCreate);
+        else Reflect.deleteProperty(URL, 'createObjectURL');
+        if (origRevoke) Object.defineProperty(URL, 'revokeObjectURL', origRevoke);
+        else Reflect.deleteProperty(URL, 'revokeObjectURL');
+      }
+    });
     renderWithProviders(<PdmDocumentsPage />, {
       entries: ['/pdm/documents?scope=scope-1&doc=doc-1'],
       login: 'pm',

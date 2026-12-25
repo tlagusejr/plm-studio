@@ -188,11 +188,23 @@ export function setMapping(value: BomDraftValue, lineKey: string, sourceLineKey:
   return { ...value, mappings: linked ? normalizeMappings([...others, { lineKey, sourceLineKey }]) : others };
 }
 
-/** 자품목, 수량, 대응이 같은 새 행을 바로 아래에 넣는다. 수량은 사용자가 나눠 적는다. */
+/** 자품목, 수량, 대응이 같은 새 행을 바로 아래에 넣는다. 수량은 사용자가 나눠 적고, 순서는 다음 빈 순번을 준다. */
 export function splitDraftLine(value: BomDraftValue, lineKey: string, newKey: string): BomDraftValue {
   const index = value.lines.findIndex((line) => line.lineKey === lineKey);
   if (index < 0) return value;
-  const copy: BomDraftLine = { ...value.lines[index], lineKey: newKey, temp: true };
+  const original = value.lines[index];
+  let nextSortNo = original.sortNo;
+  if (/^[0-9]{1,9}$/.test(original.sortNo.trim())) {
+    const used = new Set(
+      value.lines
+        .map((line) => (/^[0-9]{1,9}$/.test(line.sortNo.trim()) ? Number(line.sortNo.trim()) : null))
+        .filter((n): n is number => n !== null),
+    );
+    let candidate = Number(original.sortNo.trim()) + 1;
+    while (used.has(candidate) && candidate < 999_999_999) candidate += 1;
+    if (candidate <= 999_999_999) nextSortNo = String(candidate);
+  }
+  const copy: BomDraftLine = { ...original, lineKey: newKey, sortNo: nextSortNo, temp: true };
   const links = (value.mappings ?? []).filter((mapping) => mapping.lineKey === lineKey);
   return {
     ...value,
@@ -327,7 +339,7 @@ export function buildBomRows(
   tree: BomTree | null,
   permission: BomPermission,
 ): BomViewRow[] {
-  const draft = value ?? toDraftValue(detail);
+  const draft = permission.mode === 'edit' && value ? value : toDraftValue(detail);
   const baseLines = new Map(detail.lines.map((line) => [line.lineKey, line]));
 
   const nodes = tree?.nodes ?? [];

@@ -173,7 +173,7 @@ export const ApprovalMbomWarnings: React.FC<{
   let summary: React.ReactNode;
   let retry: (() => void) | null = null;
   if (targets.length === 0) {
-    if (eco.status === 'loading') summary = 'MBOM이 있는지 확인하는 중입니다.';
+    if ((frozen && !settled) || eco.status === 'loading') summary = 'MBOM이 있는지 확인하는 중입니다.';
     else if (eco.status === 'error') {
       summary = <OutcomeView outcome={failure(eco.error)} />;
       retry = () => void eco.reload();
