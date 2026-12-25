@@ -7,7 +7,6 @@ import studio.plm.core.approval.SubmitApprovalCommand
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
-import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionService
@@ -75,11 +74,11 @@ class EcoService(
         val parsed = runCatching { Triple(requireTitle(input.title), requireReason(input.reason), parseItems(input.items)) }
         access.lockForWrite(scopeId, actor, expected) { locked ->
             val eco = findEco(scopeId, ecoId)
-            parsed.onSuccess { (_, _, targets) -> requireTargetsInScope(scopeId, targets) }
+            parsed.onSuccess { (_, _, targets) -> coordinator.requireTargetsInScope(scopeId, targets, TARGET_NOT_FOUND) }
             locked.requireDraftOwner(eco.ownerId, actor)
         }
         val (title, reason, releaseItems) = parsed.getOrThrow()
-        requireDistinctTargets(releaseItems)
+        requireDistinctTargets(releaseItems, "ECO 대상을 확인하세요.")
         val target = lockEco(scopeId, ecoId)
         coordinator.lock(scopeId, releaseItems)
         if (target.status != EcoStatus.DRAFT) throw PlmException.invalidTransition("ECO 초안일 때만 수정할 수 있습니다.")
@@ -114,9 +113,7 @@ class EcoService(
         coordinator.lock(scopeId, releaseItems)
         if (eco.status != EcoStatus.DRAFT) throw PlmException.invalidTransition("ECO 초안일 때만 상신할 수 있습니다.")
         coordinator.requireValid(scopeId, releaseItems, LifecycleState.IN_WORK)
-        if (actor.userId in input.approverIds) {
-            throw PlmException.invalidInput(ViolationCode.SELF_APPROVAL, "approverIds", "자신을 결재자로 지정할 수 없습니다.")
-        }
+        requireNoSelfApproval(actor, input.approverIds)
         access.requireApprovers(scopeId, input.approverIds)
         val approval = engine.submit(
             SubmitApprovalCommand(
@@ -168,29 +165,6 @@ class EcoService(
         ReleaseItem(item.entityType, item.entityId, item.fromRevisionId, item.toRevisionId)
     }
 
-    /** 대상과 고정 개정이 없거나 다른 부모·다른 범위 소속이면 구분 없이 같은 404다. 잠그지 않고 유형별로 한 번에 읽는다. */
-    private fun requireTargetsInScope(scopeId: String, releaseItems: List<ReleaseItem>) {
-        val ids = releaseItems.flatMap { it.revisionIds + it.entityId }
-        if (!ids.all(EntityIds::isCanonical)) throw targetNotFound()
-        val described = coordinator.describe(scopeId, releaseItems)
-        releaseItems.forEach { item ->
-            item.revisionIds.forEach { revisionId ->
-                val info = described[revisionId]
-                if (info?.entityType != item.entityType || info.entityId != item.entityId) throw targetNotFound()
-            }
-        }
-    }
-
-    private fun requireDistinctTargets(releaseItems: List<ReleaseItem>) {
-        val seen = mutableSetOf<Pair<String, String>>()
-        releaseItems.firstOrNull { !seen.add(it.entityType to it.entityId) }?.let { item ->
-            throw PlmException.invalidInput(
-                "ECO 대상을 확인하세요.",
-                Violation(ViolationCode.DUPLICATE_VALUE, "같은 대상을 두 번 넣을 수 없습니다.", "items", item.entityId),
-            )
-        }
-    }
-
     /** 대상을 잠근 뒤의 최종 재검사. 앞선 소속 확인과 같은 404로 판정한다. */
     private fun requireOwnedRevisions(releaseItems: List<ReleaseItem>) {
         val found = revisions.findAll(releaseItems.flatMap { it.revisionIds })
@@ -198,12 +172,10 @@ class EcoService(
             val owner = PdmRefs.ref(item.entityType, item.entityId)
             item.revisionIds.forEach { revisionId ->
                 val revision = found[revisionId]
-                if (revision == null || revision.ownerRef.withoutRevision() != owner) throw targetNotFound()
+                if (revision == null || revision.ownerRef.withoutRevision() != owner) throw PlmException.notFound(TARGET_NOT_FOUND)
             }
         }
     }
-
-    private fun targetNotFound() = PlmException.notFound("ECO 대상을 찾을 수 없습니다.")
 
     private fun requireTitle(raw: String): String {
         val value = raw.trim()
@@ -223,5 +195,6 @@ class EcoService(
     private companion object {
         const val MAX_TITLE_LENGTH = 255
         const val MAX_REASON_LENGTH = 1000
+        const val TARGET_NOT_FOUND = "ECO 대상을 찾을 수 없습니다."
     }
 }

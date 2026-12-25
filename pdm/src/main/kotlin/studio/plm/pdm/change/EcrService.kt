@@ -89,11 +89,11 @@ class EcrService(
         }
         access.lockForWrite(scopeId, actor, expected) { locked ->
             val ecr = findEcr(scopeId, ecrId)
-            parsed.onSuccess { (_, _, targets) -> requireTargetsInScope(scopeId, targets) }
+            parsed.onSuccess { (_, _, targets) -> coordinator.requireTargetsInScope(scopeId, targets, "ECR 대상을 찾을 수 없습니다.") }
             locked.requireDraftOwner(ecr.ownerId, actor)
         }
         val (title, reason, targets) = parsed.getOrThrow()
-        requireDistinctTargets(targets)
+        requireDistinctTargets(targets, INVALID_TARGETS)
         val ecr = lockEcr(scopeId, ecrId)
         if (ecr.status != EcrStatus.DRAFT) throw PlmException.invalidTransition("ECR 초안일 때만 수정할 수 있습니다.")
         requireReleased(targets)
@@ -126,9 +126,7 @@ class EcrService(
         val current = itemsOf(ecr.id)
         if (current.isEmpty()) throw PlmException.invalidInput(ViolationCode.REQUIRED, "items", "변경 대상이 하나 이상 필요합니다.")
         requireReleased(current.map { ReleaseItem(it.entityType, it.entityId, null, it.revisionId) })
-        if (actor.userId in input.approverIds) {
-            throw PlmException.invalidInput(ViolationCode.SELF_APPROVAL, "approverIds", "자신을 결재자로 지정할 수 없습니다.")
-        }
+        requireNoSelfApproval(actor, input.approverIds)
         access.requireApprovers(scopeId, input.approverIds)
         engine.submit(
             SubmitApprovalCommand(
@@ -182,35 +180,13 @@ class EcrService(
         ReleaseItem(item.entityType, item.entityId, null, item.revisionId)
     }
 
-    /** 대상과 개정이 없거나 비표준 표기이거나 다른 부모·다른 범위 소속이면 구분 없이 같은 404다. */
-    private fun requireTargetsInScope(scopeId: String, targets: List<ReleaseItem>) {
-        if (!targets.all { EntityIds.isCanonical(it.entityId) && EntityIds.isCanonical(it.toRevisionId) }) throw targetNotFound()
-        val described = coordinator.describe(scopeId, targets)
-        targets.forEach {
-            val info = described[it.toRevisionId]
-            if (info?.entityType != it.entityType || info.entityId != it.entityId) throw targetNotFound()
-        }
-    }
-
-    private fun requireDistinctTargets(targets: List<ReleaseItem>) {
-        val seen = mutableSetOf<Pair<String, String>>()
-        targets.firstOrNull { !seen.add(it.entityType to it.entityId) }?.let { item ->
-            throw PlmException.invalidInput(
-                "ECR 대상을 확인하세요.",
-                Violation(ViolationCode.DUPLICATE_VALUE, "같은 대상을 두 번 넣을 수 없습니다.", "items", item.entityId),
-            )
-        }
-    }
-
     private fun requireReleased(targets: List<ReleaseItem>) {
         val found = revisions.findAll(targets.map { it.toRevisionId })
         val violations = targets.filter { found[it.toRevisionId]?.lifecycleState != LifecycleState.RELEASED }.map {
             Violation(ViolationCode.REFERENCE_NOT_FOUND, "발행된 개정만 변경 요청 대상으로 지정할 수 있습니다.", "items", it.entityId)
         }
-        if (violations.isNotEmpty()) throw PlmException.invalidInput("ECR 대상을 확인하세요.", *violations.toTypedArray())
+        if (violations.isNotEmpty()) throw PlmException.invalidInput(INVALID_TARGETS, *violations.toTypedArray())
     }
-
-    private fun targetNotFound() = PlmException.notFound("ECR 대상을 찾을 수 없습니다.")
 
     private fun requireText(raw: String, field: String, label: String, max: Int): String {
         val value = raw.trim()
@@ -222,5 +198,6 @@ class EcrService(
     private companion object {
         const val MAX_TITLE_LENGTH = 255
         const val MAX_REASON_LENGTH = 1000
+        const val INVALID_TARGETS = "ECR 대상을 확인하세요."
     }
 }
