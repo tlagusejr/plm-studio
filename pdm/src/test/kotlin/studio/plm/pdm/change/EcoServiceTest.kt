@@ -5,6 +5,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.transaction.annotation.Transactional
@@ -26,6 +27,7 @@ import studio.plm.core.testkit.SqlCountCapture
 import studio.plm.pdm.PdmJpaTest
 import studio.plm.pdm.PdmTestData
 import studio.plm.pdm.TestScope
+import studio.plm.pdm.api.BomDiffEntry
 import studio.plm.pdm.api.EcoCreate
 import studio.plm.pdm.api.EcoItemInput
 import studio.plm.pdm.api.EcoPut
@@ -33,6 +35,8 @@ import studio.plm.pdm.api.EcoStatus
 import studio.plm.pdm.api.EcoSubmit
 import studio.plm.pdm.api.EcoView
 import studio.plm.pdm.api.LockedPdmScope
+import studio.plm.pdm.api.PartUsagePaths
+import studio.plm.pdm.api.PdmBomImpactSource
 import studio.plm.pdm.api.PdmMembershipGuard
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.ReleaseItem
@@ -50,6 +54,7 @@ import java.util.concurrent.TimeUnit
 @Import(
     EcoService::class, EcoViews::class, EcoApprovalSubject::class, EcoReferenceReader::class,
     EcnReferenceReader::class, EcoMembershipGuard::class, EcoServiceTest.Fakes::class,
+    EcoImpactService::class, EcoImpactEvidenceService::class, JacksonAutoConfiguration::class,
 )
 class EcoServiceTest(
     @Autowired private val data: PdmTestData,
@@ -71,6 +76,12 @@ class EcoServiceTest(
         @Bean fun partTarget() = FakeReleaseTarget(PdmRefs.PART)
         @Bean fun bomTarget() = FakeReleaseTarget(PdmRefs.BOM)
         @Bean fun documentTarget() = FakeReleaseTarget(PdmRefs.DOCUMENT)
+
+        /** 영향 계산은 plm-app의 통합 테스트가 다룬다. 여기서는 언제나 영향이 없다. */
+        @Bean fun impactSource() = object : PdmBomImpactSource {
+            override fun usagesOfReleased(scopeId: String, items: List<ReleaseItem>) = emptyMap<String, PartUsagePaths>()
+            override fun lineChanges(items: List<ReleaseItem>) = emptyMap<String, List<BomDiffEntry>>()
+        }
     }
 
     private lateinit var scope: TestScope

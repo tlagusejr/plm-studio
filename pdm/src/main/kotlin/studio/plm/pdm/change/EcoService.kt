@@ -42,6 +42,7 @@ class EcoService(
     private val engine: ApprovalEngine,
     private val audit: AuditLogService,
     private val views: EcoViews,
+    private val evidence: EcoImpactEvidenceService,
 ) {
     @Transactional(readOnly = true)
     fun list(scopeId: String, actor: Actor): PdmItemsResponse<EcoView> {
@@ -117,7 +118,7 @@ class EcoService(
             throw PlmException.invalidInput(ViolationCode.SELF_APPROVAL, "approverIds", "자신을 결재자로 지정할 수 없습니다.")
         }
         access.requireApprovers(scopeId, input.approverIds)
-        engine.submit(
+        val approval = engine.submit(
             SubmitApprovalCommand(
                 subject = PdmRefs.ref(PdmRefs.ECO, eco.id),
                 scope = PdmRefs.scope(scopeId),
@@ -126,8 +127,10 @@ class EcoService(
                 requester = actor,
             ),
         )
-        val version = access.finishWrite(scopeId)
-        return PdmWriteResponse(scopeId, version, views.ecoView(eco, itemsOf(eco.id)))
+        val view = views.ecoView(eco, itemsOf(eco.id))
+        // 범위의 BOM을 많이 읽으므로 뒤에 남는 질의가 가장 적은 곳에서 한다.
+        evidence.record(eco, approval.id)
+        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), view)
     }
 
     @Transactional(readOnly = true)
