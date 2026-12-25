@@ -1066,6 +1066,27 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecos/{ecoId}/approvals/{approvalId}/impact:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecoId, in: path, required: true, schema: {type: string}}
+      - {name: approvalId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: getEcoImpactEvidence
+      summary: 상신할 때 저장한 영향 근거
+      description: |-
+        그 결재를 상신한 순간의 영향이다. 뒤에 BOM이나 이름이 바뀌어도 그대로이며 고치거나 지우는 API가 없다. 다시 상신하면 새 결재에 새 근거가 생기고 이전 근거도 남는다.
+        이 기능이 생기기 전에 상신한 결재는 200이며 impact와 rootPartNames가 null이다("근거 없음"). 다른 ECO나 다른 범위의 결재 ID는 404다.
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/EcoImpactEvidence'}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecns:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1876,6 +1897,15 @@ components:
         ecoId: {type: string}
         partial: {type: boolean}
         items: {type: array, items: {$ref: '#/components/schemas/EcoImpactItem'}}
+    EcoImpactEvidence:
+      type: object
+      required: [approvalId, ecoId, submittedAt, impact, rootPartNames]
+      properties:
+        approvalId: {type: string}
+        ecoId: {type: string}
+        submittedAt: {type: string, format: date-time}
+        impact: {nullable: true, description: '상신 당시의 값. null이면 영향이 없는 것이 아니라 저장된 근거가 없는 것이다.', allOf: [{$ref: '#/components/schemas/EcoImpact'}]}
+        rootPartNames: {nullable: true, type: object, description: '경로의 rootPartRevisionId마다 상신 당시의 품목 이름.', additionalProperties: {type: string}}
     EcoCreate:
       type: object
       required: [number, title]
