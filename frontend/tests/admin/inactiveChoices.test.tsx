@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { AppRoutes } from '../../src/App';
+import { SessionProvider } from '../../src/context/SessionContext';
 import type { Member, User, Violation } from '../../src/api/types';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
 import { PdmEcrPage } from '../../src/features/pdm/change/PdmEcrPage';
 import { PdmPartsPage } from '../../src/features/pdm/parts/PdmPartsPage';
+import { stubFetch } from '../httpMocks';
 import { FakeBackend, makeProjectState, renderApp, USERS } from '../lateWriteHarness';
 import { apiErrorResponse, DEMO_USERS, installMockFetch, jsonResponse, makePart, makeRevision, makeScope, renderWithProviders } from '../pdm/testUtils';
 
@@ -271,6 +275,65 @@ describe('PMS 선택지의 비활성 사용자', () => {
 
     await waitFor(() => expect(chosen('demo-user-select')).toBe('gone (비활성)'));
     expect(screen.getByTestId('demo-user-select')).toHaveValue('gone');
+  });
+
+  it('CHOICE-14 새로고침 시 sessionStorage의 비활성 로그인을 pm으로 덮어쓰지 않고 (비활성)과 401을 유지하다 전환 시 회복한다', async () => {
+    window.sessionStorage.setItem('plm_studio_demo_user', 'gone');
+    const authHeaders: Array<{ path: string; user: string | null }> = [];
+
+    stubFetch(
+      (req) => {
+        if (req.apiPath === '/demo/users') {
+          return jsonResponse({ items: USERS, inactiveItems: [GONE] });
+        }
+        authHeaders.push({ path: req.apiPath, user: req.demoUser });
+        if (req.demoUser === 'gone') {
+          return apiErrorResponse(401, 'UNAUTHENTICATED', '비활성화된 사용자입니다.');
+        }
+        if (req.apiPath === '/me') return jsonResponse(USERS[0]);
+        if (req.apiPath === '/projects') return jsonResponse({ items: [] });
+        if (req.apiPath === '/dashboard') {
+          return jsonResponse({
+            activeCount: 1,
+            overdueTaskCount: 0,
+            blockingCount: 0,
+            pendingMyCount: 0,
+            projects: [],
+          });
+        }
+        return jsonResponse({ items: [] });
+      },
+      { users: false },
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <SessionProvider>
+          <AppRoutes />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    const user = userEvent.setup();
+    const switcher = await screen.findByTestId('demo-user-select');
+    await waitFor(() => expect(switcher).toBeEnabled());
+
+    // 1) pm으로 조용히 덮어쓰지 않고 gone (비활성)을 유지한다.
+    expect(switcher).toHaveValue('gone');
+    expect(chosen('demo-user-select')).toBe('gone (비활성)');
+    expect(await screen.findByTestId('api-error-banner')).toHaveTextContent('UNAUTHENTICATED');
+
+    // 2) 모든 보호 요청의 X-Demo-User 헤더가 pm이 아닌 gone으로 유지된다.
+    expect(authHeaders.length).toBeGreaterThan(0);
+    expect(authHeaders.every((h) => h.user === 'gone')).toBe(true);
+
+    // 3) 활성 사용자(pm)로 전환하면 정상 회복되고 (비활성) 폴백 옵션은 사라진다.
+    await user.selectOptions(switcher, 'pm');
+    expect(await screen.findByText(/내 대시보드 — 박프로 PM/)).toBeInTheDocument();
+    expect(switcher).toHaveValue('pm');
+    expect(choices('demo-user-select')).toEqual(['박프로 PM (pm)', '이품질 QA (qa)']);
+    expect(window.sessionStorage.getItem('plm_studio_demo_user')).toBe('pm');
+    expect(authHeaders.some((h) => h.path === '/dashboard' && h.user === 'pm')).toBe(true);
   });
 });
 
