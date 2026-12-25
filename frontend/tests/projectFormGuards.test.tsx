@@ -227,6 +227,28 @@ describe.each(FORMS)('$name 폼', (form) => {
     }
   });
 
+  it.each(['성공', '실패'])('새 폼을 저장하는 동안 앞선 저장이 %s해도 새 폼은 계속 누를 수 없다', async (outcome) => {
+    const first = holdSave(form);
+    await openTab(form.tab);
+    await form.open('pa', 1);
+    await click(form.save);
+    await closeModal();
+    await form.open('pa', 2);
+    const second = holdSave(form, 2);
+    await click(form.save);
+    expect(second.arrived()).toBe(true);
+    if (outcome === '성공') await first.succeed();
+    else await first.fail(500, 'INTERNAL_ERROR', '앞선 저장 실패');
+    await settle();
+    expect(screen.getByTestId(form.save)).toBeDisabled();
+    expect(screen.queryByText(/앞선 저장 실패/)).not.toBeInTheDocument();
+    // 새 폼이 열려 있어도 앞선 저장이 올린 버전은 프로젝트에 반영한다.
+    expect(screen.getByTestId('project-header-version')).toHaveTextContent(outcome === '성공' ? 'v6' : 'v5');
+    await second.fail(500, 'INTERNAL_ERROR', '새 폼의 실패');
+    expect(within(screen.getByTestId(form.modal)).getByText(/새 폼의 실패/)).toBeInTheDocument();
+    expect(screen.getByTestId(form.save)).toBeEnabled();
+  });
+
   it('닫은 채로 있으면 늦은 실패를 탭에 알린다', async () => {
     const held = holdSave(form);
     await openTab(form.tab);
