@@ -36,11 +36,12 @@ const TYPE_LABELS: Record<string, string> = { PART: '품목', BOM: 'BOM', DOCUME
 /** BOM은 서버가 준 용도로 구분한다. 용도가 없는 저장된 근거는 추측하지 않고 BOM으로 둔다. */
 const typeLabel = ({ usage, entityType }: EcoItem) => usage ?? TYPE_LABELS[entityType] ?? entityType;
 
-type ViewState = 'NO_IMPACT' | 'IMPACT' | Exclude<EcoImpactStatus, 'CALCULATED'>;
+type ViewState = 'NO_IMPACT' | 'NO_LINE_CHANGES' | 'IMPACT' | Exclude<EcoImpactStatus, 'CALCULATED'>;
 
 const STATE_BADGES: Record<ViewState, { tone: BadgeTone; label: string }> = {
   IMPACT: { tone: 'info', label: '영향 있음' },
   NO_IMPACT: { tone: 'success', label: '영향 없음' },
+  NO_LINE_CHANGES: { tone: 'neutral', label: '직속 행 변경 없음' },
   FIRST_RELEASE: { tone: 'neutral', label: '첫 발행' },
   NOT_APPLICABLE: { tone: 'neutral', label: '계산 대상 아님' },
   PARTIAL: { tone: 'warning', label: '일부만 계산됨' },
@@ -48,8 +49,13 @@ const STATE_BADGES: Record<ViewState, { tone: BadgeTone; label: string }> = {
 
 function viewState(item: EcoImpactItem): ViewState {
   if (item.status !== 'CALCULATED') return item.status;
-  return (item.usedIn?.length ?? 0) + (item.lineChanges?.length ?? 0) > 0 ? 'IMPACT' : 'NO_IMPACT';
+  if (item.lineChanges !== null) {
+    return item.lineChanges.length > 0 ? 'IMPACT' : 'NO_LINE_CHANGES';
+  }
+  return (item.usedIn?.length ?? 0) > 0 ? 'IMPACT' : 'NO_IMPACT';
 }
+
+const shortLineKey = (lineKey: string): string => (lineKey.length > 8 ? lineKey.slice(0, 8) : lineKey);
 
 function targetUrl(scopeId: string, target: EcoItem, revisionId: string): string {
   if (target.entityType === 'PART') return partUrl(scopeId, target.entityId, revisionId);
@@ -99,6 +105,19 @@ export const EcoImpactPanel: React.FC<{
   });
   const impact = query.data?.item ?? null;
   const busy = query.status === 'loading' || query.status === 'refreshing';
+  const reloadBtnId = useId();
+  const restoreReloadFocusRef = useRef(false);
+  useEffect(() => {
+    restoreReloadFocusRef.current = false;
+  }, [scopeId, eco.id]);
+  useEffect(() => {
+    if (busy || !restoreReloadFocusRef.current) return;
+    restoreReloadFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.matches(':disabled')) {
+      document.getElementById(reloadBtnId)?.focus();
+    }
+  }, [busy, reloadBtnId]);
   // 다시 계산에 실패한 뒤 남은 결과. 다시 시도하는 동안에도 표시가 남고, 새 결과를 받으면 값이 달라져 사라진다.
   const [staleImpact, setStaleImpact] = useState<EcoImpact | null>(null);
   useEffect(() => {
@@ -113,7 +132,17 @@ export const EcoImpactPanel: React.FC<{
           <h3 className="text-sm font-semibold text-[#161616]">변경 영향</h3>
           <p className="text-[11px] text-[#525252]">저장된 대상을 기준으로 계산합니다. 상위 경로는 직속 상위부터 보여 줍니다.</p>
         </div>
-        <Button variant="tertiary" size="sm" data-testid="pdm-eco-impact-reload" disabled={busy} onClick={() => void query.reload()}>
+        <Button
+          id={reloadBtnId}
+          variant="tertiary"
+          size="sm"
+          data-testid="pdm-eco-impact-reload"
+          disabled={busy}
+          onClick={() => {
+            restoreReloadFocusRef.current = true;
+            void query.reload();
+          }}
+        >
           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
           영향 다시 계산
         </Button>
@@ -169,7 +198,7 @@ export const EcoImpactResult: React.FC<{
   <>
     {impact.partial && (
       <p role="status" className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
-        경로가 너무 많아 일부만 계산했습니다. 여기에 없는 상위 조립품도 영향을 받을 수 있습니다.
+        전개·경로 상한을 넘어 일부만 계산했습니다. 여기에 없는 상위 조립품도 영향을 받을 수 있습니다.
       </p>
     )}
     {impact.items.length === 0 ? (
@@ -211,10 +240,13 @@ const TargetImpact: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNam
     <>
       {state === 'FIRST_RELEASE' && <p>변경 전 개정이 없어 비교할 영향이 없습니다.</p>}
       {state === 'NOT_APPLICABLE' && <p>{type}는 영향을 계산하지 않습니다.</p>}
-      {state === 'NO_IMPACT' && (
-        <p>{item.lineChanges ? '변경 전과 후의 직속 BOM 행이 같습니다.' : '이 품목의 변경 전 개정을 쓰는 상위 조립품이 없습니다.'}</p>
+      {state === 'NO_IMPACT' && <p>이 품목의 변경 전 개정을 쓰는 상위 조립품이 없습니다.</p>}
+      {state === 'NO_LINE_CHANGES' && (
+        <p>변경 전과 후의 직속 BOM 행이 같습니다. 상위 조립품의 사용 영향은 별도로 계산하지 않습니다.</p>
       )}
-      {state === 'PARTIAL' && <p>상한에 걸려 일부만 계산했습니다.{!item.usedIn?.length && ' 이 대상의 경로는 보여 줄 수 없습니다.'}</p>}
+      {state === 'PARTIAL' && (
+        <p>전개·경로 상한을 넘어 일부만 계산했습니다.{!item.usedIn?.length && ' 이 대상의 경로는 보여 줄 수 없습니다.'}</p>
+      )}
       {!!item.usedIn?.length && (
         <ImpactPaths scopeId={scopeId} paths={item.usedIn} superseded={item.supersededBomRevisionIds} rootPartNames={rootPartNames} />
       )}
@@ -373,7 +405,10 @@ const ImpactPaths: React.FC<{ scopeId: string; paths: WhereUsedPath[]; supersede
                       <span className="sr-only"> ({step.rootPartNumber})</span>
                     </Link>
                     <span className="text-[#525252]">
-                      수량 {step.quantity} · 행 {step.lineKey}
+                      수량 {step.quantity} · 행{' '}
+                      <span className="font-mono-num" title={step.lineKey}>
+                        {shortLineKey(step.lineKey)}
+                      </span>
                     </span>
                   </p>
                   {old.has(step.bomRevisionId) && <StatusBadge tone="warning" label="이전 개정을 통해 사용 중" />}
@@ -397,7 +432,9 @@ const ImpactLines: React.FC<{ scopeId: string; entries: BomDiffEntry[] }> = ({ s
         {entries.slice(0, limit).map((entry, index) => (
           <li key={`${entry.lineKey}:${index}`} tabIndex={-1} className="border border-[#e0e0e0] p-2 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`font-mono-num text-[11px] text-[#525252] ${WRAP}`}>행 {entry.lineKey}</span>
+              <span className={`font-mono-num text-[11px] text-[#525252] ${WRAP}`} title={entry.lineKey}>
+                행 {shortLineKey(entry.lineKey)}
+              </span>
               {entry.kinds.map((kind) => (
                 <StatusBadge
                   key={kind}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PdmDocumentsPage } from '../../src/features/pdm/documents/PdmDocumentsPage';
 import type { DocumentFile, DocumentVersion, PdmDocument } from '../../src/api/types';
@@ -248,5 +248,68 @@ describe('Document checkout/checkin/history flows', () => {
     expect(banner).toHaveTextContent(guidance);
     expect(banner).toHaveTextContent('trace-pdm-test');
     expect(screen.queryByTestId('pdm-doc-download-status')).not.toBeInTheDocument();
+  });
+
+  it('uses user-friendly copy, shows revision label instead of UUID for checkout base, and renders save error only once', async () => {
+    const revUuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const revA1 = makeRevision({ revisionId: revUuid, revisionLabel: 'A', iteration: 1, sequenceNo: 1 });
+    const doc: PdmDocument = {
+      id: 'doc-1',
+      number: 'DOC-1001',
+      title: '조립 도면',
+      ownerId: 'u-pm',
+      revision: revA1,
+      latestRevisionId: revUuid,
+      file: null,
+      checkout: null,
+    };
+    let current = doc;
+    const base = '/api/v1/pdm/scopes/scope-1';
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [SCOPE] });
+      if (req.pathname === `${base}/documents`) return jsonResponse({ scopeVersion: 5, items: [current] });
+      if (req.pathname === `${base}/documents/doc-1` && req.method === 'GET') {
+        return jsonResponse({ scopeVersion: 5, item: current });
+      }
+      if (req.pathname === `${base}/documents/doc-1` && req.method === 'PUT') {
+        return apiErrorResponse(409, 'INVALID_TRANSITION', '문서 제목을 저장할 수 없습니다.');
+      }
+      if (req.pathname === `${base}/documents/doc-1/revisions`) {
+        return jsonResponse({ scopeVersion: 5, items: [{ revision: revA1, file: null }] });
+      }
+      if (req.pathname === `${base}/documents/doc-1/checkout` && req.method === 'POST') {
+        current = {
+          ...current,
+          checkout: { userId: 'u-pm', checkedOutAt: '2026-12-23T02:00:00Z', baseRevisionId: revUuid },
+        };
+        return jsonResponse({ scopeId: 'scope-1', scopeVersion: 6, result: current });
+      }
+      return undefined;
+    });
+
+    renderWithProviders(<PdmDocumentsPage />, { entries: ['/pdm/documents?scope=scope-1&doc=doc-1'], login: 'pm' });
+    const user = userEvent.setup();
+    const detail = await screen.findByTestId('pdm-doc-detail');
+    await screen.findByTestId('pdm-doc-edit-form');
+
+    // 내부 용어(409 CHECKOUT_CONFLICT, storageKey)가 안내 문구에 노출되지 않는다.
+    expect(detail).not.toHaveTextContent('409 CHECKOUT_CONFLICT');
+    expect(detail).not.toHaveTextContent('storageKey');
+
+    // 문서 저장 오류는 초안 알림 1곳에만 표시되고 닫으면 남지 않는다.
+    const titleInput = screen.getByTestId('pdm-doc-edit-title');
+    await user.type(titleInput, ' 수정');
+    await user.click(screen.getByTestId('pdm-doc-save-btn'));
+    await waitFor(() => expect(screen.getAllByTestId('api-error-banner')).toHaveLength(1));
+    const form = screen.getByTestId('pdm-doc-edit-form');
+    expect(within(form).getByTestId('api-error-banner')).toHaveTextContent('문서 제목을 저장할 수 없습니다.');
+    await user.click(within(form).getByRole('button', { name: '오류 닫기' }));
+    expect(screen.queryByTestId('api-error-banner')).not.toBeInTheDocument();
+
+    // 체크아웃 기준 개정은 내부 UUID 대신 개정 라벨(A.1)로 표시한다.
+    await user.click(screen.getByTestId('pdm-doc-checkout-btn'));
+    const checkoutInfo = await screen.findByTestId('pdm-doc-checkout-info');
+    expect(checkoutInfo).toHaveTextContent('기준 개정 A.1');
+    expect(checkoutInfo).not.toHaveTextContent(revUuid);
   });
 });

@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Eco } from '../../src/api/types';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
-import { apiErrorResponse, installMockFetch, jsonResponse, makeScope, renderWithProviders } from './testUtils';
+import { apiErrorResponse, installMockFetch, jsonResponse, makeBomDetail, makePart, makeRevision, makeScope, renderWithProviders } from './testUtils';
 
 const BASE = '/api/v1/pdm/scopes/scope-1';
 const ECO: Eco = {
@@ -42,6 +42,8 @@ function setupServer() {
     detailFails: false,
     /** 상세 조회를 이 약속이 끝날 때까지 붙잡는다. */
     detailGate: null as Promise<void> | null,
+    /** 목록 조회를 이 약속이 끝날 때까지 붙잡는다. */
+    listGate: null as Promise<void> | null,
   };
   const posts: Array<{ ifMatch: string | null; body: unknown }> = [];
   const reads = { list: 0, detail: 0 };
@@ -64,6 +66,7 @@ function setupServer() {
     }
     if (req.pathname === `${BASE}/ecos`) {
       reads.list += 1;
+      await state.listGate;
       return jsonResponse({ scopeVersion: state.version, items: [state.eco] });
     }
     if (req.pathname === `${BASE}/ecos/eco-1/submit`) {
@@ -134,6 +137,23 @@ describe('ECO 만들기 충돌', () => {
     expect(reads.list).toBe(before);
     expect(posts).toHaveLength(1);
   });
+
+  it('ECO-CONFLICT-02b 목록 재조회 중에는 만들기 제출을 막고 최신 버전 준비 뒤 제출한다', async () => {
+    const { state, posts, user } = await filledCreate();
+    state.version = 9;
+    let openListGate = () => {};
+    state.listGate = new Promise((resolve) => (openListGate = resolve));
+    await user.click(createBtn());
+    await screen.findByTestId('stale-version-banner');
+    await settle();
+    expect(createBtn()).toBeDisabled();
+
+    openListGate();
+    await waitFor(() => expect(createBtn()).toBeEnabled());
+    await user.click(createBtn());
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].ifMatch).toBe('"9"');
+  });
 });
 
 describe('ECO 상신 충돌', () => {
@@ -196,6 +216,7 @@ describe('ECO 상신 충돌', () => {
     const before = reads.detail;
     await user.click(confirm());
     await waitFor(() => expect(reads.detail).toBe(before + 1));
+    expect(await within(screen.getByTestId('pdm-eco-submit-modal')).findByText(/상세 재조회 실패/)).toBeInTheDocument();
     await waitFor(() => expect(confirm()).toBeEnabled());
 
     state.detailFails = false;
@@ -219,5 +240,89 @@ describe('ECO 상신 충돌', () => {
     expect(confirm()).toBeEnabled();
     expect(chosen()).toBe('선택된 결재자: 정임원 (director) → 이품질 (qa)');
     expect(posts).toHaveLength(1);
+  });
+
+  it('ECO-CONFLICT-07 상신 모달 APPROVER 배지는 줄바꿈 방지 클래스를 갖고, 응답 전 다른 ECO로 옮겨도 목록이 갱신된다', async () => {
+    const eco2: Eco = { ...ECO, id: 'eco-2', number: 'ECO-1002', title: '둘째 ECO' };
+    let eco1Status: Eco['status'] = 'DRAFT';
+    let releaseSubmit!: (res: Response) => void;
+    let version = 5;
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') {
+        return jsonResponse({ items: [makeScope({ myRole: 'EDITOR', scopeVersion: version })] });
+      }
+      if (req.pathname === `${BASE}/members`) return jsonResponse({ scopeVersion: version, items: MEMBERS });
+      if (req.pathname === `${BASE}/ecos`) {
+        return jsonResponse({ scopeVersion: version, items: [{ ...ECO, status: eco1Status }, eco2] });
+      }
+      if (req.pathname === `${BASE}/ecos/eco-1`) {
+        return jsonResponse({ scopeVersion: version, item: { ...ECO, status: eco1Status } });
+      }
+      if (req.pathname === `${BASE}/ecos/eco-2`) return jsonResponse({ scopeVersion: version, item: eco2 });
+      if (req.pathname === `${BASE}/ecos/eco-1/submit` && req.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          releaseSubmit = resolve;
+        });
+      }
+      if (req.method === 'GET') return jsonResponse({ scopeVersion: version, items: [] });
+      return undefined;
+    });
+
+    renderWithProviders(<PdmEcoPage />, { entries: ['/pdm/eco?scope=scope-1&eco=eco-1'], login: 'engineer' });
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByTestId('pdm-eco-submit-btn')).toBeEnabled());
+    await user.click(screen.getByTestId('pdm-eco-submit-btn'));
+    const modal = await screen.findByTestId('pdm-eco-submit-modal');
+    const roleBadge = within(modal).getAllByText('APPROVER')[0];
+    expect(roleBadge.className).toContain('whitespace-nowrap');
+    expect(roleBadge.className).toContain('shrink-0');
+
+    await user.click(screen.getByTestId('pdm-eco-approver-u-qa'));
+    await user.click(screen.getByTestId('pdm-eco-submit-confirm'));
+    await waitFor(() => expect(releaseSubmit).toBeDefined());
+
+    // 응답이 오기 전에 다른 ECO로 이동한다.
+    await user.click(screen.getByTestId('pdm-eco-row-eco-2'));
+    await waitFor(() => expect(screen.getByTestId('pdm-eco-edit-title')).toHaveValue('둘째 ECO'));
+
+    eco1Status = 'IN_REVIEW';
+    version = 6;
+    releaseSubmit(jsonResponse({ scopeId: 'scope-1', scopeVersion: version, result: { ...ECO, status: 'IN_REVIEW' } }));
+    await waitFor(() => expect(screen.getByTestId('pdm-eco-row-eco-1')).toHaveTextContent('결재 중'));
+  });
+
+  it('ECO-PICKER-01 대상 유형을 바꿀 때 이전 entityId로 헛된 개정 조회를 보내지 않는다', async () => {
+    const part = makePart({ id: 'part-only', number: 'P-1', name: '품목1' });
+    const bom = makeBomDetail({ id: 'bom-only', rootPartNumber: 'P-1' });
+    const revisionPaths: string[] = [];
+    installMockFetch((req) => {
+      if (req.pathname === '/api/v1/pdm/scopes') {
+        return jsonResponse({ items: [makeScope({ myRole: 'EDITOR', scopeVersion: 5 })] });
+      }
+      if (req.pathname === `${BASE}/ecos`) return jsonResponse({ scopeVersion: 5, items: [ECO] });
+      if (req.pathname === `${BASE}/ecos/eco-1`) return jsonResponse({ scopeVersion: 5, item: ECO });
+      if (req.pathname === `${BASE}/parts`) return jsonResponse({ scopeVersion: 5, items: [part] });
+      if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: 5, items: [bom] });
+      if (req.pathname.endsWith('/revisions')) {
+        revisionPaths.push(req.pathname);
+        if (req.pathname === `${BASE}/parts/part-only/revisions`) {
+          return jsonResponse({ scopeVersion: 5, items: [makeRevision()] });
+        }
+        return apiErrorResponse(404, 'NOT_FOUND', '대상 없음');
+      }
+      if (req.method === 'GET') return jsonResponse({ scopeVersion: 5, items: [] });
+      return undefined;
+    });
+
+    renderWithProviders(<PdmEcoPage />, { entries: ['/pdm/eco?scope=scope-1&eco=eco-1'], login: 'engineer' });
+    const user = userEvent.setup();
+    const entitySelect = await screen.findByTestId('pdm-eco-item-entity');
+    await waitFor(() => expect(within(entitySelect).getByRole('option', { name: /P-1/ })).toBeInTheDocument());
+    await user.selectOptions(entitySelect, 'part-only');
+    await waitFor(() => expect(revisionPaths).toContain(`${BASE}/parts/part-only/revisions`));
+
+    await user.selectOptions(screen.getByTestId('pdm-eco-item-type'), 'BOM');
+    await settle();
+    expect(revisionPaths).not.toContain(`${BASE}/boms/part-only/revisions`);
   });
 });

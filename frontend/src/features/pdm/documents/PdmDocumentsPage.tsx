@@ -369,19 +369,24 @@ const DocumentDetailPanel: React.FC<{
 
   const [checkinFile, setCheckinFile] = useState<File | null>(null);
   const [checkinNote, setCheckinNote] = useState('');
+  const [checkinValidationError, setCheckinValidationError] = useState<string | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
   const [downloadMessage, setDownloadMessage] = useState<string | null>(null);
   const [revisionOpen, setRevisionOpen] = useState(false);
   /** 개정 창을 열 때의 최신 개정. 다시 읽은 뒤 달라졌으면 이미 다른 개정이 생긴 것이다. */
   const [revisionBaseId, setRevisionBaseId] = useState<string | null>(null);
+  /** 개정 창을 열 때의 기준 개정 라벨. 충돌 재조회로 최신 개정이 바뀌어도 부제목이 덮이지 않게 고정한다. */
+  const [revisionBaseLabel, setRevisionBaseLabel] = useState<string | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setCheckinFile(null);
     setCheckinNote('');
+    setCheckinValidationError(null);
     setDownloadMessage(null);
     setRevisionOpen(false);
+    setRevisionBaseLabel(null);
     setRevisionNote('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [scoped.id, documentId, revisionParam, sessionEpoch]);
@@ -427,8 +432,7 @@ const DocumentDetailPanel: React.FC<{
       void listQuery.reload();
     },
   });
-  // 검사 오류 한 칸을 편집, 체크아웃, 체크인이 함께 쓴다.
-  const { draft, conflict, validationError, setValidationError } = editor;
+  const { draft, conflict } = editor;
   const checkoutMutation = useScopedMutation<void, PdmWriteResponse<PdmDocument>>({
     scopeId: scoped.id,
     targetId: `doc-checkout:${documentId}`,
@@ -459,8 +463,21 @@ const DocumentDetailPanel: React.FC<{
   const canRevise = !!item && permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED';
   const revisionBlocked = revisionOpen && (item?.revision.revisionId !== revisionBaseId || !canRevise);
 
+  const checkoutBaseLabel = useMemo(() => {
+    const baseId = item?.checkout?.baseRevisionId;
+    if (!baseId) return null;
+    if (item.revision.revisionId === baseId) {
+      return formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration);
+    }
+    const matched = versionsQuery.data?.items.find((v) => v.revision.revisionId === baseId);
+    if (matched) {
+      return formatPdmRevisionLabel(matched.revision.revisionLabel, matched.revision.iteration);
+    }
+    return baseId.length > 8 ? baseId.slice(0, 8) : baseId;
+  }, [item, versionsQuery.data]);
+
   const actionError =
-    editor.saveError ??
+    (!editable ? editor.saveError : null) ??
     checkoutMutation.error ??
     cancelMutation.error ??
     checkinMutation.error ??
@@ -481,6 +498,7 @@ const DocumentDetailPanel: React.FC<{
   };
 
   const clearActionErrors = () => {
+    if (!editable) editor.clearErrors();
     checkoutMutation.clearError();
     cancelMutation.clearError();
     checkinMutation.clearError();
@@ -490,7 +508,7 @@ const DocumentDetailPanel: React.FC<{
 
   /** 체크아웃과 그 취소. 실패하면 다른 사용자의 체크아웃·범위 버전 상승을 반영하도록 최신 상태를 다시 읽는다. */
   const runCheckoutChange = async (mutation: typeof checkoutMutation) => {
-    setValidationError(null);
+    setCheckinValidationError(null);
     const outcome = await mutation.run(undefined, detailQuery.data?.scopeVersion ?? 0);
     if (outcome.kind === 'applied') {
       await reloadAfterChange();
@@ -501,22 +519,22 @@ const DocumentDetailPanel: React.FC<{
   };
 
   const submitCheckin = async () => {
-    setValidationError(null);
+    setCheckinValidationError(null);
     setDownloadMessage(null);
     if (!item || !canCheckin) {
-      setValidationError('최신 작성 중 개정에서 본인 체크아웃 기준 개정이 일치할 때만 체크인할 수 있습니다.');
+      setCheckinValidationError('최신 작성 중 개정에서 본인 체크아웃 기준 개정이 일치할 때만 체크인할 수 있습니다.');
       return;
     }
     if (!checkinFile) {
-      setValidationError('체크인할 파일을 선택하세요.');
+      setCheckinValidationError('체크인할 파일을 선택하세요.');
       return;
     }
     if (checkinFile.size > MAX_FILE_BYTES) {
-      setValidationError('파일 크기는 20MB를 초과할 수 없습니다. (FILE_TOO_LARGE)');
+      setCheckinValidationError('파일 크기는 20MB를 초과할 수 없습니다. (FILE_TOO_LARGE)');
       return;
     }
     if (checkinNote.length > 1000) {
-      setValidationError('메모는 1000자 이하여야 합니다.');
+      setCheckinValidationError('메모는 1000자 이하여야 합니다.');
       return;
     }
     const outcome = await checkinMutation.run(
@@ -586,6 +604,9 @@ const DocumentDetailPanel: React.FC<{
                   onClick={() => {
                     if (isStaleVersion(revisionMutation.error)) revisionMutation.clearError();
                     setRevisionBaseId(item.revision.revisionId);
+                    setRevisionBaseLabel(
+                      `${item.number} ${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}`,
+                    );
                     setRevisionNote('');
                     setRevisionOpen(true);
                   }}
@@ -694,7 +715,7 @@ const DocumentDetailPanel: React.FC<{
                     {formatUtcDateTime(item.checkout.checkedOutAt)}
                   </span>
                   <span className="text-xs text-[#525252] font-mono-num">
-                    기준 개정 {item.checkout.baseRevisionId}
+                    기준 개정 {checkoutBaseLabel}
                   </span>
                 </div>
               ) : (
@@ -714,7 +735,7 @@ const DocumentDetailPanel: React.FC<{
                   {checkoutMutation.pending ? '체크아웃 중...' : '체크아웃'}
                 </Button>
                 <p className="text-[11px] text-[#525252]">
-                  편집 역할이면 누구나 체크아웃할 수 있으며, 동시에 다른 사용자가 체크아웃하면 409 CHECKOUT_CONFLICT로 거절됩니다.
+                  편집 역할이면 누구나 체크아웃할 수 있으며, 다른 사용자가 먼저 체크아웃하면 요청이 거절됩니다.
                 </p>
               </div>
             )}
@@ -775,9 +796,9 @@ const DocumentDetailPanel: React.FC<{
                         className="carbon-input"
                       />
                     </div>
-                    {validationError && (
+                    {checkinValidationError && (
                       <p role="alert" data-testid="pdm-doc-validation-error" className="text-xs text-[#da1e28]">
-                        {validationError}
+                        {checkinValidationError}
                       </p>
                     )}
                     <Button
@@ -847,7 +868,7 @@ const DocumentDetailPanel: React.FC<{
               </p>
             )}
             <p className="text-[11px] text-[#525252]">
-              이전 개정의 내용과 SHA-256은 체크인 뒤에도 그대로 보존됩니다. 저장소 내부 경로(storageKey)는 응답·화면에 표시하지 않습니다.
+              이전 개정의 파일과 검증 값(SHA-256)은 체크인 뒤에도 그대로 보존됩니다. 서버 내부 저장 경로는 응답·화면에 표시하지 않습니다.
             </p>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
@@ -964,11 +985,7 @@ const DocumentDetailPanel: React.FC<{
       <Modal
         open={revisionOpen}
         title="새 개정 만들기"
-        subtitle={
-          item
-            ? `${item.number} ${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}`
-            : undefined
-        }
+        subtitle={revisionBaseLabel ?? undefined}
         onClose={() => setRevisionOpen(false)}
         testId="pdm-doc-revision-modal"
       >
@@ -996,7 +1013,9 @@ const DocumentDetailPanel: React.FC<{
           <ErrorBanner error={toDisplayError(revisionMutation.error)} />
           {revisionBlocked && (
             <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-doc-revision-blocked">
-              그 사이 문서의 개정이나 상태가 바뀌어 이 창에서는 만들 수 없습니다. 창을 닫고 지금 상태를 확인하세요.
+              그 사이 문서의 개정이나 상태가 바뀌어(
+              {item ? `현재 ${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}` : '상태 변경'}
+              ) 이 창에서는 만들 수 없습니다. 창을 닫고 지금 상태를 확인하세요.
             </p>
           )}
           <p className="text-xs text-[#525252]">

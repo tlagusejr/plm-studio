@@ -21,6 +21,9 @@ export interface ChangeSubmitModalProps {
   missingVersionMessage: string;
   /** baseVersion을 다시 읽는 중. 낡은 버전으로 보내지 않게 상신을 막는다. */
   reloading?: boolean;
+  /** 충돌 뒤 상세 재조회 실패 오류. 모달 안에서도 실패를 알린다. */
+  detailError?: unknown;
+  onReloadDetail?: () => void;
   /** 결재자마다 사용자 ID와 역할도 보여 준다. */
   showMemberDetail?: boolean;
   listTestId?: string;
@@ -43,6 +46,8 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
   baseVersion,
   missingVersionMessage,
   reloading = false,
+  detailError,
+  onReloadDetail,
   showMemberDetail = false,
   listTestId,
   send,
@@ -106,6 +111,7 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
     >
       <div className="space-y-4">
         <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
+        <ErrorBanner error={toDisplayError(detailError)} onReload={onReloadDetail} />
         <ErrorBanner error={toDisplayError(mutation.error)} />
         <ErrorBanner error={rechooseApprovers} />
         {formError && (
@@ -125,7 +131,7 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
               const inputId = `pdm-${key}-approver-${member.userId}`;
               return (
                 <li key={member.userId} className={showMemberDetail ? 'p-2.5 flex items-center justify-between gap-2' : 'p-2.5'}>
-                  <label htmlFor={inputId} className="flex items-center gap-2 text-xs text-[#161616]">
+                  <label htmlFor={inputId} className="flex items-center gap-2 text-xs text-[#161616] min-w-0">
                     <input
                       id={inputId}
                       type="checkbox"
@@ -138,13 +144,15 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
                         )
                       }
                     />
-                    <span>
+                    <span className="min-w-0 break-words">
                       {memberLabel(member)}
                       {showMemberDetail && <> ({member.userId})</>}
                       {self ? ' · 자기결재 불가' : ''}
                     </span>
                   </label>
-                  {showMemberDetail && <span className="text-[11px] text-[#525252]">APPROVER</span>}
+                  {showMemberDetail && (
+                    <span className="text-[11px] text-[#525252] whitespace-nowrap shrink-0">APPROVER</span>
+                  )}
                 </li>
               );
             })}

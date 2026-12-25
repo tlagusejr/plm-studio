@@ -154,6 +154,7 @@ export const PdmScopeHeader: React.FC<{
           onClose={() => setManageOpen(false)}
           scope={scope}
           scopeStatus={scopeState.query.status}
+          scopeError={scopeState.query.error}
           onChanged={() => void scopeState.reloadScopes()}
         />
       )}
@@ -252,9 +253,10 @@ const ScopeMembersModal: React.FC<{
   scope: PdmScope;
   /** 규칙과 If-Match는 범위 조회의 값이다. ready일 때만 규칙을 바꾼다. */
   scopeStatus: ScopedQuery<unknown>['status'];
+  scopeError: unknown;
   onChanged: () => void;
-}> = ({ open, onClose, scope, scopeStatus, onChanged }) => {
-  const { currentUser, demoUsers, userDisplayName, sessionEpoch } = useSession();
+}> = ({ open, onClose, scope, scopeStatus, scopeError, onChanged }) => {
+  const { currentUser, demoUsers, refreshDemoUsers, userDisplayName, sessionEpoch } = useSession();
   const [tab, setTab] = useState<'members' | 'audit'>('members');
   const [newUserId, setNewUserId] = useState('');
   const [newRole, setNewRole] = useState<PdmRole>('EDITOR');
@@ -275,27 +277,52 @@ const ScopeMembersModal: React.FC<{
     setRuleDraft(null);
   }, [scope]);
 
-  /** 저장하는 동안 잠긴 입력에서 빠진 초점을 돌려줄 요소의 id. */
-  const [focusId, setFocusId] = useState<string | null>(null);
+  const memberLoginLabel = (userId: string): string => {
+    const active = demoUsers.find((u) => u.id === userId);
+    if (active) return active.login;
+    if (currentUser?.id === userId) return currentUser.login;
+    const resolved = userDisplayName(userId);
+    const match = /\(([^()]+)\)$/.exec(resolved);
+    return match ? match[1] : userId.slice(0, 8);
+  };
+
+  /** 저장하는 동안 잠긴 입력에서 빠진 초점을 돌려줄 요소의 id와 원래 트리거 요소. */
+  const [focusRequest, setFocusRequest] = useState<{ id: string; from: Element | null } | null>(null);
+  const requestFocus = (id: string, from: Element | null = document.activeElement) => setFocusRequest({ id, from });
   useEffect(() => {
-    if (focusId === null) return;
+    if (focusRequest === null) return;
+    const { id: focusId, from } = focusRequest;
     let target = document.getElementById(focusId);
-    if (target?.matches(':disabled')) {
-      // 아직 잠겨 있으면 풀리는 렌더에서 다시 확인한다. 규칙은 범위를 읽지 못하면 풀리지 않으므로 다시 조회 버튼으로 보낸다.
-      if (focusId !== RULE_SELECT_ID || scopeStatus !== 'error') return;
-      target = document.getElementById(SCOPE_RELOAD_ID);
+    if (focusId === RULE_SELECT_ID) {
+      if (target?.matches(':disabled')) {
+        // 아직 잠겨 있으면 풀리는 렌더에서 다시 확인한다. 규칙은 범위를 읽지 못하면 풀리지 않으므로 다시 조회 버튼으로 보낸다.
+        if (scopeStatus !== 'error') return;
+        target = document.getElementById(SCOPE_RELOAD_ID);
+      }
+    } else {
+      const busy =
+        putMember.pending ||
+        deleteMember.pending ||
+        membersQuery.status === 'loading' ||
+        membersQuery.status === 'refreshing';
+      if (busy) return;
+      if (!target || target.matches(':disabled')) {
+        target =
+          (membersQuery.status === 'error' ? document.getElementById('pdm-member-reload-btn') : null) ??
+          document.getElementById('pdm-add-member-user');
+      }
     }
     const active = document.activeElement;
     // 그동안 사용자가 다른 입력으로 옮겼으면 뺏지 않는다.
-    if (!active || active === document.body || active.matches(':disabled')) target?.focus();
-    setFocusId(null);
+    if (!active || active === document.body || active.matches(':disabled') || active === from) target?.focus();
+    setFocusRequest(null);
   });
 
   useEffect(() => {
     setTab('members');
     setNewUserId('');
     setFormError(null);
-    setFocusId(null);
+    setFocusRequest(null);
   }, [scope.id, sessionEpoch]);
 
   const membersQuery = useScopedQuery({
@@ -336,6 +363,13 @@ const ScopeMembersModal: React.FC<{
     () => demoUsers.filter((u) => !members.some((m) => m.userId === u.id)),
     [demoUsers, members],
   );
+  const selectedUserId = candidates.some((u) => u.id === newUserId) ? newUserId : '';
+
+  useEffect(() => {
+    if (newUserId && membersQuery.status === 'ready' && !putMember.pending && !candidates.some((u) => u.id === newUserId)) {
+      setNewUserId('');
+    }
+  }, [newUserId, candidates, membersQuery.status, putMember.pending]);
 
   const clearMemberErrors = () => {
     setFormError(null);
@@ -355,61 +389,81 @@ const ScopeMembersModal: React.FC<{
     await membersQuery.reload();
   };
 
-  const saveMember = async (userId: string, role: PdmRole, focusAfter: string) => {
+  const saveMember = async (
+    userId: string,
+    role: PdmRole,
+    focusAfter: string,
+  ): Promise<'applied' | 'failed' | 'ignored'> => {
     clearMemberErrors();
     const version = membersQuery.data?.scopeVersion;
-    if (version === undefined) return;
+    if (version === undefined) return 'ignored';
+    const trigger = document.activeElement;
     const outcome = await putMember.run({ userId, payload: { role } }, version);
     if (outcome.kind === 'applied') {
-      setFocusId(focusAfter);
+      requestFocus(focusAfter, trigger);
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
       onChanged();
+      return 'applied';
     } else if (outcome.kind === 'failed') {
-      setFocusId(focusAfter);
+      requestFocus(focusAfter, trigger);
       await refreshIfStale(outcome.error);
+      return 'failed';
     }
+    return 'ignored';
   };
 
   const removeMember = async (userId: string) => {
     clearMemberErrors();
     const version = membersQuery.data?.scopeVersion;
     if (version === undefined) return;
+    const trigger = document.activeElement;
+    const editableMembers = members.filter((m) => m.userId !== scope.ownerId);
+    const idx = editableMembers.findIndex((m) => m.userId === userId);
+    const adjacent = idx >= 0 ? (editableMembers[idx + 1] ?? editableMembers[idx - 1]) : undefined;
+    const focusAfterRemove = adjacent ? `pdm-member-role-${adjacent.userId}` : 'pdm-add-member-user';
     const outcome = await deleteMember.run(userId, version);
     if (outcome.kind === 'applied') {
+      requestFocus(focusAfterRemove, trigger);
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
       onChanged();
     } else if (outcome.kind === 'failed') {
+      requestFocus(`pdm-member-remove-${userId}`, trigger);
       await refreshIfStale(outcome.error);
     }
   };
 
   const saveRule = async () => {
     clearMemberErrors();
+    const trigger = document.activeElement;
     // 멤버 목록의 버전이 아니라 화면의 규칙과 함께 받은 범위 버전이다. 못 본 규칙을 덮어쓰지 않는다.
     const outcome = await putRule.run({ rule: selectedRule }, scope.scopeVersion);
     if (outcome.kind === 'applied') {
-      setFocusId(RULE_SELECT_ID);
+      requestFocus(RULE_SELECT_ID, trigger);
       // 범위부터 다시 읽어 그동안 규칙을 막는다.
       ruleSavedRef.current = true;
       onChanged();
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
     } else if (outcome.kind === 'failed') {
-      setFocusId(RULE_SELECT_ID);
+      requestFocus(RULE_SELECT_ID, trigger);
       await refreshIfStale(outcome.error);
     }
   };
 
   const addMember = async () => {
-    if (!newUserId) {
+    if (!selectedUserId) {
       setFormError('추가할 사용자를 선택하세요.');
       return;
     }
-    // 저장이 끝나면 초점이 사용자 선택으로 돌아온다. 그때 새로 고른 값을 지우지 않게 먼저 비운다.
-    setNewUserId('');
-    await saveMember(newUserId, newRole, 'pdm-add-member-user');
+    const targetUserId = selectedUserId;
+    const kind = await saveMember(targetUserId, newRole, 'pdm-add-member-user');
+    if (kind === 'applied') {
+      setNewUserId((cur) => (cur === targetUserId ? '' : cur));
+    } else if (kind === 'failed') {
+      void refreshDemoUsers();
+    }
   };
 
   return (
@@ -453,7 +507,13 @@ const ScopeMembersModal: React.FC<{
         <div className="space-y-4">
           <ErrorBanner error={toDisplayError(membersQuery.error)} />
           {membersQuery.error !== null && !isStaleVersion(putMember.error || deleteMember.error || putRule.error) && (
-            <Button variant="tertiary" size="sm" data-testid="pdm-member-reload-btn" onClick={reloadMembers}>
+            <Button
+              variant="tertiary"
+              size="sm"
+              id="pdm-member-reload-btn"
+              data-testid="pdm-member-reload-btn"
+              onClick={reloadMembers}
+            >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               멤버 다시 조회
             </Button>
@@ -463,6 +523,7 @@ const ScopeMembersModal: React.FC<{
             onReload={reloadMembers}
             onDismiss={clearMemberErrors}
           />
+          {scopeStatus === 'error' && <ErrorBanner error={toDisplayError(scopeError)} />}
           {formError && (
             <p role="alert" className="text-xs text-[#da1e28]">
               {formError}
@@ -484,7 +545,7 @@ const ScopeMembersModal: React.FC<{
                         {member.displayName}
                         {member.userId === currentUser?.id && <span className="text-xs text-[#525252]"> (나)</span>}
                       </p>
-                      <p className="text-xs text-[#525252] font-mono-num">{member.userId}</p>
+                      <p className="text-xs text-[#525252] font-mono-num">{memberLoginLabel(member.userId)}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {isOwner && <StatusBadge tone="info" label="소유자" />}
@@ -509,6 +570,7 @@ const ScopeMembersModal: React.FC<{
                             ))}
                           </select>
                           <Button
+                            id={`pdm-member-remove-${member.userId}`}
                             variant="danger"
                             size="sm"
                             disabled={isOwner || saving || membersQuery.status !== 'ready'}
@@ -582,7 +644,7 @@ const ScopeMembersModal: React.FC<{
                     size="sm"
                     id={SCOPE_RELOAD_ID}
                     onClick={() => {
-                      setFocusId(RULE_SELECT_ID);
+                      requestFocus(RULE_SELECT_ID);
                       onChanged();
                     }}
                   >
@@ -613,7 +675,7 @@ const ScopeMembersModal: React.FC<{
                   <select
                     id="pdm-add-member-user"
                     data-testid="pdm-add-member-user"
-                    value={newUserId}
+                    value={selectedUserId}
                     onChange={(e) => setNewUserId(e.target.value)}
                     className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
                   >
@@ -646,7 +708,7 @@ const ScopeMembersModal: React.FC<{
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={putMember.pending || deleteMember.pending || !newUserId || membersQuery.status !== 'ready'}
+                  disabled={putMember.pending || deleteMember.pending || !selectedUserId || membersQuery.status !== 'ready'}
                   data-testid="pdm-add-member-submit"
                   onClick={() => void addMember()}
                 >

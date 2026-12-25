@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link } from 'react-router-dom';
 import { AppRoutes } from '../../src/App';
-import { sortPaths } from '../../src/features/pdm/change/EcoImpactPanel';
+import { EcoImpactPanel, sortPaths } from '../../src/features/pdm/change/EcoImpactPanel';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
 import type { Approval, BomLineView, Ecn, Eco, EcoImpact, EcoImpactEvidence, EcoImpactItem, EcoItem, WhereUsedPath, WhereUsedStep } from '../../src/api/types';
 import { useSession } from '../../src/context/SessionContext';
@@ -198,17 +198,116 @@ describe('ECO 변경 영향', () => {
       const { switchUser } = useSession();
       return <button onClick={() => switchUser('engineer')}>switch</button>;
     };
-    renderPage(<Switcher />);
+    renderWithProviders(
+      <>
+        <Switcher />
+        <EcoImpactPanel scopeId="scope-1" eco={eco()} version={5} dirty={false} />
+      </>,
+      { entries: ['/pdm/eco?scope=scope-1&eco=eco-1'], login: 'pm' },
+    );
 
-    await within(await panel()).findByText('영향 없음');
+    const region = await panel();
+    await within(region).findByText('영향 없음');
     fail = true;
     const user = userEvent.setup();
     await user.click(screen.getByTestId('pdm-eco-impact-reload'));
-    expect(await screen.findByText(/이전 계산 결과입니다/)).toBeInTheDocument();
+    expect(await within(region).findByText(/이전 계산 결과입니다/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'switch' }));
-    await user.click(await screen.findByTestId('pdm-eco-row-eco-1'));
-    expect(await within(await panel()).findByText('영향 없음')).toBeInTheDocument();
-    expect(screen.queryByText(/이전 계산 결과입니다/)).not.toBeInTheDocument();
+    expect(await within(region).findByText('영향 없음')).toBeInTheDocument();
+    expect(within(region).queryByText(/이전 계산 결과입니다/)).not.toBeInTheDocument();
+  });
+
+  it('drops a late response after switching to another ECO', async () => {
+    let releaseFirst!: (res: Response) => void;
+    const eco2 = eco({ id: 'eco-2', number: 'ECO-2', title: '둘째 ECO' });
+    serve(
+      () => new Promise<Response>((resolve) => (releaseFirst = resolve)),
+      (req, server) => {
+        if (req.pathname === `${BASE}/ecos`) return jsonResponse({ scopeVersion: server.version, items: [eco(), eco2] });
+        if (req.pathname === `${BASE}/ecos/eco-2` && req.method === 'GET') {
+          return jsonResponse({ scopeVersion: server.version, item: eco2 });
+        }
+        if (req.pathname === `${BASE}/ecos/eco-2/impact`) {
+          return impactResponse([impactItem({ target: target({ number: 'SECOND-ECO' }) })]);
+        }
+        return undefined;
+      },
+    );
+    renderPage();
+
+    await waitFor(() => expect(releaseFirst).toBeDefined());
+    await userEvent.setup().click(await screen.findByTestId('pdm-eco-row-eco-2'));
+    expect(await within(await panel()).findByRole('listitem', { name: '품목 SECOND-ECO 영향' })).toBeInTheDocument();
+    releaseFirst(impactResponse([impactItem({ target: target({ number: 'FIRST-ECO' }) })]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText('FIRST-ECO')).not.toBeInTheDocument();
+    expect(within(await panel()).getByRole('listitem', { name: '품목 SECOND-ECO 영향' })).toBeInTheDocument();
+  });
+
+  it('distinguishes BOM no-line-changes from PART no-impact, clarifies limit text, abbreviates UUID lineKey, and restores focus on reload', async () => {
+    const fullUuid = '12345678-90ab-cdef-1234-567890abcdef';
+    let releaseReload: ((res: Response) => void) | null = null;
+    let calls = 0;
+    const payload = () =>
+      impactResponse(
+        [
+          impactItem({
+            target: target({ entityType: 'BOM', entityId: 'bom-same', number: 'P-BOM-SAME' }),
+            usedIn: null,
+            supersededBomRevisionIds: null,
+            lineChanges: [],
+          }),
+          impactItem({
+            target: target({ entityId: 'part-u', number: 'P-UUID' }),
+            usedIn: [{ steps: [step({ lineKey: fullUuid })] }],
+          }),
+          impactItem({
+            target: target({ entityType: 'BOM', entityId: 'bom-diff', number: 'P-BOM-DIFF' }),
+            usedIn: null,
+            supersededBomRevisionIds: null,
+            lineChanges: [{ lineKey: fullUuid, kinds: ['ADDED'], before: null, after: makeLine({ lineKey: fullUuid }) }],
+          }),
+        ],
+        true,
+      );
+    serve(() => {
+      calls += 1;
+      if (calls === 1) return payload();
+      return new Promise<Response>((resolve) => (releaseReload = resolve));
+    });
+    renderPage();
+
+    const region = await panel();
+    const bomSameCard = await within(region).findByRole('listitem', { name: 'BOM P-BOM-SAME 영향' });
+    expect(bomSameCard).toHaveTextContent('직속 행 변경 없음');
+    expect(bomSameCard).not.toHaveTextContent('영향 없음');
+    expect(bomSameCard).toHaveTextContent('상위 조립품의 사용 영향은 별도로 계산하지 않습니다');
+    expect(region).toHaveTextContent('전개·경로 상한을 넘어 일부만 계산했습니다.');
+
+    const uuidCard = within(region).getByRole('listitem', { name: '품목 P-UUID 영향' });
+    const shortInPath = within(uuidCard).getByTitle(fullUuid);
+    expect(shortInPath).toHaveTextContent('12345678');
+    expect(shortInPath).not.toHaveTextContent(fullUuid);
+
+    const diffCard = within(region).getByRole('listitem', { name: 'BOM P-BOM-DIFF 영향' });
+    const shortInDiff = within(diffCard).getByTitle(fullUuid);
+    expect(shortInDiff).toHaveTextContent('행 12345678');
+    expect(shortInDiff).not.toHaveTextContent(fullUuid);
+
+    // 영향 다시 계산 클릭 중 버튼이 비활성화돼 초점이 빠졌다가 busy 종료 시 복원된다.
+    const reloadBtn = within(region).getByTestId('pdm-eco-impact-reload') as HTMLButtonElement;
+    await userEvent.setup().click(reloadBtn);
+    await waitFor(() => expect(reloadBtn).toBeDisabled());
+    act(() => {
+      reloadBtn.disabled = false;
+      reloadBtn.blur();
+      reloadBtn.disabled = true;
+    });
+    expect(document.body).toHaveFocus();
+    await waitFor(() => expect(releaseReload).not.toBeNull());
+    releaseReload!(payload());
+    await waitFor(() => expect(reloadBtn).toBeEnabled());
+    await waitFor(() => expect(reloadBtn).toHaveFocus());
   });
 
   it('marks superseded steps, puts the latest revision first and links to the exact revisions', async () => {

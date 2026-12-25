@@ -106,9 +106,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const [selection, setSelection] = useState<{ contextKey: string; key: BomPathKey } | null>(null);
   const [picker, setPicker] = useState<{ mode: 'add' | 'replace'; lineKey?: string } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const discardConfirmedRef = useRef(false);
   const [revisionModal, setRevisionModal] = useState<RevisionChange | null>(null);
   /** 개정 창을 열 때의 최신 개정. 다시 읽은 뒤 달라졌으면 이미 다른 개정이 생긴 것이다. */
   const [revisionBaseId, setRevisionBaseId] = useState<string | null>(null);
+  /** 개정 창을 열 때의 기준 개정 라벨. 충돌 재조회로 최신 개정이 바뀌어도 부제목이 덮이지 않게 고정한다. */
+  const [revisionBaseLabel, setRevisionBaseLabel] = useState<string | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
   const [serverFieldErrors, setServerFieldErrors] = useState<BomFieldErrorMap>({});
   const [clientSaveError, setClientSaveError] = useState<string | null>(null);
@@ -152,11 +155,30 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   useEffect(() => {
     setPicker(null);
     setDiscardOpen(false);
+    discardConfirmedRef.current = false;
     setRevisionModal(null);
+    setRevisionBaseLabel(null);
     setRevisionNote('');
     setServerFieldErrors({});
     setClientSaveError(null);
   }, [contextKey, sessionEpoch]);
+
+  useEffect(() => {
+    if (discardOpen || !discardConfirmedRef.current) return;
+    discardConfirmedRef.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(':disabled')) return;
+    const container = document.querySelector<HTMLElement>('[data-testid="pdm-bom-container"]');
+    const target =
+      container?.querySelector<HTMLElement>(
+        '[data-testid="bom-detail-pane"] input:not([disabled]):not([type="hidden"]), [data-testid="bom-detail-pane"] textarea:not([disabled]), [data-testid="bom-detail-pane"] select:not([disabled])',
+      ) ??
+      container?.querySelector<HTMLElement>('[data-testid="bom-add-line-btn"]:not([disabled])') ??
+      container?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), select:not([disabled]), button:not([disabled])',
+      );
+    target?.focus();
+  }, [discardOpen]);
 
   const data = dataQuery.data;
   const detail = data?.detail ?? null;
@@ -247,7 +269,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         ? toViewError(save.error)
         : null;
 
-  const rows: BomViewRow[] = data && draft.value ? buildBomRows(draft.value, data.detail, data.tree, permission) : [];
+  const displayValue = useMemo(
+    () => (permission.mode === 'edit' ? draft.value : data ? toDraftValue(data.detail) : null),
+    [permission.mode, draft.value, data],
+  );
+  const rows: BomViewRow[] = data && displayValue ? buildBomRows(displayValue, data.detail, data.tree, permission) : [];
   const selectedKey: BomPathKey | null =
     selection && selection.contextKey === contextKey && rows.some((row) => row.pathKey === selection.key)
       ? selection.key
@@ -493,6 +519,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const openRevisionModal = (change: RevisionChange) => {
     if (isStaleVersion(revisionMutation.error)) revisionMutation.clearError();
     setRevisionBaseId(detail?.revision.revisionId ?? null);
+    setRevisionBaseLabel(
+      detail
+        ? `${detail.rootPartNumber} · ${formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)}`
+        : null,
+    );
     setRevisionNote('');
     setRevisionModal(change);
   };
@@ -662,14 +693,14 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         {...callbacks}
       />
 
-      {data && detail?.usage === 'MBOM' && detail.source && draft.value?.mappings && (
+      {data && detail?.usage === 'MBOM' && detail.source && displayValue?.mappings && (
         <MbomLineMapEditor
           key={`map:${contextKey}:${sessionEpoch}`}
           scopeId={scoped.id}
           source={detail.source}
           rootPartRevisionId={detail.rootPartRevisionId}
-          lines={draft.value.lines}
-          mappings={draft.value.mappings}
+          lines={displayValue.lines}
+          mappings={displayValue.mappings}
           editing={
             draftState && {
               openKey: rows.find((row) => row.pathKey === selectedKey && row.depth === 1)?.lineKey ?? null,
@@ -730,7 +761,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             variant="danger"
             size="md"
             data-testid="pdm-bom-discard-confirm"
-            onClick={discardDraft}
+            onClick={() => {
+              discardConfirmedRef.current = true;
+              discardDraft();
+            }}
           >
             버리기
           </Button>
@@ -740,11 +774,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       <Modal
         open={revisionModal !== null}
         title={revisionModal === 'NEW_REVISION' ? 'BOM 새 개정 만들기' : 'BOM 새 반복 만들기'}
-        subtitle={
-          detail
-            ? `${detail.rootPartNumber} · ${formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)}`
-            : undefined
-        }
+        subtitle={revisionBaseLabel ?? undefined}
         onClose={() => setRevisionModal(null)}
         testId="pdm-bom-revision-modal"
       >
@@ -780,7 +810,9 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             <ErrorBanner error={toDisplayError(revisionMutation.error)} />
             {revisionBlocked && (
               <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-bom-revision-blocked">
-                그 사이 BOM의 개정이나 상태가 바뀌어 이 창에서는 만들 수 없습니다. 창을 닫고 지금 상태를 확인하세요.
+                그 사이 BOM의 개정이나 상태가 바뀌어(현재{' '}
+                {formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)}) 이 창에서는 만들 수
+                없습니다. 창을 닫고 지금 상태를 확인하세요.
               </p>
             )}
             <p className="text-xs text-[#525252]">

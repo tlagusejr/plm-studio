@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Button, ErrorBanner, Modal } from '../../../components/CarbonUI';
 import type { ScopedQuery } from '../../../hooks';
 import { PdmDraftConflictNotice } from './PdmDraftConflictNotice';
@@ -32,13 +32,37 @@ export function PdmDraftAlerts<Value>({
 export function PdmDiscardDraftModal<Value>({
   editor,
   testIdPrefix,
+  focusTargetId,
   children,
 }: {
   editor: PdmDraftSave<Value>;
   testIdPrefix: string;
+  /** 버리기 확정 뒤 초점을 옮길 입력 요소 id. 없으면 편집 폼의 첫 활성 입력으로 옮긴다. */
+  focusTargetId?: string;
   /** 무엇을 버리는지 알리는 문구. */
   children: React.ReactNode;
 }) {
+  const confirmedRef = useRef(false);
+  useEffect(() => {
+    if (editor.discardOpen || !confirmedRef.current) return;
+    confirmedRef.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(':disabled')) return;
+    const form = document.querySelector<HTMLElement>(`[data-testid="${testIdPrefix}-edit-form"]`);
+    const target =
+      (focusTargetId ? document.getElementById(focusTargetId) : null) ??
+      form?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])',
+      ) ??
+      form?.querySelector<HTMLElement>('h1, h2, h3, h4');
+    if (target) {
+      if (!target.matches('input, textarea, select, button, a[href]') && !target.hasAttribute('tabindex')) {
+        target.tabIndex = -1;
+      }
+      target.focus();
+    }
+  }, [editor.discardOpen, focusTargetId, testIdPrefix]);
+
   const close = () => editor.setDiscardOpen(false);
   return (
     <Modal open={editor.discardOpen} title="변경 내용을 버릴까요?" onClose={close} testId={`${testIdPrefix}-discard-modal`}>
@@ -47,7 +71,15 @@ export function PdmDiscardDraftModal<Value>({
         <Button variant="tertiary" size="md" onClick={close}>
           취소
         </Button>
-        <Button variant="danger" size="md" data-testid={`${testIdPrefix}-discard-confirm`} onClick={editor.discard}>
+        <Button
+          variant="danger"
+          size="md"
+          data-testid={`${testIdPrefix}-discard-confirm`}
+          onClick={() => {
+            confirmedRef.current = true;
+            editor.discard();
+          }}
+        >
           버리기
         </Button>
       </div>

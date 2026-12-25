@@ -338,7 +338,7 @@ describe('결재함의 MBOM 경고', () => {
     });
     openInbox();
 
-    expect(await inbox()).toHaveTextContent('MBOM 10개의 경고를 불러오는 중입니다');
+    await waitFor(async () => expect(await inbox()).toHaveTextContent('MBOM 10개의 경고를 불러오는 중입니다'));
     expect(screen.getByTestId('approve-approval-btn')).toBeEnabled();
     await waitFor(() => expect(held).toHaveLength(MBOM_WARNING_CONCURRENCY));
     await settle();
@@ -366,7 +366,7 @@ describe('결재함의 MBOM 경고', () => {
     });
     openInbox();
 
-    expect(await inbox()).toHaveTextContent('불러오는 중');
+    await waitFor(async () => expect(await inbox()).toHaveTextContent('불러오는 중'));
     await waitFor(() => expect(calls).toBe(1));
     const user = userEvent.setup();
     if (kind === '결재') await user.click(screen.getByTestId('approval-item-app-2'));
@@ -414,6 +414,37 @@ describe('결재함의 MBOM 경고', () => {
 
     await waitFor(async () => expect(await inbox()).toHaveTextContent(text));
     expect(screen.getByTestId('approve-approval-btn')).toBeEnabled();
+  });
+
+  it('frozen ECO 결재에서 근거를 불러오는 중에는 MBOM 확인 중 안내를 표시하고 MBOM이 없으면 사라진다', async () => {
+    const held = deferred();
+    serve({ items: [part, ebom('e1')], evidence: () => held.promise });
+    openInbox();
+
+    expect(await inbox()).toHaveTextContent('MBOM이 있는지 확인하는 중입니다.');
+    held.resolve(
+      jsonResponse({
+        scopeVersion: 7,
+        item: {
+          approvalId: 'app-1',
+          ecoId: 'eco-1',
+          submittedAt: '2026-12-25T01:00:00Z',
+          impact: {
+            ecoId: 'eco-1',
+            partial: false,
+            items: [part, ebom('e1')].map((target) => ({
+              target,
+              status: 'FIRST_RELEASE',
+              usedIn: null,
+              supersededBomRevisionIds: null,
+              lineChanges: null,
+            })),
+          },
+          rootPartNames: {},
+        },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('approval-mbom-warnings')).not.toBeInTheDocument());
   });
 });
 

@@ -26,7 +26,7 @@ export const PdmDraftConflictNotice: React.FC<{
         </p>
         <p className="text-xs text-[#525252]">
           {remoteVersion !== null
-            ? `서버 최신 버전은 v${remoteVersion}입니다. 내 초안과 편집 시작 기준 버전은 그대로 보존되며, 자동으로 다시 저장하지 않았습니다.`
+            ? `서버 최신 버전은 v${remoteVersion}입니다. 내 초안과 편집 시작 기준 버전은 그대로 보존되며, 자동으로 다시 저장하지 않았습니다. '내 변경 유지 (rebase)'를 누르면 최신 서버 내용(v${remoteVersion}) 위에 내 초안이 반영되며, 다시 저장해야 서버에 적용됩니다.`
             : '아직 최신 버전을 받지 못했습니다. 먼저 최신본을 다시 조회하세요. 내 초안과 기준 버전은 그대로 보존됩니다.'}
         </p>
       </div>

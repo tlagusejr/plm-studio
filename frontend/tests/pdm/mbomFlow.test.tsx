@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BomDetail, BomLineView, BomSummary, MbomPut, MbomSourceView } from '../../src/api/types';
 import { useSession } from '../../src/context/SessionContext';
-import { compareDraftQuantities, setMapping, sumDecimals, toDraftValue } from '../../src/features/pdm/bom/bomDraft';
+import { compareDraftQuantities, setMapping, splitDraftLine, sumDecimals, toDraftValue } from '../../src/features/pdm/bom/bomDraft';
 import { MbomSourceDiffPanel } from '../../src/features/pdm/bom/MbomSourceDiffPanel';
 import { PdmBomPage } from '../../src/features/pdm/bom/PdmBomPage';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
@@ -286,6 +286,50 @@ describe('MBOM 행 대응 편집', () => {
     expect(screen.getByText('BOM을 선택하세요.')).toBeInTheDocument();
     expect(screen.queryByTestId('pdm-mbom-line-map')).not.toBeInTheDocument();
   });
+
+  it('편집 중 개정이 발행돼 읽기 전용이 되면 미저장 초안 대신 서버 상세를 표시한다', async () => {
+    const mbom = setup();
+    const user = userEvent.setup();
+    renderWithProviders(<PdmBomPage />, { entries: [URL_MBOM] });
+
+    await user.click(await screen.findByTestId('pdm-mbom-map-toggle-m1'));
+    await user.clear(screen.getByTestId('pdm-mbom-map-quantity'));
+    await user.type(screen.getByTestId('pdm-mbom-map-quantity'), '77');
+    await user.click(screen.getByTestId('pdm-mbom-map-split'));
+    expect(screen.getByTestId('pdm-mbom-map-row-tmp-1')).toBeInTheDocument();
+
+    mbom.server.version = 12;
+    mbom.server.mbom = {
+      ...mbom.server.mbom,
+      revision: makeRevision({ revisionId: 'm-a1', state: 'RELEASED' }),
+    };
+    await user.click(screen.getByTestId('pdm-bom-reload-btn'));
+
+    await waitFor(() => expect(screen.queryByTestId('bom-save-btn')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('pdm-mbom-map-row-tmp-1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pdm-mbom-map-row-m1')).toHaveTextContent('9 EA');
+    expect(screen.getByTestId('pdm-mbom-map-row-m1')).not.toHaveTextContent('77');
+  });
+
+  it('BOM 변경 버리기 확정 뒤 비활성 버튼으로 인해 초점이 body로 빠지지 않고 선택 행 상세 편집 입력으로 이동한다', async () => {
+    setup();
+    const user = userEvent.setup();
+    renderWithProviders(<PdmBomPage />, { entries: [URL_MBOM] });
+
+    await user.click(await screen.findByTestId('pdm-mbom-map-toggle-m1'));
+    await user.clear(screen.getByTestId('pdm-mbom-map-quantity'));
+    await user.type(screen.getByTestId('pdm-mbom-map-quantity'), '77');
+    const discardBtn = screen.getByTestId('bom-discard-btn');
+    await user.click(discardBtn);
+    await user.click(await screen.findByTestId('pdm-bom-discard-confirm'));
+
+    await waitFor(() => expect(screen.queryByTestId('pdm-bom-discard-modal')).not.toBeInTheDocument());
+    await waitFor(() => expect(discardBtn).toBeDisabled());
+    expect(document.activeElement).not.toBe(document.body);
+    const detailPane = screen.getByTestId('bom-detail-pane');
+    expect(detailPane.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.tagName).toBe('INPUT');
+  });
 });
 
 describe('MBOM 만들기와 선택 목록', () => {
@@ -480,5 +524,28 @@ describe('초안의 대응과 수량 비교', () => {
     const undone = setMapping(setMapping(draft, 'm1', 'e1', false), 'm1', 'e1', true);
     expect(JSON.stringify(undone)).toBe(JSON.stringify(draft));
     expect(sumDecimals(['1', 'x'])).toBeNull();
+  });
+
+  it('splitDraftLine은 원래 행과 겹치지 않는 다음 빈 순번을 부여한다', () => {
+    const base = toDraftValue(
+      makeBomDetail({
+        usage: 'MBOM',
+        lines: [
+          { ...x('m1', '9'), sortNo: 10 },
+          { ...y('m2', '2'), sortNo: 11 },
+          { ...y('m3', '3'), sortNo: 20 },
+        ],
+        lineMappings: [{ lineKey: 'm1', sourceLineKey: 'e1' }],
+      }),
+    );
+    const once = splitDraftLine(base, 'm1', 'tmp-1');
+    expect(once.lines.map((l) => [l.lineKey, l.sortNo])).toEqual([
+      ['m1', '10'],
+      ['tmp-1', '12'],
+      ['m2', '11'],
+      ['m3', '20'],
+    ]);
+    const twice = splitDraftLine(once, 'm1', 'tmp-2');
+    expect(twice.lines.find((l) => l.lineKey === 'tmp-2')?.sortNo).toBe('13');
   });
 });
