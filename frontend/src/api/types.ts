@@ -686,6 +686,9 @@ export interface BomLineView {
   quantity: string;
   unit: string;
   note: string | null;
+  /** 하위 BOM을 고정하지 않은 행과 예전에 저장한 ECO 영향 근거에는 두 필드가 없다. */
+  childBomRevisionLabel?: string | null;
+  childBomIteration?: number | null;
 }
 
 export interface BomDetail {

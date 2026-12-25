@@ -203,6 +203,55 @@ class EcoImpactHttpTest : BomTreeDepthFixture() {
     }
 
     @Test
+    fun `하위 BOM을 갈아타면 앞뒤 개정 이름이 보이고 고정하지 않은 행에는 필드가 없다`() {
+        val shared = Shared()
+        val nextB = repin(shared.bomB, shared.b, line(shared.a))
+        val draft = revise("BOM", shared.bomC, root = shared.c)
+        val key = mapOf("lineKey" to draft["lines"].single()["lineKey"].asText())
+        val lines = listOf(key + line(shared.b, nextB), line(shared.a, sortNo = 2))
+        write(scope, "PUT", "/boms/${draft.id}", mapOf("rootPartRevisionId" to shared.c.revisionId, "lines" to lines), scope.editor)
+
+        val changes = impact(eco(item("BOM", draft, from = shared.bomC)))["items"].single()["lineChanges"].associateBy { it["kinds"].single().asText() }
+
+        val switched = changes.getValue("REVISION_CHANGED")
+        fun childBom(line: JsonNode) = line["childBomRevisionId"].asText() to "${line["childBomRevisionLabel"].asText()}.${line["childBomIteration"].asInt()}"
+        assertThat(childBom(switched["before"])).isEqualTo(shared.bomB.revisionId to "A.1")
+        assertThat(childBom(switched["after"])).isEqualTo(nextB.revisionId to "B.1")
+        val unpinned = changes.getValue("ADDED")["after"]
+        assertThat(unpinned["childBomRevisionId"].isNull).isTrue()
+        assertThat(unpinned.has("childBomRevisionLabel")).isFalse()
+        assertThat(unpinned.has("childBomIteration")).isFalse()
+        // BOM 상세도 같은 행을 쓴다.
+        assertThat(get(scope, "/boms/${draft.id}")["item"]["lines"].toList()).containsExactly(switched["after"], unpinned)
+    }
+
+    @Test
+    fun `하위 BOM을 고정한 행이 늘어도 질의 수가 늘지 않는다`() {
+        fun queriesAt(size: Int): Int {
+            scope = newScope()
+            val leaf = part("L")
+            val children = List(size) { part("S-${10 + it}") }
+            val childBoms = children.map { bom(it, line(leaf)) }
+            val root = part("R")
+            fun lines(quantity: String) = children.mapIndexed { index, child -> line(child, childBoms[index], quantity, index + 1) }
+            val rootBom = bom(root, *lines("1").toTypedArray())
+            release((children + listOf(leaf, root)).map { "PART" to it } + (childBoms + listOf(rootBom)).map { "BOM" to it })
+            val draft = revise("BOM", rootBom, root = root)
+            val keys = draft["lines"].associate { it["childPartId"].asText() to it["lineKey"].asText() }
+            val changed = lines("2").map { it + ("lineKey" to keys.getValue(it["childPartId"] as String)) }
+            write(scope, "PUT", "/boms/${draft.id}", mapOf("rootPartRevisionId" to root.revisionId, "lines" to changed), scope.editor)
+            val eco = eco(item("BOM", draft, from = rootBom))
+
+            lateinit var entries: List<JsonNode>
+            val captured = sql.capture { entries = impact(eco)["items"].single()["lineChanges"].toList() }
+            assertThat(entries).hasSize(size).allSatisfy { assertThat(it["after"]["childBomRevisionLabel"].asText()).isEqualTo("A") }
+            return captured.statements.size
+        }
+
+        assertThat(queriesAt(12)).isEqualTo(queriesAt(2))
+    }
+
+    @Test
     fun `영향이 없는 것과 첫 발행과 계산하지 않는 문서를 구분한다`() {
         val unused = part("U")
         release(listOf("PART" to unused))
