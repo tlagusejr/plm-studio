@@ -13,7 +13,7 @@ import type {
   PdmScopeCreate,
   PdmWriteResponse,
 } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery, type ScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError, validateRequiredText } from './pdmHelpers';
@@ -668,7 +668,7 @@ const ScopeMembersModal: React.FC<{
           ) : (auditQuery.data?.items.length ?? 0) === 0 ? (
             <EmptyState title="감사 기록이 없습니다." />
           ) : (
-            <div className="overflow-x-auto border border-[#e0e0e0]" data-testid="pdm-audit-list">
+            <TableScroll label="범위 감사 기록 표" className="border border-[#e0e0e0]" data-testid="pdm-audit-list">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
@@ -696,7 +696,7 @@ const ScopeMembersModal: React.FC<{
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           )}
         </div>
       )}

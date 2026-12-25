@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, RefreshCw, Undo2, XCircle, ArrowRight } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
@@ -43,6 +44,9 @@ function stepTone(st: ApprovalStepStatus): BadgeTone {
   }
 }
 
+/** 좁은 폭에서 접힌 목록이 보여 주는 결재 수. 고른 결재도 이 안에 든다. */
+const FOLDED_LIST_SIZE = 3;
+
 export const ApprovalsPage: React.FC = () => {
   const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -54,6 +58,8 @@ export const ApprovalsPage: React.FC = () => {
   const [items, setItems] = useState<Approval[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Approval | null>(null);
+  // Only affects widths below lg, where the list sits above the detail
+  const [listExpanded, setListExpanded] = useState(false);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [comment, setComment] = useState('');
@@ -73,6 +79,7 @@ export const ApprovalsPage: React.FC = () => {
     setSelectedId(null);
     setDetail(null);
     setItems([]);
+    setListExpanded(false);
     setComment('');
     setValidationMsg(null);
     setListError(null);
@@ -80,6 +87,7 @@ export const ApprovalsPage: React.FC = () => {
     setLoadingList(true);
   }
 
+  const listRef = useRef<HTMLDivElement | null>(null);
   const epochRef = useRef(sessionEpoch);
   const boxRef = useRef(box);
   const selectedIdRef = useRef(selectedId);
@@ -214,6 +222,9 @@ export const ApprovalsPage: React.FC = () => {
   const matchedDetail = detail && detail.id === selectedId ? detail : null;
   const evidence = useApprovalImpactEvidence(matchedDetail);
   const selectedListItem = items.find((i) => i.id === selectedId) ?? null;
+  const selectedIndex = items.findIndex((i) => i.id === selectedId);
+  const isFolded = (index: number) =>
+    index !== selectedIndex && index >= (selectedIndex >= FOLDED_LIST_SIZE ? FOLDED_LIST_SIZE - 1 : FOLDED_LIST_SIZE);
   const failure = detailFailure?.id === selectedId ? detailFailure : null;
 
   const canDecide = useMemo(() => {
@@ -238,6 +249,22 @@ export const ApprovalsPage: React.FC = () => {
     setValidationMsg(null);
     setDetailError(null);
     setSelectedId(id);
+  };
+
+  // Folding moves everything below the list, so bring the control that has focus back into view
+  const foldList = (focused: HTMLElement) => {
+    flushSync(() => setListExpanded(false));
+    focused.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  const toggleList = (toggle: HTMLElement) => {
+    if (listExpanded) {
+      foldList(toggle);
+      return;
+    }
+    const firstFolded = items.findIndex((_, index) => isFolded(index));
+    flushSync(() => setListExpanded(true));
+    (listRef.current?.children[firstFolded] as HTMLElement | undefined)?.focus();
   };
 
   const handleAction = async (action: 'approve' | 'reject' | 'withdraw') => {
@@ -396,6 +423,13 @@ export const ApprovalsPage: React.FC = () => {
         }}
       />
 
+      {!loadingList && items.length > 0 && (
+        <p className="lg:hidden text-xs text-[#525252]" data-testid="approval-list-summary">
+          전체 {items.length}건
+          {selectedId && selectedIndex < 0 && ' · 지금 고른 결재는 목록에 없고 아래 상세에 있습니다.'}
+        </p>
+      )}
+
       {loadingList ? (
         <LoadingState label="결재 목록을 불러오는 중입니다..." />
       ) : items.length === 0 && !selectedId ? (
@@ -406,7 +440,7 @@ export const ApprovalsPage: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Approval List */}
-          <div className="lg:col-span-5 border border-[#e0e0e0] bg-white divide-y divide-[#e0e0e0]">
+          <div ref={listRef} className="lg:col-span-5 border border-[#e0e0e0] bg-white divide-y divide-[#e0e0e0]">
             {items.length === 0 ? (
               <div className="p-4">
                 <EmptyState
@@ -419,15 +453,19 @@ export const ApprovalsPage: React.FC = () => {
                 />
               </div>
             ) : (
-              items.map((a) => {
+              items.map((a, index) => {
                 const selected = a.id === selectedId;
                 return (
                   <button
                     key={a.id}
                     type="button"
                     data-testid={`approval-item-${a.id}`}
-                    onClick={() => handleSelectApproval(a.id)}
-                    className={`w-full text-left p-4 transition-colors space-y-1.5 ${
+                    aria-current={selected ? 'true' : undefined}
+                    onClick={(e) => {
+                      handleSelectApproval(a.id);
+                      if (listExpanded) foldList(e.currentTarget);
+                    }}
+                    className={`${!listExpanded && isFolded(index) ? 'hidden lg:inline-block ' : ''}w-full text-left p-4 transition-colors space-y-1.5 ${
                       selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
                     }`}
                   >
@@ -455,6 +493,18 @@ export const ApprovalsPage: React.FC = () => {
                   </button>
                 );
               })
+            )}
+            {items.length > FOLDED_LIST_SIZE && (
+              <Button
+                variant="ghost"
+                size="md"
+                className="w-full border-x-0 border-b-0 lg:hidden"
+                aria-expanded={listExpanded}
+                data-testid="approval-list-toggle"
+                onClick={(e) => toggleList(e.currentTarget)}
+              >
+                {listExpanded ? '목록 접기' : `목록 더 보기 (${items.length - FOLDED_LIST_SIZE}건 남음)`}
+              </Button>
             )}
           </div>
 

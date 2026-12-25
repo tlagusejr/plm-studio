@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link2 } from 'lucide-react';
 import type { ModuleLink } from '../../api/types';
-import { StatusBadge } from '../../components/CarbonUI';
+import { StatusBadge, TableScroll } from '../../components/CarbonUI';
 
 export const PdmLinkCard: React.FC<{ links: ModuleLink[]; loading?: boolean }> = ({ links, loading }) => {
   return (
@@ -24,7 +24,7 @@ export const PdmLinkCard: React.FC<{ links: ModuleLink[]; loading?: boolean }> =
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <TableScroll label="PDM 연결 표">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
@@ -51,7 +51,7 @@ export const PdmLinkCard: React.FC<{ links: ModuleLink[]; loading?: boolean }> =
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
     </section>
   );

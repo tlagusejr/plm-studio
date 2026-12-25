@@ -4,7 +4,7 @@ import { Plus, Search, Trash2 } from 'lucide-react';
 import { ApiError, isAbortError, plmApi, toApiError } from '../../../api/client';
 import { formatPercent, PROJECT_STATUS_LABELS, ROLE_LABELS, STAGE_SHORT } from '../../../api/labels';
 import type { Project, ProjectMemberInput, ProjectRole, ProjectStatus } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 
 export const ProjectsPage: React.FC = () => {
@@ -211,7 +211,7 @@ export const ProjectsPage: React.FC = () => {
           description="검색 조건을 바꾸거나 새 프로젝트를 생성해 시작하세요."
         />
       ) : (
-        <div className="border border-[#e0e0e0] bg-white overflow-x-auto">
+        <TableScroll label="프로젝트 표" className="border border-[#e0e0e0] bg-white">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
@@ -233,7 +233,7 @@ export const ProjectsPage: React.FC = () => {
                       {p.code}
                     </Link>
                   </td>
-                  <td className="py-3 px-4 font-medium">
+                  <td className="cell-name py-3 px-4 font-medium">
                     <Link to={`/projects/${p.id}`} className="text-[#161616] hover:text-[#0f62fe]">
                       {p.name}
                     </Link>
@@ -266,7 +266,7 @@ export const ProjectsPage: React.FC = () => {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
 
       {/* Create Project Modal */}
