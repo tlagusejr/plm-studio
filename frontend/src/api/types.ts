@@ -666,6 +666,8 @@ export interface BomSummary {
   rootPartName: string;
   rootPartRevisionId: string;
   revision: PdmRevisionView;
+  /** MBOM만 값이 있다. */
+  source?: MbomSourceView | null;
 }
 
 export interface BomLineView {
@@ -679,6 +681,8 @@ export interface BomLineView {
   childPartIteration: number;
   childBomId: string | null;
   childBomRevisionId: string | null;
+  /** 하위로 고정한 BOM의 용도. */
+  childBomUsage?: BomUsage | null;
   quantity: string;
   unit: string;
   note: string | null;
@@ -695,6 +699,14 @@ export interface BomDetail {
   revision: PdmRevisionView;
   latestRevisionId: string;
   lines: BomLineView[];
+  /** 아래는 MBOM만 값이 있다. */
+  source?: MbomSourceView | null;
+  lineMappings?: MbomLineMapping[] | null;
+  /** 이 MBOM의 어느 행과도 연결되지 않은 원본 행. */
+  unmappedSourceLineKeys?: string[] | null;
+  /** 원본 없음. 제조 전용 품목과 아직 연결하지 않은 행을 구분하지 않는다. */
+  unmappedLineKeys?: string[] | null;
+  quantityComparisons?: MbomQuantityComparison[] | null;
 }
 
 export interface BomCreate {
@@ -779,6 +791,50 @@ export interface MbomSourceView {
   iteration: number;
 }
 
+export interface MbomLineMapping {
+  lineKey: string;
+  sourceLineKey: string;
+}
+
+export type MbomQuantityState = 'EQUAL' | 'DIFFERENT' | 'NOT_COMPARABLE';
+
+/** 대응으로 이어진 행 묶음 하나. 비교할 수 없으면 합계가 null이다. */
+export interface MbomQuantityComparison {
+  sourceLineKeys: string[];
+  lineKeys: string[];
+  state: MbomQuantityState;
+  sourceTotal: string | null;
+  mbomTotal: string | null;
+}
+
+export interface MbomCreate {
+  sourceBomId: string;
+  sourceRevisionId: string;
+}
+
+/** lineKey(기존 행)와 clientLineId(새 행의 임시 ID) 중 하나만 있어야 한다. */
+export interface MbomLineInput extends BomLineInput {
+  clientLineId?: string | null;
+}
+
+/** 기존 행은 targetLineKey, 새 행은 clientLineId로 가리킨다. */
+export interface MbomMappingInput {
+  targetLineKey?: string | null;
+  clientLineId?: string | null;
+  sourceLineKey: string;
+}
+
+export interface MbomPut {
+  rootPartRevisionId: string;
+  lines: MbomLineInput[];
+  mappings: MbomMappingInput[];
+}
+
+export interface MbomSaveResult {
+  bom: BomDetail;
+  createdLines: Array<{ clientLineId: string; lineKey: string }>;
+}
+
 export type MbomSourceDiffStatus = 'NO_NEW_REVISION' | 'NO_CHANGE' | 'CHANGES';
 
 export interface MbomSourceDiffEntry {
@@ -860,6 +916,8 @@ export interface EcoRevisionRef {
 export interface EcoItem {
   entityType: string;
   entityId: string;
+  /** BOM이 아니면 null이다. */
+  usage?: BomUsage | null;
   number: string;
   name: string;
   from: EcoRevisionRef | null;
@@ -891,6 +949,8 @@ export interface EcrItemInput {
 export interface EcrItem {
   entityType: string;
   entityId: string;
+  /** BOM이 아니면 null이다. */
+  usage?: BomUsage | null;
   number: string;
   name: string;
   revision: EcoRevisionRef;

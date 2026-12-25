@@ -10,6 +10,7 @@ import {
 import { pdmApi } from '../../../api/pdm';
 import type {
   BomSummary,
+  BomUsage,
   EcoRevisionRef,
   Eco,
   Ecr,
@@ -644,7 +645,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
                     className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
                     <p className="font-medium text-[#161616] min-w-0">
-                      <span className="font-mono-num mr-1.5">{entry.entityType}</span>
+                      <span className="font-mono-num mr-1.5">{entry.usage ?? entry.entityType}</span>
                       <span className="font-mono-num">{entry.number}</span> <span>{entry.name}</span>{' '}
                       <span className="text-[#525252]">{formatRevisionRef(entry.revision)}</span>
                     </p>
@@ -708,7 +709,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
                 <tbody>
                   {item.items.map((entry) => (
                     <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
-                      <td className="py-2 px-3 font-mono-num">{entry.entityType}</td>
+                      <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
                       <td className="py-2 px-3 font-mono-num">{entry.number}</td>
                       <td className="py-2 px-3">{entry.name}</td>
                       <td className="py-2 px-3">{formatRevisionRef(entry.revision)}</td>
@@ -788,7 +789,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
     scopeId: scoped.id,
     targetId: 'ecr-picker-boms',
     enabled: entityType === 'BOM',
-    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx),
+    load: (ctx) => pdmApi.listBoms(scoped.id, null, ctx, 'ALL'),
   });
   const docsQuery = useScopedQuery<PdmItemsResponse<PdmDocument>>({
     scopeId: scoped.id,
@@ -813,11 +814,11 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
   const selectedRevision = released.find((rev) => rev.revisionId === revisionId) ?? released[0] ?? null;
 
   const listQuery = entityType === 'PART' ? partsQuery : entityType === 'BOM' ? bomsQuery : docsQuery;
-  const options: Array<{ id: string; number: string; name: string }> =
+  const options: Array<{ id: string; number: string; name: string; usage?: BomUsage }> =
     entityType === 'PART'
       ? (partsQuery.data?.items ?? []).map((p) => ({ id: p.id, number: p.number, name: p.name }))
       : entityType === 'BOM'
-        ? (bomsQuery.data?.items ?? []).map((b) => ({ id: b.id, number: b.rootPartNumber, name: b.rootPartName }))
+        ? (bomsQuery.data?.items ?? []).map((b) => ({ id: b.id, number: b.rootPartNumber, name: b.rootPartName, usage: b.usage }))
         : (docsQuery.data?.items ?? []).map((d) => ({ id: d.id, number: d.number, name: d.title }));
   const listLoading = listQuery.status === 'loading';
 
@@ -831,6 +832,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
     const error = onAdd({
       entityType,
       entityId,
+      usage: target.usage ?? null,
       number: target.number,
       name: target.name,
       revision: {
@@ -893,6 +895,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
             <option value="">{listLoading ? '불러오는 중...' : options.length === 0 ? '대상 없음' : '대상 선택'}</option>
             {options.map((option) => (
               <option key={option.id} value={option.id}>
+                {option.usage && `${option.usage} · `}
                 {option.number} — {option.name}
               </option>
             ))}

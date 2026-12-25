@@ -10,6 +10,7 @@ import type {
   PdmItemsResponse,
   PdmRevisionView,
   PdmScope,
+  MbomSaveResult,
   PdmWriteResponse,
   RevisionChange,
 } from '../../../api/types';
@@ -45,12 +46,17 @@ import {
   asBomTreeLimit,
   buildBomRows,
   hasFieldErrors,
+  locateMappingViolations,
   mapTempLineKeys,
   mapViolationsToFieldErrors,
-  remapDraftLineKeys,
+  remapDraftKeys,
   remapSelectedKey,
+  removeDraftLine,
+  setMapping,
+  splitDraftLine,
   toBomPut,
   toDraftValue,
+  toMbomPut,
   validateDraft,
   type BomDraftLine,
   type BomDraftValue,
@@ -62,7 +68,15 @@ import {
 import { BomDiffPanel } from './BomDiffPanel';
 import { BomPartPickerModal } from './BomPartPickerModal';
 import { BomRevisionOptions } from './BomRevisionOptions';
+import { MbomLineMapEditor } from './MbomLineMapEditor';
 import { MbomSourceDiffPanel } from './MbomSourceDiffPanel';
+
+interface BomSaved {
+  detail: BomDetail;
+  scopeVersion: number;
+  /** MBOM만 서버가 새 행의 키를 알려 준다. */
+  createdLines: MbomSaveResult['createdLines'] | null;
+}
 
 export interface BomContainerProps {
   scoped: PdmScope;
@@ -98,6 +112,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const tempSeqRef = useRef(1);
   /** 마지막으로 보낸 저장의 If-Match 버전. */
   const sentBaseRef = useRef<number | null>(null);
+  /** 서버가 발급한 행 키 → 저장 전의 임시 키. */
+  const rowIdsRef = useRef(new Map<string, string>());
 
   const dataQuery = useScopedQuery<BomLoadData>({
     scopeId: scoped.id,
@@ -156,12 +172,17 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const snapshot = data ? { value: toDraftValue(data.detail), version: data.detailScopeVersion } : null;
   const draft = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot });
-  const save = useScopedMutation<BomSaveInput, PdmWriteResponse<BomDetail>>({
+  const save = useScopedMutation<BomSaveInput, BomSaved>({
     scopeId: scoped.id,
     targetId,
-    send: (input, version, ctx) => {
+    send: async (input, version, ctx) => {
       sentBaseRef.current = version;
-      return pdmApi.putBom(scoped.id, bomId, input, version, ctx);
+      if (input.usage === 'MBOM') {
+        const { result, scopeVersion } = await pdmApi.putMbom(scoped.id, bomId, input.body, version, ctx);
+        return { detail: result.bom, scopeVersion, createdLines: result.createdLines };
+      }
+      const { result, scopeVersion } = await pdmApi.putBom(scoped.id, bomId, input.body, version, ctx);
+      return { detail: result, scopeVersion, createdLines: null };
     },
     onLateScopeChange: () => {
       void dataQuery.reload();
@@ -272,11 +293,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     }
     const submitted = draft.submission();
     if (!submitted) return;
-    const input: BomSaveInput = toBomPut(submitted.value);
+    const input: BomSaveInput = submitted.value.mappings
+      ? { usage: 'MBOM', body: toMbomPut(submitted.value) }
+      : { usage: 'EBOM', body: toBomPut(submitted.value) };
     const outcome = await save.run(input, submitted.baseVersion);
     if (outcome.kind === 'applied') {
-      const resultDetail = outcome.result.result;
-      const map = mapTempLineKeys(submitted.value.lines, resultDetail.lines);
+      const { detail: resultDetail, createdLines } = outcome.result;
+      const map = createdLines
+        ? new Map(createdLines.map((created) => [created.clientLineId, created.lineKey]))
+        : mapTempLineKeys(submitted.value.lines, resultDetail.lines);
+      for (const [tempKey, lineKey] of map) rowIdsRef.current.set(lineKey, tempKey);
       setSelection((prev) => {
         if (!prev || prev.contextKey !== contextKey) return prev;
         const nextKey = remapSelectedKey(prev.key, map);
@@ -298,7 +324,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         currentAfterSave.value.lines.some((line) => line.temp && map.has(line.lineKey))
       ) {
         // 저장 중 편집된 새 행은 현재 초안에 서버 키와 temp=false를 반영해 다음 저장이 같은 영속 행을 갱신하게 한다.
-        draft.edit((current) => ({ ...current, lines: remapDraftLineKeys(current.lines, map) }));
+        draft.edit((current) => remapDraftKeys(current, map));
       }
       setServerFieldErrors({});
       await dataQuery.reload();
@@ -306,7 +332,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       onListChanged();
     } else if (outcome.kind === 'failed') {
       const apiError = asApiError(outcome.error);
-      setServerFieldErrors(mapViolationsToFieldErrors(apiError?.violations, submitted.value.lines));
+      setServerFieldErrors(mapViolationsToFieldErrors(locateMappingViolations(apiError?.violations, submitted.value), submitted.value.lines));
       if (apiError?.isStaleVersion) {
         await dataQuery.reload();
       }
@@ -333,7 +359,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const onRemoveLine = (lineKey: string) => {
     if (permission.mode !== 'edit') return;
     setClientSaveError(null);
-    draft.edit((current) => ({ ...current, lines: current.lines.filter((line) => line.lineKey !== lineKey) }));
+    draft.edit((current) => removeDraftLine(current, lineKey));
     setSelection((prev) => {
       if (!prev || prev.contextKey !== contextKey) return prev;
       const directPath = bomPathKey([lineKey]);
@@ -346,6 +372,21 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       delete next[lineKey];
       return next;
     });
+  };
+
+  const onLinkSource = (lineKey: string, sourceLineKey: string, linked: boolean) => {
+    if (permission.mode !== 'edit') return;
+    setClientSaveError(null);
+    draft.edit((current) => setMapping(current, lineKey, sourceLineKey, linked));
+  };
+
+  const onSplitLine = (lineKey: string): string => {
+    const key = createTempKey();
+    if (permission.mode !== 'edit') return key;
+    setClientSaveError(null);
+    draft.edit((current) => splitDraftLine(current, lineKey, key));
+    setSelection({ contextKey, key: bomPathKey([key]) });
+    return key;
   };
 
   const applyPicker = (choice: BomDraftLine) => {
@@ -476,6 +517,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 </option>
                 <BomRevisionOptions revisions={revisions} />
               </select>
+              {detail.usage === 'MBOM' && <StatusBadge tone="info" label="MBOM" testId="pdm-bom-usage-badge" />}
               <PdmRevisionBadge revision={detail.revision} />
               {revisionId && <StatusBadge tone="neutral" label="고정 개정" />}
               <span className="text-[11px] text-[#525252] font-mono-num">
@@ -602,6 +644,30 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         {...callbacks}
       />
 
+      {data && detail?.usage === 'MBOM' && detail.source && draft.value?.mappings && (
+        <MbomLineMapEditor
+          key={`map:${contextKey}:${sessionEpoch}`}
+          scopeId={scoped.id}
+          source={detail.source}
+          rootPartRevisionId={detail.rootPartRevisionId}
+          lines={draft.value.lines}
+          mappings={draft.value.mappings}
+          editing={
+            draftState && {
+              openKey: rows.find((row) => row.pathKey === selectedKey && row.depth === 1)?.lineKey ?? null,
+              saving: save.pending,
+              fieldErrors,
+              rowId: (lineKey) => rowIdsRef.current.get(lineKey) ?? lineKey,
+              onOpen: (lineKey) => setSelection(lineKey === null ? null : { contextKey, key: bomPathKey([lineKey]) }),
+              onQuantity: (lineKey, quantity) => onEditLine(lineKey, { quantity }),
+              onLink: onLinkSource,
+              onSplit: onSplitLine,
+              onRemove: onRemoveLine,
+            }
+          }
+        />
+      )}
+
       {data && detail && (
         <BomDiffPanel key={`${contextKey}:${sessionEpoch}`} scopeId={scoped.id} bomId={bomId} revisions={revisions} />
       )}
@@ -612,6 +678,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           scopeId={scoped.id}
           bomId={bomId}
           mbomRevisionId={detail.revision.revisionId}
+          scopeVersion={data.detailScopeVersion}
           lines={detail.lines}
         />
       )}
@@ -626,6 +693,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       {picker && (
         <BomPartPickerModal
           scoped={scoped}
+          usage={detail?.usage ?? 'EBOM'}
           mode={picker.mode}
           initialLine={initialLineForPicker}
           defaultSortNo={defaultSortNo}
@@ -698,6 +766,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
               {revisionModal === 'NEW_REVISION'
                 ? '발행된 BOM 다음 개정(B.1 등)을 만들고 라인과 lineKey를 복사합니다.'
                 : '작성 중인 최신 BOM의 다음 반복(A.2 등)을 만들고 라인과 lineKey를 복사합니다.'}
+              {detail.usage === 'MBOM' && ' 고정한 원본과 원본 대응도 복사합니다.'}
             </p>
             <div>
               <label htmlFor="pdm-bom-revision-note" className="block text-xs font-semibold text-[#161616] mb-1">
