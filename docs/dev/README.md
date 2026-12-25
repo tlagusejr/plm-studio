@@ -47,7 +47,18 @@
 | [docs/pdm/bom-schema-contract.sql](../pdm/bom-schema-contract.sql) | EBOM 기준 DDL 계약 (`PdmBomSchemaContractTest`, Flyway 미실행) |
 | [docs/pdm/bom-mbom-extension.sql](../pdm/bom-mbom-extension.sql) | MBOM 확장 DDL 계약 예시 (`PdmBomSchemaContractTest`, Flyway 미실행) |
 
-## 5. 배포 · 데이터 점검 기술 문서
+## 5. CI 워크플로 · 게이트 스크립트 및 테스트
+
+| 파일 | 역할 |
+|---|---|
+| [.github/workflows/ci.yml](../../.github/workflows/ci.yml) | PR·`main` CI 워크플로(`build-test`, `e2e`, `integration-gate`, `mysql-8.0`) |
+| [tools/gates/integration.py](../../tools/gates/integration.py) | 통합 검증 실행기(전체 실행 및 CI용 `--part server\|e2e` 분할 실행) |
+| [tools/gates/tests/test_ci_workflow.py](../../tools/gates/tests/test_ci_workflow.py) | `integration-gate` 집계 조건과 검증 명령·`--base` 누락/우회 방지 테스트 |
+| [tools/gates/tests/test_integration.py](../../tools/gates/tests/test_integration.py) | 통합 게이트 단계 구성, `--part` 분할, CLI 옵션·출력 검증 테스트 |
+| [tools/gates/tests/test_migration_gate.py](../../tools/gates/tests/test_migration_gate.py) | Flyway SQL 불변 게이트 정상·위반 fixture 테스트 |
+| [tools/gates/tests/test_verify_results.py](../../tools/gates/tests/test_verify_results.py) | 결과 기준선·고정 테스트·필수 사례 판정 테스트 |
+
+## 6. 배포 · 데이터 점검 기술 문서
 
 | 문서 | 역할 |
 |---|---|
@@ -55,7 +66,7 @@
 | [docs/predeploy-checks.md](../predeploy-checks.md) | 읽기 전용 SQL(`tools/checks/*.sql`)을 사용한 배포 전 ECO·BOM 깊이 점검 방법과 대응 절차 |
 | [docs/pdm/owner-change-rule-deploy.md](../pdm/owner-change-rule-deploy.md) | `V202612230020` 배포 시 무중단 동시 기동 금지 이유와 DDL 부분 실패 복구 절차 |
 
-## 6. 개발자 주요 검증 명령
+## 7. 개발자 주요 검증 명령
 
 저장소 루트에서 실행합니다(Windows PowerShell은 `./gradlew` 대신 `.\gradlew.bat` 사용).
 
@@ -66,15 +77,30 @@
 ./gradlew verifyTestBaseline -PtestBaselineStage=wave1
 
 # 2) 통합 검증: 전체 테스트·기준선·bootJar 내용 검증
+# -PtestBaselineStage 생략 시 docs/test-baseline.json의 integration 단계가 기본 기준선이다.
 ./gradlew clean check :plm-app:bootJar --warning-mode all
 
-# 3) 통합 게이트 스크립트 (Python 3.12+ 필요, 산출물은 .local/ 아래에 생성)
+# 3) Python 게이트·CI 워크플로 단위 테스트
+python -m unittest discover -s tools/gates/tests -v
+
+# 4) 통합 게이트 스크립트 (Python 3.12+ 필요, 산출물은 .local/ 아래에 생성)
 python tools/gates/integration.py --stage wave1
 python tools/gates/integration.py --stage integration --base <동결 SHA>
+# CI 분할 실행 (로컬에서는 보통 옵션 없이 전체 실행; --part e2e는 --base와 함께 쓸 수 없음)
+python tools/gates/integration.py --stage integration --part server --base <동결 SHA>
+python tools/gates/integration.py --stage integration --part e2e
 
-# 4) 실제 MySQL 8.0 계약 테스트 (전용 스키마 plm_test, DB_URL·DB_USER·DB_PASSWORD 필요)
+# 5) 실제 MySQL 8.0 계약 테스트 (전용 스키마 plm_test, DB_URL·DB_USER·DB_PASSWORD 필요)
+# 주의: 테스트가 지정한 plm_test 스키마를 비우므로 운영·공유 DB에는 절대 실행하지 마세요.
 ./gradlew verifyMysqlTestXml
 ```
+
+### 참고 운영·개발 절차
+
+- **`check` 기본 기준선**: `./gradlew check`는 `-PtestBaselineStage`를 생략하면 `docs/test-baseline.json`의 `integration` 단계를 기본 기준으로 4개 모듈의 H2 JUnit XML(`verifyTestBaseline`)을 검증합니다. H2 테스트의 `--tests` 부분 실행은 기준선 게이트를 거치지 않으며, 실제 MySQL 테스트(`:plm-app:testMysql` / `verifyMysqlTestXml`)는 `check`에 포함되지 않습니다.
+- **`--part server|e2e` 분할 실행**: CI는 `build-test`에서 `--part server`(마이그레이션 게이트·게이트 fixture·`clean check :plm-app:bootJar`·Vitest·프런트 빌드)를, `e2e`에서 `--part e2e`(`bootJar`·`dist` 빌드·Playwright E2E)를 병렬 실행하고 마지막 요약 줄에 `part=server` 또는 `part=e2e`를 표시합니다. `--part e2e`는 마이그레이션 게이트를 돌리지 않으므로 `--base`와 함께 주면 오류로 거절됩니다.
+- **깨진 GitHub Actions 캐시 삭제·무효화**: CI의 Gradle 의존성 캐시(`gradle-deps-<runner.os>-...`)는 `build-test`만 저장하고 `e2e`·`mysql-8.0`은 읽기만 합니다. 캐시 손상으로 빌드가 실패하면 GitHub 저장소의 **Actions → Caches** 또는 `gh cache list` / `gh cache delete <cache-id>`로 해당 `gradle-deps-*` 캐시 항목을 삭제한 뒤 작업을 재실행합니다(`restore-keys`가 이전 캐시를 복원할 수 있으므로 손상된 항목을 함께 삭제합니다). 캐시 구성 변경으로 전체 무효화가 필요하면 `.github/workflows/ci.yml`의 캐시 키 접두사를 변경합니다.
+- **Swagger UI 명세 수정 시 재기동 필요**: `docs/openapi.yaml`과 `docs/pdm/openapi.yaml`은 Gradle `swaggerUiResources` 태스크가 `plm-app/build/swagger-ui-resources`로 복사해 개발 클래스패스에 넣습니다. 명세를 수정한 뒤 Swagger UI(`http://127.0.0.1:8080/swagger-ui`)에 반영하려면 `:plm-app:bootRun`을 재기동해야 합니다(응답에 `Cache-Control: no-cache`가 설정되어 있어 재기동 후 브라우저 새로고침으로 최신 명세가 보입니다).
 
 프론트엔드(`frontend/`) 검증:
 
