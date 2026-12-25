@@ -195,8 +195,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (name) (rate(cache_gets_total{application=\"plm-studio\", result=\"hit\"}[5m])) / clamp_min(sum by (name) (rate(cache_gets_total{application=\"plm-studio\"}[5m])), 1e-9)",
-          "legendFormat": "{{name}} hit ratio"
+          "expr": "sum by (cache) (rate(cache_gets_total{application=\"plm-studio\", result=\"hit\"}[5m])) / clamp_min(sum by (cache) (rate(cache_gets_total{application=\"plm-studio\"}[5m])), 1e-9)",
+          "legendFormat": "{{cache}} hit ratio"
         }
       ]
     }

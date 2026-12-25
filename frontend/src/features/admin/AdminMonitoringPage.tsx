@@ -53,8 +53,8 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
 
   useForbidden(onForbidden, summaryQuery.error, errorsQuery.error, slowQuery.error);
 
-  const refreshing =
-    summaryQuery.status === 'loading' || errorsQuery.status === 'loading' || slowQuery.status === 'loading';
+  const isBusy = (status: string) => status === 'loading' || status === 'refreshing';
+  const refreshing = isBusy(summaryQuery.status) || isBusy(errorsQuery.status) || isBusy(slowQuery.status);
 
   const handleRefresh = () => {
     void summaryQuery.reload();

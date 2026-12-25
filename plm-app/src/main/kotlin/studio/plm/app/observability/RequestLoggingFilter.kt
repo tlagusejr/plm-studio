@@ -49,9 +49,11 @@ class RequestLoggingFilter(
             val userId = TraceContext.currentUserId()
             val isHealthProbe = path == "/actuator/health" || path.startsWith("/actuator/health/")
 
-            ringBuffer.recordRequest(status = status, countInTotal = !isHealthProbe)
+            if (!isHealthProbe) {
+                ringBuffer.recordRequest(status = status)
+            }
 
-            if (status >= 500 && request.getAttribute(ERROR_RECORDED_ATTRIBUTE) == null) {
+            if (!isHealthProbe && status >= 500 && request.getAttribute(ERROR_RECORDED_ATTRIBUTE) == null) {
                 ringBuffer.recordError(
                     traceId = traceId,
                     requestId = requestId,

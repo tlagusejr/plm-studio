@@ -248,4 +248,24 @@ describe('관리자 운영·모니터링 화면', () => {
     await userEvent.setup().click(retryBtn);
     expect(await screen.findByText('기록된 5xx 오류가 없습니다.')).toBeInTheDocument();
   });
+
+  it('MON-07 데이터가 있는 상태에서 새로고침하는 동안(refreshing) 버튼 비활성화와 회전 아이콘을 표시한다', async () => {
+    const server = new FakeMonitoringServer().install();
+    renderApp('/admin/monitoring', 'admin');
+    expect(await screen.findByTestId('monitoring-summary-cards')).toBeInTheDocument();
+
+    const refreshBtn = screen.getByTestId('monitoring-refresh-btn');
+    expect(refreshBtn).toBeEnabled();
+
+    const heldSummary = server.hold('GET', /^\/admin\/monitoring\/summary$/);
+    await userEvent.setup().click(refreshBtn);
+    await waitFor(() => expect(heldSummary.arrived()).toBe(true));
+
+    expect(refreshBtn).toBeDisabled();
+    expect(refreshBtn.querySelector('svg')).toHaveClass('animate-spin');
+
+    await heldSummary.release();
+    await waitFor(() => expect(refreshBtn).toBeEnabled());
+    expect(refreshBtn.querySelector('svg')).not.toHaveClass('animate-spin');
+  });
 });

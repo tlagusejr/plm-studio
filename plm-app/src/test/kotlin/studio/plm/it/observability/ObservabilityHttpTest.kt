@@ -34,6 +34,8 @@ import org.springframework.boot.test.context.TestComponent
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.core.env.ConfigurableEnvironment
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
@@ -70,6 +72,7 @@ import java.time.Clock
 class ObservabilityHttpTest(
     @Autowired private val mvc: MockMvc,
     @Autowired private val ringBuffer: RuntimeEventRingBuffer,
+    @Autowired private val requestLoggingFilter: RequestLoggingFilter,
     @Autowired private val meterRegistry: MeterRegistry,
     @Autowired private val mapper: ObjectMapper,
     @Autowired private val testEnvironment: ConfigurableEnvironment,
@@ -418,6 +421,21 @@ class ObservabilityHttpTest(
             jsonPath("$.code") { value("INVALID_INPUT") }
             jsonPath("$.violations[0].field") { value("limit") }
         }
+    }
+
+    @Test
+    fun `헬스 프로브의 503 응답은 업무 5xx 집계와 오류 링버퍼에 섞이지 않는다`() {
+        listOf("/actuator/health", "/actuator/health/readiness").forEach { path ->
+            val req = MockHttpServletRequest("GET", path)
+            val res = MockHttpServletResponse()
+            requestLoggingFilter.doFilter(req, res) { _, response ->
+                (response as jakarta.servlet.http.HttpServletResponse).status = 503
+            }
+        }
+
+        assertThat(ringBuffer.totalRequestCount()).isZero()
+        assertThat(ringBuffer.totalServerErrorCount()).isZero()
+        assertThat(ringBuffer.recentErrors(50)).isEmpty()
     }
 }
 
