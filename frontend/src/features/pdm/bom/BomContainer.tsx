@@ -115,6 +115,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const [revisionNote, setRevisionNote] = useState('');
   const [serverFieldErrors, setServerFieldErrors] = useState<BomFieldErrorMap>({});
   const [clientSaveError, setClientSaveError] = useState<string | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const tempSeqRef = useRef(1);
   /** 마지막으로 보낸 저장의 If-Match 버전. */
   const sentBaseRef = useRef<number | null>(null);
@@ -249,7 +250,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     setDiscardOpen(false);
   };
   const { hasUnsaved } = useUnsavedChanges();
-  useUnsavedGuard(permission.mode === 'edit' && draft.dirty, discardDraft);
+  useUnsavedGuard(permission.mode === 'edit' && draft.dirty, discardDraft, permission.mode === 'edit' && !save.error);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
@@ -472,6 +473,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     return numbers.length > 0 ? Math.max(...numbers) + 10 : 10;
   })();
 
+  const reloadAll = () => {
+    setReloadSeq((seq) => seq + 1);
+    void dataQuery.reload();
+    void revisionsQuery.reload();
+  };
+
   const callbacks: BomViewCallbacks = {
     onSelect: (pathKey) => setSelection({ contextKey, key: pathKey }),
     onEditLine,
@@ -490,10 +497,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       setServerFieldErrors({});
       setClientSaveError(null);
     },
-    onReload: () => {
-      void dataQuery.reload();
-      void revisionsQuery.reload();
-    },
+    onReload: reloadAll,
     onOpenPart,
   };
 
@@ -640,10 +644,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 variant="tertiary"
                 size="sm"
                 data-testid="pdm-bom-reload-btn"
-                onClick={() => {
-                  void dataQuery.reload();
-                  void revisionsQuery.reload();
-                }}
+                onClick={reloadAll}
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                 다시 조회
@@ -728,6 +729,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           bomId={bomId}
           mbomRevisionId={detail.revision.revisionId}
           scopeVersion={data.detailScopeVersion}
+          reloadSeq={reloadSeq}
           lines={detail.lines}
         />
       )}

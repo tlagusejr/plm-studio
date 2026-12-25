@@ -83,6 +83,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
   const q = searchParams.get('q') ?? '';
   const [searchText, setSearchText] = useState(q);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createdNotice, setCreatedNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setSearchText(q);
@@ -90,6 +91,9 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
   useEffect(() => {
     setCreateOpen(false);
   }, [sessionEpoch]);
+  useEffect(() => {
+    setCreatedNotice(null);
+  }, [sessionEpoch, partParam, revisionParam, q]);
 
   const listQuery = useScopedQuery<PdmItemsResponse<Part>>({
     scopeId: scope.id,
@@ -137,7 +141,10 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                   ? 'EDITOR 또는 MANAGER만 품목을 만들 수 있습니다.'
                   : '목록을 불러온 뒤 만들 수 있습니다.'
               }
-              onClick={() => setCreateOpen(true)}
+              onClick={() => {
+                setCreatedNotice(null);
+                setCreateOpen(true);
+              }}
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               새 품목
@@ -169,6 +176,25 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
           )}
         </div>
 
+        {createdNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="pdm-part-created-notice"
+            className="mx-3 mt-3 flex items-start justify-between gap-2 border border-[#e0e0e0] border-l-4 border-l-[#0f62fe] bg-[#edf5ff] px-3 py-2 text-xs text-[#161616]"
+          >
+            <span>{createdNotice}</span>
+            <button
+              type="button"
+              onClick={() => setCreatedNotice(null)}
+              className="shrink-0 text-[#0f62fe] hover:underline"
+              aria-label="생성 안내 닫기"
+            >
+              닫기
+            </button>
+          </div>
+        )}
+
         <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
 
         {listQuery.status === 'loading' ? (
@@ -198,7 +224,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{part.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{part.number}</span>
                       <PdmRevisionBadge revision={part.revision} />
                     </div>
                     <p className="text-xs text-[#161616]">{part.name}</p>
@@ -238,11 +264,14 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         onCreated={(part) => {
           setCreateOpen(false);
           if (!hasUnsaved()) {
+            setCreatedNotice(null);
             updateParams((next) => {
               next.set('part', part.id);
               next.delete('revision');
               next.delete('q');
             });
+          } else {
+            setCreatedNotice('새 품목을 만들었습니다. 저장하지 않은 초안이 있어 현재 화면을 유지합니다.');
           }
           void listQuery.reload();
         }}
@@ -520,7 +549,7 @@ const PartDetailPanel: React.FC<{
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono-num text-sm font-semibold text-[#161616] break-all">{item.number}</span>
+                <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{item.number}</span>
                 <PdmRevisionBadge revision={item.revision} />
                 {!isLatest && <StatusBadge tone="neutral" label="과거 개정" />}
               </div>
