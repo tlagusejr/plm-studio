@@ -8,6 +8,7 @@ import jakarta.persistence.LockModeType
 import jakarta.persistence.Table
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
@@ -165,6 +166,38 @@ interface ApprovalRequestRepository : JpaRepository<ApprovalRequest, String> {
         """,
     )
     fun countUndecidedSteps(scopeModule: String, scopeId: String, approverId: String): Long
+
+    /** 모든 범위에서 [approverId]가 아직 결정하지 않은 대기 결재. 차례가 아닌 단계도 센다. */
+    @Query(
+        """
+        select count(r) from ApprovalRequest r
+        where r.status = studio.plm.core.approval.ApprovalStatus.PENDING
+          and exists (
+            select 1 from ApprovalStep s
+            where s.requestId = r.id and s.approverId = :approverId
+              and s.status in (studio.plm.core.approval.ApprovalStepStatus.PENDING, studio.plm.core.approval.ApprovalStepStatus.WAITING)
+          )
+        """,
+    )
+    fun countUndecidedFor(approverId: String): Long
+
+    @Query(
+        """
+        select r from ApprovalRequest r
+        where r.status = studio.plm.core.approval.ApprovalStatus.PENDING
+          and exists (
+            select 1 from ApprovalStep s
+            where s.requestId = r.id and s.approverId = :approverId
+              and s.status in (studio.plm.core.approval.ApprovalStepStatus.PENDING, studio.plm.core.approval.ApprovalStepStatus.WAITING)
+          )
+        order by r.submittedAt, r.id
+        """,
+    )
+    fun findUndecidedFor(approverId: String, limit: Limit): List<ApprovalRequest>
+
+    fun countByRequesterIdAndStatus(requesterId: String, status: ApprovalStatus): Long
+
+    fun findByRequesterIdAndStatusOrderBySubmittedAtAscIdAsc(requesterId: String, status: ApprovalStatus, limit: Limit): List<ApprovalRequest>
 
     fun existsByScopeModuleAndScopeIdAndStatus(scopeModule: String, scopeId: String, status: ApprovalStatus): Boolean
 }

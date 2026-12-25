@@ -8,10 +8,12 @@ import jakarta.persistence.LockModeType
 import jakarta.persistence.Table
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import studio.plm.core.persistence.VersionedEntity
+import studio.plm.core.user.UserWorkRow
 import studio.plm.pdm.api.EcrStatus
 
 /** ECR 마스터. 번호는 범위 안에서 유일하고 승인 뒤 ECO 한 건만 연결한다. */
@@ -79,6 +81,18 @@ interface PdmEcrRepository : JpaRepository<PdmEcr, String> {
     fun findAllByScopeIdOrderByNumberAsc(scopeId: String): List<PdmEcr>
     fun existsByScopeIdAndNumber(scopeId: String, number: String): Boolean
     fun existsByScopeIdAndOwnerIdAndStatus(scopeId: String, ownerId: String, status: EcrStatus): Boolean
+
+    fun countByOwnerIdAndStatusIn(ownerId: String, statuses: Collection<EcrStatus>): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(e.id, e.scopeId, concat(e.number, ' ', e.title), s.code)
+        from PdmEcr e, PdmScope s
+        where s.id = e.scopeId and e.ownerId = :ownerId and e.status in :statuses
+        order by e.number, s.code, e.id
+        """,
+    )
+    fun findOwned(ownerId: String, statuses: Collection<EcrStatus>, limit: Limit): List<UserWorkRow>
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from PdmEcr e where e.id = :id and e.scopeId = :scopeId")

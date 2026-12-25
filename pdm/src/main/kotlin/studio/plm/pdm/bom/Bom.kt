@@ -8,12 +8,15 @@ import jakarta.persistence.LockModeType
 import jakarta.persistence.Table
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 import studio.plm.core.persistence.VersionedEntity
+import studio.plm.core.user.UserWorkRow
 import studio.plm.pdm.api.BomUsage
+import studio.plm.pdm.shared.LATEST_IS_OPEN
 import java.math.BigDecimal
 
 /** BOM 뷰. 루트 품목과 용도(현재 EBOM만 생성)의 조합이 하나의 뷰다. */
@@ -89,6 +92,27 @@ interface PdmBomViewRepository : JpaRepository<PdmBomView, String> {
     fun findIdsByScopeId(@Param("scopeId") scopeId: String, @Param("usage") usage: BomUsage): List<String>
 
     fun findAllByScopeIdAndOwnerId(scopeId: String, ownerId: String): List<PdmBomView>
+
+    /** 최신 개정이 작성 중이거나 결재 중인 소유 BOM. EBOM과 MBOM을 함께 센다. */
+    @Query(
+        """
+        select count(b) from PdmBomView b, CoreRevision r
+        where b.ownerId = :ownerId and r.ownerModule = 'PDM' and r.ownerType = 'BOM' and r.ownerId = b.id and $LATEST_IS_OPEN
+        """,
+    )
+    fun countUnreleasedOwned(ownerId: String): Long
+
+    @Query(
+        """
+        select new studio.plm.core.user.UserWorkRow(b.id, b.scopeId, concat(p.number, case when b.usage = studio.plm.pdm.api.BomUsage.MBOM
+          then ' MBOM' else ' EBOM' end), s.code)
+        from PdmBomView b, CoreRevision r, PdmPart p, PdmScope s
+        where p.id = b.rootPartId and s.id = b.scopeId
+          and b.ownerId = :ownerId and r.ownerModule = 'PDM' and r.ownerType = 'BOM' and r.ownerId = b.id and $LATEST_IS_OPEN
+        order by p.number, b.usage, s.code, b.id
+        """,
+    )
+    fun findUnreleasedOwned(ownerId: String, limit: Limit): List<UserWorkRow>
 
     fun existsByScopeIdAndRootPartIdAndUsage(scopeId: String, rootPartId: String, usage: BomUsage): Boolean
 
