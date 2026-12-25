@@ -64,13 +64,14 @@ function targetUrl(scopeId: string, target: EcoItem, revisionId: string): string
   return `/pdm/documents?${new URLSearchParams({ scope: scopeId, doc: target.entityId, docRev: revisionId })}`;
 }
 
-const compareText = (a: string, b: string) => a.localeCompare(b, 'ko', { numeric: true });
+/** 비교할 때마다 정렬기를 만들면 경로가 수천 개일 때 화면이 멈추므로 한 번만 만든다. */
+const { compare: compareText } = new Intl.Collator('ko', { numeric: true });
 
 /**
  * 직속 상위부터 차례로 비교한다. 같은 BOM을 거치는 경로는 모아 두고, 그 안에서는 최신 발행본을 이전 개정보다 앞에,
  * 이전 개정끼리는 새 것부터 둔다.
  */
-function sortPaths(paths: WhereUsedPath[], superseded: ReadonlySet<string>): WhereUsedPath[] {
+export function sortPaths(paths: WhereUsedPath[], superseded: ReadonlySet<string>): WhereUsedPath[] {
   const compareStep = (a: WhereUsedStep, b: WhereUsedStep) =>
     compareText(a.rootPartNumber, b.rootPartNumber) ||
     compareText(a.bomId, b.bomId) ||

@@ -3,8 +3,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link } from 'react-router-dom';
 import { AppRoutes } from '../../src/App';
+import { sortPaths } from '../../src/features/pdm/change/EcoImpactPanel';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
-import type { Approval, BomLineView, Ecn, Eco, EcoImpact, EcoImpactEvidence, EcoImpactItem, EcoItem, WhereUsedStep } from '../../src/api/types';
+import type { Approval, BomLineView, Ecn, Eco, EcoImpact, EcoImpactEvidence, EcoImpactItem, EcoItem, WhereUsedPath, WhereUsedStep } from '../../src/api/types';
 import { useSession } from '../../src/context/SessionContext';
 import {
   apiErrorResponse,
@@ -348,6 +349,46 @@ describe('ECO 변경 영향', () => {
     releaseFirst(impactResponse([impactItem({ target: target({ number: 'OLD-SCOPE' }) })]));
     expect(await within(await panel()).findByRole('listitem', { name: '품목 NEW-SCOPE 영향' })).toBeInTheDocument();
     expect(screen.queryByText('OLD-SCOPE')).not.toBeInTheDocument();
+  });
+});
+
+describe('상위 경로의 정렬', () => {
+  /** 정렬기를 한 번만 만들기 전의 비교. 순서의 기준으로 남긴다. */
+  const before = (a: string, b: string) => a.localeCompare(b, 'ko', { numeric: true });
+  const beforeSort = (paths: WhereUsedPath[], superseded: ReadonlySet<string>) =>
+    [...paths].sort((a, b) => {
+      for (let i = 0; i < Math.min(a.steps.length, b.steps.length); i += 1) {
+        const [x, y] = [a.steps[i], b.steps[i]];
+        const result =
+          before(x.rootPartNumber, y.rootPartNumber) ||
+          before(x.bomId, y.bomId) ||
+          Number(superseded.has(x.bomRevisionId)) - Number(superseded.has(y.bomRevisionId)) ||
+          before(y.revisionLabel, x.revisionLabel) ||
+          y.iteration - x.iteration ||
+          before(x.lineKey, y.lineKey);
+        if (result !== 0) return result;
+      }
+      return a.steps.length - b.steps.length;
+    });
+
+  it('숫자, 한글, 대소문자, 기호가 섞여도 고치기 전과 순서가 같다', () => {
+    const numbers = ['P-2', 'P-10', 'P-02', 'p-2', 'P_2', '품목-2', '품목-10', '가', '힣', 'Á', 'a', '10', '9', '', '漢'];
+    // 시드를 고정해 언제나 같은 입력을 만든다.
+    let seed = 98;
+    const pick = <T,>(values: readonly T[]): T => values[(seed = (seed * 1103515245 + 12345) % 2147483648) % values.length];
+    const paths = Array.from({ length: 1000 }, (): WhereUsedPath => ({
+      steps: Array.from({ length: pick([1, 2, 3, 4]) }, () => {
+        const bomId = pick(['b-1', 'b-2', 'b-10']);
+        const iteration = pick([1, 2, 10]);
+        const revisionLabel = pick(['A', 'B', 'Z', 'AA']);
+        return step({ rootPartNumber: pick(numbers), bomId, revisionLabel, iteration, bomRevisionId: `${bomId}:${revisionLabel}.${iteration}`, lineKey: pick(['k1', 'k2', 'k10']) });
+      }),
+    }));
+    const superseded = new Set(['b-1:A.1', 'b-2:B.2', 'b-10:Z.10']);
+
+    const sorted = sortPaths(paths, superseded);
+    expect(sorted).toEqual(beforeSort(paths, superseded));
+    expect(sorted).not.toEqual(paths);
   });
 });
 
