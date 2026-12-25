@@ -15,6 +15,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, type BadgeT
 import { useSession } from '../../../context/SessionContext';
 import { ApprovalImpactNotice, EcoImpactEvidenceSection, useApprovalImpactEvidence } from '../../pdm/change/EcoImpactEvidence';
 import { ApprovalMbomWarnings } from '../../pdm/change/MbomWarnings';
+import { bomUrl, documentUrl, ecnUrl, ecoUrl, ecrUrl, partUrl } from '../../pdm/common/pdmLinks';
 
 function approvalTone(st: ApprovalStatus): BadgeTone {
   switch (st) {
@@ -333,29 +334,22 @@ export const ApprovalsPage: React.FC = () => {
 
   const subjectLink = (a: Approval): string => {
     if (a.subjectRef.module === 'PDM') {
-      const scope = encodeURIComponent(a.projectId);
-      const entityId = encodeURIComponent(a.subjectRef.entityId);
-      switch (a.subjectRef.entityType) {
+      const { entityType, entityId, revisionId } = a.subjectRef;
+      switch (entityType) {
         case 'ECO':
-          return `/pdm/eco?scope=${scope}&eco=${entityId}`;
+          return ecoUrl(a.projectId, entityId);
         case 'ECN':
-          return `/pdm/ecn?scope=${scope}&ecn=${entityId}`;
+          return ecnUrl(a.projectId, entityId);
         case 'ECR':
-          return `/pdm/ecr?scope=${scope}&ecr=${entityId}`;
+          return ecrUrl(a.projectId, entityId);
         case 'DOCUMENT':
-          return `/pdm/documents?scope=${scope}&doc=${entityId}${
-            a.subjectRef.revisionId ? `&docRev=${encodeURIComponent(a.subjectRef.revisionId)}` : ''
-          }`;
+          return documentUrl(a.projectId, entityId, revisionId);
         case 'PART':
-          return `/pdm/parts?scope=${scope}&part=${entityId}${
-            a.subjectRef.revisionId ? `&revision=${encodeURIComponent(a.subjectRef.revisionId)}` : ''
-          }`;
+          return partUrl(a.projectId, entityId, revisionId);
         case 'BOM':
-          return `/pdm/bom?scope=${scope}&bom=${entityId}${
-            a.subjectRef.revisionId ? `&bomRev=${encodeURIComponent(a.subjectRef.revisionId)}` : ''
-          }`;
+          return bomUrl(a.projectId, entityId, revisionId);
         default:
-          return `/pdm/eco?scope=${scope}`;
+          return ecoUrl(a.projectId);
       }
     }
     if (a.subjectRef.entityType === 'GATE') return `/projects/${a.projectId}?tab=gates`;

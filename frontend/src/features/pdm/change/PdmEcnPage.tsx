@@ -10,6 +10,7 @@ import { useScopedQuery } from '../../../hooks';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
+import { ecoUrl } from '../common/pdmLinks';
 import { usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { EcnImpactEvidence } from './EcoImpactEvidence';
@@ -157,7 +158,7 @@ const EcnDetail: React.FC<{
                 다시 조회
               </Button>
               <Link
-                to={`/pdm/eco?scope=${encodeURIComponent(scope.id)}&eco=${encodeURIComponent(ecn.ecoId)}`}
+                to={ecoUrl(scope.id, ecn.ecoId)}
                 className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1"
                 data-testid="pdm-ecn-eco-link"
               >
