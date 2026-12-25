@@ -71,7 +71,8 @@ class SqlCaptureResult(val events: List<SqlEvent>) {
 class SqlCountCapture {
     private val sequence = AtomicLong()
     private val connectionIds = AtomicLong()
-    /** 컨텍스트를 함께 쓰는 테스트의 기록이 계속 쌓인다. 더할 때마다 전체를 복사하는 목록을 쓰면 뒤 테스트일수록 메모리를 많이 쓴다. */
+
+    // 컨텍스트를 함께 쓰는 테스트의 기록이 계속 쌓인다. 추가할 때 앞의 기록을 복사하면 할당량을 재는 테스트의 값이 실행 순서에 따라 커진다.
     private val log = ConcurrentLinkedQueue<SqlEvent>()
 
     fun wrap(target: DataSource): DataSource = proxy(DataSource::class.java) { method, args ->
