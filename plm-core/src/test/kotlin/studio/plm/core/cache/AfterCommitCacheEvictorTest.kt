@@ -1,0 +1,127 @@
+package studio.plm.core.cache
+
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatCode
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Test
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.AbstractPlatformTransactionManager
+import org.springframework.transaction.support.DefaultTransactionStatus
+import org.springframework.transaction.support.TransactionTemplate
+
+class AfterCommitCacheEvictorTest {
+
+    private class RecordingTransactionManager : AbstractPlatformTransactionManager() {
+        override fun doGetTransaction(): Any = Any()
+        override fun doBegin(transaction: Any, definition: TransactionDefinition) = Unit
+        override fun doCommit(status: DefaultTransactionStatus) = Unit
+        override fun doRollback(status: DefaultTransactionStatus) = Unit
+    }
+
+    private fun newFixture(): Pair<CaffeineCacheProvider, AfterCommitCacheEvictor> {
+        val provider = CaffeineCacheProvider(CacheProperties(provider = CacheProviderType.CAFFEINE))
+        return provider to AfterCommitCacheEvictor(provider)
+    }
+
+    @Test
+    fun `활성 트랜잭션에서는 커밋 전까지 캐시를 유지하고 커밋 직후에만 무효화한다`() {
+        val (provider, evictor) = newFixture()
+        val tx = TransactionTemplate(RecordingTransactionManager())
+        provider.put(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "alice", "v1")
+        provider.put(PlmCacheNames.USER_VIEW_BY_LOGIN, "alice", "view-v1")
+        provider.put(PlmCacheNames.USER_LIST_ACTIVE, PlmCacheNames.SINGLETON_KEY, listOf("alice"))
+
+        var loaderCallsInsideTx = 0
+        tx.executeWithoutResult {
+            evictor.evictUser("alice")
+            // 커밋 전에는 캐시가 그대로 남아 있어야 한다.
+            assertThat(provider.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "alice") { loaderCallsInsideTx++; "reloaded" })
+                .isEqualTo("v1")
+            assertThat(loaderCallsInsideTx).isZero()
+        }
+
+        // 커밋 직후에는 3개 슬롯이 모두 무효화된다.
+        var reloadedActor = 0
+        var reloadedView = 0
+        var reloadedList = 0
+        assertThat(provider.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "alice") { reloadedActor++; "v2" }).isEqualTo("v2")
+        assertThat(provider.getOrLoad(PlmCacheNames.USER_VIEW_BY_LOGIN, "alice") { reloadedView++; "view-v2" }).isEqualTo("view-v2")
+        assertThat(provider.getOrLoad(PlmCacheNames.USER_LIST_ACTIVE, PlmCacheNames.SINGLETON_KEY) { reloadedList++; listOf("alice", "bob") })
+            .containsExactly("alice", "bob")
+        assertThat(reloadedActor).isEqualTo(1)
+        assertThat(reloadedView).isEqualTo(1)
+        assertThat(reloadedList).isEqualTo(1)
+    }
+
+    @Test
+    fun `예외 롤백 또는 rollbackOnly 시 캐시를 무효화하지 않는다`() {
+        val (provider, evictor) = newFixture()
+        val tx = TransactionTemplate(RecordingTransactionManager())
+        provider.put(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "bob", "cached-bob")
+        provider.put(PlmCacheNames.USER_LIST_ACTIVE, PlmCacheNames.SINGLETON_KEY, listOf("bob"))
+
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                evictor.evictUser("bob")
+                throw IllegalStateException("simulated failure")
+            }
+        }.isInstanceOf(IllegalStateException::class.java)
+
+        var loaderCalls = 0
+        assertThat(provider.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "bob") { loaderCalls++; "fresh" }).isEqualTo("cached-bob")
+        assertThat(provider.getOrLoad(PlmCacheNames.USER_LIST_ACTIVE, PlmCacheNames.SINGLETON_KEY) { loaderCalls++; emptyList<String>() })
+            .containsExactly("bob")
+        assertThat(loaderCalls).isZero()
+
+        // setRollbackOnly() 롤백도 캐시를 훼손하지 않는다.
+        tx.executeWithoutResult { status ->
+            evictor.evict(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "bob")
+            evictor.evictAll(PlmCacheNames.USER_LIST_ACTIVE)
+            status.setRollbackOnly()
+        }
+
+        assertThat(provider.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "bob") { loaderCalls++; "fresh" }).isEqualTo("cached-bob")
+        assertThat(loaderCalls).isZero()
+    }
+
+    @Test
+    fun `트랜잭션 밖에서는 즉시 무효화한다`() {
+        val (provider, evictor) = newFixture()
+        provider.put(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "carol", "v1")
+        provider.put(PlmCacheNames.USER_VIEW_BY_LOGIN, "carol", "view-v1")
+
+        evictor.evict(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "carol")
+        var actorReloads = 0
+        assertThat(provider.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, "carol") { actorReloads++; "v2" }).isEqualTo("v2")
+        assertThat(actorReloads).isEqualTo(1)
+
+        evictor.clearAll()
+        var viewReloads = 0
+        assertThat(provider.getOrLoad(PlmCacheNames.USER_VIEW_BY_LOGIN, "carol") { viewReloads++; "view-v2" }).isEqualTo("view-v2")
+        assertThat(viewReloads).isEqualTo(1)
+    }
+
+    @Test
+    fun `커밋 후 캐시 무효화 예외가 발생해도 이미 커밋된 호출자에게 전파하지 않는다`() {
+        val failingProvider = object : PlmCacheProvider {
+            override val providerName = "failing"
+            override val enabled = true
+            override fun cacheNames() = PlmCacheNames.ALL
+            override fun <T : Any> getOrLoad(cacheName: String, key: String, loader: () -> T?): T? = loader()
+            override fun put(cacheName: String, key: String, value: Any) = Unit
+            override fun evict(cacheName: String, key: String) = throw RuntimeException("cache down")
+            override fun evictAll(cacheName: String) = throw RuntimeException("cache down")
+            override fun clearAll() = throw RuntimeException("cache down")
+            override fun stats() = emptyList<CacheSlotStats>()
+            override fun statsFor(cacheName: String) = null
+        }
+        val evictor = AfterCommitCacheEvictor(failingProvider)
+        val tx = TransactionTemplate(RecordingTransactionManager())
+
+        assertThatCode {
+            tx.executeWithoutResult {
+                evictor.evictUser("dave")
+            }
+        }.doesNotThrowAnyException()
+    }
+}

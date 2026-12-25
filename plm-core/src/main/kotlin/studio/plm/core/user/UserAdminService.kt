@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.audit.AuditView
+import studio.plm.core.cache.AfterCommitCacheEvictor
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ExternalArtifactRef
 import studio.plm.core.common.ModuleCodes
@@ -34,6 +35,7 @@ class UserAdminService(
     private val users: CoreUserRepository,
     private val creator: UserService,
     private val audit: AuditLogService,
+    private val cacheEvictor: AfterCommitCacheEvictor,
     transactionManager: PlatformTransactionManager,
 ) {
     private val tx = TransactionTemplate(transactionManager)
@@ -97,6 +99,7 @@ class UserAdminService(
             val change = apply(user)
             users.flush()
             record(actor, user, change.action, change.before, change.after)
+            cacheEvictor.evictUser(user.login)
         }
         user
     }

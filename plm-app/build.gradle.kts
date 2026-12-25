@@ -35,6 +35,7 @@ dependencies {
     implementation(project(":pdm"))
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.actuator)
+    implementation(libs.spring.boot.starter.cache)
     implementation(libs.micrometer.registry.prometheus)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.kotlin.reflect)

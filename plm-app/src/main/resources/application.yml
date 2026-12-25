@@ -83,6 +83,30 @@ plm:
     ring-buffer-size: ${PLM_OBSERVABILITY_BUFFER_SIZE:100}
     metrics-token: ${PLM_METRICS_TOKEN:}
     allow-loopback-metrics: ${PLM_ALLOW_LOOPBACK_METRICS:true}
+  cache:
+    provider: ${PLM_CACHE_PROVIDER:caffeine}
+    warmup-enabled: ${PLM_CACHE_WARMUP_ENABLED:true}
+    default-ttl: 5m
+    default-max-size: 1000
+    specs:
+      active-actor-by-login:
+        ttl: 5m
+        max-size: 2000
+      user-view-by-login:
+        ttl: 5m
+        max-size: 2000
+      user-list-active:
+        ttl: 5m
+        max-size: 16
+      common-code-by-group:
+        ttl: 30m
+        max-size: 1000
+      system-settings-public:
+        ttl: 10m
+        max-size: 64
+      system-settings-all:
+        ttl: 10m
+        max-size: 64
   pdm:
     bom:
       # 트리 조회의 최대 레벨(1~5000). 넘으면 400이다. 바꾸면 재시작해야 한다.

@@ -2,12 +2,19 @@ package studio.plm.core.user
 
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import studio.plm.core.cache.AfterCommitCacheEvictor
+import studio.plm.core.cache.PlmCacheNames
+import studio.plm.core.cache.PlmCacheProvider
 import studio.plm.core.common.Normalizers
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
 
 @Service
-class UserService(private val users: CoreUserRepository) {
+class UserService(
+    private val users: CoreUserRepository,
+    private val cache: PlmCacheProvider,
+    private val cacheEvictor: AfterCommitCacheEvictor,
+) {
 
     /** login은 소문자로 정규화해 저장한다. 동시 생성 경합은 UNIQUE(login)가 막고 409 DUPLICATE로 매핑된다. */
     @Transactional
@@ -15,30 +22,41 @@ class UserService(private val users: CoreUserRepository) {
         requireValid(login, displayName)
         val normalized = Normalizers.login(login)
         if (users.existsByLogin(normalized)) throw PlmException.duplicate("이미 사용 중인 login입니다: $normalized")
-        return users.saveAndFlush(CoreUser(normalized, displayName.trim(), systemRole)).toView()
+        val saved = users.saveAndFlush(CoreUser(normalized, displayName.trim(), systemRole)).toView()
+        cacheEvictor.evictUser(normalized)
+        return saved
     }
 
     /** 활성 사용자만 반환한다. 미존재와 비활성은 구분하지 않는다. */
-    @Transactional(readOnly = true)
-    fun findActiveActor(login: String): Actor? =
-        users.findByLogin(Normalizers.login(login))?.takeIf { it.active }?.toActor()
+    fun findActiveActor(login: String): Actor? {
+        val normalized = Normalizers.login(login)
+        return cache.getOrLoad(PlmCacheNames.ACTIVE_ACTOR_BY_LOGIN, normalized) {
+            users.findByLogin(normalized)?.takeIf { it.active }?.toActor()
+        }
+    }
 
-    @Transactional(readOnly = true)
-    fun findByLogin(login: String): UserView? = users.findByLogin(Normalizers.login(login))?.toView()
+    fun findByLogin(login: String): UserView? {
+        val normalized = Normalizers.login(login)
+        return cache.getOrLoad(PlmCacheNames.USER_VIEW_BY_LOGIN, normalized) {
+            users.findByLogin(normalized)?.toView()
+        }
+    }
 
     @Transactional(readOnly = true)
     fun findViews(userIds: Collection<String>): Map<String, UserView> =
         if (userIds.isEmpty()) emptyMap() else users.findAllById(userIds.toSet()).associate { it.id to it.toView() }
 
-    /** 결재자 자격 검사용: 주어진 ID 중 활성 사용자만 추린다. */
+    /** 결재자 자격 검사용: 주어진 ID 중 활성 사용자만 추린다. (정합성을 위해 절대 캐시하지 않는다.) */
     @Transactional(readOnly = true)
     fun findActiveIds(userIds: Collection<String>): Set<String> =
         if (userIds.isEmpty()) emptySet() else users.findAllById(userIds.toSet()).filter { it.active }.mapTo(mutableSetOf()) { it.id }
 
-    @Transactional(readOnly = true)
-    fun listActive(): List<UserView> = users.findAllByActiveTrueOrderByLogin().map { it.toView() }
+    fun listActive(): List<UserView> =
+        cache.getOrLoad(PlmCacheNames.USER_LIST_ACTIVE, PlmCacheNames.SINGLETON_KEY) {
+            java.util.List.copyOf(users.findAllByActiveTrueOrderByLogin().map { it.toView() })
+        } ?: emptyList()
 
-    /** 활성 사용자와 비활성 사용자. 한 번에 읽어 그 사이 상태가 바뀐 사람이 빠지거나 양쪽에 나오지 않게 한다. */
+    /** 활성 사용자와 비활성 사용자. 한 번에 읽어 그 사이 상태가 바뀐 사람이 빠지거나 양쪽에 나오지 않게 한다. (절대 캐시하지 않는다.) */
     @Transactional(readOnly = true)
     fun listByActive(): Pair<List<UserView>, List<UserView>> {
         val (active, inactive) = users.findAllByOrderByLogin().partition { it.active }
