@@ -1,4 +1,5 @@
 export { useScopedQuery, type QueryStatus, type ScopedQuery, type ScopedQueryOptions } from './useScopedQuery';
+export { useMemberChoices, type MemberChoices } from './useMemberChoices';
 export { useScopedMutation, type MutationOutcome, type ScopedMutation, type ScopedMutationOptions } from './useScopedMutation';
 export {
   useVersionedDraft,

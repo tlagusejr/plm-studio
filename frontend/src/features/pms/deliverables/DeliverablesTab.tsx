@@ -11,6 +11,7 @@ import {
 import type { Deliverable, Gate, Member, Project, Revision } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useMemberChoices } from '../../../hooks';
 import { useApproverSelection } from '../common/useApproverSelection';
 
 interface DeliverablesTabProps {
@@ -103,10 +104,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   // Submit Revision Modal
   const [submitTarget, setSubmitTarget] = useState<{ deliverable: Deliverable; revision: Revision } | null>(null);
   const [submitBaseVersion, setSubmitBaseVersion] = useState<number>(project.projectVersion);
-  const { approverIds, setApproverIds, eligibleApprovers, toggleApprover } = useApproverSelection(
-    members,
-    currentUser?.id,
-  );
+  const { approverIds, setApproverIds, eligibleApprovers, toggleApprover, approverLabel, rechooseApprovers } =
+    useApproverSelection(members, currentUser?.id);
+  const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
   const [submittingRev, setSubmittingRev] = useState(false);
 
   const epochRef = useRef(sessionEpoch);
@@ -255,7 +255,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   }, [gates]);
 
   const openGates = useMemo(() => gates.filter((g) => g.status === 'OPEN'), [gates]);
-  const ownerCandidates = useMemo(() => members.filter((m) => m.role === 'PM' || m.role === 'MEMBER'), [members]);
+  const owners = useMemo(() => members.filter((m) => m.role === 'PM' || m.role === 'MEMBER'), [members]);
+  const ownerCandidates = selectable(owners, slotOwnerId, editingSlot?.ownerId);
+  const rechooseOwner = rechooseMessage([slotOwnerId], editingSlot?.ownerId);
 
   const filteredDeliverables = useMemo(() => {
     if (gateFilter === 'ALL') return deliverables;
@@ -276,7 +278,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setSlotBaseVersion(listVersion);
     setSlotGateId((gateFilter !== 'ALL' && openGates.some((g) => g.id === gateFilter) ? gateFilter : openGates[0]?.id) ?? '');
     setSlotTitle('');
-    setSlotOwnerId(ownerCandidates[0]?.userId ?? currentUser?.id ?? '');
+    setSlotOwnerId(selectable(owners)[0]?.userId ?? currentUser?.id ?? '');
     setSlotRequired(true);
     formSeqRef.current += 1;
     setSavingSlot(false);
@@ -324,7 +326,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           editingSlot.id,
           {
             title: slotTitle.trim(),
-            ownerId: slotOwnerId,
+            ...(keepsInactive(slotOwnerId, editingSlot.ownerId) ? {} : { ownerId: slotOwnerId }),
             required: slotRequired,
           },
           slotBaseVersion,
@@ -337,6 +339,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
       await onReloadProject();
     } catch (err) {
       if (isAbortError(err) || !isSameForm()) return;
+      recheckAfter(err);
       setError(err instanceof ApiError ? err : String(err));
     } finally {
       if (isSameForm()) setSavingSlot(false);
@@ -419,6 +422,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
       await onReloadProject();
     } catch (err) {
       if (isAbortError(err) || !isSameForm()) return;
+      recheckAfter(err);
       setError(err instanceof ApiError ? err : String(err));
     } finally {
       if (isSameForm()) setSubmittingRev(false);
@@ -694,6 +698,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
               void loadDeliverables();
             }}
           />
+          <ErrorBanner error={rechooseOwner} />
 
           {!editingSlot && (
             <div>
@@ -747,7 +752,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             >
               {ownerCandidates.map((m) => (
                 <option key={m.userId} value={m.userId}>
-                  {m.displayName} ({m.role})
+                  {memberLabel(m)} ({m.role})
                 </option>
               ))}
             </select>
@@ -767,7 +772,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             <Button variant="tertiary" onClick={() => setSlotModalOpen(false)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={savingSlot} data-testid="save-slot-btn">
+            <Button type="submit" variant="primary" disabled={savingSlot || rechooseOwner !== null} data-testid="save-slot-btn">
               {savingSlot ? '저장 중...' : editingSlot ? '수정 저장' : '슬롯 등록'}
             </Button>
           </div>
@@ -869,6 +874,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
       >
         <form onSubmit={handleSubmitRevision} className="space-y-4">
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
+          <ErrorBanner error={rechooseApprovers} />
 
           {eligibleApprovers.length === 0 ? (
             <p className="text-xs text-[#525252] bg-[#f4f4f4] p-3 border border-[#e0e0e0]">
@@ -893,7 +899,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                         onChange={() => toggleApprover(m.userId)}
                         data-testid={`rev-approver-checkbox-${m.userId}`}
                       />
-                      <span>{m.displayName}</span>
+                      <span>{approverLabel(m)}</span>
                     </span>
                     {checked && <StatusBadge tone="info" label={`${idx + 1}차 결재`} />}
                   </label>
@@ -909,7 +915,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             <Button
               type="submit"
               variant="primary"
-              disabled={submittingRev || approverIds.length === 0}
+              disabled={submittingRev || approverIds.length === 0 || rechooseApprovers !== null}
               data-testid="confirm-submit-revision-btn"
             >
               {submittingRev ? '상신 중...' : '결재 상신'}

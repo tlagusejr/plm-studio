@@ -22,6 +22,8 @@ export interface SessionContextValue {
   switchUser: (login: string) => void;
   getRequestContext: () => RequestContext;
   userDisplayName: (userId: string | null | undefined) => string;
+  /** 비활성으로 확인된 사용자인지. 서버가 비활성 목록을 주지 않으면 아무도 비활성으로 보지 않는다. */
+  isInactiveUser: (userId: string) => boolean;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -202,6 +204,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     [demoUsers, inactiveUsers, currentUser],
   );
 
+  const isInactiveUser = useCallback((userId: string) => inactiveUsers.some((u) => u.id === userId), [inactiveUsers]);
+
   const value = useMemo<SessionContextValue>(
     () => ({
       demoUsers,
@@ -219,6 +223,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       switchUser,
       getRequestContext,
       userDisplayName,
+      isInactiveUser,
     }),
     [
       demoUsers,
@@ -236,6 +241,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       switchUser,
       getRequestContext,
       userDisplayName,
+      isInactiveUser,
     ],
   );
 

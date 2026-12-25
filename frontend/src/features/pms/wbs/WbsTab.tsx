@@ -14,6 +14,7 @@ import { formatPercent } from '../../../api/labels';
 import type { Dependency, Member, Project, Task, Wbs } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { useMemberChoices } from '../../../hooks';
 
 const ROW_HEIGHT = 44;
 
@@ -93,6 +94,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   onReloadProject,
 }) => {
   const { currentUser, sessionEpoch, getRequestContext } = useSession();
+  const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
 
   const [wbs, setWbs] = useState<Wbs | null>(null);
   const [loading, setLoading] = useState(true);
@@ -344,7 +346,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           title: title.trim(),
           parentId: parentId || null,
           sortNo: Number(sortNo) || 0,
-          assigneeId: assigneeId || null,
+          ...(keepsInactive(assigneeId, editingTask.assigneeId) ? {} : { assigneeId: assigneeId || null }),
           weight: Number(weight) || 1,
         };
         if (editingTask.isLeaf) {
@@ -359,6 +361,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       await onReloadProject();
     } catch (err) {
       if (isAbortError(err) || !isSameForm()) return;
+      recheckAfter(err);
       setError(err instanceof ApiError ? err : String(err));
     } finally {
       if (isSameForm()) setSavingTask(false);
@@ -421,6 +424,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     }
   };
 
+  const rechooseAssignee = rechooseMessage([assigneeId], editingTask?.assigneeId);
   const isMemberOnlyEdit = Boolean(editingTask && !isPm && isMember);
 
   return (
@@ -803,6 +807,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       >
         <form onSubmit={handleSaveTask} className="space-y-4">
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
+          <ErrorBanner error={rechooseAssignee} />
 
           <div>
             <label htmlFor="task-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
@@ -856,9 +861,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 className="carbon-input"
               >
                 <option value="">미배정</option>
-                {members.map((m) => (
+                {selectable(members, assigneeId, editingTask?.assigneeId).map((m) => (
                   <option key={m.userId} value={m.userId}>
-                    {m.displayName} ({m.role})
+                    {memberLabel(m)} ({m.role})
                   </option>
                 ))}
               </select>
@@ -953,7 +958,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             <Button variant="tertiary" onClick={() => setTaskModalOpen(false)}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={savingTask} data-testid="save-task-btn">
+            <Button type="submit" variant="primary" disabled={savingTask || rechooseAssignee !== null} data-testid="save-task-btn">
               {savingTask ? '저장 중...' : editingTask ? '작업 저장' : '작업 생성'}
             </Button>
           </div>
