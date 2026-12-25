@@ -84,7 +84,7 @@
           }
         },
         ":plm-app:testMysql": {
-          "minExecuted": 56,
+          "minExecuted": 72,
           "allowedSkips": [],
           "requiredTests": [
             "mysqlFlywayMigrateAndValidate",
