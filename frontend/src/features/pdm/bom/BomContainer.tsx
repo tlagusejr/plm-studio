@@ -106,6 +106,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const [picker, setPicker] = useState<{ mode: 'add' | 'replace'; lineKey?: string } | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [revisionModal, setRevisionModal] = useState<RevisionChange | null>(null);
+  /** 개정 창을 열 때의 최신 개정. 다시 읽은 뒤 달라졌으면 이미 다른 개정이 생긴 것이다. */
+  const [revisionBaseId, setRevisionBaseId] = useState<string | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
   const [serverFieldErrors, setServerFieldErrors] = useState<BomFieldErrorMap>({});
   const [clientSaveError, setClientSaveError] = useState<string | null>(null);
@@ -472,6 +474,17 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     permissions.canEditDraft(detail.ownerId) &&
     isLatestRevision &&
     (latestState === 'IN_WORK' || latestState === 'RELEASED');
+  const canIterate = canCreateRevision && latestState === 'IN_WORK';
+  const canRevise = canCreateRevision && latestState === 'RELEASED';
+  const revisionBlocked =
+    revisionModal !== null &&
+    (detail?.revision.revisionId !== revisionBaseId || !(revisionModal === 'NEW_REVISION' ? canRevise : canIterate));
+  const openRevisionModal = (change: RevisionChange) => {
+    if (isStaleVersion(revisionMutation.error)) revisionMutation.clearError();
+    setRevisionBaseId(detail?.revision.revisionId ?? null);
+    setRevisionNote('');
+    setRevisionModal(change);
+  };
   const revisionCreateDisabledReason =
     draft.dirty || conflict || save.pending ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.' : undefined;
 
@@ -544,33 +557,27 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                   onListChanged();
                 }}
               />
-              {canCreateRevision && latestState === 'IN_WORK' && (
+              {canIterate && (
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-bom-new-iteration-btn"
                   disabled={!!revisionCreateDisabledReason || revisionMutation.pending}
                   disabledReason={revisionCreateDisabledReason}
-                  onClick={() => {
-                    setRevisionNote('');
-                    setRevisionModal('NEW_ITERATION');
-                  }}
+                  onClick={() => openRevisionModal('NEW_ITERATION')}
                 >
                   <History className="w-3.5 h-3.5" aria-hidden="true" />
                   새 반복
                 </Button>
               )}
-              {canCreateRevision && latestState === 'RELEASED' && (
+              {canRevise && (
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="pdm-bom-new-revision-btn"
                   disabled={!!revisionCreateDisabledReason || revisionMutation.pending}
                   disabledReason={revisionCreateDisabledReason}
-                  onClick={() => {
-                    setRevisionNote('');
-                    setRevisionModal('NEW_REVISION');
-                  }}
+                  onClick={() => openRevisionModal('NEW_REVISION')}
                 >
                   <History className="w-3.5 h-3.5" aria-hidden="true" />
                   새 개정
@@ -757,11 +764,20 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                   await dataQuery.reload();
                   await revisionsQuery.reload();
                   onListChanged();
+                } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+                  await dataQuery.reload();
+                  await revisionsQuery.reload();
+                  onListChanged();
                 }
               })();
             }}
           >
             <ErrorBanner error={toDisplayError(revisionMutation.error)} />
+            {revisionBlocked && (
+              <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-bom-revision-blocked">
+                그 사이 BOM의 개정이나 상태가 바뀌어 이 창에서는 만들 수 없습니다. 창을 닫고 지금 상태를 확인하세요.
+              </p>
+            )}
             <p className="text-xs text-[#525252]">
               {revisionModal === 'NEW_REVISION'
                 ? '발행된 BOM 다음 개정(B.1 등)을 만들고 라인과 lineKey를 복사합니다.'
@@ -789,7 +805,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 variant="primary"
                 size="md"
                 type="submit"
-                disabled={revisionMutation.pending}
+                disabled={revisionMutation.pending || dataQuery.status === 'refreshing' || revisionBlocked}
                 data-testid="pdm-bom-revision-confirm"
               >
                 {revisionMutation.pending ? '만드는 중...' : '만들기'}

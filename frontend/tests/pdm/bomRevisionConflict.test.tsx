@@ -167,7 +167,7 @@ describe.each(CASES)('$name 창의 버전 충돌', (testCase) => {
     expect(modal()).toHaveTextContent(label);
     expect(confirm()).toBeDisabled();
     await waitFor(() =>
-      expect(within(screen.getByTestId('pdm-bom-revision-select')).getAllByRole('option')).toHaveLength(3),
+      expect(within(screen.getByTestId('pdm-bom-revision-select')).getAllByRole('option', { hidden: true })).toHaveLength(3),
     );
     expect(screen.getByTestId('pdm-bom-row-bom-1')).toHaveTextContent(label);
     await user.click(within(modal()).getByRole('button', { name: '취소' }));
