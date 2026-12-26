@@ -134,6 +134,12 @@ def consistent(state, live):
 
 def verify_signal(host, job, direction, row):
     epoch = job.get("signals", {}).get(direction)
+    if direction == "restore":
+        prepared = job.get("preparedRestore")
+        if epoch and prepared:
+            require(epoch == prepared, "restore intent differs from preparation")
+        if not epoch:
+            epoch = prepared or job.get("sourceEpoch")
     if epoch:
         host.verify_epoch(row["slot"] if row else "empty", epoch)
 
@@ -176,6 +182,9 @@ def finish(snapshot, status, host=None):
         job["recovery"][-1]["postcheck"] = "verified"
     state.pop("pending")
     state["jobs"][job["id"]] = dict(args=job["args"], status=status, completed=time.time_ns())
+    for key in ("sourceEpoch", "preparedRestore"):
+        if key in job:
+            state["jobs"][job["id"]][key] = job[key]
     if "failedSignals" in job:
         state["jobs"][job["id"]]["failedSignals"] = job["failedSignals"]
     if "signals" in job:
@@ -252,6 +261,18 @@ def apply_route(host, state, live, restoring=False):
     direction = "restore" if restoring else "forward"
     previous_signals = job.get("signals", {}).copy()
 
+    if restoring and "forward" in previous_signals:
+        allowed = {previous_signals["forward"], job.get("sourceEpoch"), job.get("preparedRestore")}
+        require(host.observed_epoch() in allowed - {None}, "unknown serving generation")
+
+    def record_stage(epoch):
+        # Persist before live.conf can reference this generation. Staging
+        # does not mean that a command was issued.
+        if restoring:
+            advance_pending(state, preparedRestore=epoch)
+        else:
+            advance_pending(state, sourceEpoch=host.source_epoch)
+
     def cancel_signal():
         if job.get("signals", {}) != previous_signals:
             advance_pending(state, signals=previous_signals)
@@ -280,18 +301,28 @@ def apply_route(host, state, live, restoring=False):
             # Even an apparently healthy original worker may be replaced by
             # an already parsed candidate. Require a distinct recovery epoch.
             observed = host.observed_epoch()
-            require(observed in (job.get("sourceEpoch"), previous_signals["forward"]),
-                    "unknown serving generation")
+            if observed == job.get("preparedRestore"):
+                require(signal or live == saved, "prepared generation without saved route")
+                host.check_epoch_file(host.route_slot, observed)
+                rt.probe(old, True)
+                send = False
+            else:
+                require(observed in (job.get("sourceEpoch"), previous_signals["forward"]),
+                        "unknown serving generation")
+        elif restoring and job.get("sourceEpoch"):
+            # No forward intent survived. A transient read is not a reason
+            # to replace the active marker or send a new command.
+            host.check_epoch_file(host.route_slot, job["sourceEpoch"])
+            require(host.observed_epoch() == job["sourceEpoch"], "unexpected serving generation")
+            if signal:
+                wait_for(old, True)
+            send = False
         elif restoring:
             if live == saved:
                 send = not serving_previous(host, old, target)
             elif signal:
                 # A previous forward switch may have stopped after replacing the file.
-                try:
-                    rt.probe(old, True)
-                    send = False
-                except (ValueError, KeyError, OSError, http.client.HTTPException):
-                    pass
+                send = not serving_previous(host, old, target)
         else:
             if old:
                 host.check(old)
@@ -307,6 +338,8 @@ def apply_route(host, state, live, restoring=False):
         permit(job)
         return send
 
+    host.prepared_epoch = job.get("preparedRestore") if restoring else None
+    host.record_stage = record_stage
     host.defer_epoch = restoring and "forward" not in previous_signals
     host.route_slot = destination["slot"] if destination else "empty"
     host.cancel_signal = cancel_signal
@@ -316,7 +349,7 @@ def apply_route(host, state, live, restoring=False):
     try:
         return host.route(data)
     finally:
-        del host.route_guard, host.route_slot, host.defer_epoch
+        del host.route_guard, host.route_slot, host.defer_epoch, host.record_stage, host.prepared_epoch
         del host.record_signal, host.final_guard, host.cancel_signal
 
 
@@ -371,9 +404,17 @@ def recover(host, state):
                 require(permit(job).get("failedReload") == epoch, "failure approval changed")
                 remaining = signals.copy()
                 failed = remaining.pop("restore")
-                advance_pending(state, signals=remaining,
+                advance_pending(state, signals=remaining, preparedRestore=None,
                                 failedSignals=[*job.get("failedSignals", []), failed])
                 reload_needed = True
+    elif job.get("preparedRestore") and host.observed_epoch() == job["preparedRestore"]:
+        # A forward command can first read live.conf after its restoration.
+        # Never replace an already applied marker or claim a restore command.
+        consistent(state, saved)
+        verify_signal(host, job, "restore", old)
+        reload_needed = False
+    elif not reload_needed and job.get("sourceEpoch"):
+        verify_signal(host, job, "restore", old)
     elif not reload_needed:
         # No dispatch intent (including pre-signal interruptions).
         for attempt in range(6):

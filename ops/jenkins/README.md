@@ -239,8 +239,8 @@ active는 마지막 승격 기록이므로 실제 경로는 live.conf와 프록�
 - 전용 호스트에서 이 도구만 설정·표식·릴리스·기록을 쓰고 한 작업만 실행한다. 전환과 수동 롤백은
   파일 교체 전후와 신호 예정 기록 뒤 양쪽 ZIP·청크·슬롯 식별·마운트·직접 응답, 기존 프록시 응답과
   적용 표식, 설정·승인을 대조한다. 복귀는 이전 슬롯과 복귀 자료를 검사하며 후보 전용 파일의
-  손상은 복귀 후 따로 기록한다. 전환 전 내부 응답 표식은 sourceEpoch에 남긴다. 전환 요청 후
-  복귀할 때 기존 표식과 전환 표식 어느 쪽도 확인되지 않으면 중단한다. 최종 검사와 명령 호출은
+  손상은 복귀 후 따로 기록한다. 전환 전 내부 응답 표식은 live.conf 교체 전에 sourceEpoch에 남긴다.
+  전환 요청 후에는 이 표식, 해당 전환 표식, 같은 작업의 복귀 준비 표식만 허용한다. 최종 검사와 명령 호출은
   하나의 원자적 연산이 아니다. 외부 변경이 의심되면 작업을 중단하고 보존 자료와 실응답을 대조한다.
 - 신호를 요청하기 직전 journal.json의 pending.signals에 전환용 forward 또는 복귀용 restore
   표식을 저장한다. 기록 전 중단이면 해당 신호는 보내지 않았다. 호출 전 검사 실패로 미전송이
@@ -248,7 +248,14 @@ active는 마지막 승격 기록이므로 실제 경로는 live.conf와 프록�
   승인된 원본과 준비 상태를 회복하고 같은 ID로 --resume한다. 파일만 복원할 때는 동작 중인
   표식을 바꾸지 않는다. 취소가 확인되지 않거나 기록 후 프로세스가 종료되면 실제 명령을 보내기
   전이었더라도 전송 여부를 확정할 수 없다. restore-reload-sent는 명령 반환 시점이다.
-- 전환 신호를 요청했다면 이전 503이나 blue가 아직 응답해도 복귀용 설정을 별도 적용한다.
+- 전환 요청 기록이 없고 sourceEpoch가 있으면 원래 표식 파일과 실제 세대를 대조하고 설정만
+  복원한다. 일시적인 조회 실패는 제한 시간 안에 다시 확인한다. 원래 표식을 새로 발급하거나
+  조회 실패를 근거로 신호를 보내지 않는다. 표식이나 응답이 불명확하면 같은 ID로 재개한다.
+- 전환 신호를 요청했다면 이전 503이나 blue가 아직 응답해도 복귀용 설정을 별도 준비한다.
+  복귀 설정을 live.conf에 넣기 전에 pending.preparedRestore에 준비한 표식을 저장한다.
+  단일 master가 앞선 전환 요청을 늦게 처리해 이미 이 복귀 표식을 적용했다면 같은 ID로 재개할 때
+  준비 기록·표식 파일·보존 설정·실응답을 대조한다. 일치하면 추가 신호 없이 연속 정상·배출·사후
+  확인을 거친다. 이 경우 signals.restore는 없다. 복귀 신호 요청 기록이 있으면 아래 유실 절차를 따른다.
   복귀 요청 뒤에는 같은 ID로 --resume을 실행한다. 복귀 표식이 실제로 보이는지 다시 조회하고
   첫 정상과 추가 두 번의 연속 응답을 확인한다. initial 503은 릴리스 헤더가 없어야 한다.
   조회 기한이 끝나도 자동 재전송하지 않는다. pending.phase=restoring을 유지하고 다음 재개에서
@@ -327,7 +334,7 @@ Jenkins의 보관 기간과 별도로 releases의 ZIP, 두 이미지와 태그, 
 | 준비 실패 | 전환 0회 기대 | 미측정 | 미검증 |
 | 사후 실패 | 정상 설정 복귀 기대 | 미측정 | 미검증 |
 
-`python3.13 -B -m unittest test_release test_switch test_recovery test_boundaries test_epochs test_finalization test_checkpoint test_dispatch`와 `sh -n deploy.sh && sh -n rollback.sh`를 실행한다.
+`python3.13 -B -m unittest test_release test_switch test_recovery test_boundaries test_epochs test_finalization test_checkpoint test_dispatch test_prepared`와 `sh -n deploy.sh && sh -n rollback.sh`를 실행한다.
 합성 경로로 채운 설정을 사용해 `docker compose -f docker-compose.prod.yml config --quiet`로 확인한다.
 실제 대상에서는 컨테이너 안의 nginx -t와 두 버전 실응답을 별도 확인한다. 모의 명령·임시 ZIP과
 루프백 시험에는 실제 컨테이너, Jenkins, MySQL, 브라우저 작업, 실제 전환이나 복구 시간 측정이 포함되지 않는다.

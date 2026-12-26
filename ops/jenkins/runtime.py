@@ -396,6 +396,7 @@ class Runtime:
         epoch = uuid.uuid4().hex
         atomic(epoch_file(self.route_slot), marker(epoch), public=True)
         self.staged = epoch
+        self.record_stage(epoch)
 
     def arm_epoch(self):
         self.record_signal(self.staged)
@@ -427,7 +428,10 @@ class Runtime:
         cid = self.container("proxy")
         self.proxy()
         self.source_epoch = self.observed_epoch()
-        if not self.defer_epoch:
+        if self.prepared_epoch:
+            self.staged = self.prepared_epoch
+            self.check_epoch_file(self.route_slot, self.staged)
+        elif not self.defer_epoch:
             self.stage_epoch()
         self.validate(data)
         require(self.container("proxy") == cid, "proxy changed during validation")
