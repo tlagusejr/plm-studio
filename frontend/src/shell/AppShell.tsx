@@ -16,6 +16,7 @@ import {
   Layers,
   LogOut,
   Menu,
+  Settings,
   UserCheck,
   Users,
   X,
@@ -23,6 +24,7 @@ import {
 import { STAGE_LABELS } from '../api/labels';
 import { ApiError } from '../api/client';
 import { Button, ErrorBanner, StatusBadge } from '../components/CarbonUI';
+import { NoticeBanner } from '../components/NoticeBanner';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
 import { ChangePasswordModal } from '../features/auth/ChangePasswordModal';
@@ -41,6 +43,7 @@ const ADMIN_NAV = [
   { to: '/admin/audit', label: '변경 기록', icon: History },
   { to: '/admin/monitoring', label: '운영·모니터링', icon: Activity },
   { to: '/admin/cache', label: '캐시 관리', icon: Database },
+  { to: '/admin/settings', label: '시스템 설정', icon: Settings },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -410,7 +413,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </button>
               </div>
             )}
-            {children}
+            <NoticeBanner>{children}</NoticeBanner>
           </div>
         </main>
       </div>
