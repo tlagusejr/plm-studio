@@ -38,7 +38,7 @@ export const MbomSourceDiffPanel: React.FC<{
 }> = ({ scopeId, bomId, mbomRevisionId, scopeVersion, reloadSeq = 0, lines }) => {
   /** 빈 값이면 최신 발행본이다. */
   const [target, setTarget] = useState('');
-  const { visibleCount, showMore, reset } = useVisibleRows();
+  const { listRef, visibleCount, showMore, reset } = useVisibleRows<HTMLUListElement>();
 
   const latestQuery = useScopedQuery<{ diff: MbomSourceDiff; revisions: PdmRevisionView[] }>({
     scopeId,
@@ -159,7 +159,7 @@ export const MbomSourceDiffPanel: React.FC<{
             <EmptyState title="차이 없음" description="비교 대상의 직접 행이 고정한 원본과 같습니다." />
           ) : (
             <div className="space-y-2">
-              <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]">
+              <ul ref={listRef} className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]">
                 {visibleEntries.map((entry) => (
                   <SourceChange key={entry.sourceLineKey} entry={entry} older={older} lineByKey={lineByKey} />
                 ))}
@@ -206,7 +206,7 @@ const SourceChange: React.FC<{
   const noteChanged = !!before && !!after && before.note !== after.note;
   const orderChanged = !!before && !!after && before.sortNo !== after.sortNo;
   return (
-    <li className="p-2.5 space-y-1.5 text-xs" data-testid={`pdm-mbom-source-diff-entry-${entry.sourceLineKey}`}>
+    <li tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] p-2.5 space-y-1.5 text-xs" data-testid={`pdm-mbom-source-diff-entry-${entry.sourceLineKey}`}>
       <div className="flex flex-wrap items-center gap-2">
         {entry.kinds.map((kind) => (
           <StatusBadge

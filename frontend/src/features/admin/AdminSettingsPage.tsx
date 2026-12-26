@@ -81,7 +81,9 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
   async function save(event: React.FormEvent) {
     event.preventDefault();
     const submitted = draft.submission();
-    if (!submitted || !draft.dirty || draft.remote || stale) return;
+    if (!submitted || !draft.dirty || draft.remote || stale || mutation.pending) return;
+    // 저장 버튼이 비활성화되기 전에 옮긴다. 응답을 기다리는 동안 다른 곳으로 이동한 초점은 그대로 둔다.
+    if (event.currentTarget.contains(document.activeElement)) fieldRef.current?.focus();
     setMessage('');
     setReread(false);
     setSentVersion(submitted.baseVersion);
@@ -124,7 +126,7 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
     id: key,
     'aria-describedby': `${VISIBILITY_ID} ${key}-effect ${key}-hint`,
     value: draft.value ?? '',
-    disabled: mutation.pending,
+    readOnly: mutation.pending,
     className: 'block min-w-0 border-b border-[#8d8d8d] bg-[#f4f4f4] px-3 py-2 text-sm focus:outline-2 focus:outline-[#0f62fe]',
   };
 

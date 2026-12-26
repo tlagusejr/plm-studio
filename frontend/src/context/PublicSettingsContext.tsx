@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useReducer, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { settingsApi } from '../api/settings';
 import { useScopedQuery } from '../hooks';
 import { useSession } from './SessionContext';
@@ -55,13 +55,33 @@ export const PublicSettingsProvider: React.FC<React.PropsWithChildren> = ({ chil
 export const usePublicSettings = () => useContext(PublicSettingsContext);
 
 /** 설정 조회가 늦어도 먼저 펼친 행은 유지한다. 다음 더 보기부터 새 건수를 쓴다. */
-export function useVisibleRows() {
+export function useVisibleRows<T extends HTMLElement>() {
   const { pageSize } = usePublicSettings();
   const [expanded, setExpanded] = useState(0);
   const visibleCount = Math.max(pageSize, expanded);
+  const listRef = useRef<T>(null);
+  const pendingFocus = useRef<{ button: HTMLButtonElement; index: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    pendingFocus.current = null;
+    if (!pending || pending.button.isConnected || document.activeElement !== document.body) return;
+    const first = listRef.current?.children.item(pending.index);
+    if (first instanceof HTMLElement) {
+      first.focus({ preventScroll: true });
+      first.scrollIntoView?.({ block: 'start', inline: 'nearest' });
+    }
+  }, [expanded]);
+
   return {
+    listRef,
     visibleCount,
-    showMore: () => setExpanded(visibleCount + pageSize),
+    showMore: (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (document.activeElement === event.currentTarget) {
+        pendingFocus.current = { button: event.currentTarget, index: visibleCount };
+      }
+      setExpanded(visibleCount + pageSize);
+    },
     reset: useCallback(() => setExpanded(0), []),
   };
 }

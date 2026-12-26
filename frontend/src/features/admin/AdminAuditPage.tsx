@@ -84,7 +84,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   };
   const loading = auditQuery.status === 'loading' || usersQuery.status === 'loading';
   const items = auditQuery.data?.items;
-  const { visibleCount, showMore } = useVisibleRows();
+  const { listRef, visibleCount, showMore } = useVisibleRows<HTMLTableSectionElement>();
 
   return (
     <div className="space-y-4" data-testid="admin-audit-page">
@@ -122,9 +122,9 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
                   <th className="py-2.5 px-4 font-semibold">내용</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody ref={listRef}>
                 {items.slice(0, visibleCount).map((audit) => (
-                  <tr key={audit.id} className="border-b border-[#e0e0e0]" data-testid={`admin-audit-row-${audit.id}`}>
+                  <tr key={audit.id} tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] border-b border-[#e0e0e0]" data-testid={`admin-audit-row-${audit.id}`}>
                     <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">{formatUtcDateTime(audit.occurredAt)}</td>
                     <td className="cell-name py-3 px-4">{nameOf(audit.actorId)}</td>
                     <td className="cell-name py-3 px-4">{targetOf(audit)}</td>
