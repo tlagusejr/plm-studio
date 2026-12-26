@@ -72,7 +72,8 @@ internal class ClientErrorCodec(mapper: ObjectMapper) {
     fun encode(event: ClientErrorEvent): ByteArray = (json.writeValueAsString(event) + "\n").toByteArray()
 
     fun <T> decode(bytes: ByteArray, type: Class<T>): T? = try {
-        val tree = json.readTree(bytes)
+        val text = bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
+        val tree = json.readTree(text)
         json.treeToValue(tree, type)?.takeIf { json.valueToTree<JsonNode>(it) == tree }
     } catch (_: Exception) {
         null

@@ -65,7 +65,16 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
   const isBusy = (status: string) => status === 'loading' || status === 'refreshing';
   const refreshing = isBusy(summaryQuery.status) || isBusy(errorsQuery.status) || isBusy(slowQuery.status) || isBusy(clientQuery.status);
 
-  const handleRefresh = () => {
+  const refreshOrigin = React.useRef<HTMLButtonElement | null>(null);
+  React.useLayoutEffect(() => {
+    if (refreshing) return;
+    const button = refreshOrigin.current;
+    refreshOrigin.current = null;
+    if (button?.isConnected && document.activeElement === document.body) button.focus();
+  }, [refreshing]);
+
+  const handleRefresh = (event: React.MouseEvent<HTMLButtonElement>) => {
+    refreshOrigin.current = event.currentTarget === document.activeElement ? event.currentTarget : null;
     void summaryQuery.reload();
     void errorsQuery.reload();
     void slowQuery.reload();

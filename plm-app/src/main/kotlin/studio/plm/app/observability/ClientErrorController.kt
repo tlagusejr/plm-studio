@@ -82,7 +82,8 @@ class ClientErrorController(
 
     /** 잘못된 요청과 중복도 20회에 포함한다. 활성 키를 밀어내서 제한을 우회하지 않는다. */
     @Synchronized
-    private fun reserve(userId: String, now: Instant): Pair<Attempt?, Int> {
+    private fun reserve(userId: String): Pair<Attempt?, Int> {
+        val now = clock.instant()
         val cutoff = now.minusSeconds(60)
         if (attempts.size >= MAX_USERS && userId !in attempts) {
             attempts.values.removeIf { it.last().at <= cutoff }
@@ -101,7 +102,7 @@ class ClientErrorController(
 
     @PostMapping(CLIENT_ERRORS_PATH)
     fun report(actor: Actor, request: HttpServletRequest): ResponseEntity<Void> {
-        val (attempt, retry) = reserve(actor.userId, clock.instant())
+        val (attempt, retry) = reserve(actor.userId)
         if (attempt == null) {
             count("limited")
             return ResponseEntity.status(429).header(HttpHeaders.RETRY_AFTER, retry.toString()).build()
@@ -117,8 +118,7 @@ class ClientErrorController(
         }
         if (!request.contentType?.substringBefore(';')?.trim().equals("application/json", true)) invalid()
         val report = codec.decode(bytes, ClientErrorReport::class.java) ?: invalid()
-        val event = ClientErrorEvent(clock.instant(), TraceIdFilter.traceIdOf(request), actor.userId, report)
-        return record(event, attempt)
+        return record(actor.userId, TraceIdFilter.traceIdOf(request), report, attempt)
     }
 
     private fun invalid(): Nothing {
@@ -127,7 +127,8 @@ class ClientErrorController(
     }
 
     @Synchronized
-    private fun record(event: ClientErrorEvent, attempt: Attempt): ResponseEntity<Void> {
+    private fun record(userId: String, traceId: String, report: ClientErrorReport, attempt: Attempt): ResponseEntity<Void> {
+        val event = ClientErrorEvent(clock.instant(), traceId, userId, report)
         val cause = event.report.copy(originalTraceId = null)
         if (attempts[event.userId]?.any { it.cause == cause && it.at > event.receivedAt.minusSeconds(60) } == true) {
             count("duplicate")

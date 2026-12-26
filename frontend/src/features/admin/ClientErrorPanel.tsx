@@ -26,7 +26,13 @@ export function ClientErrorPanel({ open, toggle, query }: Props) {
         {error !== null ? (
           <div className="space-y-2">
             <p role="alert">{t('client.failed')}</p>
-            <Button variant="tertiary" size="sm" onClick={() => void query.reload()}>{t('client.retry')}</Button>
+            <Button variant="tertiary" size="sm" onClick={(event) => {
+              // 재시도 버튼이 사라지기 전에 이동해 응답을 기다리는 동안 바뀐 초점은 건드리지 않는다.
+              if (event.currentTarget === document.activeElement) {
+                event.currentTarget.closest('section')?.querySelector<HTMLButtonElement>('[aria-controls="client-errors"]')?.focus();
+              }
+              void query.reload();
+            }}>{t('client.retry')}</Button>
           </div>
         ) : status === 'loading' ? (
           <LoadingState label={t('client.loading')} />

@@ -68,7 +68,7 @@ const version = assetVersion();
 const minute = 60_000;
 const sendLimit = 20;
 const sentKey = 'plm.clientErrors.sentAt';
-let sent: number[] | undefined;
+let sent: number[] = [];
 
 function restoreSendTimes(): number[] {
   try {
@@ -84,7 +84,15 @@ function restoreSendTimes(): number[] {
 
 function reserveSend() {
   const now = Date.now();
-  sent = (sent ?? restoreSendTimes()).filter(at => at > now - minute && at <= now);
+  // 뒤로 가기 캐시의 문서보다 탭 저장소가 앞서거나, 쓰기 실패로 메모리가 앞설 수 있다.
+  // 같은 밀리초의 전송도 한 건씩 짝지어 양쪽에 있는 기록만 중복에서 제외한다.
+  const stored = restoreSendTimes();
+  for (const at of sent) {
+    const index = stored.indexOf(at);
+    if (index >= 0) stored.splice(index, 1);
+  }
+  sent = sent.concat(stored).filter(at => at > now - minute && at <= now)
+    .sort((a, b) => a - b).slice(-sendLimit);
   if (sent.length >= sendLimit) return false;
   sent.push(now);
   try {

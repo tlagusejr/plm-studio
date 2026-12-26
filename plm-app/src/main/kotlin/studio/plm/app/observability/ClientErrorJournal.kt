@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.time.Duration
 import java.time.Instant
@@ -73,19 +74,28 @@ internal class ClientErrorJournal(
         if (cleanedAt?.isAfter(now.minus(Duration.ofHours(1))) != true) maintain(now)
         check(Files.isDirectory(directory, NOFOLLOW_LINKS))
         check(bytes.size <= fileBytes)
+        var separate = false
         if (Files.exists(active, NOFOLLOW_LINKS)) {
             check(Files.isRegularFile(active, NOFOLLOW_LINKS))
             val size = Files.size(active)
             check(size <= fileBytes)
-            if (size + bytes.size > fileBytes || modified(active).atOffset(ZoneOffset.UTC).toLocalDate() != now.atOffset(ZoneOffset.UTC).toLocalDate()) {
+            // 중단된 쓰기나 개행 없이 끝난 정상 레코드를 그대로 두고 새 줄에서 시작한다.
+            separate = size > 0 && FileChannel.open(active, READ, NOFOLLOW_LINKS).use { file ->
+                val last = ByteBuffer.allocate(1)
+                check(file.read(last, size - 1) == 1)
+                last.get(0) != 10.toByte()
+            }
+            val required = size + bytes.size + if (separate) 1 else 0
+            if (required > fileBytes || modified(active).atOffset(ZoneOffset.UTC).toLocalDate() != now.atOffset(ZoneOffset.UTC).toLocalDate()) {
                 rotate(now)
+                separate = false
             }
         }
         FileChannel.open(active, CREATE, WRITE, NOFOLLOW_LINKS).use { file ->
             val start = file.size()
             file.position(start)
             try {
-                val data = ByteBuffer.wrap(bytes)
+                val data = ByteBuffer.wrap(if (separate) byteArrayOf(10) + bytes else bytes)
                 while (data.hasRemaining()) file.write(data)
                 file.force(false)
             } catch (failure: Exception) {

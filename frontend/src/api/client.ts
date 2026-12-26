@@ -154,7 +154,13 @@ function buildHeaders(
 
 /** 인증 헤더만 공유한다. 보고에 대한 401과 네트워크 실패는 업무 API 처리로 들어가지 않는다. */
 export function startClientErrorReporting(ctx: RequestContext) {
-  const csrf = readCookie(CSRF_COOKIE_NAME);
+  let csrf: string | null;
+  try {
+    csrf = readCookie(CSRF_COOKIE_NAME);
+  } catch {
+    // 쿠키 접근이 차단된 경우 업무 화면은 유지하고 수집만 시작하지 않는다.
+    return;
+  }
   if ((!ctx.demoUser && !csrf) || ctx.signal?.aborted) return;
   return listenForClientErrors(async (body) => {
     const headers = buildHeaders(ctx, { method: 'POST', contentType: 'application/json' });
