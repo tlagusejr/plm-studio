@@ -6,6 +6,7 @@ import os
 import platform
 import re
 import stat
+import uuid
 import subprocess
 import tempfile
 import time
@@ -155,7 +156,18 @@ def probe(row, proxy=False, adjacent=None):
 
 def config(row):
     route = "proxy_pass http://web-" + row["slot"] + ":8080;" if row else "return 503;"
-    return (HERE / "nginx.conf").read_text().replace("@ROUTE@", route).encode()
+    slot = row["slot"] if row else "empty"
+    return (HERE / "nginx.conf").read_text().replace("@ROUTE@", route).replace("@SLOT@", slot).encode()
+
+
+def marker(epoch):
+    require(re.fullmatch("[0-9a-f]{32}", epoch), "invalid epoch")
+    return f"server {{ listen 127.0.0.1:18081; return 200 {epoch}; }}\n".encode()
+
+
+def epoch_file(slot):
+    require(slot in ("blue", "green", "empty"), "invalid epoch slot")
+    return Path("routes", f"epoch-{slot}.inc")
 
 
 def settings():
@@ -354,6 +366,9 @@ class Runtime:
                     if (cols := line.split()) and cols[1].endswith(":1F90")), "requests remain")
 
     def init(self):
+        for slot in ("blue", "green", "empty"):
+            if not epoch_file(slot).exists():
+                atomic(epoch_file(slot), marker(uuid.uuid4().hex), public=True)
         if self.compose("ps", "--all", "-q"):
             require(self.compose("ps", "--all", "--services") == "proxy", "project already exists")
             self.proxy()
@@ -364,15 +379,47 @@ class Runtime:
         atomic(Path("routes/test.conf"), data, public=True)
         self.execute("proxy", "nginx", "-t", "-c", "/routes/test.conf")
 
+    def stage_epoch(self):
+        # Slot-specific includes prevent a late reader of the candidate route
+        # from loading the recovery marker for a different destination.
+        epoch = uuid.uuid4().hex
+        atomic(epoch_file(self.route_slot), marker(epoch), public=True)
+        self.staged = epoch
+
+    def arm_epoch(self):
+        self.record_signal(self.staged)
+        self.check_epoch_file(self.route_slot, self.staged)
+
+    def check_epoch_file(self, slot, epoch):
+        require(release.read_artifact(epoch_file(slot)) == marker(epoch), "changed marker")
+
+    def observed_epoch(self):
+        value = self.execute("proxy", "curl", "-q", "--noproxy", "*", "-fsS", "--max-time", "2",
+                             "http://127.0.0.1:18081/")
+        require(re.fullmatch("[0-9a-f]{32}", value), "unknown proxy generation")
+        return value
+
+    def verify_epoch(self, slot, epoch):
+        self.check_epoch_file(slot, epoch)
+        for attempt in range(12):
+            if self.observed_epoch() == epoch:
+                return
+            if attempt < 11:
+                time.sleep(0.25)
+        raise TimeoutError("application unconfirmed; resume without sending another signal")
+
     def route(self, data):
         cid = self.container("proxy")
         self.proxy()
+        self.stage_epoch()
         self.validate(data)
         require(self.container("proxy") == cid, "proxy changed during validation")
         atomic(Path("routes/live.conf"), data, public=True,
                before_replace=lambda: self.route_guard(False))
         require(self.container("proxy") == cid, "proxy changed")
         if self.route_guard(True):
+            self.arm_epoch()
+            self.final_guard()
             self.docker("exec", cid, "nginx", "-c", "/routes/live.conf", "-s", "reload")
             return True
         return False

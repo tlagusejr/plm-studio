@@ -41,6 +41,7 @@ def permit(job):
     require(doc["id"] == job["id"] and doc["from"] == job["from"] and doc["to"] == job["to"]
             and type(doc["expires"]) is int and time.time() < doc["expires"]
             and all(doc["checks"][key] is True for key in SAFETY), "missing safety approval")
+    return doc
 
 
 @contextlib.contextmanager
@@ -88,14 +89,54 @@ def check(host, row):
         rt.probe(row)
 
 
-def finish(state, status):
-    job = state.pop("pending")
+def consistent(state, live):
+    job = state["pending"]
+    require(json.loads(release.read_artifact(STATE)) == state
+            and release.read_artifact(LIVE) == live
+            and release.read_artifact(Path("routes", job["id"] + ".saved")) == rt.config(state["active"]),
+            "journal or route changed externally")
+
+
+def verify_signal(host, job, direction, row):
+    epoch = job.get("signals", {}).get(direction)
+    if epoch:
+        host.verify_epoch(row["slot"] if row else "empty", epoch)
+
+
+def finish(state, status, host=None):
+    job = state["pending"]
+    before = None
+    if status in ("promoted", "restored"):
+        promoted = status == "promoted"
+        row = job["target"] if promoted else state["active"]
+        direction = "forward" if promoted else "restore"
+        snapshot = json.loads(json.dumps(state))
+
+        def before():
+            consistent(snapshot, rt.config(row))
+            permit(job)
+
+        before()
+        host.proxy()
+        if row:
+            host.check(row)
+        verify_signal(host, job, direction, row)
+        rt.probe(row, True, state["active"] if promoted else job["target"])
+        if promoted:
+            state.update(active=row, previous=state["active"])
+    if status == "restored":
+        job["recovery"][-1]["postcheck"] = "verified"
+    state.pop("pending")
     state["jobs"][job["id"]] = dict(args=job["args"], status=status, completed=time.time_ns())
+    if "failedSignals" in job:
+        state["jobs"][job["id"]]["failedSignals"] = job["failedSignals"]
+    if "signals" in job:
+        state["jobs"][job["id"]]["signals"] = job["signals"]
     if "recovery" in job:
         state["jobs"][job["id"]]["recovery"] = job["recovery"]
     if status == "promoted":
         state["jobs"][job["id"]]["release"] = job["target"]
-    save(state)
+    rt.atomic(STATE, json.dumps(state, sort_keys=True).encode(), before_replace=before)
     event(status)
 
 
@@ -142,13 +183,29 @@ def apply_route(host, state, live, restoring=False):
     destination = old if restoring else target
     data = rt.config(destination)
 
+    def final_guard():
+        consistent(state, data)
+        approval = permit(job)
+        if job.get("failedSignals"):
+            require(approval.get("failedReload") == job["failedSignals"][-1], "failure approval changed")
+
+    def record_signal(epoch):
+        final_guard()
+        direction = "restore" if restoring else "forward"
+        job.setdefault("signals", {})[direction] = epoch
+        save(state)
+
     def guard(signal):
         if destination:
             host.check(destination)
             rt.probe(destination)
             host.served_assets(destination)
         send = True
-        if restoring:
+        if restoring and job.get("signals", {}).get("forward"):
+            # Even an apparently healthy original worker may be replaced by
+            # an already parsed candidate. Require a distinct recovery epoch.
+            send = True
+        elif restoring:
             if live == saved:
                 send = not serving_previous(host, old, target)
             elif signal:
@@ -168,11 +225,14 @@ def apply_route(host, state, live, restoring=False):
         permit(job)
         return send
 
+    host.route_slot = destination["slot"] if destination else "empty"
+    host.record_signal = record_signal
+    host.final_guard = final_guard
     host.route_guard = guard
     try:
         return host.route(data)
     finally:
-        del host.route_guard
+        del host.route_guard, host.route_slot, host.record_signal, host.final_guard
 
 
 def recover(host, state):
@@ -198,6 +258,8 @@ def recover(host, state):
     live = LIVE.read_bytes()
     require(saved == rt.config(old) and live in (saved, rt.config(job["target"])),
             "unknown routing state")
+    if job["phase"] == "restored" or (job["phase"] == "armed" and job.get("confirming")):
+        consistent(state, saved if job["phase"] == "restored" else rt.config(job["target"]))
     permit(job)
     check(host, old)
     if old:
@@ -207,22 +269,40 @@ def recover(host, state):
     # Even a legacy "restored" journal needs fresh evidence from the proxy.
     job["phase"] = "restoring"
     save(state)
-    reload_needed = live != saved
-    if not reload_needed:
-        # Allow a previously acknowledged (or lost) signal to take effect.
+    signals = job.get("signals", {})
+    reload_needed = live != saved or "forward" in signals
+    if "restore" in signals:
+        require(live == saved, "recovery file changed")
+        reload_needed = False
+        try:
+            verify_signal(host, job, "restore", old)
+        except TimeoutError:
+            # Timeout is not failure evidence. Only a separately reconciled
+            # terminal failure permits a new attempt with a fresh generation.
+            epoch = signals["restore"]
+            require(permit(job).get("failedReload") == epoch, "unsettled reload")
+            confirm("이전 신호의 최종 실패·대기 명령 없음·worker 배출 증거 확인", job["id"])
+            host.single_worker()
+            if host.observed_epoch() != epoch:
+                require(permit(job).get("failedReload") == epoch, "failure approval changed")
+                job.setdefault("failedSignals", []).append(signals.pop("restore"))
+                save(state)
+                reload_needed = True
+    elif not reload_needed:
+        # No dispatch intent (including pre-signal interruptions).
         for attempt in range(6):
             if serving_previous(host, old, job["target"]):
                 break
             if attempt < 5:
                 time.sleep(0.1)
         else:
-            event("previous-route-unconfirmed")
             reload_needed = True
     permit(job)
     require(LIVE.read_bytes() == live, "route changed during recovery")
     if reload_needed and apply_route(host, state, live, restoring=True):
         event("restore-reload-sent")
     require(LIVE.read_bytes() == saved, "restored route changed")
+    verify_signal(host, job, "restore", old)
     stable(old)
     require(LIVE.read_bytes() == saved, "route changed during verification")
     job["phase"] = "restored"
@@ -230,14 +310,15 @@ def recover(host, state):
     event("restored-route")
     recovery_report(host, state)
     confirm("복귀 세션·저장·감사·양쪽 파일·로그·진행 요청 완료 확인", job["id"])
+    consistent(state, saved)
     host.confirm_exit = lambda service, cid: confirm_exit(job, service, cid)
     host.drained(job["target"]["slot"])
     check(host, old)
     rt.probe(old, True)
-    report = recovery_report(host, state)
+    consistent(state, saved)
+    recovery_report(host, state)
     permit(job)
-    report["postcheck"] = "verified"
-    finish(state, "restored")
+    finish(state, "restored", host)
 
 
 def prepare(host, state, job, target):
@@ -345,7 +426,11 @@ def run(host, action, token, sha=None, build=None):
         prepare(host, state, job, target)
         apply_route(host, state, rt.config(old))
         event("reloaded")
+        verify_signal(host, job, "forward", target)
         stable(target, old)
+        consistent(state, rt.config(target))
+        job["confirming"] = True
+        save(state)
         confirm("실제 기존 화면·지연 쓰기·첫 조회·감사·오류·연속성·요청 완료 확인", token)
         check(host, old)
         check(host, target)
@@ -355,10 +440,11 @@ def run(host, action, token, sha=None, build=None):
         permit(job)
     except (Exception, KeyboardInterrupt):
         event("failure-detected")
+        if job.get("confirming"):
+            consistent(state, rt.config(target))
         recover(host, json.loads(STATE.read_bytes()))
         raise
-    state.update(active=target, previous=old)
-    finish(state, "promoted")
+    finish(state, "promoted", host)
 
 
 def main():
