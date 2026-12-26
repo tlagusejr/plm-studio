@@ -50,6 +50,7 @@ import type {
   UserList,
   Wbs,
 } from './types';
+import { createLinkedAbortController } from './dateUtils';
 
 const API_BASE = '/api/v1';
 
@@ -166,7 +167,7 @@ async function explainNetworkFailure<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-async function parseJsonOrThrow<T>(res: Response, path = ''): Promise<T> {
+async function parseJsonOrThrow<T>(res: Response, path = '', endsSession: () => boolean = () => true): Promise<T> {
   const text = await explainNetworkFailure(res.text());
   let parsed: unknown = undefined;
   if (text) {
@@ -178,7 +179,7 @@ async function parseJsonOrThrow<T>(res: Response, path = ''): Promise<T> {
   }
 
   if (!res.ok) {
-    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/logout') {
+    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/logout' && endsSession()) {
       unauthenticatedListener?.(path);
     }
     if (parsed && typeof parsed === 'object' && 'code' in parsed && 'message' in parsed) {
@@ -229,6 +230,47 @@ export async function requestJson<T>(
     }),
   );
   return parseJsonOrThrow<T>(res, path);
+}
+
+const UNREAD_COUNT_PATH = '/notifications/unread-count';
+const SESSION_CHECK_TIMEOUT_MS = 10_000;
+
+/** 로그인 세션이 아직 그 사용자의 것인지 /auth/me로 한 번 확인한다. 응답이 없거나 실패하면 확인하지 못한 것으로 본다. */
+async function isSessionOf(userId: string, signal: AbortSignal | undefined): Promise<boolean> {
+  const { controller, cleanup } = createLinkedAbortController(signal);
+  const timer = setTimeout(() => controller.abort(), SESSION_CHECK_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE}/auth/me`, {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: controller.signal,
+    });
+    return res.ok && ((await res.json()) as { id?: unknown } | null)?.id === userId;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    cleanup();
+  }
+}
+
+/**
+ * 안 읽은 알림 수(GET) 전용 요청. 화면이 스스로 부르는 보조 조회라, 401이어도 세션이 [userId]의 것으로 확인되면 로그아웃시키지 않는다.
+ *
+ * 세션이 끝났거나 확인하지 못하면 다른 보호 API의 401처럼 만료로 처리한다. 그사이 취소됐거나 사용자가 바뀌었으면 알리지 않는다.
+ */
+export async function requestUnreadCount<T>(userId: string, ctx: RequestContext): Promise<T> {
+  const res = await explainNetworkFailure(
+    fetch(`${API_BASE}${UNREAD_COUNT_PATH}`, {
+      method: 'GET',
+      headers: buildHeaders(ctx),
+      credentials: 'same-origin',
+      signal: ctx.signal,
+    }),
+  );
+  // 데모 사용자에게는 끝낼 로그인 세션이 없다.
+  const confirmed = res.status === 401 && !ctx.demoUser && !ctx.signal?.aborted && (await isSessionOf(userId, ctx.signal));
+  return parseJsonOrThrow<T>(res, UNREAD_COUNT_PATH, () => !confirmed && !ctx.signal?.aborted);
 }
 
 /** multipart/form-data 요청. Content-Type은 브라우저가 boundary와 함께 설정한다. */

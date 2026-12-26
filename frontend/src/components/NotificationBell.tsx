@@ -53,7 +53,12 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   const ready = !meLoading && currentUser?.login.toLowerCase() === currentLogin.toLowerCase();
-  const count = useScopedQuery({ scopeId: null, targetId: 'notification-count', enabled: ready, load: notificationsApi.unreadCount });
+  const count = useScopedQuery({
+    scopeId: null,
+    targetId: 'notification-count',
+    enabled: ready,
+    load: (ctx) => notificationsApi.unreadCount(currentUser?.id ?? '', ctx),
+  });
   const list = useScopedQuery({ scopeId: null, targetId: 'notifications', enabled: ready && open, load: notificationsApi.list });
   // 읽음 요청이 끝난 알림. 목록을 다시 받기 전에도 읽은 것으로 보여 준다.
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());

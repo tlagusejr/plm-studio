@@ -1,5 +1,5 @@
 import { bomUrl, documentUrl, ecnUrl, ecoUrl, ecrUrl, partUrl } from '../features/pdm/common/pdmLinks';
-import { requestJson, type RequestContext } from './client';
+import { requestJson, requestUnreadCount, type RequestContext } from './client';
 
 /** 계약은 docs/common/notifications.yaml이다. */
 export interface AppNotification {
@@ -25,8 +25,8 @@ export const notificationsApi = {
     return Array.isArray(res?.items) ? res.items : [];
   },
   /** 응답에 수가 없으면 0으로 본다. */
-  async unreadCount(ctx: RequestContext): Promise<number> {
-    const res = await requestJson<{ count?: number } | undefined>('/notifications/unread-count', { ctx });
+  async unreadCount(userId: string, ctx: RequestContext): Promise<number> {
+    const res = await requestUnreadCount<{ count?: number } | undefined>(userId, ctx);
     return typeof res?.count === 'number' && res.count > 0 ? res.count : 0;
   },
   markRead(id: string, ctx: RequestContext): Promise<void> {
