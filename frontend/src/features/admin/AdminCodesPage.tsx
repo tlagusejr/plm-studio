@@ -10,6 +10,7 @@ import { useForbidden } from './useForbidden';
 /** 서버의 코드 규칙과 같다. 서버는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. */
 const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LOCKED_REASON = '시스템 그룹은 비활성화할 수 없습니다.';
+const MIN_INT = -2_147_483_648;
 const MAX_INT = 2_147_483_647;
 
 type Write =
@@ -59,7 +60,10 @@ function validate(kind: Editor['kind'], values: Values): string | null {
   if (!values.nameEn.trim()) return '영어 이름을 입력하세요.';
   if (kind === 'group') return null;
   const sort = values.sortOrder.trim();
-  if (!/^-?\d+$/.test(sort) || Math.abs(Number(sort)) > MAX_INT) return '정렬 순서는 정수로 입력하세요.';
+  if (!/^-?\d+$/.test(sort)) return '정렬 순서는 정수로 입력하세요.';
+  if (Number(sort) < MIN_INT || Number(sort) > MAX_INT) {
+    return `정렬 순서는 ${MIN_INT}부터 ${MAX_INT}까지 입력하세요.`;
+  }
   if (values.extraJson.trim()) {
     try {
       JSON.parse(values.extraJson);
@@ -179,7 +183,10 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5 min-w-0">
           <h2 className="text-base font-semibold text-[#161616]">공통 코드</h2>
-          <p className="text-xs text-[#525252]">여러 화면이 함께 쓰는 기준 코드와 한국어·영어 이름을 관리합니다.</p>
+          <p className="text-xs text-[#525252] [overflow-wrap:anywhere]">
+            새 품목 창에서는 측정 단위(UNIT_OF_MEASURE) 그룹의 활성 코드 중 16자 이하만 추천합니다.
+            공통 코드는 대문자로 저장됩니다. mm, kg처럼 소문자가 필요하면 품목에 직접 입력하세요.
+          </p>
         </div>
         <Button size="sm" data-testid="code-group-create-btn" onClick={() => open({ kind: 'group', base: null })}>
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -288,7 +295,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
                         kind: 'item',
                         base: null,
                         groupCode: group.code,
-                        nextSort: items && items.length > 0 ? items[items.length - 1].sortOrder + 10 : 10,
+                        nextSort: items && items.length > 0 ? Math.min(MAX_INT, items[items.length - 1].sortOrder + 10) : 10,
                       })
                     }
                   >
@@ -459,7 +466,7 @@ const CodeEditorModal: React.FC<{
           <ErrorBanner
             error={toDisplayError(error)}
             onReload={() => {
-              setPrevious((prev) => prev ?? base);
+              setPrevious(base);
               onLoadLatest();
             }}
             onDismiss={stale ? undefined : onDismissError}
@@ -503,7 +510,6 @@ const CodeEditorModal: React.FC<{
                 <input
                   type="text"
                   autoComplete="off"
-                  inputMode={field === 'sortOrder' ? 'numeric' : undefined}
                   className={`carbon-input ${field === 'code' || field === 'sortOrder' ? 'font-mono-num' : ''}`}
                   {...props}
                 />
