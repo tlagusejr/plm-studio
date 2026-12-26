@@ -81,7 +81,15 @@ interface BomSaved {
   createdLines: MbomSaveResult['createdLines'] | null;
 }
 
+export interface EbomImportState {
+  root: string;
+  editing: boolean;
+  refreshing: boolean;
+  version: number;
+}
+
 export interface BomContainerProps {
+  onImportState?: (state: EbomImportState | null) => void;
   scoped: PdmScope;
   bomId: string;
   revisionId: string | null;
@@ -93,6 +101,7 @@ export interface BomContainerProps {
 
 export const BomContainer: React.FC<BomContainerProps> = ({
   scoped,
+  onImportState,
   bomId,
   revisionId,
   View,
@@ -222,6 +231,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     },
     onLateScopeChange,
   });
+  // 미리보기는 목록 필터와 무관하게 실제 상세의 편집 상태를 확인한다.
+  const importRoot = detail?.usage === 'EBOM' ? detail.rootPartNumber : null;
+  const editing = draft.dirty || save.pending;
+  const refreshing = dataQuery.status === 'refreshing';
+  const version = data?.detailScopeVersion;
+  React.useLayoutEffect(() => {
+    if (!importRoot || version === undefined) return;
+    onImportState?.({ root: importRoot, editing, refreshing, version });
+    return () => onImportState?.(null);
+  }, [onImportState, importRoot, editing, refreshing, version]);
   const refreshRemounted = useBomRevisionRefresh(scoped.id, onLateScopeChange);
   const revisionMutation = useScopedMutation<BomRevisionCreate, PdmWriteResponse<BomDetail>>({
     scopeId: scoped.id,
