@@ -104,6 +104,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   // Task Modal (create / edit)
   const [taskModalOpen, setTaskModalOpen] = useState(false);
+  const taskFormRef = useRef<HTMLFormElement>(null);
+  const [taskError, setTaskError] = useState<ApiError | string | null>(null);
   const [taskBaseVersion, setTaskBaseVersion] = useState<number>(project.projectVersion);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [title, setTitle] = useState('');
@@ -130,6 +132,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setTaskModalOpen(false);
     setDepModalOpen(false);
     setEditingTask(null);
+    setTaskError(null);
     setError(null);
   }, [sessionEpoch]);
 
@@ -159,23 +162,35 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     },
   };
   // 작업 창과 의존선 창은 함께 열리지 않으므로 하나를 같이 쓴다.
-  const form = useProjectSave(saveOptions);
+  const form = useProjectSave({
+    ...saveOptions,
+    setError: (next) => {
+      // 앞선 저장의 재조회와 현재 작업의 오류를 분리한다.
+      // 새 폼을 열지 않고 닫은 뒤 도착한 실패는 기존대로 탭에서 알린다.
+      if (taskFormRef.current) setTaskError(next);
+      else setError(next);
+    },
+  });
   const rowAction = useProjectSave(saveOptions);
 
   const editErrorNotice = useRef<HTMLDivElement>(null);
   const submittedInput = useRef<HTMLInputElement | null>(null);
+  const closeTaskModal = () => {
+    setTaskModalOpen(false);
+    setTaskError(null);
+    submittedInput.current = null;
+  };
   const keepEditing = () => {
     if (form.saving) submittedInput.current = null;
   };
   const dismissEditError = () => {
-    const taskForm = editErrorNotice.current?.closest('form');
-    const target = submittedInput.current ?? taskForm?.querySelector<HTMLElement>(
+    const target = submittedInput.current ?? taskFormRef.current?.querySelector<HTMLElement>(
       '#task-progress-input:enabled, button[type="submit"]:enabled',
     );
-    setError(null);
+    setTaskError(null);
     target?.focus();
   };
-  const editError = editingTask ? error : null;
+  const editError = editingTask ? taskError : null;
   useEffect(() => {
     const notice = editErrorNotice.current;
     if (!editError || !notice) return;
@@ -377,7 +392,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       onSaved: (_, isSameForm) => {
         if (!isSameForm) return;
         restoreEditFocus.current = editingTask !== null;
-        setTaskModalOpen(false);
+        closeTaskModal();
       },
       onFailed: recheckAfter,
     });
@@ -793,11 +808,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               ? '상위 그룹 작업의 일정과 진척률은 하위 작업에서 자동 계산되며 직접 수정할 수 없습니다.'
               : '작업 기간은 프로젝트 기간 안에 있어야 하며 가중치는 양수(0.01 이상)입니다.'
         }
-        onClose={() => setTaskModalOpen(false)}
+        onClose={closeTaskModal}
         testId="task-modal"
         maxWidthClass="max-w-xl [&_h2]:line-clamp-2 [&_h2]:break-all"
       >
         <form
+          ref={taskFormRef}
           onSubmit={handleSaveTask}
           onFocusCapture={keepEditing}
           onInputCapture={keepEditing}
@@ -814,7 +830,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               <ErrorBanner error={editError} onDismiss={dismissEditError} />
             </div>
           ) : (
-            <ErrorBanner error={error} onDismiss={() => setError(null)} />
+            <ErrorBanner error={taskError} onDismiss={() => setTaskError(null)} />
           )}
           <ErrorBanner error={rechooseAssignee} />
           {editingTask && (
@@ -970,7 +986,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
-            <Button variant="tertiary" onClick={() => setTaskModalOpen(false)}>
+            <Button variant="tertiary" onClick={closeTaskModal}>
               취소
             </Button>
             <Button type="submit" variant="primary" disabled={form.saving || rechooseAssignee !== null} data-testid="save-task-btn">
