@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -200,7 +200,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setTaskError(null);
     target?.focus();
   };
-  useEffect(() => {
+  // 오류 안내가 처음 그려질 때부터 초점과 스크롤 위치가 일치해야 한다.
+  useLayoutEffect(() => {
     const notice = taskErrorNotice.current;
     if (!taskError || !notice) return;
     const active = document.activeElement;
