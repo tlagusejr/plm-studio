@@ -119,3 +119,37 @@ it('연결이 끊겨 로그아웃하지 못하면 로그아웃 실패로 알리�
   expect(alert).toHaveTextContent('Failed to sign out. Please try again.');
   expect(within(alert).getByRole('button')).toHaveAccessibleName('Dismiss error');
 });
+
+describe('영어 화면의 인증 오류 원문', () => {
+  it.each(['me', 'login', 'password'] as const)('%s 응답의 한국어 원문과 영어 닫기 버튼을 구분한다', async (path) => {
+    const message = '점검 중입니다. <strong>잠시 후 다시 시도하세요.</strong>';
+    const user = openApp('en', path === 'password', ({ apiPath }) =>
+      apiPath === `/auth/${path}` ? apiErrorResponse(503, 'INTERNAL_ERROR', message) : undefined,
+    );
+    if (path === 'login') await signIn(user);
+    if (path === 'password') {
+      await user.click(await screen.findByTestId('open-change-password-btn'));
+      const next = `a1${crypto.randomUUID()}`;
+      await user.type(screen.getByTestId('current-password-input'), crypto.randomUUID());
+      await user.type(screen.getByTestId('new-password-input'), next);
+      await user.type(screen.getByTestId('confirm-password-input'), next);
+      await user.click(screen.getByTestId('change-password-submit-btn'));
+    }
+    const alert = within(await screen.findByRole('alert'));
+    expect(alert.getByText(message).closest('[lang]')).toHaveAttribute('lang', 'ko');
+    expect(alert.getByRole('button', { name: 'Dismiss error' }).closest('[lang]')).toHaveAttribute('lang', 'en');
+  });
+
+  it.each([
+    ['Service unavailable.', 'Service unavailable.'],
+    ['비밀번호를 입력하세요.', 'Please enter your password.'],
+  ])('영어 원문과 번역은 영어로 유지하고 별도의 한국어 상세 메시지만 구분한다 (%s)', async (message, shown) => {
+    const detail = '인증 요청에 실패했습니다.';
+    const user = openApp('en', false, ({ apiPath }) => apiPath === '/auth/login'
+      ? apiErrorResponse(500, 'INTERNAL_ERROR', message, [{ code: 'INTERNAL_ERROR', message: detail }])
+      : undefined);
+    const alert = within(await signIn(user));
+    expect(alert.getByText(shown).closest('[lang]')).toHaveAttribute('lang', 'en');
+    expect(alert.getByText(detail).closest('[lang]')).toHaveAttribute('lang', 'ko');
+  });
+});

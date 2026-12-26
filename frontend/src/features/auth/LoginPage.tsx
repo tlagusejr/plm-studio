@@ -4,7 +4,7 @@ import { ApiError, toApiError } from '../../api/client';
 import { Button, ErrorBanner } from '../../components/CarbonUI';
 import { LanguageToggle } from '../../components/LanguageToggle';
 import { useSession } from '../../context/SessionContext';
-import { localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
+import { authMessageLang, localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
 import { koMessages } from '../../i18n/ko';
 
 export const LoginPage: React.FC = () => {
@@ -73,6 +73,7 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
           <ErrorBanner
+            messageLang={authMessageLang}
             error={localizedAuthError(error, t)}
             onDismiss={() => setError(null)}
             dismissLabel={t('common.dismissError')}

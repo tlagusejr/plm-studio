@@ -30,7 +30,7 @@ import { NoticeBanner } from '../components/NoticeBanner';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
 import { ChangePasswordModal } from '../features/auth/ChangePasswordModal';
-import { localizedAuthError, useI18n, type MessageKey } from '../i18n/I18nContext';
+import { authMessageLang, localizedAuthError, useI18n, type MessageKey } from '../i18n/I18nContext';
 
 const PDM_NAV = [
   { to: '/pdm/parts', labelKey: 'nav.pdm.parts', icon: Box },
@@ -461,6 +461,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             {logoutError && (
               <div data-testid="logout-error-banner">
                 <ErrorBanner
+                  messageLang={authMessageLang}
                   error={localizedAuthError(logoutError, t)}
                   onDismiss={() => setLogoutError(null)}
                   dismissLabel={t('common.dismissError')}

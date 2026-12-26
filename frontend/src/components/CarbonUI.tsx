@@ -154,7 +154,8 @@ export const ErrorBanner: React.FC<{
   onDismiss?: () => void;
   onViolationClick?: (v: Violation) => void;
   dismissLabel?: string;
-}> = ({ error, onReload, onDismiss, onViolationClick, dismissLabel = '오류 닫기' }) => {
+  messageLang?: (message: string) => string | undefined;
+}> = ({ error, onReload, onDismiss, onViolationClick, messageLang, dismissLabel = '오류 닫기' }) => {
   if (!error) return null;
 
   if (typeof error === 'string') {
@@ -194,7 +195,7 @@ export const ErrorBanner: React.FC<{
               <AlertTriangle className="w-4 h-4 text-[#da1e28] shrink-0" aria-hidden="true" />
               <span className="font-semibold text-[#da1e28]">버전 충돌 (409 STALE_VERSION)</span>
             </div>
-            <p className="text-[#161616]">
+            <p lang={messageLang?.(error.message)} className="text-[#161616]">
               {error.message || '다른 사용자가 먼저 변경했습니다. 자동 재시도하지 않았습니다.'}
             </p>
             <p className="text-xs text-[#525252]">
@@ -246,7 +247,7 @@ export const ErrorBanner: React.FC<{
             {collapseSingleViolation && singleViolation.field && (
               <span className="font-mono-num text-xs text-[#525252]">[{singleViolation.field}]</span>
             )}
-            <span className="font-medium text-[#161616]">{error.message}</span>
+            <span lang={messageLang?.(error.message)} className="font-medium text-[#161616]">{error.message}</span>
           </div>
           {error.violations.length > 0 && !collapseSingleViolation && (
             <ul className="space-y-1 pl-6 list-disc text-xs text-[#161616]">
@@ -257,6 +258,7 @@ export const ErrorBanner: React.FC<{
                   {onViolationClick && isNavigableViolation(v) ? (
                     <button
                       type="button"
+                      lang={messageLang?.(v.message)}
                       data-testid={`banner-violation-link-${v.code}${v.entityId ? `-${v.entityId}` : ''}`}
                       onClick={() => onViolationClick(v)}
                       className="text-[#0f62fe] underline hover:text-[#0043ce] text-left"
@@ -264,7 +266,7 @@ export const ErrorBanner: React.FC<{
                       {v.message}
                     </button>
                   ) : (
-                    <span>{v.message}</span>
+                    <span lang={messageLang?.(v.message)}>{v.message}</span>
                   )}
                 </li>
               ))}

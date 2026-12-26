@@ -3,7 +3,7 @@ import { Link, NavLink } from 'react-router-dom';
 import type { User } from '../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
-import { localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
+import { authMessageLang, localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
 import { AdminAuditPage } from './AdminAuditPage';
 import { AdminCachePage } from './AdminCachePage';
 import { AdminCodesPage } from './AdminCodesPage';
@@ -110,9 +110,8 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
     const shown = localizedAuthError(meError, t);
     content = (
       <div className="space-y-3">
-        {/* 사전에 없는 서버 메시지는 한국어 원문 그대로다. */}
-        <div lang={shown === meError ? 'ko' : locale}>
-          <ErrorBanner error={shown} />
+        <div lang={shown === meError ? authMessageLang(meError.message) : undefined}>
+          <ErrorBanner error={shown} messageLang={(message) => authMessageLang(message) ?? locale} />
         </div>
         <Button variant="tertiary" size="sm" onClick={refreshMe}>
           {t('admin.retry')}

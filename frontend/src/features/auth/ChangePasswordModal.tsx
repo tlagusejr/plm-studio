@@ -3,7 +3,7 @@ import { authApi, validatePasswordPolicy } from '../../api/auth';
 import { ApiError, toApiError } from '../../api/client';
 import { Button, ErrorBanner, Modal } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
-import { localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
+import { authMessageLang, localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
 
 export const ChangePasswordModal: React.FC<{
   open: boolean;
@@ -72,6 +72,7 @@ export const ChangePasswordModal: React.FC<{
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <ErrorBanner
+          messageLang={authMessageLang}
           error={localizedAuthError(error, t)}
           onDismiss={() => setError(null)}
           dismissLabel={t('common.dismissError')}

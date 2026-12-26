@@ -152,3 +152,13 @@ it('번역하지 않은 업무 창은 영어 화면에서도 한국어로 표시
   expect(screen.getByRole('dialog', { name: '업무 창' })).toHaveAttribute('lang', 'ko');
   expect(screen.getByRole('button', { name: '모달 닫기' })).toBeInTheDocument();
 });
+
+it('영어 관리자 화면에서 한국어 서버 오류에 딸린 영문 상세는 영어로 읽는다', async () => {
+  const detail = 'Service temporarily unavailable.';
+  open('en', '/admin/codes', 'admin', ({ apiPath }) => apiPath === '/me'
+    ? apiErrorResponse(503, 'INTERNAL_ERROR', '점검 중입니다.', [{ code: 'INTERNAL_ERROR', message: detail }])
+    : undefined);
+  expect(langOf(await screen.findByText('점검 중입니다.'))).toBe('ko');
+  expect(langOf(screen.getByText(detail))).toBe('en');
+  expect(langOf(screen.getByRole('button', { name: 'Retry' }))).toBe('en');
+});

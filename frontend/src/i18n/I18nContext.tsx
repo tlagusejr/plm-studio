@@ -56,6 +56,11 @@ const authMessages: MessageKey[] = [
   'passwordModal.policyInvalid', 'error.network', 'error.requestFailed',
 ];
 
+// 서버가 언어를 보내지 않으므로 번역 후에도 한글이 남은 문구만 한국어로 표시한다.
+export function authMessageLang(message: string) {
+  return /\p{Script=Hangul}/u.test(message) ? 'ko' : undefined;
+}
+
 export function localizedAuthError(error: ApiError | MessageKey | null, t: I18nContextValue['t']) {
   if (!error) return null;
   if (typeof error === 'string') return t(error);
