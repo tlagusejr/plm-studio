@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { authApi, PASSWORD_POLICY_HELP, validatePasswordPolicy } from '../../api/auth';
+import { authApi, validatePasswordPolicy } from '../../api/auth';
 import { ApiError, toApiError } from '../../api/client';
 import { Button, ErrorBanner, Modal } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
+import { authMessageLang, localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
 
 export const ChangePasswordModal: React.FC<{
   open: boolean;
@@ -10,11 +11,12 @@ export const ChangePasswordModal: React.FC<{
   onChanged?: () => void;
 }> = ({ open, onClose, onChanged }) => {
   const { getRequestContext, markPasswordChanged } = useSession();
+  const { locale, t } = useI18n();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<ApiError | string | null>(null);
+  const [error, setError] = useState<ApiError | MessageKey | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -29,16 +31,15 @@ export const ChangePasswordModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentPassword) {
-      setError('현재 비밀번호를 입력하세요.');
+      setError('passwordModal.currentRequired');
       return;
     }
-    const policyError = validatePasswordPolicy(newPassword);
-    if (policyError) {
-      setError(policyError);
+    if (validatePasswordPolicy(newPassword)) {
+      setError(newPassword.trim() ? 'passwordModal.policyInvalid' : 'passwordModal.policyRequired');
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError('새 비밀번호 확인이 일치하지 않습니다.');
+      setError('passwordModal.mismatch');
       return;
     }
     setSubmitting(true);
@@ -61,18 +62,25 @@ export const ChangePasswordModal: React.FC<{
   return (
     <Modal
       open={open}
-      title="비밀번호 변경"
-      subtitle={`${PASSWORD_POLICY_HELP} 새 비밀번호를 입력하세요. 변경 시 다른 기기의 세션은 즉시 종료됩니다.`}
+      title={t('passwordModal.title')}
+      subtitle={t('passwordModal.subtitle', { policy: t('passwordModal.policyHelp') })}
       onClose={onClose}
+      closeLabel={t('common.closeDialog')}
+      lang={locale}
       maxWidthClass="max-w-md"
       testId="change-password-modal"
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        <ErrorBanner error={error} onDismiss={() => setError(null)} />
+        <ErrorBanner
+          messageLang={authMessageLang}
+          error={localizedAuthError(error, t)}
+          onDismiss={() => setError(null)}
+          dismissLabel={t('common.dismissError')}
+        />
 
         <div className="space-y-1.5">
           <label htmlFor="current-password" className="block text-xs font-semibold text-[#161616]">
-            현재 비밀번호
+            {t('passwordModal.currentLabel')}
           </label>
           <input
             id="current-password"
@@ -89,7 +97,7 @@ export const ChangePasswordModal: React.FC<{
 
         <div className="space-y-1.5">
           <label htmlFor="new-password" className="block text-xs font-semibold text-[#161616]">
-            새 비밀번호
+            {t('passwordModal.newLabel')}
           </label>
           <input
             id="new-password"
@@ -106,7 +114,7 @@ export const ChangePasswordModal: React.FC<{
 
         <div className="space-y-1.5">
           <label htmlFor="confirm-password" className="block text-xs font-semibold text-[#161616]">
-            새 비밀번호 확인
+            {t('passwordModal.confirmLabel')}
           </label>
           <input
             id="confirm-password"
@@ -123,7 +131,7 @@ export const ChangePasswordModal: React.FC<{
 
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
           <Button variant="tertiary" size="sm" onClick={onClose} disabled={submitting}>
-            취소
+            {t('passwordModal.cancel')}
           </Button>
           <Button
             type="submit"
@@ -132,7 +140,7 @@ export const ChangePasswordModal: React.FC<{
             disabled={submitting}
             data-testid="change-password-submit-btn"
           >
-            {submitting ? '변경 중...' : '비밀번호 변경'}
+            {submitting ? t('passwordModal.submitting') : t('passwordModal.submit')}
           </Button>
         </div>
       </form>
