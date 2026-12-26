@@ -126,7 +126,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const items = list.data ?? [];
   const isUnread = (n: AppNotification) => n.readAt === null && !readIds.has(n.id);
 
-  const close = useCallback(() => onOpenChange(false), [onOpenChange]);
+  const close = useCallback(() => {
+    reopenedWithRef.current = null;
+    onOpenChange(false);
+  }, [onOpenChange]);
 
   const cancelMove = useCallback((reason: Failure | null = null) => {
     const move = moveRef.current;
@@ -146,7 +149,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   useEffect(() => setReadIds(new Set()), [identity]);
   // 사용자가 바뀌거나 다른 화면으로 옮기면 닫는다. 읽은 표시는 다시 열어 새 목록을 받을 때까지 남긴다.
   useEffect(close, [identity, location.pathname, close]);
-  useEffect(() => setCanceled(false), [identity, location.pathname, open]);
+  useEffect(() => setCanceled(false), [identity, location.pathname]);
+  useEffect(() => {
+    if (open) setCanceled(false);
+  }, [open]);
 
   const countRef = useRef(count);
   countRef.current = count;
@@ -168,6 +174,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     const unsubscribe = onAccountChange(() => {
       accountChangesRef.current += 1;
       leave();
+      // 초점을 먼저 잃어 이전 목록을 다시 보여 주던 중이면 안내만 남긴다.
+      if (reopenedWithRef.current) {
+        close();
+        setCanceled(true);
+      }
     });
     return () => {
       window.removeEventListener('blur', leave);
@@ -175,14 +186,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
       document.removeEventListener('visibilitychange', onVisibility);
       unsubscribe();
     };
-  }, [cancelMove]);
+  }, [cancelMove, close]);
 
   // 열려 있는 동안 초점을 목록 안에 두고, 닫히면 벨로 돌려준다.
   useEffect(() => {
     const drawer = drawerRef.current;
     if (!open || !drawer) return undefined;
     const reopenedWith = reopenedWithRef.current;
-    reopenedWithRef.current = null;
     setFailure(reopenedWith);
     if (!reopenedWith) void countRef.current.reload();
     const focusables = () => Array.from(drawer.querySelectorAll<HTMLElement>('button:not([disabled])'));
@@ -206,6 +216,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      reopenedWithRef.current = null;
       cancelMove();
       window.removeEventListener('keydown', onKeyDown);
       if (document.activeElement && document.activeElement !== document.body) return;

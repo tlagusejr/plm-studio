@@ -344,3 +344,24 @@ describe('첫 확인을 기다리는 동안', () => {
     kept();
   });
 });
+
+it('초점을 잃어 다시 열린 목록은 늦은 로그아웃 신호가 오면 조회 없이 닫고 벨에 안내한다', async () => {
+  const tab = openTab();
+  const late = await recheck(tab);
+  const before = tab.calls.length;
+  await blur();
+  await waitFor(() => expect(within(drawer()!).getByRole('alert')).toHaveTextContent('이동을 취소했습니다'));
+  sign(tab, null);
+  await signal();
+  await late.release();
+  await settle();
+  kept();
+  expect(tab.calls.slice(before)).toEqual([]);
+  expect(drawer()).not.toBeInTheDocument();
+  expect(notice()).toHaveTextContent('이동을 취소했습니다');
+  expect(screen.getByTestId('notification-bell')).toHaveFocus();
+
+  await focus();
+  expect(await screen.findByTestId('auth-expired-notice')).toBeInTheDocument();
+  expect(tab.calls.slice(before)).toEqual([COUNT, ME]);
+});
