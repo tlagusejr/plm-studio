@@ -79,6 +79,9 @@ export const koMessages = {
   'notifications.loading': '알림을 불러오는 중입니다...',
   'notifications.loadFailed': '알림을 불러오지 못했습니다. 잠시 후 다시 여세요.',
   'notifications.readFailed': '읽음으로 바꾸지 못했습니다. 다시 시도하세요.',
+  'notifications.moveCanceled': '창을 옮겼거나 다른 창에서 로그인 상태가 바뀌어 이동을 취소했습니다. 알림을 다시 누르세요.',
+  'notifications.opening': '알림을 여는 중입니다...',
+  'notifications.cancelOpen': '열기 취소',
   'notifications.openFailed': '로그인 상태를 확인하지 못해 이동하지 않았습니다. 다시 시도하세요.',
   'notifications.category.APPROVAL_REQUESTED': '결재 요청이 도착했습니다',
   'notifications.category.APPROVAL_APPROVED': '상신한 결재가 승인되었습니다',
@@ -131,6 +134,7 @@ export const koMessages = {
   'notice.label': '공지',
   'unsaved.title': '저장하지 않은 변경이 있습니다',
   'unsaved.body': '지금 이동하면 저장하지 않은 변경을 잃습니다.',
+  'unsaved.checking': '로그인 상태를 확인하는 중입니다...',
   'unsaved.stay': '계속 편집',
   'unsaved.leave': '버리고 이동',
 

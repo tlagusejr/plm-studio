@@ -80,6 +80,9 @@ export const enMessages: Record<MessageKey, string> = {
   'notifications.loading': 'Loading notifications...',
   'notifications.loadFailed': 'Couldn’t load notifications. Try opening them again later.',
   'notifications.readFailed': 'Couldn’t mark as read. Please try again.',
+  'notifications.moveCanceled': 'You left this window or the sign-in changed in another one, so the item wasn’t opened. Select the notification again.',
+  'notifications.opening': 'Opening the notification...',
+  'notifications.cancelOpen': 'Cancel',
   'notifications.openFailed': 'Couldn’t confirm your sign-in, so the item wasn’t opened. Please try again.',
   'notifications.category.APPROVAL_REQUESTED': 'Your approval is requested',
   'notifications.category.APPROVAL_APPROVED': 'Your request was approved',
@@ -132,6 +135,7 @@ export const enMessages: Record<MessageKey, string> = {
   'notice.label': 'Notice',
   'unsaved.title': 'You have unsaved changes',
   'unsaved.body': 'If you leave now, your unsaved changes will be lost.',
+  'unsaved.checking': 'Checking your sign-in...',
   'unsaved.stay': 'Keep editing',
   'unsaved.leave': 'Discard and leave',
 

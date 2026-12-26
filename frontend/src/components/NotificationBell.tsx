@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bell, X } from 'lucide-react';
-import type { RequestContext } from '../api/client';
+import { CSRF_COOKIE_NAME, readCookie, type RequestContext } from '../api/client';
+import { createLinkedAbortController } from '../api/dateUtils';
 import { formatUtcDateTime } from '../api/labels';
 import { notificationsApi, notificationUrl, type AppNotification } from '../api/notifications';
+import { onAccountChange } from '../context/accountSignal';
 import { useSession } from '../context/SessionContext';
+import { useUnsavedChanges } from '../context/UnsavedChangesContext';
 import { useScopedQuery } from '../hooks';
 import { useI18n, type MessageKey } from '../i18n/I18nContext';
 import { Button } from './CarbonUI';
@@ -32,6 +35,24 @@ const TARGET_KEYS: Record<string, MessageKey> = {
   'PDM/ECO': 'notifications.target.ECO',
 };
 
+type Failure = 'notifications.readFailed' | 'notifications.openFailed' | 'notifications.moveCanceled';
+
+/** 이만큼 기다려도 열리지 않으면 여는 중이라고 알린다. */
+const SLOW_MS = 300;
+/** 이만큼 지나도 확인하지 못하면 이동을 그만두고 알린다. */
+const MOVE_TIMEOUT_MS = 10_000;
+
+/** 이동 확인 창이 묻지 않는 같은 화면인지. 목록 검색어는 빼고 비교한다. */
+function isSamePage(url: string, current: { pathname: string; search: string }): boolean {
+  const key = (path: string) => {
+    const { pathname, searchParams } = new URL(path, 'http://localhost');
+    searchParams.delete('q');
+    searchParams.sort();
+    return `${pathname}?${searchParams}`;
+  };
+  return key(url) === key(current.pathname + current.search);
+}
+
 export interface NotificationBellProps {
   open: boolean;
   /** 열린 동안 뒤 화면을 막는 일은 셸이 맡는다. */
@@ -54,18 +75,32 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
 
   const ready = !meLoading && currentUser?.login.toLowerCase() === currentLogin.toLowerCase();
   const userId = currentUser?.id ?? '';
+  // 창을 떠나거나 다른 탭에서 로그인 상태가 바뀐 횟수. 그 전에 보낸 확인은 지금 사용자의 확인으로 쓰지 않는다.
+  const leftRef = useRef(0);
+  const accountChangesRef = useRef(0);
+  const countSentRef = useRef<{ left: number } | null>(null);
   const count = useScopedQuery({
     scopeId: null,
     targetId: 'notification-count',
     enabled: ready,
-    load: (ctx) => notificationsApi.unreadCount(userId, ctx),
+    load: (ctx) => {
+      const sent = { left: leftRef.current };
+      countSentRef.current = sent;
+      return notificationsApi.unreadCount(userId, ctx).finally(() => {
+        if (countSentRef.current === sent) countSentRef.current = null;
+      });
+    },
   });
   const list = useScopedQuery({ scopeId: null, targetId: 'notifications', enabled: ready && open, load: (ctx) => notificationsApi.list(userId, ctx) });
   // 읽음 요청이 끝난 알림. 목록을 다시 받기 전에도 읽은 것으로 보여 준다.
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [failure, setFailure] = useState<'notifications.readFailed' | 'notifications.openFailed' | null>(null);
-  // 기다리는 이동. 다른 알림을 누르거나 목록을 닫으면 바뀌어, 먼저 누른 이동은 일어나지 않는다.
-  const moveRef = useRef(0);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  // 확인을 기다리는 이동. 하나만 두고, 취소하면 늦은 응답이 와도 옮기지 않는다.
+  const moveRef = useRef<{ cancel: (reason: Failure | null) => void } | null>(null);
+  const [opening, setOpening] = useState<object | null>(null);
+  const [slow, setSlow] = useState(false);
+  const reopenedWithRef = useRef<Failure | null>(null);
+  const { confirmLeave, hasUnsaved } = useUnsavedChanges();
   const identity = `${sessionEpoch}:${currentLogin}`;
   const identityRef = useRef(identity);
   identityRef.current = identity;
@@ -77,6 +112,21 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
 
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
 
+  const cancelMove = useCallback((reason: Failure | null = null) => {
+    const move = moveRef.current;
+    if (!move) return;
+    moveRef.current = null;
+    move.cancel(reason);
+    setOpening(null);
+    if (reason) setFailure(reason);
+  }, []);
+  useEffect(() => {
+    setSlow(false);
+    if (!opening) return undefined;
+    const timer = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => clearTimeout(timer);
+  }, [opening]);
+
   useEffect(() => setReadIds(new Set()), [identity]);
   // 사용자가 바뀌거나 다른 화면으로 옮기면 닫는다. 읽은 표시는 다시 열어 새 목록을 받을 때까지 남긴다.
   useEffect(close, [identity, location.pathname, close]);
@@ -84,29 +134,38 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const countRef = useRef(count);
   countRef.current = count;
   useEffect(() => {
-    // 탭을 되찾으면 두 사건이 다시 그리기 전에 이어서 온다. 조회 중이면 그 결과를 쓴다.
-    let refreshing = false;
+    const leave = () => {
+      leftRef.current += 1;
+      cancelMove('notifications.moveCanceled');
+    };
+    // 탭을 되찾으면 두 사건이 이어서 온다. 떠난 뒤에 보낸 조회가 아직 있으면 그 결과를 쓴다.
     const refresh = () => {
-      const { status, reload } = countRef.current;
-      if (refreshing || document.visibilityState === 'hidden' || status === 'loading' || status === 'refreshing') return;
-      refreshing = true;
-      void reload().finally(() => {
-        refreshing = false;
-      });
+      cancelMove('notifications.moveCanceled');
+      if (countSentRef.current?.left !== leftRef.current) void countRef.current.reload();
     };
+    const onVisibility = () => (document.visibilityState === 'hidden' ? leave() : refresh());
+    window.addEventListener('blur', leave);
     window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    // 나란히 둔 창은 초점 사건 없이도 계정이 바뀐다. 신호만으로 로그아웃시키거나 다시 조회하지는 않는다.
+    const unsubscribe = onAccountChange(() => {
+      accountChangesRef.current += 1;
+      leave();
+    });
     return () => {
+      window.removeEventListener('blur', leave);
       window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribe();
     };
-  }, []);
+  }, [cancelMove]);
 
   // 열려 있는 동안 초점을 목록 안에 두고, 닫히면 벨로 돌려준다.
   useEffect(() => {
     const drawer = drawerRef.current;
     if (!open || !drawer) return undefined;
-    setFailure(null);
+    setFailure(reopenedWithRef.current);
+    reopenedWithRef.current = null;
     void countRef.current.reload();
     const focusables = () => Array.from(drawer.querySelectorAll<HTMLElement>('button:not([disabled])'));
     focusables()[0]?.focus();
@@ -129,12 +188,12 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      moveRef.current += 1;
+      cancelMove();
       window.removeEventListener('keydown', onKeyDown);
       if (document.activeElement && document.activeElement !== document.body) return;
       bellRef.current?.focus();
     };
-  }, [open, close]);
+  }, [open, close, cancelMove]);
 
   /** 읽음으로 바꿨으면 true. 사용자가 바뀐 뒤 늦게 끝난 요청은 새 사용자의 화면을 바꾸지 않는다. */
   const markRead = async (ids: string[], send: (ctx: RequestContext) => Promise<void>): Promise<boolean> => {
@@ -153,30 +212,95 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   };
   const readOne = (id: string) => markRead([id], (ctx) => notificationsApi.markRead(id, userId, ctx));
 
-  /**
-   * 서버가 아직 이 화면의 사용자라고 확인한 뒤에만 옮긴다. 다른 탭에서 계정이 바뀌었으면 새 사용자의 화면을 열지 않는다.
-   *
-   * 읽음 요청이 그 확인을 겸하고, 이미 읽은 알림이거나 읽음만 실패했으면 수를 물어 확인한다.
-   * 저장하지 않은 초안이 있으면 이동 확인 창이 뜨고, 취소하면 그대로 남는다.
-   */
-  const openTarget = async (n: AppNotification) => {
-    const move = ++moveRef.current;
-    const ctx = getRequestContext();
-    const isCurrent = () => moveRef.current === move && !ctx.signal?.aborted;
-    const read = isUnread(n) && (await readOne(n.id));
-    const url = notificationUrl(n);
-    if (!url || !isCurrent()) return;
-    if (!read) {
-      try {
-        await notificationsApi.unreadCount(userId, ctx);
-      } catch {
-        if (isCurrent()) setFailure('notifications.openFailed');
-        return;
-      }
-      if (!isCurrent()) return;
+  /** 로그인마다 달라지는 값. 그대로인지 비교하는 데만 쓰고 저장하거나 보내지 않는다. 읽을 수 없으면 null이다. */
+  const loginMark = (): string | null => {
+    try {
+      return readCookie(CSRF_COOKIE_NAME);
+    } catch {
+      return null;
     }
+  };
+
+  /**
+   * 서버가 이 화면의 사용자라고 확인했고, 확인하는 동안 로그인이 바뀌지 않았으면 'ok'를 준다. 아니면 알릴 까닭이나 'stopped'를 준다.
+   * 응답이 늦으면 그사이 다른 창에서 계정이 바뀔 수 있어, 서버의 답만으로도 창의 상태만으로도 정하지 않는다.
+   *
+   * [readFirst]가 true를 주면 읽음 요청이 확인을 겸한 것으로 보고, 아니면 수를 물어 확인한다.
+   */
+  const confirmUser = async (ctx: RequestContext, readFirst: () => Promise<boolean>, outer?: AbortSignal): Promise<Failure | 'ok' | 'stopped'> => {
+    cancelMove();
+    const mark = loginMark();
+    const accountChanges = accountChangesRef.current;
+    const { controller, cleanup } = createLinkedAbortController(ctx.signal);
+    const { signal } = controller;
+    let ok = false;
+    let failure: Failure | null = null;
+    const move = {
+      cancel: (reason: Failure | null) => {
+        failure = reason;
+        controller.abort();
+      },
+    };
+    const stop = () => moveRef.current === move && cancelMove();
+    outer?.addEventListener('abort', stop);
+    moveRef.current = move;
+    setOpening(move);
+    setFailure(null);
+    const timer = setTimeout(() => moveRef.current === move && cancelMove('notifications.openFailed'), MOVE_TIMEOUT_MS);
+    // 취소는 응답을 기다리지 않고 바로 끝낸다.
+    const aborted = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('', 'AbortError'))));
+    aborted.catch(() => {});
+    let sentAt = Date.now();
+    const ask = () => {
+      sentAt = Date.now();
+      return Promise.race([notificationsApi.unreadCount(userId, { ...ctx, signal }), aborted]);
+    };
+    const isLate = () => Date.now() - sentAt > SLOW_MS;
+    try {
+      // 취소해도 읽음은 그대로 끝나게 두고, 확인만 하는 조회는 함께 취소한다.
+      if (!(await Promise.race([readFirst(), aborted]))) await ask();
+      // 로그인이 그대로인지 이 탭에서 비교할 수 없으면 늦은 응답을 믿지 않고 한 번 더 묻는다. 그것도 늦으면 그만둔다.
+      if (!ctx.demoUser && mark === null && isLate()) {
+        await ask();
+        if (isLate()) failure = 'notifications.openFailed';
+      }
+      if (loginMark() !== mark || accountChangesRef.current !== accountChanges) failure = 'notifications.moveCanceled';
+      ok = failure === null && !signal.aborted;
+    } catch {
+      if (!signal.aborted) failure = 'notifications.openFailed';
+    } finally {
+      clearTimeout(timer);
+      outer?.removeEventListener('abort', stop);
+      cleanup();
+      if (moveRef.current === move) cancelMove(failure);
+    }
+    return ok ? 'ok' : (failure ?? 'stopped');
+  };
+
+  /** 기다리다 창을 떠나거나 목록을 닫거나 다른 알림을 누르면 취소하고, 늦은 응답으로 옮기지 않는다. */
+  const openTarget = async (n: AppNotification) => {
+    const url = notificationUrl(n);
+    if (!url) {
+      cancelMove();
+      if (isUnread(n)) void readOne(n.id);
+      return;
+    }
+    const ctx = getRequestContext();
+    if ((await confirmUser(ctx, async () => isUnread(n) && (await readOne(n.id)))) !== 'ok') return;
     close();
-    navigate(url);
+    if (!hasUnsaved() || isSamePage(url, location)) {
+      navigate(url);
+      return;
+    }
+    // 저장하지 않은 초안이 있으면 묻는다. 묻는 동안 계정이 바뀔 수 있어 새로 확인하고, 실패하면 초안을 둔 채 목록에서 알린다.
+    confirmLeave(() => navigate(url), async (signal) => {
+      const result = await confirmUser(ctx, async () => false, signal);
+      if (result !== 'ok' && result !== 'stopped') {
+        reopenedWithRef.current = result;
+        onOpenChange(true);
+      }
+      return result === 'ok';
+    });
   };
 
   return (
@@ -240,6 +364,22 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                   {t('notifications.readAll')}
                 </Button>
               </div>
+              {slow && (
+                <div role="status" className="flex items-center justify-between gap-2 border-b border-[#e0e0e0] px-4 py-2 text-xs text-[#525252]">
+                  <span>{t('notifications.opening')}</span>
+                  <button
+                    type="button"
+                    data-testid="notification-cancel-open"
+                    onClick={() => {
+                      panelRef.current?.focus();
+                      cancelMove();
+                    }}
+                    className="shrink-0 text-[#0f62fe] hover:underline"
+                  >
+                    {t('notifications.cancelOpen')}
+                  </button>
+                </div>
+              )}
               {failure && (
                 <p role="alert" className="border-b border-[#e0e0e0] px-4 py-2 text-xs text-[#da1e28]">
                   {t(failure)}
