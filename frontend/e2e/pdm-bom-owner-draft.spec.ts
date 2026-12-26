@@ -180,6 +180,7 @@ for (const mode of ['ALL', 'MBOM', 'EBOM', 'detail'] as const) {
     if (mode !== 'MBOM') {
       await reload.press('Enter');
       await expect(copy).toHaveValue(/권한 확인 메모/);
+      await expect(page.getByTestId('bom-refreshing-banner')).toHaveCount(0);
     }
     if (mode === 'EBOM') {
       const allowed = page.waitForResponse(r => r.url().includes(base + '/boms?usage=MBOM'));
@@ -189,10 +190,16 @@ for (const mode of ['ALL', 'MBOM', 'EBOM', 'detail'] as const) {
     }
     const removed = await request.delete(base + '/members/' + users.engineer.id, { headers: await headers('pm') });
     expect(removed.ok(), await removed.text()).toBeTruthy();
-    const denied = page.waitForResponse(r => r.url().includes(base + '/boms' + (mode === 'detail' ? '/' + bom.id : '?usage=' + mode)));
+    // 소유자 확인 때 보낸 이력·트리의 늦은 200이 아닌, 멤버 제거 후 새로 보낸 GET을 대조한다.
+    const denied = page.waitForRequest(r => {
+      const url = new URL(r.url());
+      return r.method() === 'GET' && (mode === 'detail'
+        ? url.pathname === base + '/boms/' + bom.id && url.searchParams.get('revisionId') === bom.revision.revisionId
+        : url.pathname === base + '/boms' && url.searchParams.get('usage') === mode);
+    });
     if (mode === 'detail') await reload.press('Enter');
     else await filter.selectOption(mode);
-    expect((await denied).status()).toBe(403);
+    expect((await (await denied).response())?.status()).toBe(403);
     await expect.soft(page.getByTestId('pdm-bom-container')).toHaveCount(0, { timeout: 3000 });
     await page.screenshot({ path: info.outputPath('denied.png'), fullPage: true });
     await expect(page.getByTestId('pdm-scope-select')).not.toHaveValue(id, { timeout: 3000 });
