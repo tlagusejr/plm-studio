@@ -89,11 +89,34 @@ def runtime():
 def build():
     subprocess.run(["./gradlew", "--no-daemon", "--parallel", "--max-workers=2",
                     "clean", "check", ":plm-app:bootJar", "--warning-mode", "all"], check=True)
-    for args in (["ci"], ["run", "test:run"], ["run", "build"]):
+    jar, = Path("plm-app/build/libs").glob("*.jar")
+    data = read_artifact(jar)
+    check_jar(data, compare_source=True)
+    server = digest(data)
+    for args in (["ci"], ["run", "test:run"]):
         subprocess.run(["npm", *args], cwd="frontend", check=True)
 
 
-def check_jar(data):
+    # Vite resolves plugins relative to its config. Keep generated files outside dist.
+    config = Path("frontend/.plm-vite.mjs")
+    with config.open("xb") as target:
+        target.write(Path(__file__).with_name("vite.release.mjs").read_bytes())
+    try:
+        subprocess.run(["npm", "run", "build", "--", "--config", config.name], cwd="frontend", check=True)
+    finally:
+        config.unlink()
+    evidence = json.loads(read_artifact(Path("frontend/.plm-output.json")))
+    expected = {"server.jar": server, **{"web/" + name: record for name, record in evidence.items()}}
+    require(inspect(collect(jar)) == expected, "build output differs from Gradle or Vite evidence")
+    return jar, expected
+
+
+def digest(data):
+    require(data, "empty artifact")
+    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def check_jar(data, compare_source=False):
     with zipfile.ZipFile(io.BytesIO(data)) as jar:
         manifest = jar.read("META-INF/MANIFEST.MF").decode().splitlines()
         loader = "org.springframework.boot.loader.launch.JarLauncher"
@@ -102,8 +125,29 @@ def check_jar(data):
             require([line for line in manifest if line.startswith(key + ":")] == [f"{key}: {name}"]
                     and jar.read(prefix + name.replace(".", "/") + ".class").startswith(b"\xca\xfe\xba\xbe"),
                     "wrong executable JAR")
-        require(any(name.startswith("BOOT-INF/lib/") and name.endswith(".jar") for name in jar.namelist())
-                and jar.testzip() is None, "incomplete JAR")
+        application = "BOOT-INF/classes/studio/plm/PlmStudioApplication.class"
+        names = set(jar.namelist())
+        require(len(names) == len(jar.namelist()) and application in names
+                and jar.read(application).startswith(b"\xca\xfe\xba\xbe")
+                and jar.testzip() is None, "incomplete application JAR")
+        classpath = {json.loads(line.removeprefix("- ")) for line in
+                     jar.read("BOOT-INF/classpath.idx").decode().splitlines()}
+        require(classpath <= names and all(jar.getinfo(n).file_size for n in classpath),
+                "incomplete boot classpath")
+        modules = ("plm-core", "pms", "pdm")
+        for lib in (*modules, "spring-boot", "flyway-core", "flyway-mysql", "mysql-connector-j", "kotlin-stdlib"):
+            entry, = [n for n in classpath if re.fullmatch(rf"BOOT-INF/lib/{lib}-[0-9].*\.jar", n)]
+            with zipfile.ZipFile(io.BytesIO(jar.read(entry))) as nested:
+                require(nested.namelist() and nested.testzip() is None, "invalid runtime library")
+                if lib in modules:
+                    prefix = f"db/migration/{lib.removeprefix('plm-')}/"
+                    sql = {n: digest(nested.read(n)) for n in nested.namelist()
+                           if n.startswith(prefix) and n.endswith(".sql")}
+                    require(sql, "missing module migrations")
+                    if compare_source:
+                        root = Path(lib, "src/main/resources")
+                        require(sql == {path.relative_to(root).as_posix(): digest(path.read_bytes())
+                                        for path in (root / prefix).rglob("*.sql")}, "migration mismatch")
 
 
 def inspect(files):
@@ -115,21 +159,27 @@ def inspect(files):
     links = re.findall(r'(?:src|href)="/(assets/[^"]+)"', index)
     require(any(link.endswith(".js") for link in links)
             and all("web/" + link in assets for link in links), "missing web entry assets")
-    return {name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-            for name, data in sorted(files.items())}
+    for extension in ("js", "css"):
+        require(any(re.fullmatch(rf"web/assets/PdmBomPage-[\w-]+\.{extension}", n) for n in assets),
+                "missing BOM page output")
+    return {name: digest(data) for name, data in sorted(files.items())}
 
 
-def collect():
-    jar, = Path("plm-app/build/libs").glob("*.jar")
+def read_artifact(path):
+    require(path.resolve() == path.absolute() and path.is_file(), "linked or invalid artifact")
+    return path.read_bytes()
+
+
+def collect(jar):
+    require(list(Path("plm-app/build/libs").glob("*.jar")) == [jar], "changed JAR set")
     dist = Path("frontend/dist")
     files = {}
     for path in [jar, *dist.rglob("*")]:
         require(not path.is_symlink() and path.resolve() == path.absolute(), "linked artifact")
         if path == dist / "assets" and path.is_dir():
             continue
-        require(path.is_file(), "unexpected artifact type")
         key = "server.jar" if path == jar else "web/" + path.relative_to(dist).as_posix()
-        files[key] = path.read_bytes()
+        files[key] = read_artifact(path)
     return files
 
 
@@ -147,9 +197,11 @@ def verify(path, sha, number):
     return manifest
 
 
-def package(path, sha, number, identity):
-    files = collect()
-    manifest = {"schema": 1, "commit": sha, "build": number, "ci": identity, "files": inspect(files)}
+def package(path, sha, number, identity, snapshot):
+    jar, expected = snapshot
+    files = collect(jar)
+    require(inspect(files) == expected, "changed after build")
+    manifest = {"schema": 1, "commit": sha, "build": number, "ci": identity, "files": expected}
     with zipfile.ZipFile(path, "x") as archive:
         for name, data in files.items():
             archive.writestr(name, data)
@@ -163,12 +215,15 @@ def release(sha, number):
     check_source(sha)
     require(not output("git", "clean", "-ndx"), "expected empty build workspace")
     identity = ci(sha)
-    build()
+    snapshot = build()
     with tempfile.TemporaryDirectory(dir=".") as temp:
         staged = Path(temp) / ARCHIVE
-        manifest = package(staged, sha, number, identity)
+        manifest = package(staged, sha, number, identity, snapshot)
         require(ci(sha) == identity, "CI changed during build")
         check_source(sha)
+        require(verify(staged, sha, number) == manifest, "changed before publication")
+        with Path(".release-evidence.json").open("x") as evidence:
+            json.dump(manifest, evidence)
         staged.replace(ARCHIVE)
     return manifest
 
@@ -185,6 +240,8 @@ def main():
     else:
         manifest = verify(ARCHIVE, args.sha, args.number)
         if args.command == "confirm":
+            require(json.loads(read_artifact(Path(".release-evidence.json"))) == manifest,
+                    "archive differs from original build")
             require(ci(args.sha) == manifest["ci"], "CI changed during archive")
             check_source(args.sha)
     print(json.dumps(manifest, sort_keys=True))
