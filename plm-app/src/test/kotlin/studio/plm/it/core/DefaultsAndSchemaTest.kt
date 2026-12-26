@@ -34,9 +34,9 @@ class DefaultsAndSchemaTest(
         val flyway = context.getBean(Flyway::class.java)
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue()
         assertThat(flyway.configuration.isOutOfOrder).isFalse()
-        assertThat(flyway.info().applied().map { it.version.version }).containsExactly("202612220100", "202612230024")
+        assertThat(flyway.info().applied().map { it.version.version }).containsExactly("202612220100", "202612230024", "202612230026")
         assertThat(context.environment.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate")
-        assertThat(context.getBean(EntityManagerFactory::class.java).metamodel.entities).hasSize(11)
+        assertThat(context.getBean(EntityManagerFactory::class.java).metamodel.entities).hasSize(12)
 
         val nullable = jdbc.sql(
             "select column_name, is_nullable from information_schema.columns where table_name = 'core_file_meta' and column_name in ('mime_type', 'storage_key')",
@@ -59,7 +59,7 @@ class DefaultsAndSchemaTest(
         )
         start().use { it.getBean(UserService::class.java).create("restart-user", "재기동", SystemRole.USER) }
         start().use {
-            assertThat(it.getBean(Flyway::class.java).info().applied()).hasSize(2)
+            assertThat(it.getBean(Flyway::class.java).info().applied()).hasSize(3)
             assertThat(it.getBean(UserService::class.java).findByLogin("restart-user")).isNotNull()
         }
     }
