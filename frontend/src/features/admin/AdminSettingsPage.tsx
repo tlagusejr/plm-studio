@@ -1,4 +1,4 @@
-import React, { useContext, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { ApiError, toApiError } from '../../api/client';
 import { settingsApi, type SettingKey, type SystemSetting } from '../../api/settings';
@@ -18,48 +18,105 @@ const EFFECTS: Record<SettingKey, string> = {
   SESSION_IDLE_NOTICE: '지금은 문구만 저장됩니다. 화면에 표시되지 않고 세션 시간도 바뀌지 않습니다.',
 };
 
+/** 037처럼 다르게 적은 같은 수를 한 표기로 맞춘다. 비었거나 소수이거나 범위를 벗어난 값은 그대로 둔다. */
+function canonicalSize(text: string): string {
+  const size = Number(text);
+  return Number.isInteger(size) && size >= 10 && size <= 100 ? String(size) : text;
+}
+const sameSize = (a: string, b: string) => canonicalSize(a) === canonicalSize(b);
+const sameText = (a: string, b: string) => a === b;
+
+/** 누른 단추가 사라지거나 비활성이 돼 초점을 잃었는지. 사용자가 다른 곳으로 옮긴 초점은 빼앗지 않는다. */
+const focusLost = () => document.activeElement === document.body || !!document.activeElement?.matches(':disabled');
+
 interface EditorProps {
   setting: SystemSetting;
   onForbidden: () => void;
+  /** 전체 설정을 다시 읽는 중이다. */
+  refreshing: boolean;
   reload: () => Promise<void>;
 }
 
-function SettingEditor({ setting, onForbidden, reload }: EditorProps) {
+function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps) {
   const { key, description, valueType } = setting;
   const numeric = valueType === 'INTEGER';
   const banner = key === 'UI_NOTICE_BANNER';
   const limit = banner ? 300 : 1000;
   const refreshNotice = useContext(NoticeRefreshContext);
-  const [saved, setSaved] = useState(false);
+  const [message, setMessage] = useState('');
+  /** 마지막 저장에 If-Match로 보낸 버전. 409 뒤에는 이보다 새로운 버전을 읽어야 다시 저장할 수 있다. */
+  const [sentVersion, setSentVersion] = useState(-1);
+  const [reread, setReread] = useState(false);
+  const fieldRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const conflictRef = useRef<HTMLDivElement>(null);
   const target = { scopeId: null, targetId: key };
-  const draft = useVersionedDraft({ ...target, snapshot: { value: String(setting.value), version: setting.version } });
+  const draft = useVersionedDraft({ ...target, snapshot: { value: String(setting.value), version: setting.version }, isEqual: numeric ? sameSize : sameText });
   const mutation = useScopedMutation({
     ...target,
     send: (value: string, version, ctx) => settingsApi.update(key, numeric ? Number(value) : value, version, ctx),
   });
   useForbidden(onForbidden, mutation.error);
   useUnsavedGuard(draft.dirty, draft.discard);
-  const stale = mutation.error instanceof ApiError && mutation.error.isStaleVersion;
+  const conflicted = mutation.error instanceof ApiError && mutation.error.isStaleVersion;
+  // 초안이 편집 시작 값과 같으면 훅은 remote 없이 최신본을 바로 받는다. 그래서 remote가 아니라 버전으로 판단한다.
+  const stale = conflicted && Math.max(draft.baseVersion ?? -1, draft.remote?.version ?? -1) <= sentVersion;
+  const choosing = draft.remote !== null && !mutation.pending;
+
+  const phase = !conflicted ? 'none' : stale ? 'locked' : choosing ? 'choosing' : 'recovered';
+  const { clearError } = mutation;
+  useEffect(() => {
+    if (phase === 'none') return;
+    if (phase === 'recovered') {
+      clearError();
+      setMessage('최신 값을 불러왔습니다. 바꾸려면 다시 입력한 뒤 저장하세요.');
+    }
+    if (focusLost()) (phase === 'choosing' ? conflictRef : fieldRef).current?.focus();
+  }, [phase, clearError]);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
     const submitted = draft.submission();
     if (!submitted || !draft.dirty || draft.remote || stale) return;
+    setMessage('');
+    setReread(false);
+    setSentVersion(submitted.baseVersion);
     const outcome = await mutation.run(submitted.value, submitted.baseVersion);
     if (outcome.kind !== 'applied') return;
     const { value, version } = outcome.result;
     draft.markSaved(submitted, { value: String(value), version });
-    setSaved(true);
+    setMessage('저장했습니다.');
     if (banner) refreshNotice();
   }
 
   function edit(value: string) {
-    setSaved(false);
+    setMessage('');
     if (!stale) mutation.clearError();
     draft.edit(() => value);
   }
 
+  async function rereadLatest() {
+    if (banner) refreshNotice();
+    await reload();
+    setReread(true);
+  }
+
+  function keepMine() {
+    const same = draft.remote !== null && (numeric ? sameSize : sameText)(draft.value ?? '', draft.remote.value);
+    draft.rebase();
+    mutation.clearError();
+    setMessage(same ? '입력한 값이 최신 값과 같아 저장할 변경이 없습니다.' : '내 변경을 유지했습니다. 저장을 눌러야 반영됩니다.');
+    fieldRef.current?.focus();
+  }
+
+  function takeLatest() {
+    draft.discard();
+    mutation.clearError();
+    setMessage('');
+    fieldRef.current?.focus();
+  }
+
   const inputProps = {
+    ref: fieldRef,
     id: key,
     'aria-describedby': `${VISIBILITY_ID} ${key}-effect ${key}-hint`,
     value: draft.value ?? '',
@@ -76,7 +133,7 @@ function SettingEditor({ setting, onForbidden, reload }: EditorProps) {
       <div className="min-w-0 space-y-3">
         <p id={`${key}-effect`} className="text-sm leading-5 text-[#161616]">{EFFECTS[key]}</p>
         {numeric ? (
-          <input {...inputProps} type="number" min={10} max={100} step={1} required onChange={(e) => edit(e.target.value)} />
+          <input {...inputProps} type="number" min={10} max={100} step={1} required onChange={(e) => edit(e.target.value)} onBlur={() => draft.edit(canonicalSize)} />
         ) : (
           <textarea {...inputProps} className={`${inputProps.className} w-full resize-y`} rows={2} maxLength={limit} onChange={(e) => edit(e.target.value)} />
         )}
@@ -90,19 +147,28 @@ function SettingEditor({ setting, onForbidden, reload }: EditorProps) {
             )}
           </p>
           <div className="ml-auto flex items-center gap-3">
-            {saved && <span role="status" className="text-xs text-[#198038]">저장했습니다.</span>}
+            {message && <span role="status" className="text-xs text-[#198038]">{message}</span>}
             <Button type="submit" size="sm" aria-label={`${description} 저장`} disabled={!draft.dirty || mutation.pending || stale || !!draft.remote}>
               {mutation.pending ? '저장 중…' : '저장'}
             </Button>
           </div>
         </div>
-        {draft.remote ? (
-          <div role="alert" className="space-y-2 border-l-4 border-[#f1c21b] bg-[#f4f4f4] p-3 text-sm">
+        {choosing && draft.remote ? (
+          <div ref={conflictRef} role="alert" tabIndex={-1} className="space-y-2 border-l-4 border-[#f1c21b] bg-[#f4f4f4] p-3 text-sm focus:outline-2 focus:outline-[#0f62fe]">
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">서버에 저장된 값은 “{draft.remote.value || '빈 값'}”입니다.</p>
-            <Button size="sm" variant="tertiary" onClick={() => { draft.discard(); mutation.clearError(); }}>내 변경 버리고 최신 값 사용</Button>
+            <p>내가 입력한 값은 위 입력칸에 그대로 있습니다. 내 변경을 유지해도 저장을 누르기 전에는 반영되지 않습니다.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="tertiary" onClick={keepMine}>내 변경 유지</Button>
+              <Button size="sm" variant="tertiary" onClick={takeLatest}>내 변경 버리고 최신 값 사용</Button>
+            </div>
           </div>
-        ) : mutation.error !== null && (
-          <ErrorBanner error={toApiError(mutation.error)} onReload={() => { void reload(); if (banner) refreshNotice(); }} />
+        ) : mutation.error !== null && phase !== 'recovered' && (
+          <>
+            <ErrorBanner error={toApiError(mutation.error)} onReload={() => void rereadLatest()} />
+            {stale && reread && !refreshing && (
+              <p role="status" className="text-sm text-[#161616]">아직 최신 값을 확인하지 못했습니다. 입력한 값은 그대로 있으니 최신 데이터를 다시 불러오세요.</p>
+            )}
+          </>
         )}
       </div>
     </form>
@@ -132,7 +198,7 @@ export const AdminSettingsPage: React.FC<{ onForbidden: () => void }> = ({ onFor
       {query.status === 'loading' && <LoadingState label="시스템 설정을 불러오는 중입니다..." />}
       <div className="divide-y divide-[#e0e0e0] border-y border-[#e0e0e0]">
         {query.data?.items.map((setting) => (
-          <SettingEditor key={setting.key} setting={setting} onForbidden={onForbidden} reload={query.reload} />
+          <SettingEditor key={setting.key} setting={setting} onForbidden={onForbidden} refreshing={query.status === 'refreshing'} reload={query.reload} />
         ))}
       </div>
     </section>
