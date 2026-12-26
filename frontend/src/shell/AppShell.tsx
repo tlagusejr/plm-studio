@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -74,11 +74,54 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [logoutError, setLogoutError] = useState<ApiError | MessageKey | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const homeLinkRef = useRef<HTMLAnchorElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
 
   // Close mobile drawer on route change or user switch
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname, currentLogin]);
+
+  // 모바일 메뉴가 열린 동안 초점을 메뉴 안에 두고, 닫히면 메뉴 열기 버튼으로 돌려준다. 뒤 화면은 아래에서 inert로 막는다.
+  useEffect(() => {
+    const drawer = drawerRef.current;
+    if (!mobileMenuOpen || !drawer) return undefined;
+    const close = () => setMobileMenuOpen(false);
+    const items = () => Array.from(drawer.querySelectorAll<HTMLElement>('a[href], button'));
+    items()[0]?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      // 메뉴 위에 뜬 모달(이동 확인 창)이 있으면 그 모달이 키를 처리한다.
+      if (e.defaultPrevented || drawer.closest('[inert]')) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const all = items();
+      const [from, to] = e.shiftKey ? [all[0], all[all.length - 1]] : [all[all.length - 1], all[0]];
+      if (document.activeElement === from || !drawer.contains(document.activeElement)) {
+        e.preventDefault();
+        to?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    // 넓은 화면(Tailwind lg)에서는 메뉴가 CSS로 숨으므로, 뒤 화면만 막힌 채 남지 않게 닫는다.
+    const desktop = window.matchMedia?.('(min-width: 1024px)');
+    desktop?.addEventListener('change', close);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      desktop?.removeEventListener('change', close);
+      // 옮겨 간 화면이나 다른 창이 이미 초점을 가져갔으면 빼앗지 않는다.
+      if (document.activeElement && document.activeElement !== document.body) return;
+      menuButtonRef.current?.focus();
+      // 넓은 화면에서는 메뉴 열기 버튼이 숨어 초점을 받지 못한다.
+      if (document.activeElement !== menuButtonRef.current) homeLinkRef.current?.focus();
+    };
+  }, [mobileMenuOpen]);
 
   const activeProjectId = useMemo(() => {
     const match = location.pathname.match(/^\/projects\/([^/]+)/);
@@ -208,9 +251,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#161616]">
       {/* Top Navigation Bar (48px Carbon Header) */}
-      <header className="sticky top-0 z-30 h-12 bg-white border-b border-[#e0e0e0] flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-1.5 sm:gap-2">
+      <header inert={mobileMenuOpen} className="sticky top-0 z-30 h-12 bg-white border-b border-[#e0e0e0] flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-1.5 sm:gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-sm:shrink-0">
           <button
+            ref={menuButtonRef}
             type="button"
             aria-label={t('nav.openMenu')}
             aria-expanded={mobileMenuOpen}
@@ -222,6 +266,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </button>
 
           <Link
+            ref={homeLinkRef}
             to="/dashboard"
             className="flex items-center gap-1.5 sm:gap-2 text-[#161616] hover:text-[#0f62fe] shrink-0 pr-1.5 sm:pr-2 border-r border-[#e0e0e0]"
           >
@@ -375,6 +420,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
           <div
+            ref={drawerRef}
             className="fixed inset-0 z-40 lg:hidden flex"
             role="dialog"
             aria-modal="true"
@@ -391,7 +437,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         )}
 
         {/* Main Content */}
-        <main className="flex-1 min-w-0 bg-white p-4 sm:p-6 overflow-x-hidden">
+        <main inert={mobileMenuOpen} className="flex-1 min-w-0 bg-white p-4 sm:p-6 overflow-x-hidden">
           <div className="max-w-[1440px] mx-auto space-y-4">
             {!demoAvailable && currentUser && mustChangePassword && (
               <div
