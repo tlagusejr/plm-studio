@@ -75,6 +75,7 @@ const AppContent: React.FC = () => {
         <Route path="/admin/monitoring" element={<AdminPage tab="monitoring" />} />
         <Route path="/admin/cache" element={<AdminPage tab="cache" />} />
         <Route path="/admin/codes" element={<AdminPage tab="codes" />} />
+        <Route path="/admin/settings" element={<AdminPage tab="settings" />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </AppShell>
