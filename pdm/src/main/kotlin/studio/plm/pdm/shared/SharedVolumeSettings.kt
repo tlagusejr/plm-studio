@@ -8,9 +8,26 @@ import org.springframework.stereotype.Component
 import java.nio.file.Path
 
 /** 로컬 금고 설정과 독립된 명시적 선택. 경로가 toString이나 바인딩 오류에 포함되지 않게 한다. */
-class SharedVolumeSettings(val root: String, val id: String, val isolated: Boolean, val mysql: Boolean) {
+class SharedVolumeSettings(
+    val root: String,
+    val id: String,
+    val isolated: Boolean,
+    val mysql: Boolean,
+    /** 운영자가 명시한 파일시스템 내부 경로. 생략하면 장치 루트만 허용한다. */
+    val bindRoot: String? = null,
+) {
     companion object {
         const val PREFIX = "plm.pdm.volume"
+
+        // mountinfo에서 이스케이프가 필요 없는 정규 절대 경로만 비교한다. 호스트 경로를 앱에서 해석하지 않는다.
+        private val absolutePath = Regex("/[A-Za-z0-9_./-]+")
+        private val temporaryPaths = listOf("/tmp", "/var/tmp", "/run", "/dev/shm")
+
+        internal fun canonicalDirectory(value: String): Boolean {
+            if (!absolutePath.matches(value)) return false
+            val path = Path.of(value)
+            return path.normalize().toString() == value && temporaryPaths.none { path.startsWith(it) }
+        }
 
         private fun temporaryH2(url: String): Boolean {
             if (!url.startsWith("jdbc:h2:file:")) return false
@@ -26,7 +43,8 @@ class SharedVolumeSettings(val root: String, val id: String, val isolated: Boole
             val root = env.getProperty("$PREFIX.root")
             val id = env.getProperty("$PREFIX.id")
             val test = env.getProperty("$PREFIX.isolated-test")
-            if (provider == null && root == null && id == null && test == null && !env.containsProperty("$PREFIX.inspect")) return null
+            val bindRoot = env.getProperty("$PREFIX.bind-root")
+            if (provider == null && root == null && id == null && test == null && bindRoot == null && !env.containsProperty("$PREFIX.inspect")) return null
             check(provider == "shared") { "공유 저장소 제공자를 명시하세요." }
             check(!env.getProperty("plm.pdm.vault.enabled", Boolean::class.java, false)) { "두 문서 저장소를 함께 켤 수 없습니다." }
             check(!root.isNullOrBlank() && id != null && id.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}"))) {
@@ -44,7 +62,12 @@ class SharedVolumeSettings(val root: String, val id: String, val isolated: Boole
                     "공유 저장소는 prod의 MySQL 또는 격리 시험에서만 허용합니다."
                 }
             }
-            return SharedVolumeSettings(root, id, isolated, mysql)
+            if (bindRoot != null) {
+                check(!isolated && canonicalDirectory(bindRoot) && canonicalDirectory(root)) {
+                    "공유 저장소 바인드 설정에는 운영용 정규 절대 경로가 필요합니다."
+                }
+            }
+            return SharedVolumeSettings(root, id, isolated, mysql, bindRoot)
         }
     }
 }

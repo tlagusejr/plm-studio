@@ -2,6 +2,7 @@ package studio.plm.pdm.vault
 
 import com.sun.security.auth.module.UnixSystem
 import studio.plm.pdm.shared.SharedVolumeSettings
+import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -21,16 +22,17 @@ internal class SharedVolume(private val settings: SharedVolumeSettings) {
     private val expected = (settings.id + "\n").toByteArray()
     private val device: Long
     private val directories: List<Any>
+    private val mount: LinuxVolumeMount?
 
     init {
         check(root.isAbsolute && root.parent != null && root.normalize() == root && root.toRealPath() == root)
         val temporary = Path.of(System.getProperty("java.io.tmpdir")).toRealPath()
         if (settings.isolated) {
-            check(root.startsWith(temporary) && root != temporary)
+            check(settings.bindRoot == null && root.startsWith(temporary) && root != temporary)
+            mount = null
         } else {
-            check(uid != 0L && !root.startsWith(temporary) && !root.startsWith("/tmp") && !root.startsWith("/var/tmp") &&
-                !root.startsWith("/run") && !root.startsWith("/dev/shm"))
-            check(Files.newBufferedReader(Path.of("/proc/self/mountinfo")).useLines { dedicatedMount(root, it) })
+            check(uid != 0L && !root.startsWith(temporary) && SharedVolumeSettings.canonicalDirectory(root.toString()))
+            mount = LinuxVolumeMount(root, settings.bindRoot)
             check(root.device() != root.parent.device())
             // 상위 경로를 통한 교체를 막는다.
             generateSequence(root.parent) { it.parent }.forEach { parent ->
@@ -44,6 +46,10 @@ internal class SharedVolume(private val settings: SharedVolumeSettings) {
     }
 
     fun verify() {
+        if (mount != null) {
+            mount.verify()
+            check(root.parent.device() != device)
+        }
         check(inspect() == directories)
     }
 
@@ -104,20 +110,51 @@ internal class SharedVolume(private val settings: SharedVolumeSettings) {
         val stagingMode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
         val publishedMode = PosixFilePermissions.fromString("r--------")
 
-        /** Linux mountinfo의 정확한 마운트 지점과 장치 루트만 허용한다. bind 하위 경로·중첩 마운트는 제외한다. */
-        fun dedicatedMount(root: Path, lines: Sequence<String>): Boolean {
-            val path = root.toString()
-            if (!path.matches(Regex("/[A-Za-z0-9_./-]+"))) return false
-            var found = false
+        /** 기존 장치 전용 판정은 하위 경로를 허용하지 않는다. */
+        fun dedicatedMount(root: Path, lines: Sequence<String>): Boolean =
+            LinuxVolumeMount.record(root, null, lines) != null
+    }
+}
+
+/** 현재 프로세스의 마운트만 검사한다. 같은 디렉터리를 다시 붙여도 마운트 ID가 바뀌면 거부한다. */
+internal class LinuxVolumeMount(
+    private val target: Path,
+    private val bindRoot: String?,
+    private val mountInfo: Path = Path.of("/proc/self/mountinfo"),
+) {
+    private val initial = current()
+
+    fun verify() {
+        check(current() == initial) { "공유 저장소 마운트가 변경되었습니다." }
+    }
+
+    private fun current(): String = try {
+        checkNotNull(Files.newBufferedReader(mountInfo).useLines { record(target, bindRoot, it) }) {
+            "공유 저장소 마운트를 확인할 수 없습니다."
+        }
+    } catch (_: IOException) {
+        throw IllegalStateException("공유 저장소 마운트 정보를 읽을 수 없습니다.")
+    }
+
+    companion object {
+        /** mountinfo 4열은 파일시스템 내부 루트, 5열은 컨테이너의 마운트 지점이다. */
+        fun record(target: Path, bindRoot: String?, lines: Sequence<String>): String? {
+            val path = target.toString()
+            if (!SharedVolumeSettings.canonicalDirectory(path)) return null
+            if (bindRoot != null && !SharedVolumeSettings.canonicalDirectory(bindRoot)) return null
+            val expected = bindRoot ?: "/"
+            var found: String? = null
             for (line in lines) {
+                if (path !in line) continue
                 val fields = line.split(' ')
-                val target = fields[4]
-                if (target.startsWith("$path/")) return false
-                if (target != path) continue
+                if (fields.size < 10) return null
+                if (fields[4].startsWith("$path/")) return null
+                if (fields[4] != path) continue
                 val separator = fields.indexOf("-")
-                if (found || fields[3] != "/" || "rw" !in fields[5].split(',') ||
-                    fields[separator + 1] !in setOf("ext4", "xfs") || !fields[separator + 2].startsWith("/dev/")) return false
-                found = true
+                if (found != null || fields[3] != expected || separator < 6 || fields.size != separator + 4) return null
+                if (fields[separator + 1] !in setOf("ext4", "xfs") || !fields[separator + 2].startsWith("/dev/")) return null
+                if ("rw" !in fields[5].split(',') || "rw" !in fields.last().split(',')) return null
+                found = line
             }
             return found
         }
