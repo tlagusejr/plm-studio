@@ -179,6 +179,7 @@ class BulkImportHttpTest : PdmFixture() {
         revise("parts", root)
         revise("parts", pinned)
         fun rowsOf(table: String) = jdbc.queryForList("select * from $table order by id").associateBy { it["id"] }
+        val auditsBefore = get(scope, "/audit")["items"].map { it.id }.toSet()
         val lineRows = rowsOf("pdm_bom_line")
         val otherRow = rowsOf("pdm_part_revision").getValue(other.rev)
 
@@ -218,7 +219,7 @@ class BulkImportHttpTest : PdmFixture() {
         assertThat(rowsOf("pdm_bom_line")[untouchedRow["id"]]).isEqualTo(untouchedRow)
         assertThat(rowsOf("pdm_part_revision")[other.rev]).isEqualTo(otherRow)
         assertThat(listOf("PART_UPDATED", "BOM_UPDATED").map(::audits)).containsExactly(1, 2)
-        val audit = get(scope, "/audit")["items"].first { it["action"].asText() == "BOM_UPDATED" }
+        val audit = get(scope, "/audit")["items"].single { it.id !in auditsBefore && it["action"].asText() == "BOM_UPDATED" }
         assertThat(audit["beforeState"].asText()).startsWith("lines=2; C-1#3(quantity=1.5)")
         assertThat(audit["afterState"].asText()).startsWith("lines=3; C-1#3(quantity=2.25)").contains("N-1#17")
     }

@@ -4,9 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.mock.web.MockMultipartFile
 import studio.plm.core.testkit.SqlCaptureResult
 import studio.plm.it.pdm.PdmReply
+import studio.plm.pdm.api.BomUsage
+import studio.plm.pdm.bom.PdmBomLineRepository
 import studio.plm.pdm.testkit.ImportWorkbook
 import java.io.FileDescriptor
 import java.io.FileOutputStream
@@ -23,6 +26,8 @@ import kotlin.system.measureTimeMillis
 @Tag("mysql")
 @MysqlPdmIntegrationTest
 class MysqlPdmBulkImportTest : MysqlPdmFixture() {
+    @Autowired lateinit var bomLines: PdmBomLineRepository
+
     private fun commit(bytes: ByteArray, version: Long = scope.version): PdmReply {
         val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
         return upload(
@@ -89,7 +94,24 @@ class MysqlPdmBulkImportTest : MysqlPdmFixture() {
         assertThat(count("select count(*) from pdm_part_revision r join pdm_part p on p.id = r.part_id where p.scope_id = ? and r.name = '새 이름'", scope.id)).isEqualTo(1000)
 
         scope = newScope()
-        measuredCommit("신규 품목 1,001+한 줄로 이어진 BOM 999", ImportWorkbook(List(1001) { partRow("P-$it", "이름") }, List(999) { listOf("P-$it", "P-${it + 1}", "1", "EA") }))
+        try {
+            measuredCommit("신규 품목 1,001+한 줄로 이어진 BOM 999", ImportWorkbook(List(1001) { partRow("P-$it", "이름") }, List(999) { listOf("P-$it", "P-${it + 1}", "1", "EA") }))
+            assertThat(partCount() to lineCount()).isEqualTo(1001 to 999)
+            val chain = get(scope, "/boms")["items"].associate { it["rootPartNumber"].asText() to it.id }
+            assertThat(chain).hasSize(999)
+            val root = "/boms/${chain.getValue("P-0")}"
+            assertThat(get(scope, root)["item"]["lines"].single()["childPartNumber"].asText()).isEqualTo("P-1")
+            val violation = call("GET", "${scope.path}$root/tree", scope.viewer).expect(400, "INVALID_INPUT")["violations"].single()
+            assertThat(violation["field"].asText() to violation["code"].asText()).isEqualTo("tree" to "OUT_OF_RANGE")
+            assertThat(violation["message"].asText()).contains("레벨", "100")
+            val nodes = get(scope, "/boms/${chain.getValue("P-899")}/tree")["item"]["nodes"]
+            assertThat(nodes.last()["depth"].asInt()).isEqualTo(100)
+        } finally {
+            // 실제 커밋과 재조회를 마친 뒤 전 범위 깊이 검사에 이 전용 체인이 남지 않게 한다.
+            val ids = bomLines.findAllInScope(scope.id, BomUsage.EBOM).map { it.id }
+            bomLines.deleteAllByIdInBatch(ids)
+            assertThat(lineCount()).isZero()
+        }
         scope = newScope()
         measuredCommit("신규 품목 2,000", ImportWorkbook(List(2000) { partRow("P-$it", "이름") }))
     }
