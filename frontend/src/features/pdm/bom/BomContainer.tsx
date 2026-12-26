@@ -376,9 +376,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     permission.mode === 'edit' && !blocked && draft.baseVersion !== null
       ? {
           dirty: draft.dirty,
-          // 원복 중에는 조회한 기준을 먼저 보여 주되 저장과 비교에는 채택 전 버전을 쓰지 않는다.
-          baseVersion: followUp && !raw.dirty && snapshot
-            ? Math.max(snapshot.version, draft.baseVersion) : draft.baseVersion,
+          baseVersion: draft.baseVersion,
+          pendingVersionLabel: pending && snapshot && snapshot.version > draft.baseVersion
+            ? readStoredLocale() === 'en'
+              ? `Edit base v${draft.baseVersion} · Server v${snapshot.version}`
+              : `편집 기준 v${draft.baseVersion} · 조회 기준 v${snapshot.version}`
+            : undefined,
           saving: save.pending,
           saveError,
           conflict,

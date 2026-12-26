@@ -91,6 +91,8 @@ export interface BomDraftState {
   dirty: boolean;
   /** 편집을 시작한 scopeVersion. */
   baseVersion: number;
+  /** 저장 대기 중 더 새 조회가 도착했을 때 편집 기준과 조회 버전을 함께 표시한다. */
+  pendingVersionLabel?: string;
   saving: boolean;
   /** 409 STALE_VERSION을 뺀 저장 실패. 충돌은 conflict로만 알린다. */
   saveError: BomViewError | null;

@@ -290,7 +290,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
                 )}
                 {activeDraft && (
                   <span className="bom-view__mono" data-testid="bom-base-version">
-                    기준 v{activeDraft.baseVersion}
+                    {activeDraft.pendingVersionLabel ?? `기준 v${activeDraft.baseVersion}`}
                   </span>
                 )}
                 {activeDraft?.dirty && (
@@ -324,7 +324,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
               )}
               {activeDraft && (
                 <span className="bom-view__mono" data-testid="bom-base-version">
-                  기준 v{activeDraft.baseVersion}
+                  {activeDraft.pendingVersionLabel ?? `기준 v${activeDraft.baseVersion}`}
                 </span>
               )}
               {activeDraft?.dirty && (

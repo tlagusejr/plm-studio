@@ -314,8 +314,15 @@ for (const mode of ['latest', 'fixed', 'note', 'before', 'after', 'structure'] a
     await page.getByTestId('pdm-bom-reload-btn').press('Enter');
     await tree;
     await expect(page.getByTestId('bom-refreshing-banner')).toHaveCount(0);
+    const version = page.getByTestId('bom-base-version');
+    const bases = fixed ? `Edit base v${scopeVersion - 1} · Server v${scopeVersion}`
+      : `편집 기준 v${scopeVersion - 1} · 조회 기준 v${scopeVersion}`;
+    await expect(version).toHaveText(bases);
+    await assertNoPageHorizontalOverflow(page);
+    await page.screenshot({ path: info.outputPath('pending.png'), fullPage: true });
     if (mode === 'note') await page.locator('[name="note"]').fill('내 비고');
     else if (mode !== 'before' && mode !== 'after') await quantity(page).fill('3');
+    await expect(version).toHaveText(bases);
     await put.fulfill({ response });
     if (mode !== 'structure') await expect(button).not.toHaveText(/저장 중/);
     if (mode === 'after') {
@@ -338,6 +345,7 @@ for (const mode of ['latest', 'fixed', 'note', 'before', 'after', 'structure'] a
     expect(puts).toHaveLength(1);
     const saved = await save(page, url, 200);
     expect(saved.request().headers()['if-match']).toBe('"' + scopeVersion + '"');
+    await expect(version).toHaveText('기준 v' + (scopeVersion + 1));
     const persisted = await bomAt(latest);
     await writeFile(info.outputPath('lines.json'), JSON.stringify({ server, puts, persisted }, null, 2));
     expect((await read<{ item: BomDetail }>(path)).item.lines).toEqual(persisted.lines);
