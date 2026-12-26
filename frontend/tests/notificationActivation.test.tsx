@@ -28,6 +28,7 @@ async function setup() {
   stubFetch(async ({ apiPath }) => {
     if (!apiPath.startsWith('/notifications')) return undefined;
     server.calls.push(apiPath);
+    if (apiPath === '/notifications/2/read') return new Response(null, { status: 204 });
     const unread = server.unread;
     if (server.pause === apiPath) await gate;
     if (server.fail === apiPath) return apiErrorResponse(500, 'INTERNAL_ERROR');
@@ -117,4 +118,22 @@ it('창을 다시 떠난 뒤 도착한 수 확인은 새 목록을 열지 않는
   fireEvent.blur(window);
   await release();
   expect(server.calls).toEqual([count]);
+});
+
+it('재개할 때 임시로 맨 위에 표시한 읽은 행은 새 목록의 이동 버튼으로 사용하지 않는다', async () => {
+  const { server, user, release } = await setup();
+  await user.click(fresh()[2]);
+  await waitFor(() => expect(fresh()).toHaveLength(3));
+  await user.keyboard('{Escape}');
+  server.pause = list;
+  await user.click(bell());
+  const pending = screen.getByTestId('notification-item');
+  expect(pending).toHaveAttribute('data-unread', 'false');
+  expect(pending.querySelector('button')).toBeNull();
+  await release();
+  const rows = screen.getAllByTestId('notification-item');
+  expect(rows).toHaveLength(4);
+  expect(rows[0]).toHaveAttribute('data-unread', 'true');
+  expect(rows[2]).toHaveAttribute('data-unread', 'false');
+  expect(rows[2].querySelector('button')).toBeEnabled();
 });

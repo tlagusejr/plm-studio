@@ -530,17 +530,24 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                           data-unread={fresh}
                           className={`flex items-start gap-1 border-b border-[#e0e0e0] border-l-[3px] ${fresh ? 'border-l-[#0f62fe] bg-[#edf5ff]' : 'border-l-transparent'}`}
                         >
-                          <button type="button" disabled={actionsBlocked} onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
-                            {fresh && <span className="sr-only">{t('notifications.unread')} </span>}
-                            {/* 화면이 모르는 분류는 서버의 한국어 문구를 그대로 보여 준다. */}
-                            <span lang={categoryKey ? undefined : 'ko'} className={`block text-sm break-words ${fresh ? 'font-semibold' : ''}`}>
+                          {/* 대기 중에는 행 순서가 달라질 수 있어 읽은 표시만 남긴다. */}
+                          {refreshing ? (
+                            <span lang={categoryKey ? undefined : 'ko'} className="px-3 py-3 text-sm break-words">
                               {categoryKey ? t(categoryKey) : n.title}
                             </span>
-                            <span className="mt-0.5 block text-xs text-[#525252]">
-                              {targetKey && `${t(targetKey)} · `}
-                              <time dateTime={n.createdAt}>{formatUtcDateTime(n.createdAt)}</time>
-                            </span>
-                          </button>
+                          ) : (
+                            <button type="button" disabled={actionsBlocked} onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
+                              {fresh && <span className="sr-only">{t('notifications.unread')} </span>}
+                              {/* 화면이 모르는 분류는 서버의 한국어 문구를 그대로 보여 준다. */}
+                              <span lang={categoryKey ? undefined : 'ko'} className={`block text-sm break-words ${fresh ? 'font-semibold' : ''}`}>
+                                {categoryKey ? t(categoryKey) : n.title}
+                              </span>
+                              <span className="mt-0.5 block text-xs text-[#525252]">
+                                {targetKey && `${t(targetKey)} · `}
+                                <time dateTime={n.createdAt}>{formatUtcDateTime(n.createdAt)}</time>
+                              </span>
+                            </button>
+                          )}
                           {fresh && (
                             <button
                               type="button"
