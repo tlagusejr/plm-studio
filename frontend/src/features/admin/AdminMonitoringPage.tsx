@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ClientErrorPanel } from './ClientErrorPanel';
 import { RefreshCw } from 'lucide-react';
 import { formatUtcDateTime } from '../../api/labels';
 import {
@@ -51,15 +52,24 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
     load: (ctx) => monitoringApi.listSlowRequests(ctx, 50),
   });
 
-  useForbidden(onForbidden, summaryQuery.error, errorsQuery.error, slowQuery.error);
+  const [showClientErrors, setShowClientErrors] = useState(false);
+  const clientQuery = useScopedQuery({
+    scopeId: null,
+    targetId: 'admin-monitoring-client-errors',
+    enabled: showClientErrors,
+    load: monitoringApi.listClientErrors,
+  });
+
+  useForbidden(onForbidden, summaryQuery.error, errorsQuery.error, slowQuery.error, clientQuery.error);
 
   const isBusy = (status: string) => status === 'loading' || status === 'refreshing';
-  const refreshing = isBusy(summaryQuery.status) || isBusy(errorsQuery.status) || isBusy(slowQuery.status);
+  const refreshing = isBusy(summaryQuery.status) || isBusy(errorsQuery.status) || isBusy(slowQuery.status) || isBusy(clientQuery.status);
 
   const handleRefresh = () => {
     void summaryQuery.reload();
     void errorsQuery.reload();
     void slowQuery.reload();
+    void clientQuery.reload();
   };
 
   const summary = summaryQuery.data;
@@ -161,6 +171,8 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
           )
         )}
       </section>
+
+      <ClientErrorPanel open={showClientErrors} toggle={() => setShowClientErrors(!showClientErrors)} query={clientQuery} />
 
       {/* 최근 5xx 오류 표 */}
       <section aria-labelledby="monitoring-errors-heading" className="space-y-3">

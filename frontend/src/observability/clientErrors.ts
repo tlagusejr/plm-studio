@@ -1,0 +1,224 @@
+export const kinds = {
+  JS: '자바스크립트 실행 오류',
+  PROMISE: '처리되지 않은 Promise 거부',
+  REACT: '화면 렌더링 실패',
+  CHUNK: '화면 코드 로드 실패',
+  RESOURCE: '리소스 로드 실패',
+  API_5XX: '서버 요청 오류',
+  NETWORK: '네트워크 연결 실패',
+} as const;
+type Kind = keyof typeof kinds;
+const names = ['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'URIError', 'EvalError'] as const;
+type SafeName = typeof names[number];
+const routes = new Map([
+  ['/dashboard', 'DASHBOARD'], ['/projects', 'PROJECTS'], ['/tickets', 'TICKETS'], ['/approvals', 'APPROVALS'],
+  ['/pdm/parts', 'PARTS'], ['/pdm/bom', 'BOM'], ['/pdm/documents', 'DOCUMENTS'],
+  ['/pdm/ecr', 'ECR'], ['/pdm/eco', 'ECO'], ['/pdm/ecn', 'ECN'],
+  ['/admin/users', 'USERS'], ['/admin/audit', 'AUDIT'], ['/admin/monitoring', 'MONITORING'],
+  ['/admin/cache', 'CACHE'], ['/admin/codes', 'CODES'], ['/admin/settings', 'SETTINGS'],
+]);
+const projectTabs = new Map([
+  ['overview', 'OVERVIEW'], ['gates', 'GATES'], ['wbs', 'WBS'], ['deliverables', 'DELIVERABLES'], ['tickets', 'TICKETS'],
+]);
+
+function screenCode(): string {
+  const path = location.pathname;
+  const project = /^\/projects\/[^/]+(?:\/([^/]+))?\/?$/.exec(path);
+  if (project) return projectTabs.get(project[1] ?? new URLSearchParams(location.search).get('tab') ?? 'overview') ?? 'OTHER';
+  return routes.get(path) ?? 'OTHER';
+}
+
+export interface ClientReport {
+  kind: Kind;
+  screen: string;
+  version: string;
+  name: SafeName;
+  bundle?: 'MAIN' | 'BOM';
+  line?: number;
+  column?: number;
+  originalTraceId?: string;
+}
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const asset = /^\/assets\/(index|PdmBomPage)-([\w-]{8})\.js$/;
+
+function assetVersion(): string {
+  const hash = asset.exec(new URL(import.meta.url).pathname)?.[2];
+  if (!hash) return 'dev';
+  const bytes = atob(hash.replace(/-/g, '+').replace(/_/g, '/'));
+  return Array.from(bytes, (byte) => byte.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+}
+
+function bundleCode(source: string): ClientReport['bundle'] {
+  try {
+    const url = new URL(source);
+    if (url.origin !== location.origin) return;
+    const match = asset.exec(url.pathname);
+    if (match) return match[1] === 'index' ? 'MAIN' : 'BOM';
+  } catch {
+    // 소스 주소는 보고하지 않는다.
+  }
+}
+
+function position(value: number) {
+  return Number.isInteger(value) && value > 0 && value <= 10_000_000 ? value : undefined;
+}
+
+const version = assetVersion();
+const minute = 60_000;
+const sent: number[] = [];
+type Transport = (body: string) => Promise<void>;
+interface Context {
+  reason?: unknown;
+  event?: ErrorEvent;
+  original?: string;
+  source?: string;
+  screen?: string;
+}
+type Capture = (kind: Kind, context?: Context) => void;
+let capture: Capture | undefined;
+
+// 요청을 시작했던 화면과 로그인 세대를 고정한다. 이전 사용자 응답은 새 세대에 보고하지 않는다.
+export function observeApi(signal?: AbortSignal) {
+  const owner = capture;
+  if (!owner) return;
+  const screen = screenCode();
+  return (status: number, traceId: string) => {
+    if (owner !== capture || signal?.aborted) return;
+    if (status === 0) owner('NETWORK', { screen });
+    else if (status >= 500 && status < 600) owner('API_5XX', { original: traceId, screen });
+  };
+}
+
+export function reportRenderError(reason: unknown) {
+  capture?.('REACT', { reason });
+}
+
+export function listenForClientErrors(send: Transport, ignore: (reason: unknown) => boolean, signal?: AbortSignal) {
+  const seen = new Map<string, number>();
+  const pending: { body: string; at: number }[] = [];
+  const chunks = new WeakSet<object>();
+  let expiry: number | undefined;
+
+  function deliver(body: string) {
+    const now = Date.now();
+    while (sent.length && sent[0] <= now - minute) sent.shift();
+    if (sent.length >= 20 || signal?.aborted) return;
+    sent.push(now);
+    void send(body).catch(() => { /* 보고 요청은 재보고하거나 업무 세션에 전달하지 않는다. */ });
+  }
+
+  function expire() {
+    window.clearTimeout(expiry);
+    while (pending.length && pending[0].at <= Date.now() - minute) pending.shift();
+    if (pending.length) expiry = window.setTimeout(expire, pending[0].at + minute - Date.now());
+  }
+
+  function online() {
+    expire();
+    for (const item of pending.splice(0)) deliver(item.body);
+    window.clearTimeout(expiry);
+  }
+
+  const collect: Capture = (kind, { reason, event, original, source, screen } = {}) => {
+    try {
+      if (signal?.aborted || ignore(reason)) return;
+      if (typeof reason === 'object' && reason !== null && chunks.has(reason)) return;
+      const name = names.find((key) => reason instanceof Error && reason.name === key) ?? 'Error';
+      const report: ClientReport = { kind, name, version, screen: screen ?? screenCode() };
+      const file = event?.filename ?? source;
+      const bundle = file && bundleCode(file);
+      if (bundle) {
+        report.bundle = bundle;
+        if (event && position(event.lineno)) {
+          report.line = event.lineno;
+          report.column = position(event.colno);
+        }
+      }
+      const now = Date.now();
+      for (const [key, at] of seen) if (at <= now - minute) seen.delete(key);
+      const key = JSON.stringify(report);
+      if (seen.has(key) || seen.size >= 40) return;
+      seen.set(key, now);
+      if (kind === 'API_5XX' && typeof original === 'string' && uuid.test(original)) report.originalTraceId = original;
+      const body = JSON.stringify(report);
+      if (navigator.onLine) deliver(body);
+      else if (pending.length < 5) {
+        pending.push({ body, at: now });
+        expire();
+      }
+    } catch {
+      // 접근자가 예외를 던지는 객체를 포함해 보고할 수 없는 값은 버린다.
+    }
+  };
+
+  function onError(event: Event) {
+    if (event instanceof ErrorEvent) collect('JS', { reason: event.error, event });
+    else if (event.target instanceof HTMLLinkElement && event.target.rel === 'modulepreload') {
+      collect('CHUNK');
+    } else if (event.target instanceof HTMLScriptElement) {
+      const src = event.target.src;
+      collect(bundleCode(src) ? 'CHUNK' : 'RESOURCE', { source: src });
+    } else if (event.target instanceof HTMLElement) collect('RESOURCE');
+  }
+  function rejected(event: PromiseRejectionEvent) {
+    collect('PROMISE', { reason: event.reason });
+  }
+  function preload(event: Event) {
+    const reason = (event as Event & { payload?: unknown }).payload;
+    collect('CHUNK');
+    if (typeof reason === 'object' && reason !== null) chunks.add(reason);
+  }
+  function dispose() {
+    if (capture === collect) capture = undefined;
+    pending.length = 0;
+    seen.clear();
+    window.clearTimeout(expiry);
+    window.removeEventListener('online', online);
+    window.removeEventListener('error', onError, true);
+    window.removeEventListener('unhandledrejection', rejected);
+    window.removeEventListener('vite:preloadError', preload);
+    signal?.removeEventListener('abort', dispose);
+  }
+  capture = collect;
+  window.addEventListener('online', online);
+  window.addEventListener('error', onError, true);
+  window.addEventListener('unhandledrejection', rejected);
+  window.addEventListener('vite:preloadError', preload);
+  signal?.addEventListener('abort', dispose, { once: true });
+  return dispose;
+}
+
+export interface ClientEvent {
+  receivedAt: string;
+  receiptTraceId: string;
+  report: ClientReport;
+}
+
+export interface ClientErrorList {
+  storage: 'MEMORY' | 'FILE' | 'FAILED';
+  items: ClientEvent[];
+}
+
+const screens = new Set([...routes.values(), ...projectTabs.values(), 'OTHER']);
+
+// 관리자 화면에서도 외부 문자열을 그대로 노출하지 않는다.
+export function validateClientErrors(data: ClientErrorList) {
+  if (!['MEMORY', 'FILE', 'FAILED'].includes(data.storage) || !Array.isArray(data.items) || data.items.length > 100) {
+    throw new Error();
+  }
+  for (const { receivedAt, receiptTraceId, report } of data.items) {
+    if (typeof receiptTraceId !== 'string' || !uuid.test(receiptTraceId) ||
+        typeof receivedAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(receivedAt) ||
+        typeof report.kind !== 'string' || !Object.hasOwn(kinds, report.kind) || !names.includes(report.name) ||
+        !screens.has(report.screen) || typeof report.version !== 'string' || !/^(dev|[0-9a-f]{12})$/.test(report.version) ||
+        (report.bundle !== undefined && !['MAIN', 'BOM'].includes(report.bundle)) ||
+        (report.line !== undefined && (!report.bundle || !position(report.line))) ||
+        (report.column !== undefined && (!report.line || !position(report.column))) ||
+        (report.originalTraceId !== undefined &&
+          (report.kind !== 'API_5XX' || typeof report.originalTraceId !== 'string' || !uuid.test(report.originalTraceId)))) {
+      throw new Error();
+    }
+  }
+  return data;
+}

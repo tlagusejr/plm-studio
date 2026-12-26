@@ -15,6 +15,7 @@ import { DashboardPage } from './features/pms/dashboard/DashboardPage';
 import { ProjectDetailPage } from './features/pms/projects/ProjectDetailPage';
 import { ProjectsPage } from './features/pms/projects/ProjectsPage';
 import { TicketsPage } from './features/pms/tickets/TicketsPage';
+import { ClientErrorBoundary, ClientErrorSession } from './observability/ClientErrorBoundary';
 import { AppShell } from './shell/AppShell';
 
 // D의 bom-view는 통합 단계에서 합쳐진다. 동적 import로 두어 C 단독 테스트에서
@@ -91,7 +92,10 @@ export const AppRoutes: React.FC = () => (
 
 export const App: React.FC = () => (
   <SessionProvider>
-    <AppRoutes />
+    <ClientErrorSession />
+    <ClientErrorBoundary>
+      <AppRoutes />
+    </ClientErrorBoundary>
   </SessionProvider>
 );
 
