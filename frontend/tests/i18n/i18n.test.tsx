@@ -150,3 +150,30 @@ describe('공통 화면 번역', () => {
     expect(screen.getByRole('button', { name: '비밀번호 변경' })).toBeInTheDocument();
   });
 });
+
+describe('프로젝트 선택기의 미저장 확인 창', () => {
+  it.each(['visible', 'hidden', 'moved'])('닫을 때 선택기와 현재 초점을 확인한다 (%s)', async (state) => {
+    const user = userEvent.setup();
+    stubFetch(({ apiPath }) => {
+      if (apiPath === '/projects') return jsonResponse({ items: [{ id: 'p1', code: 'TEST', name: '합성 프로젝트' }] });
+      if (apiPath === '/admin/settings') return jsonResponse({ items: [
+        { key: 'UPLOAD_POLICY_NOTICE', description: '안내', value: '', valueType: 'STRING', isPublic: true, version: 1 },
+      ] });
+    }, { users: [{ id: 'admin', login: 'admin', displayName: '관리자', systemRole: 'ADMIN' }] });
+    renderApp('/admin/settings', 'admin');
+    const input = await screen.findByLabelText('안내');
+    await user.type(input, '초안');
+    const select = screen.getByTestId('global-project-select');
+    await user.selectOptions(select, 'p1');
+    expect(await screen.findByTestId('unsaved-stay-btn')).toHaveFocus();
+    // jsdom은 반응형 CSS로 숨긴 요소에도 초점을 주므로 브라우저의 복귀 실패를 모사한다.
+    if (state !== 'visible') vi.spyOn(select, 'focus').mockImplementation(() => {
+      if (state === 'moved') input.focus();
+    });
+    await user.keyboard('{Escape}');
+    const home = screen.getByRole('link', { name: 'PLM Studio' });
+    expect(state === 'visible' ? select : state === 'hidden' ? home : input).toHaveFocus();
+    expect(input).toHaveValue('초안');
+    expect(select).toHaveValue('');
+  });
+});

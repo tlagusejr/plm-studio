@@ -288,6 +288,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <select
               id="global-project-select"
               data-testid="global-project-select"
+              data-focus-stand-in="shell-home-link"
               value={activeProjectId}
               onChange={(e) => handleProjectSelect(e.target.value)}
               className="h-8 bg-[#f4f4f4] border border-[#e0e0e0] px-2.5 text-xs text-[#161616] max-w-[220px] truncate"

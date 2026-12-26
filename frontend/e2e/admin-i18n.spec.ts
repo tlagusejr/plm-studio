@@ -67,3 +67,41 @@ for (const locale of ['ko', 'en'] as const) {
     });
   }
 }
+
+for (const locale of ['ko', 'en'] as const) {
+  test(`프로젝트 선택 후 창을 닫으면 현재 폭에 맞게 초점과 초안을 유지한다 (${locale})`, async ({ page }) => {
+    await page.addInitScript((code) => {
+      sessionStorage.setItem('plm_studio_demo_user', 'admin');
+      localStorage.setItem('plm_studio_locale', code);
+    }, locale);
+    await page.goto('/admin/settings');
+    const input = page.locator('#UPLOAD_POLICY_NOTICE');
+    const draft = `${await input.inputValue()} 초안`;
+    await input.fill(draft);
+    const select = page.getByTestId('global-project-select');
+    await expect(select.locator('option').nth(1)).toBeAttached();
+    const home = page.locator('#shell-home-link');
+    const stay = page.getByTestId('unsaved-stay-btn');
+    for (const [key, widths] of [
+      ['Escape', [1440]],
+      ['Enter', [375, 1440]],
+      ['Escape', [375]],
+      ['Enter', [375]],
+    ] as const) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await select.focus();
+      await select.selectOption({ index: 1 });
+      await expect(page.getByRole('dialog', { name: LABELS[locale].dialog })).toBeVisible();
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(select).toBeVisible({ visible: width === 1440 });
+        await expect(stay).toBeFocused();
+      }
+      await page.keyboard.press(key);
+      await expect(widths.at(-1) === 375 ? home : select).toBeFocused();
+      await expect(input).toHaveValue(draft);
+      await expect(select).toHaveValue('');
+      await expect(page).toHaveURL(/\/admin\/settings$/);
+    }
+  });
+}
