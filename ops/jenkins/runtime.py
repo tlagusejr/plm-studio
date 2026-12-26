@@ -95,15 +95,28 @@ def ingest(sha, build, slot):
     return row
 
 
+def chunks(row):
+    for name, expected in row["manifest"]["files"].items():
+        if name.startswith("web/assets/"):
+            yield Path(name.removeprefix("web/")), expected
+
+
 def assets(row, publish=False):
-    with zipfile.ZipFile(archive(row)) as bundle:
-        for name, expected in row["manifest"]["files"].items():
-            if name.startswith("web/assets/"):
-                path = Path(name.removeprefix("web/"))
-                if publish and not path.exists():
-                    atomic(path, bundle.read(name), public=True)
-                require(release.digest(release.read_artifact(path)) == expected,
-                        "missing or conflicting retained chunk")
+    # The retained manifest is sufficient to verify the cache even if the ZIP is lost.
+    if publish:
+        with zipfile.ZipFile(archive(row)) as bundle:
+            for path, _ in chunks(row):
+                if not path.exists():
+                    atomic(path, bundle.read("web/" + path.as_posix()), public=True)
+    for path, expected in chunks(row):
+        require(release.digest(release.read_artifact(path)) == expected,
+                "missing or conflicting retained chunk")
+
+
+def probe_chunks(row, port, direct=False):
+    for path, expected in chunks(row):
+        data = request(port, "/" + path.as_posix(), row if direct else None)
+        require(release.digest(data) == expected, "wrong chunk")
 
 
 def request(port, path, row=None, status=200):
@@ -131,10 +144,7 @@ def probe(row, proxy=False, adjacent=None):
     require(release.digest(index) == row["manifest"]["files"]["web/index.html"], "wrong index")
     for item in (row, adjacent):
         if item:
-            for name, expected in item["manifest"]["files"].items():
-                if name.startswith("web/assets/"):
-                    data = request(port, name[3:], None if proxy else row)
-                    require(release.digest(data) == expected, "wrong chunk")
+            probe_chunks(item, port, direct=not proxy)
 
 
 def config(row):
@@ -246,6 +256,9 @@ class Runtime:
         for kind in ("app", "web"):
             self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                          "--force-recreate", kind + "-" + slot)
+
+    def served_assets(self, row):
+        probe_chunks(row, PORT["proxy"])
 
     def proxy(self):
         info, = json.loads(self.docker("inspect", self.container("proxy")))

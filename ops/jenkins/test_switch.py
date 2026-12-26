@@ -169,6 +169,87 @@ class SwitchTest(unittest.TestCase):
         self.assertIsNone(self.state()["previous"])
         self.assertEqual(self.host.start.call_count, 2)
 
+    def damage_after_reload(self, path):
+        self.first()
+        old = sw.LIVE.read_bytes()
+        self.approve("next", OTHER, 2)
+        original = []
+
+        def damage(label, _):
+            if label.startswith("실제 기존 화면"):
+                original.append(path.read_bytes())
+                path.write_bytes(b"damaged")
+
+        with patch.object(sw, "confirm", side_effect=damage), self.assertRaises(ValueError):
+            sw.run(self.host, "deploy", "next", OTHER, 2)
+        self.assertEqual(self.state()["active"]["commit"], SHA)
+        self.assertIsNone(self.state()["previous"])
+        self.assertNotIn("next", self.state()["jobs"])
+        self.assertEqual(path.read_bytes(), b"damaged")
+        return old, original[0]
+
+    def candidate_damage(self, path, failed, intact):
+        old, original = self.damage_after_reload(path)
+        self.assertEqual(sw.LIVE.read_bytes(), old)
+        pending = self.state()["pending"]
+        self.assertEqual(pending["phase"], "restored")
+        report = pending["recovery"][-1]
+        self.assertEqual(report[failed], "failed")
+        self.assertEqual(report[intact], "verified")
+        self.assertEqual(report["postcheck"], "pending")
+        with self.assertRaises(ValueError):
+            sw.run(self.host, "resume", "next")
+        self.assertEqual(path.read_bytes(), b"damaged")
+        path.rename(Path("quarantined"))
+        path.write_bytes(original)
+        sw.run(self.host, "resume", "next")
+        job = self.state()["jobs"]["next"]
+        self.assertEqual(job["status"], "restored")
+        self.assertEqual(job["recovery"][0], report)
+        self.assertEqual(job["recovery"][-1]["postcheck"], "verified")
+        self.assertEqual(Path("quarantined").read_bytes(), b"damaged")
+        self.assertEqual(self.host.route.call_count, 3)
+        self.assertEqual(self.host.start.call_count, 2)
+
+    def test_candidate_only_chunk_does_not_block_safe_route(self):
+        self.candidate_damage(Path("assets", OTHER + ".js"), "candidateAssets", "candidateArchive")
+
+    def test_candidate_only_archive_does_not_invalidate_served_chunks(self):
+        self.candidate_damage(Path("releases", OTHER + "-2.zip"), "candidateArchive", "candidateAssets")
+
+    def test_damaged_shared_chunk_blocks_route_change(self):
+        old, _ = self.damage_after_reload(Path("assets/child.js"))
+        self.assertNotEqual(sw.LIVE.read_bytes(), old)
+        self.assertEqual(self.state()["pending"]["phase"], "armed")
+        self.assertEqual(self.host.route.call_count, 2)
+
+    def test_damaged_old_only_chunk_blocks_route_change(self):
+        old, _ = self.damage_after_reload(Path("assets", SHA + ".js"))
+        self.assertNotEqual(sw.LIVE.read_bytes(), old)
+        self.assertEqual(self.state()["pending"]["phase"], "armed")
+
+    def test_proxy_missing_old_asset_prevents_automatic_restore(self):
+        self.host.served_assets.side_effect = ValueError("old asset unavailable on proxy")
+        old, _ = self.damage_after_reload(Path("assets", OTHER + ".js"))
+        self.assertNotEqual(sw.LIVE.read_bytes(), old)
+        self.assertEqual(self.state()["pending"]["phase"], "armed")
+        self.assertEqual(self.host.served_assets.call_args.args[0]["commit"], SHA)
+
+    def test_approval_withdrawn_at_postcheck_blocks_automatic_restore(self):
+        self.first()
+        self.approve("next", OTHER, 2)
+
+        def withdraw(label, _):
+            if label.startswith("실제 기존 화면"):
+                self.approve("next", OTHER, 2, "no-rewind")
+
+        with patch.object(sw, "confirm", side_effect=withdraw), self.assertRaises(ValueError):
+            sw.run(self.host, "deploy", "next", OTHER, 2)
+        pending = self.state()["pending"]
+        self.assertEqual(sw.LIVE.read_bytes(), rt.config(pending["target"]))
+        self.assertEqual(pending["phase"], "armed")
+        self.assertEqual(self.host.route.call_count, 2)
+
     def test_interrupted_reload_requires_safe_resume(self):
         self.first()
         old = sw.LIVE.read_bytes()

@@ -91,10 +91,33 @@ def check(host, row):
 def finish(state, status):
     job = state.pop("pending")
     state["jobs"][job["id"]] = dict(args=job["args"], status=status, completed=time.time_ns())
+    if "recovery" in job:
+        state["jobs"][job["id"]]["recovery"] = job["recovery"]
     if status == "promoted":
         state["jobs"][job["id"]]["release"] = job["target"]
     save(state)
     event(status)
+
+
+def recovery_report(host, state):
+    job = state["pending"]
+    target = job["target"]
+    report = dict(at=time.time_ns(), postcheck="pending")
+    job.setdefault("recovery", []).append(report)
+    # A damaged archive and a broken open browser are different incidents.
+    # Neither is a reason to leave new requests on a failed candidate.
+    for key, checks in (("candidateAssets", (rt.assets, host.served_assets)),
+                        ("candidateArchive", (rt.verify,))):
+        try:
+            for check_material in checks:
+                check_material(target)
+            report[key] = "verified"
+        except Exception:
+            report[key] = "failed"
+            event(key + "-failed")
+    save(state)
+    require("failed" not in report.values(), "route restored, recovery checks incomplete")
+    return report
 
 
 def recover(host, state):
@@ -122,7 +145,8 @@ def recover(host, state):
             "unknown routing state")
     permit(job)
     check(host, old)
-    rt.assets(job["target"])
+    if old:
+        host.served_assets(old)
     permit(job)
     if job["phase"] != "restored":
         host.route(saved)
@@ -130,9 +154,15 @@ def recover(host, state):
         job["phase"] = "restored"
         save(state)
     require(LIVE.read_bytes() == saved, "restored route changed")
-    stable(old, job["target"])
+    stable(old)
+    recovery_report(host, state)
     confirm("복귀 세션·저장·감사·양쪽 파일·로그·진행 요청 완료 확인", job["id"])
     host.drained(job["target"]["slot"])
+    check(host, old)
+    rt.probe(old, True)
+    report = recovery_report(host, state)
+    permit(job)
+    report["postcheck"] = "verified"
     finish(state, "restored")
 
 
