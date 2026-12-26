@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PublicSettingsProvider } from '../../src/context/PublicSettingsContext';
 import type { MbomSourceDiff } from '../../src/api/types';
 import { PdmBomBrowser } from '../../src/features/pdm/bom/PdmBomBrowser';
 import { MbomSourceDiffPanel } from '../../src/features/pdm/bom/MbomSourceDiffPanel';
@@ -223,6 +224,33 @@ describe('MBOM 원본 비교 패널', () => {
     expect(screen.getByTestId('pdm-mbom-source-diff-entry-b-20')).toBeInTheDocument();
     expect(screen.queryByTestId('pdm-mbom-source-diff-entry-b-21')).not.toBeInTheDocument();
     expect(screen.getByTestId('pdm-mbom-source-diff-load-more')).toHaveTextContent('더 보기 (5건 남음)');
+  });
+
+  it('공개 설정이 10이면 45건 중 10건을 보이고 더 보기·다시 비교·대상 전환에 같은 건수를 쓴다', async () => {
+    const entries = Array.from({ length: 45 }, (_, i) => ({
+      sourceLineKey: String(i), kinds: ['ADDED' as const], before: null, after: makeLine({ sortNo: i }), lineKeys: [],
+    }));
+    const requests = install(
+      () => jsonResponse({ scopeVersion: 9, item: result({ entries }) }),
+      (req) => req.apiPath === '/settings/public' ? jsonResponse({ UI_DEFAULT_PAGE_SIZE: 10 }) : undefined,
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<PublicSettingsProvider>{panel()}</PublicSettingsProvider>);
+    const visible = () => screen.getAllByTestId(/^pdm-mbom-source-diff-entry-/).map((row) => row.dataset.testid);
+    await screen.findByText('10 / 45건 표시 중');
+    const more = screen.getByRole('button', { name: '더 보기 (35건 남음)' });
+    more.focus();
+    await user.keyboard('{Enter}');
+    expect(visible()).toEqual(entries.slice(0, 20).map((row) => `pdm-mbom-source-diff-entry-${row.sourceLineKey}`));
+    expect(requests.filter((req) => req.pathname === DIFF)).toHaveLength(1);
+    await user.click(screen.getByTestId('pdm-mbom-source-diff-reload'));
+    await screen.findByText('10 / 45건 표시 중');
+    await user.click(screen.getByTestId('pdm-mbom-source-diff-load-more'));
+    await user.selectOptions(screen.getByTestId('pdm-mbom-source-diff-target'), 'e-b1');
+    await screen.findByText('10 / 45건 표시 중');
+    expect(visible()).toHaveLength(10);
+    expect(requests.filter((req) => req.apiPath === '/settings/public')).toHaveLength(1);
+    expect(requests.filter((req) => req.pathname === DIFF)).toHaveLength(3);
   });
 
   it('개정 전환과 재조회 뒤 늦게 도착한 이전 비교 응답은 폐기한다', async () => {

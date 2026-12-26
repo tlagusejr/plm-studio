@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { PublicSettingsProvider } from '../../src/context/PublicSettingsContext';
 import { PdmDocumentsPage } from '../../src/features/pdm/documents/PdmDocumentsPage';
 import type { DocumentFile, DocumentVersion, PdmDocument } from '../../src/api/types';
 import {
@@ -39,7 +40,9 @@ describe('Document checkout/checkin/history flows', () => {
     const checkinCalls: Array<{ ifMatch: string | null; fileName: string; note: string | null; size: number }> = [];
     const downloadCalls: string[] = [];
 
+    const notice = '<b>파일 안내</b>\n'.padEnd(1000, 'x');
     const handle = async (req: MockRequest): Promise<Response | undefined> => {
+      if (req.apiPath === '/settings/public') return jsonResponse({ UPLOAD_POLICY_NOTICE: notice, UI_DEFAULT_PAGE_SIZE: '잘못된 형식' });
       const base = '/api/v1/pdm/scopes/scope-1';
       if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [SCOPE] });
       if (req.pathname === `${base}/documents` && req.method === 'GET') {
@@ -128,7 +131,7 @@ describe('Document checkout/checkin/history flows', () => {
     Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true });
     removeBlobUrlMocksAfterTest();
 
-    renderWithProviders(<PdmDocumentsPage />, {
+    renderWithProviders(<PublicSettingsProvider><PdmDocumentsPage /></PublicSettingsProvider>, {
       entries: ['/pdm/documents?scope=scope-1&doc=doc-1'],
       login: 'pm',
     });
@@ -162,6 +165,11 @@ describe('Document checkout/checkin/history flows', () => {
     const bigFile = new File(['x'], 'big.bin', { type: 'application/octet-stream' });
     Object.defineProperty(bigFile, 'size', { value: 20 * 1024 * 1024 + 1 });
     const fileInput = screen.getByTestId('pdm-doc-checkin-file') as HTMLInputElement;
+    expect(fileInput).toHaveAccessibleName('파일 (최대 20MB)');
+    expect(fileInput).toHaveAccessibleDescription(notice);
+    const help = document.getElementById(fileInput.getAttribute('aria-describedby')!)!;
+    expect(help.textContent).toBe(notice);
+    expect(help.querySelector('b')).toBeNull();
     await user.upload(fileInput, bigFile);
     await user.click(screen.getByTestId('pdm-doc-checkin-submit'));
     expect(await screen.findByTestId('pdm-doc-validation-error')).toHaveTextContent('FILE_TOO_LARGE');

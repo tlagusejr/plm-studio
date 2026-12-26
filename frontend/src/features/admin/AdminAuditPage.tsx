@@ -3,6 +3,7 @@ import { adminApi } from '../../api/admin';
 import { formatUtcDateTime, SYSTEM_ROLE_LABELS } from '../../api/labels';
 import type { AdminAuditList, AdminUserList, Audit } from '../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, TableScroll } from '../../components/CarbonUI';
+import { useVisibleRows } from '../../context/PublicSettingsContext';
 import { useSession } from '../../context/SessionContext';
 import { useScopedQuery } from '../../hooks';
 import { toDisplayError } from '../pdm/common/pdmHelpers';
@@ -79,6 +80,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   };
   const loading = auditQuery.status === 'loading' || usersQuery.status === 'loading';
   const items = auditQuery.data?.items;
+  const { visibleCount, showMore } = useVisibleRows();
 
   return (
     <div className="space-y-4" data-testid="admin-audit-page">
@@ -117,7 +119,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
                 </tr>
               </thead>
               <tbody>
-                {items.map((audit) => (
+                {items.slice(0, visibleCount).map((audit) => (
                   <tr key={audit.id} className="border-b border-[#e0e0e0]" data-testid={`admin-audit-row-${audit.id}`}>
                     <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">{formatUtcDateTime(audit.occurredAt)}</td>
                     <td className="cell-name py-3 px-4">{nameOf(audit.actorId)}</td>
@@ -129,6 +131,14 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
             </table>
           </TableScroll>
         )
+      )}
+      {!loading && items && items.length > visibleCount && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-[#525252]">{visibleCount} / {items.length}건 표시 중</p>
+          <Button variant="tertiary" size="sm" onClick={showMore}>
+            더 보기 ({items.length - visibleCount}건 남음)
+          </Button>
+        </div>
       )}
     </div>
   );

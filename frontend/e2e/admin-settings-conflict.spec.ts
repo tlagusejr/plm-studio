@@ -5,7 +5,7 @@ import { assertNoPageHorizontalOverflow, attachRuntimeErrorTracker, uniqueProjec
 
 const VISUAL_DIR = path.join('test-results', 'visual', 'admin');
 const ADMIN = { 'X-Demo-User': 'admin' };
-// 다른 E2E 화면에 나타나지 않는 항목만 바꾼다.
+// 바꾼 공개 설정은 각 테스트가 끝나면 원래 값으로 돌린다.
 const TEXT: SettingKey = 'UPLOAD_POLICY_NOTICE';
 const OTHER: SettingKey = 'SESSION_IDLE_NOTICE';
 const SIZE: SettingKey = 'UI_DEFAULT_PAGE_SIZE';
@@ -176,4 +176,111 @@ test('E2E 페이지 크기 037은 37로 정리하고 값이 바뀔 때만 한 �
   await expect(page).toHaveURL(/\/admin\/cache$/);
   expect(puts).toHaveLength(1);
   expect((await read(request))[SIZE]).toMatchObject({ value: 37, version: version + 1 });
+});
+
+test('E2E 체크인 안내는 이미 연 일반 사용자 화면을 새로고침할 때 반영하고 빈 값은 설명을 제거한다', async ({ page, context, request }) => {
+  const headers = { 'X-Demo-User': 'pm' };
+  const created = await request.post('/api/v1/pdm/scopes', {
+    headers, data: { code: uniqueProjectCode('DOC'), name: '파일 안내 확인' },
+  });
+  expect(created.status()).toBe(201);
+  const scope = await created.json();
+  const document = await request.post(`/api/v1/pdm/scopes/${scope.id}/documents`, {
+    headers: { ...headers, 'If-Match': `"${scope.scopeVersion}"` },
+    data: { number: uniqueProjectCode('FILE'), title: '조립 설명서' },
+  });
+  expect(document.ok()).toBe(true);
+  const { result } = await document.json();
+  await write(request, TEXT, '');
+  const reader = await context.newPage();
+  const errors = attachRuntimeErrorTracker(reader);
+  let reads = 0;
+  reader.on('request', (req) => {
+    if (req.url().endsWith('/settings/public')) reads++;
+  });
+  await reader.addInitScript(() => sessionStorage.setItem('plm_studio_demo_user', 'pm'));
+  await reader.goto(`/pdm/documents?scope=${scope.id}&doc=${result.id}`);
+  await reader.getByTestId('pdm-doc-checkout-btn').click();
+  const file = reader.getByTestId('pdm-doc-checkin-file');
+  await expect(file).toBeVisible();
+  await expect(file).not.toHaveAttribute('aria-describedby');
+  await openSettings(page);
+  const message = '<b>공개용 파일만 선택하세요.</b>\n'.padEnd(1000, 'x');
+  await input(page, TEXT).fill(message);
+  await expect(form(page, TEXT)).toContainText('1000 / 1000자');
+  await input(page, TEXT).press('Tab');
+  await expect(save(page, TEXT)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(form(page, TEXT)).toContainText('저장했습니다.');
+  expect((await read(request))[TEXT].value).toBe(message);
+  await expect(file).not.toHaveAttribute('aria-describedby');
+  expect(reads).toBe(1);
+  await reader.reload();
+  await expect(file).toHaveAccessibleName('파일 (최대 20MB)');
+  await expect(file).toHaveAccessibleDescription(message.replace('\n', ' '));
+  const help = reader.getByTestId('pdm-doc-checkin-form').getByText(/공개용 파일만/);
+  await expect(help).toHaveText(message);
+  await expect(help.locator('b')).toHaveCount(0);
+  for (const width of [1440, 375]) {
+    await reader.setViewportSize({ width, height: 900 });
+    await waitForFontsAndIdle(reader);
+    await assertNoPageHorizontalOverflow(reader);
+    expect(await help.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await reader.screenshot({ path: path.join(VISUAL_DIR, `upload-notice-${width}.png`), fullPage: true });
+  }
+  expect(reads).toBe(2);
+  await saveText(page, '');
+  await expect(form(page, TEXT)).toContainText('저장했습니다.');
+  await expect(help).toBeVisible();
+  await reader.reload();
+  await expect(file).toBeVisible();
+  await expect(file).not.toHaveAttribute('aria-describedby');
+  await expect(help).toHaveCount(0);
+  errors.assertClean();
+});
+
+test('E2E 저장 후 변경 기록에 10건씩 표시하고 더 보기로 서버 순서대로 펼친다', async ({ page, request }) => {
+  for (let size = 11; size <= 22; size++) await write(request, SIZE, size);
+  const errors = attachRuntimeErrorTracker(page);
+  let reads = 0;
+  let audits = 0;
+  let completed = 0;
+  page.on('requestfinished', (req) => {
+    if (req.url().endsWith('/admin/audit')) completed++;
+  });
+  page.on('request', (req) => {
+    if (req.url().endsWith('/settings/public')) reads++;
+    if (req.url().endsWith('/admin/audit')) audits++;
+  });
+  await openSettings(page);
+  await input(page, SIZE).fill('10');
+  await input(page, SIZE).press('Enter');
+  await expect(form(page, SIZE)).toContainText('저장했습니다.');
+  const res = await request.get('/api/v1/admin/audit', { headers: ADMIN });
+  expect(res.ok()).toBe(true);
+  const { items } = (await res.json()) as { items: { id: string }[] };
+  expect(items.length).toBeLessThanOrEqual(200);
+  await page.getByRole('navigation', { name: '관리자 화면' }).getByRole('link', { name: '변경 기록' }).click();
+  const rows = page.getByTestId(/^admin-audit-row-/);
+  await expect(rows).toHaveCount(10);
+  const more = page.getByRole('button', { name: `더 보기 (${items.length - 10}건 남음)` });
+  await expect(more).toBeVisible();
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    await waitForFontsAndIdle(page);
+    await assertNoPageHorizontalOverflow(page);
+    await page.screenshot({ path: path.join(VISUAL_DIR, `audit-page-size-${width}.png`), fullPage: true });
+  }
+  // 개발 모드의 StrictMode는 첫 마운트 요청을 취소한다. 더 보기 전후의 요청 수와 완료 횟수를 구분한다.
+  const initialRequests = audits;
+  await page.getByRole('region', { name: '변경 기록 표' }).press('Tab');
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(rows).toHaveCount(Math.min(20, items.length));
+  expect(await rows.evaluateAll((list) => list.map((row) => row.dataset.testid))).toEqual(
+    items.slice(0, 20).map((row) => `admin-audit-row-${row.id}`),
+  );
+  expect([reads, completed]).toEqual([2, 1]);
+  expect(audits).toBe(initialRequests);
+  errors.assertClean();
 });

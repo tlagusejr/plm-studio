@@ -1,9 +1,9 @@
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { ApiError, toApiError } from '../../api/client';
 import { settingsApi, type SettingKey, type SystemSetting } from '../../api/settings';
 import { Button, ErrorBanner, LoadingState } from '../../components/CarbonUI';
-import { NoticeRefreshContext } from '../../components/NoticeBanner';
+import { usePublicSettings } from '../../context/PublicSettingsContext';
 import { useUnsavedGuard } from '../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../hooks';
 import { useForbidden } from './useForbidden';
@@ -13,9 +13,9 @@ const VISIBILITY_ID = 'settings-visibility';
 /** 저장했을 때 실제로 일어나는 일. 값을 쓰는 화면이 생기면 그 항목의 문구도 함께 바꾼다. */
 const EFFECTS: Record<SettingKey, string> = {
   UI_NOTICE_BANNER: '저장하면 내 화면 위쪽에 바로 나타나고, 다른 사용자에게는 화면을 새로 열 때 보입니다.',
-  UI_DEFAULT_PAGE_SIZE: '지금은 값만 저장됩니다. 목록의 페이지 크기는 바뀌지 않습니다.',
-  UPLOAD_POLICY_NOTICE: '지금은 문구만 저장됩니다. 화면에 표시되지 않고 업로드 정책도 바뀌지 않습니다.',
-  SESSION_IDLE_NOTICE: '지금은 문구만 저장됩니다. 화면에 표시되지 않고 세션 시간도 바뀌지 않습니다.',
+  UI_DEFAULT_PAGE_SIZE: '제조 BOM 원본 비교와 관리자 변경 기록에서 한 번에 표시할 행 수입니다. 더 보기로 나머지 행을 볼 수 있습니다. 조회 상한과 내보내기 범위는 바뀌지 않습니다.',
+  UPLOAD_POLICY_NOTICE: '문서 체크인 파일 선택란에 표시합니다. 20MB 용량 제한과 업로드 정책은 바뀌지 않습니다.',
+  SESSION_IDLE_NOTICE: '실제 로그인 후 화면 상단에서 펼쳐 볼 수 있습니다. 데모에서는 숨깁니다. 세션 만료 시각과 자동 로그아웃 정책은 바뀌지 않습니다.',
 };
 
 /** 037처럼 다르게 적은 같은 수를 한 표기로 맞춘다. 비었거나 소수이거나 범위를 벗어난 값은 그대로 둔다. */
@@ -42,7 +42,7 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
   const numeric = valueType === 'INTEGER';
   const banner = key === 'UI_NOTICE_BANNER';
   const limit = banner ? 300 : 1000;
-  const refreshNotice = useContext(NoticeRefreshContext);
+  const { refresh } = usePublicSettings();
   const [message, setMessage] = useState('');
   /** 마지막 저장에 If-Match로 보낸 버전. 409 뒤에는 이보다 새로운 버전을 읽어야 다시 저장할 수 있다. */
   const [sentVersion, setSentVersion] = useState(-1);
@@ -53,7 +53,12 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
   const draft = useVersionedDraft({ ...target, snapshot: { value: String(setting.value), version: setting.version }, isEqual: numeric ? sameSize : sameText });
   const mutation = useScopedMutation({
     ...target,
-    send: (value: string, version, ctx) => settingsApi.update(key, numeric ? Number(value) : value, version, ctx),
+    send: async (value: string, version, ctx) => {
+      const saved = await settingsApi.update(key, numeric ? Number(value) : value, version, ctx);
+      // 편집기 이탈과 달리 사용자 전환·로그아웃은 세션의 요청 신호를 취소한다.
+      if (!ctx.signal?.aborted) refresh();
+      return saved;
+    },
   });
   useForbidden(onForbidden, mutation.error);
   useUnsavedGuard(draft.dirty, draft.discard);
@@ -85,7 +90,6 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
     const { value, version } = outcome.result;
     draft.markSaved(submitted, { value: String(value), version });
     setMessage('저장했습니다.');
-    if (banner) refreshNotice();
   }
 
   function edit(value: string) {
@@ -95,7 +99,7 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
   }
 
   async function rereadLatest() {
-    if (banner) refreshNotice();
+    refresh();
     await reload();
     setReread(true);
   }
@@ -186,7 +190,8 @@ export const AdminSettingsPage: React.FC<{ onForbidden: () => void }> = ({ onFor
         <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
         <p id={VISIBILITY_ID} className="min-w-0 leading-5">
           <strong>여기에 저장한 값은 로그인한 모든 사용자가 볼 수 있습니다.</strong>{' '}
-          비밀번호나 토큰 같은 비밀값, 개인정보, 내부용 문구를 입력하지 마세요.
+          비밀번호나 토큰 같은 비밀값, 개인정보, 내부용 문구를 입력하지 마세요.{' '}
+          저장하면 내 화면에는 바로 반영됩니다. 다른 사용자는 앱을 다시 열거나 새로고침하면 확인할 수 있습니다.
         </p>
       </div>
       {query.error !== null && (
