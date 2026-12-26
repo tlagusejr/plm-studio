@@ -212,3 +212,138 @@ test('그룹의 충돌 안내에서 두 제출값을 확인한 뒤 명시적으�
   await expect(page.getByTestId('code-group-detail')).toContainText('첫 이름');
   expect(calls).toEqual(['PUT', 'GET', 'PUT', 'GET']);
 });
+
+for (const width of [375, 1440]) {
+  for (const locale of ['ko', 'en']) {
+    for (const target of ['group', 'item']) {
+      for (const create of [false, true]) {
+        for (const lost of [true, false]) {
+          test(`저장 응답 ${lost ? '유실' : '확인'} — ${target} ${create ? '추가' : '수정'} ${width}px ${locale}`, async ({ page, request }) => {
+            await page.setViewportSize({ width, height: 900 });
+            const { group, items, url } = await setup(page, request, locale);
+            const isGroup = target === 'group';
+            const list = isGroup ? groups : items;
+            const path = create ? list : isGroup ? `${groups}/${group.code}` : url;
+            const code = create ? uniqueProjectCode('ZNEW') : isGroup ? group.code : red.code;
+            const nameEn = create ? 'New Name' : isGroup ? group.nameEn : red.nameEn;
+            const edit = isGroup ? 'code-group-edit-btn' : 'code-item-edit-RED';
+            await page.getByTestId(create ? `code-${target}-create-btn` : edit).press('Enter');
+            if (create) {
+              await page.getByTestId('code-editor-code').fill(code);
+              await page.getByTestId('code-editor-nameEn').fill(nameEn);
+            }
+            await page.getByTestId('code-editor-nameKo').fill('제출 이름');
+            const calls: string[] = [];
+            page.on('request', (req) => {
+              const pathname = new URL(req.url()).pathname;
+              if (pathname.startsWith(groups)) calls.push(`${req.method()} ${pathname}`);
+            });
+            let status = 0;
+            await page.route(`**${path}`, async (route) => {
+              const response = await route.fetch();
+              status = response.status();
+              if (lost) await route.abort('connectionreset');
+              else await route.fulfill({ response });
+            }, { times: 1 });
+            await page.keyboard.press('Enter');
+            const summary = page.getByTestId(lost ? 'code-editor-messages' : 'code-save-result');
+            if (lost) await expect(summary.getByRole('alert')).toBeVisible();
+            else await expect(summary).toBeVisible();
+            await page.keyboard.press('Tab');
+            await page.keyboard.type('Second Name');
+            await page.keyboard.press('Tab');
+            await page.keyboard.type('30');
+            await page.keyboard.press('Enter');
+            expect(status).toBe(create ? 201 : 200);
+            const writes = [`${create ? 'POST' : 'PUT'} ${path}`];
+            expect(lost ? calls : calls.filter((call) => !call.startsWith('GET'))).toEqual(writes);
+            const stored = await (await request.get(list, { headers })).json();
+            expect(stored.items.filter((row: { code: string }) => row.code === code)).toMatchObject([
+              { code, nameKo: '제출 이름', nameEn, active: true, version: create ? 0 : 1 },
+            ]);
+            await expect(summary.getByLabel('한국어 이름')).toHaveValue('제출 이름');
+            await expect(summary.getByLabel('영어 이름')).toBeFocused();
+            if (lost) {
+              await expect(summary).not.toContainText('저장하지 못했습니다');
+              await expect(summary.getByRole('alert')).toContainText('저장 결과를 확인할 수 없습니다');
+              await expect(summary).toContainText('목록에서 반영 여부를 확인하세요');
+            } else {
+              await expect(summary).toContainText('저장했습니다');
+            }
+          });
+        }
+      }
+    }
+  }
+}
+
+test('중복 코드 오류 전후에 내 이름과 상대 비교값을 유지하고 다음 충돌에는 이전 비교를 숨긴다', async ({ page, request }) => {
+  const { url } = await setup(page, request);
+  const rival = async (version: number, nameKo: string) => {
+    const res = await request.put(url, { headers: { ...headers, 'If-Match': `"${version}"` }, data: { ...red, nameKo } });
+    expect(res.status()).toBe(200);
+  };
+  await page.getByTestId('code-item-edit-RED').press('Enter');
+  const name = page.getByTestId('code-editor-nameKo');
+  const code = page.getByTestId('code-editor-code');
+  const messages = page.getByTestId('code-editor-messages');
+  const latest = page.getByTestId('code-editor-latest');
+  const reload = page.getByTestId('stale-reload-btn');
+  await name.fill('내 이름');
+  await rival(0, '상대 하나');
+  await name.press('Enter');
+  await reload.press('Enter');
+  await expect(latest).toContainText('상대 하나');
+  await code.fill('BLUE');
+  await code.press('Enter');
+  await expect(messages.getByTestId('api-error-banner')).toBeVisible();
+  await expect(messages).toBeFocused();
+  await expect(messages).not.toContainText('저장 결과를 확인할 수 없습니다');
+  await expect(name).toHaveValue('내 이름');
+  await expect(latest).toContainText('상대 하나');
+  await messages.getByRole('button', { name: '오류 닫기' }).press('Enter');
+  await expect(messages).toBeFocused();
+  await expect(latest).toContainText('상대 하나');
+  await page.keyboard.press('Tab');
+  await expect(code).toBeFocused();
+  await code.fill('RED');
+  await rival(1, '상대 둘');
+  await code.press('Enter');
+  await expect(reload).toBeVisible();
+  await expect(latest).toHaveCount(0);
+  await reload.press('Enter');
+  await expect(latest).toContainText('상대 둘');
+  await expect(latest).not.toContainText('상대 하나');
+  await expect(name).toHaveValue('내 이름');
+});
+
+test('저장 버튼으로 보낸 응답이 유실되면 전송값을 유지하고 직접 재시도한 409를 구분한다', async ({ page, request }) => {
+  const { url, read } = await setup(page, request);
+  const calls: string[] = [];
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname.startsWith(groups)) calls.push(req.method());
+  });
+  await page.getByTestId('code-item-edit-RED').press('Enter');
+  const name = page.getByTestId('code-editor-nameKo');
+  const submit = page.getByTestId('code-editor-submit');
+  const messages = page.getByTestId('code-editor-messages');
+  await name.fill('버튼 제출');
+  await page.route(`**${url}`, async (route) => {
+    await route.fetch();
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  await submit.click();
+  await expect(messages).toContainText('저장 결과를 확인할 수 없습니다');
+  await expect(messages).not.toContainText('다시 시도하세요');
+  await name.fill('새 초안');
+  await expect(messages.getByLabel('한국어 이름')).toHaveValue('버튼 제출');
+  expect(calls).toEqual(['PUT']);
+  await messages.getByRole('button', { name: '오류 닫기' }).press('Enter');
+  await expect(name).toBeFocused();
+  await submit.press('Space');
+  await expect(page.getByTestId('stale-version-banner')).toBeVisible();
+  await expect(messages).not.toContainText('저장 결과를 확인할 수 없습니다');
+  await expect(name).toHaveValue('새 초안');
+  expect(calls).toEqual(['PUT', 'PUT']);
+  expect((await read())[0]).toMatchObject({ ...red, nameKo: '버튼 제출', version: 1 });
+});

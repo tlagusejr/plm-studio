@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Lock, Plus } from 'lucide-react';
+import { ApiError } from '../../api/client';
 import { codesApi, type CodeGroup, type CodeItem, type GroupInput, type ItemInput } from '../../api/codes';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
 import { useScopedMutation, useScopedQuery } from '../../hooks';
@@ -469,7 +470,7 @@ const CodeEditorModal: React.FC<{
 }> = ({ editor, saved, pending, error, loadingLatest, latestError, onLoadLatest, onSave, onDismissError, onClose }) => {
   /** 직접 고친 칸만 담는다. 고치지 않은 칸은 최신 상태를 불러오면 그 값을 따라가 남의 변경을 되돌리지 않는다. */
   const [draft, setDraft] = useState<Partial<Values>>({});
-  const [submitted, setSubmitted] = useState<Write | null>(null);
+  const [submission, setSubmission] = useState<{ input: Write; review: boolean } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [previous, setPrevious] = useState<Values | null>(null);
   const base = baseValues(editor);
@@ -477,7 +478,10 @@ const CodeEditorModal: React.FC<{
   const creating = !editor.base;
   const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
   const stale = isStaleVersion(error);
-  const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError;
+  // 연결이 끊겨도 서버에서는 이미 저장했을 수 있다. 이때는 버튼으로 보낸 값도 확인할 수 있게 한다.
+  const unconfirmed = error instanceof ApiError && error.status === 0;
+  const submitted = submission?.review || unconfirmed ? submission?.input : null;
+  const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError && !unconfirmed;
   // 둘 다 고친 칸. 저장하면 다른 사람의 값을 덮으므로 그 값을 보여 준다.
   const overlapping = previous
     ? FIELDS[editor.kind].filter((f) => draft[f] !== undefined && base[f] !== previous[f] && base[f] !== draft[f])
@@ -504,7 +508,7 @@ const CodeEditorModal: React.FC<{
     setFormError(problem);
     if (problem) return;
     const input = toWrite(editor, values);
-    setSubmitted(review ? input : null);
+    setSubmission({ input, review });
     onSave(input, review);
   };
 
@@ -531,24 +535,27 @@ const CodeEditorModal: React.FC<{
     >
       <div ref={messageRef} tabIndex={-1} className="space-y-4 empty:hidden focus:outline-none" data-testid="code-editor-messages">
         {pending && <p role="status">저장 중입니다. 완료될 때까지 입력할 수 없습니다.</p>}
-        {submitted && !pending && <p>저장하지 못했습니다. 아래는 제출한 이름입니다. 읽기 전용입니다.</p>}
+        {submitted && !pending && <p>제출한 이름입니다. 읽기 전용입니다.</p>}
         {submitted && <SubmittedNames key="names" value={submitted.body} />}
         <ErrorBanner error={formError} />
         <ErrorBanner
-          error={toDisplayError(error)}
+          error={unconfirmed
+            ? '저장 결과를 확인할 수 없습니다. 다시 저장하기 전에 목록에서 반영 여부를 확인하세요.'
+            : toDisplayError(error)}
           onReload={() => {
-            setSubmitted(null);
+            setSubmission(null);
             setPrevious((prev) => prev ?? base);
             onLoadLatest();
           }}
           onDismiss={stale ? undefined : () => {
-            setSubmitted(null);
+            setSubmission(null);
             onDismissError();
+            if (!previous) document.getElementById('code-editor-nameKo')?.focus();
           }}
         />
         {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
         {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
-        {latestLoaded && !pending && !error && (
+        {latestLoaded && !pending && (
           <div role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1" data-testid="code-editor-latest">
             <p>최신 상태를 불러왔습니다. 직접 고친 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.</p>
             {overlapping.map((f) => (
