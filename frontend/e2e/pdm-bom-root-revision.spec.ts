@@ -165,3 +165,52 @@ for (const width of [1440, 375]) {
     tracker.assertClean();
   });
 }
+
+test('기존 루트 A.1을 다시 선택하면 다른 창에서 A.2로 수정한 뒤에도 새 반복에는 A.1을 쓴다', async ({ page, request }, testInfo) => {
+  const tracker = attachRuntimeErrorTracker(page);
+  const { id, write, part, bomAt } = await createScope(request);
+  const root = await part('재선택 조립품');
+  const a1 = root.revision.revisionId;
+  const bom = await write<BomDetail>('post', '/boms', { rootPartId: root.id, rootPartRevisionId: a1 });
+  const next = await write<Part>('post', `/parts/${root.id}/revisions`, { change: 'NEW_ITERATION' });
+  const a2 = next.revision.revisionId;
+  await page.goto('/dashboard');
+  await switchDemoUser(page, 'engineer');
+  await page.goto(`/pdm/bom?scope=${id}&bom=${bom.id}`);
+  await page.getByTestId('pdm-bom-new-iteration-btn').press('Enter');
+  const dialog = page.getByTestId('pdm-bom-revision-modal');
+  const picker = dialog.getByRole('combobox', { name: '루트 품목 개정' });
+  const note = dialog.getByTestId('pdm-bom-revision-note');
+  await expect(picker).toHaveValue(a1);
+  await picker.selectOption(a2);
+  await expect(picker).toHaveValue(a2);
+  await picker.selectOption(a1);
+  await note.fill('기존 루트 유지');
+
+  const changed = await write<BomDetail>('put', `/boms/${bom.id}`, { rootPartRevisionId: a2, lines: [] });
+  expect(changed.rootPartRevisionId).toBe(a2);
+  const create = async () => {
+    const [res] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/boms/${bom.id}/revisions`)),
+      dialog.getByTestId('pdm-bom-revision-confirm').press('Enter'),
+    ]);
+    expect(res.request().postDataJSON()).toEqual({ change: 'NEW_ITERATION', rootPartRevisionId: a1, note: '기존 루트 유지' });
+    return res;
+  };
+  expect((await create()).status()).toBe(409);
+  await expect(dialog.getByTestId('stale-version-banner')).toBeVisible();
+  await expect(dialog).toContainText('기존 루트(최신) A.2 · 선택한 루트 A.1');
+  await expect(picker).toHaveValue(a1);
+  await expect(note).toHaveValue('기존 루트 유지');
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
+    await assertNoPageHorizontalOverflow(page);
+    await page.screenshot({ path: testInfo.outputPath(`reselect-${width}.png`) });
+  }
+  const created = await create();
+  expect(created.status()).toBe(201);
+  const { result } = (await created.json()) as { result: BomDetail };
+  expect(await bomAt(result)).toMatchObject({ rootPartRevisionId: a1, revision: { iteration: 2, note: '기존 루트 유지' } });
+  expect((await bomAt(bom)).rootPartRevisionId).toBe(a2);
+  tracker.assertClean();
+});

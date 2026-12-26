@@ -39,15 +39,16 @@ export function BomRootRevisionSelect({
         onChange={(event) => {
           const id = event.target.value;
           const revision = revisions.find((rev) => rev.revisionId === id);
-          if (id === currentId) onSelect(null);
-          else if (revision) onSelect(revision);
+          // 목록에서 기존 루트를 다시 고른 것도 명시적 선택이다. 목록 밖의 기본값만 BOM을 따른다.
+          if (revision) onSelect(revision);
+          else if (id === currentId) onSelect(null);
         }}
       >
-        {invalid && selected && selected.revisionId !== currentId && (
+        {invalid && selected && (
           <option disabled value={selected.revisionId}>{label(selected)} · 선택한 개정</option>
         )}
-        {!revisions.some((rev) => rev.revisionId === currentId) && (
-          <option value={currentId}>{currentLabel} · 기존</option>
+        {selected?.revisionId !== currentId && !revisions.some((rev) => rev.revisionId === currentId) && (
+          <option value={currentId}>{currentLabel} · BOM 기본값 따르기</option>
         )}
         <BomRevisionOptions revisions={revisions} />
       </select>
@@ -58,6 +59,8 @@ export function BomRootRevisionSelect({
           <>기존 {currentLabel} · {status === 'error' ? '개정 목록을 불러오지 못했습니다.' : '개정 목록이 비어 있습니다.'}</>
         ) : latest.revisionId !== currentId ? (
           <>기존 {currentLabel} · 최신 {label(latest)}. 선택한 루트가 미발행 상태라면 BOM과 같은 ECO에 넣으세요.</>
+        ) : selected && !invalid && selected.revisionId !== currentId ? (
+          <>기존 루트(최신) {currentLabel} · 선택한 루트 {label(selected)}</>
         ) : (
           <>기존 {currentLabel} · 최신 개정입니다.</>
         )}

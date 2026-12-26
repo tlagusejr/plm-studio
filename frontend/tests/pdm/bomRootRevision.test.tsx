@@ -33,6 +33,7 @@ async function setup(released = false) {
   const current = released ? { ...a2, state: 'RELEASED' as const } : a1;
   const state = {
     version: 5,
+    root: current,
     revisions: released ? [b1, current, a1] : [a2, current],
     fail: false,
     gate: null as Promise<void> | null,
@@ -43,13 +44,13 @@ async function setup(released = false) {
     const path = req.pathname.replace(/^\/api\/v1\/pdm\/scopes\/scope-[12]/, '');
     const item = (value: unknown) => jsonResponse({ scopeVersion: state.version, item: value });
     const bom = makeBomDetail({
-      rootPartRevisionId: current.revisionId,
+      rootPartRevisionId: state.root.revisionId,
       ownerId: `u-${req.demoUser}`,
       revision: makeRevision({ state: current.state }),
     });
     if (path === '/boms/bom-1') return item(bom);
     if (path === '/boms/bom-1/tree') return item(makeBomTree());
-    if (path === '/parts/part-root') return item(makePart({ id: 'part-root', revision: current }));
+    if (path === '/parts/part-root') return item(makePart({ id: 'part-root', revision: state.root }));
     if (path === '/parts/part-root/revisions') {
       reads.push(req);
       const response = state.fail ? apiErrorResponse(503, 'UNAVAILABLE')
@@ -121,6 +122,74 @@ it('조회 실패와 빈 목록에서는 기존 루트를 표시하고 재시도
   await screen.findByText(/기존 A\.1.*최신 A\.2/);
   expect(picker()).toBeEnabled();
   expect(posts).toHaveLength(0);
+});
+
+it.each([
+  { action: '미조작', reselect: false, expected: a2 },
+  { action: '기존 A.1 재선택', reselect: true, expected: a1 },
+])('409 후 BOM 루트가 A.2로 바뀌었을 때 $action 상태와 메모를 유지한다', async ({ reselect, expected }) => {
+  const { user, state, open, posts } = await setup();
+  await open();
+  await screen.findByText(/기존 A\.1.*최신 A\.2/);
+  if (reselect) {
+    await user.selectOptions(picker(), a2.revisionId);
+    await user.selectOptions(picker(), a1.revisionId);
+  }
+  await user.type(note(), '루트 확인');
+  state.root = a2;
+  state.version++;
+  await user.click(confirm());
+  await screen.findByText(reselect ? /기존 루트\(최신\) A\.2.*선택한 루트 A\.1/ : /기존 A\.2.*최신 개정입니다/);
+  expect(picker()).toHaveValue(expected.revisionId);
+  expect(note()).toHaveValue('루트 확인');
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body.rootPartRevisionId).toBe(a1.revisionId);
+  await user.click(confirm());
+  expect(posts.map((req) => req.ifMatch)).toEqual(['"5"', '"6"']);
+  expect(posts[1].body).toEqual({ change: 'NEW_ITERATION', rootPartRevisionId: expected.revisionId, note: '루트 확인' });
+});
+
+it('다시 선택한 기존 A.1이 409 후 목록에서 사라지면 새 기본값 A.2로 저장하지 않는다', async () => {
+  const { user, state, open, posts } = await setup();
+  await open();
+  await screen.findByText(/기존 A\.1.*최신 A\.2/);
+  await user.selectOptions(picker(), a2.revisionId);
+  await user.selectOptions(picker(), a1.revisionId);
+  await user.type(note(), '재확인');
+  state.root = a2;
+  state.revisions = [a2];
+  state.version++;
+  await user.click(confirm());
+  await screen.findByText(/선택한 A\.1 개정을 확인할 수 없습니다/);
+  expect(picker()).toHaveValue(a1.revisionId);
+  expect(confirm()).toBeDisabled();
+  expect(note()).toHaveValue('재확인');
+  expect(posts).toHaveLength(1);
+  state.revisions = [a2, a1];
+  await user.click(screen.getByRole('button', { name: '개정 목록 다시 조회' }));
+  await waitFor(() => expect(confirm()).toBeEnabled());
+  expect(picker()).toHaveValue(a1.revisionId);
+  await user.click(confirm());
+  expect(posts[1].body.rootPartRevisionId).toBe(a1.revisionId);
+});
+
+it('다시 선택한 A.1이 서버 기본값과 같아도 조회 실패 시 선택을 재검증한다', async () => {
+  const { user, state, open, posts } = await setup();
+  await open();
+  await screen.findByText(/기존 A\.1.*최신 A\.2/);
+  await user.selectOptions(picker(), a2.revisionId);
+  await user.selectOptions(picker(), a1.revisionId);
+  state.fail = true;
+  state.version++;
+  await user.click(confirm());
+  await screen.findByText(/선택한 A\.1 개정을 확인할 수 없습니다/);
+  expect(picker()).toHaveDisplayValue('A.1 · 선택한 개정');
+  expect(confirm()).toBeDisabled();
+  expect(posts).toHaveLength(1);
+  state.fail = false;
+  await user.click(screen.getByRole('button', { name: '개정 목록 다시 조회' }));
+  await waitFor(() => expect(confirm()).toBeEnabled());
+  expect(picker()).toHaveValue(a1.revisionId);
 });
 
 it('연속 409 뒤 유효한 B.1과 메모를 보존하고 새 If-Match는 사용자가 다시 눌러야 보낸다', async () => {
