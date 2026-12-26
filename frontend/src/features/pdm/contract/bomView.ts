@@ -96,7 +96,7 @@ export interface BomDraftState {
   saving: boolean;
   /** 409 STALE_VERSION을 뺀 저장 실패. 충돌은 conflict로만 알린다. */
   saveError: BomViewError | null;
-  conflict: BomConflict | null;
+  conflict: BomConflict | { kind: 'unconfirmed'; remoteVersion: number | null } | null;
   /** 행별 필드 오류. 서버 violations와 입력 검증을 C가 합친다. */
   fieldErrors: Readonly<Record<string, Partial<Record<BomEditableField | 'row', string>>>>;
 }

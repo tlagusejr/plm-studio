@@ -33,9 +33,10 @@ function structuralChange(base: Map<string, BomDraftLine>, next: BomDraftValue) 
 }
 
 /** null이면 초안 전체를 다시 보내지 않는다. 최신 행 순서와 고정 연결을 기준으로 편집한 필드만 옮긴다. */
-export function mergeEbom(base: BomDraftValue | null, draft: BomDraftValue, latest: BomDraftValue) {
+export function mergeEbom(base: BomDraftValue | null, draft: BomDraftValue, latest: BomDraftValue, uncertainSubmission?: BomDraftValue) {
   if (!base || base.rootPartRevisionId !== draft.rootPartRevisionId) return null;
   const original = index(base);
+  const submitted = uncertainSubmission && index(uncertainSubmission);
   const local = index(draft);
   const remote = index(latest);
   if (original.size !== base.lines.length || local.size !== draft.lines.length || remote.size !== latest.lines.length ||
@@ -56,7 +57,10 @@ export function mergeEbom(base: BomDraftValue | null, draft: BomDraftValue, late
       else remote.delete(key);
       continue;
     }
-    const changes = fields.filter(f => normalized(before, f) !== normalized(edited, f));
+    // 제출 뒤 원래 값으로 돌아온 필드도 사용자가 선택한 변경이다.
+    const sent = submitted?.get(key);
+    const changes = fields.filter(f => normalized(before, f) !== normalized(edited, f) ||
+      (sent && normalized(sent, f) !== normalized(edited, f)));
     if (!changes.length) continue;
     if (!server || !sameTarget(before, server)) return null;
     const next = { ...server };

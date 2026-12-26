@@ -232,13 +232,24 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   // 한 버전 앞선 GET도 다른 창의 쓰기일 수 있다. PUT 결과가 확정될 때까지
   // 원복과 재편집 모두 제출 당시 원본에 묶고, 그 뒤 최신 조회를 한 번에 비교한다.
   const pendingEdit = useRef<{ key: string; revision: number } | null>(null);
-  useEffect(() => { pendingEdit.current = null; }, [contextKey, sessionEpoch]);
+  const [uncertain, setUncertain] = useState<{ key: string; value: BomDraftValue } | null>(null);
+  useEffect(() => {
+    pendingEdit.current = null;
+    setUncertain(null);
+  }, [contextKey, sessionEpoch]);
   const pending = pendingEdit.current;
-  const raw = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot: pending ? null : snapshot });
+  const raw = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot: pending || uncertain ? null : snapshot });
   const current = raw.submission();
   const followUp = pending && current && pending.key === current.key && pending.revision !== current.revision;
   // 원래 값으로 돌아와도 PUT 성공 시에는 미저장 입력이 된다.
-  const draft = { ...raw, dirty: !!followUp || raw.dirty };
+  // 응답 유실 시 조회 버전만으로 제출 성공을 단정하지 않는다. 사용자가 비교 후
+  // 선택하기 전에는 원복한 값도 초안이며, 공통 훅에 새 원본을 넘기지 않는다.
+  const unresolved = uncertain && current?.key === uncertain.key ? uncertain : null;
+  const draft = {
+    ...raw,
+    dirty: !!unresolved || !!followUp || raw.dirty,
+    remote: unresolved ? (dataQuery.status === 'ready' ? snapshot : null) : raw.remote,
+  };
   // 공통 초안 훅이 채택한 원본만 기억한다. 편집 중 재조회한 값은 비교 기준이 아니다.
   const [base, setBase] = useState<{ version: number; value: BomDraftValue } | null>(null);
   if (!draft.dirty && (base?.value ?? null) !== draft.value) {
@@ -296,6 +307,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   }, [clientFieldErrors, serverFieldErrors]);
 
   const discardDraft = () => {
+    if (unresolved) setUncertain(null);
     draft.discard();
     save.clearError();
     setServerFieldErrors({});
@@ -324,11 +336,13 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const editingEbom = permission.mode === 'edit' && detail?.usage === 'EBOM';
   const awaitingLatest = editingEbom && stale && dataQuery.status !== 'ready';
   const failedRead = awaitingLatest && dataQuery.status === 'error';
-  const conflict = draftConflict(stale, awaitingLatest ? null : draft.remote);
+  const conflict = unresolved
+    ? { kind: 'unconfirmed' as const, remoteVersion: draft.remote?.version ?? null }
+    : draftConflict(stale, awaitingLatest ? null : draft.remote);
   const en = (conflict || pastDraft || readonlyDraft) && readStoredLocale() === 'en';
   const comparing = editingEbom && !awaitingLatest && !!draft.remote;
   const merged = comparing && draft.remote && draft.value && base?.version === draft.baseVersion
-    ? mergeEbom(base.value, draft.value, draft.remote.value)
+    ? mergeEbom(base.value, draft.value, draft.remote.value, unresolved?.value)
     : null;
   const blocked = comparing && !merged;
   const saveError = conflict
@@ -453,7 +467,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     } else if (outcome.kind === 'failed') {
       const apiError = asApiError(outcome.error);
       setServerFieldErrors(mapViolationsToFieldErrors(locateMappingViolations(apiError?.violations, submitted.value), submitted.value.lines));
-      if (input.usage === 'EBOM' && apiError?.status === 403) {
+      if (input.usage === 'EBOM' && (!apiError?.status || apiError.status >= 500 || apiError.status === 408)) {
+        setUncertain({ key: submitted.key, value: submitted.value });
+        onLateScopeChange();
+      } else if (input.usage === 'EBOM' && apiError?.status === 403) {
         setOwnerUnconfirmed(true);
         onLateScopeChange();
       } else if (apiError?.isStaleVersion) {
@@ -568,11 +585,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   useEffect(() => {
     if (!kept.current || conflict) return;
     kept.current = false;
+    const active = document.activeElement;
+    if (permission.mode !== 'edit' || (active && active !== document.body && !active.matches(':disabled'))) return;
     const container = document.querySelector<HTMLElement>('[data-testid="pdm-bom-container"]');
     const target = container?.querySelector<HTMLElement>('[data-testid="bom-detail-pane"] input:not(:disabled)') ??
-      container?.querySelector<HTMLElement>('[data-testid="bom-save-btn"]:not(:disabled)');
+      container?.querySelector<HTMLElement>('[data-testid="bom-save-btn"]:not(:disabled)') ??
+      container?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
+      container?.querySelector<HTMLElement>('[data-testid="bom-add-line-btn"]:not(:disabled)') ??
+      container?.querySelector<HTMLElement>('[data-testid="bom-reload-btn"]:not(:disabled)');
     target?.focus();
-  }, [conflict]);
+  }, [conflict, permission.mode]);
 
   const callbacks: BomViewCallbacks = {
     onSelect: (pathKey) => setSelection({ contextKey, key: pathKey }),
@@ -591,7 +613,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       const remote = draft.remote;
       if (!remote || permission.mode !== 'edit' || save.pending || blocked || awaitingLatest) return;
       kept.current = !!merged;
-      draft.rebase();
+      if (unresolved && current) {
+        // 확인한 최신본을 비교 기준으로 채택하고, 실제 저장은 다음 직접 저장에 맡긴다.
+        draft.markSaved(current, remote);
+        setUncertain(null);
+      } else draft.rebase();
       setBase(remote);
       draft.edit((value) => merged?.value ?? { ...value, rootPartRevisionId: remote.value.rootPartRevisionId });
       save.clearError();
@@ -819,7 +845,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </section>
       )}
 
-      {(pastDraft || readonlyDraft || blocked || failedRead) && draft.value && (
+      {(pastDraft || readonlyDraft || blocked || failedRead || unresolved) && draft.value && (
         <section className="space-y-2 border-l-4 border-amber-500 p-3 text-sm">
           {readonlyDraft ? (
             <p role="alert" data-testid="bom-readonly-draft">
@@ -837,6 +863,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 : '행이나 고정 개정의 변경을 안전하게 합칠 수 없습니다. 초안을 복사한 뒤 버리고 최신 BOM에 다시 입력하세요.'}
               {' '}v{draft.baseVersion} → v{draft.remote?.version}
             </p>
+          ) : unresolved && !pastDraft ? (
+            <p role="alert">{en
+              ? 'Save result unknown. Copy your draft or compare it with the server before saving again.'
+              : '저장 결과를 확인하지 못했습니다. 초안을 복사하거나 서버와 비교한 뒤 다시 저장하세요.'}</p>
           ) : <p role="alert">이 개정은 과거판이 되어 서버 값만 표시됩니다. 저장하지 않은 초안(기준 v{draft.baseVersion})은 아래에서 복사할 수 있습니다.</p>}
           <ul className="break-words">
             {draft.value.lines.map((line) => (
