@@ -65,13 +65,14 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   }, [denied, blocked]);
   useEffect(() => {
     // 자동 선택된 다른 범위에 이전 BOM과 고정 개정을 보내기 전에 주소를 정리한다.
-    if (!fallback) return;
+    // 범위를 생략한 딥링크도 처음 열린 범위에 묶어 둔다.
+    if (!fallback && (requested || !params.has('bom') || !scopeState.scopeId)) return;
     const next = new URLSearchParams(params);
     if (scopeState.scopeId) next.set('scope', scopeState.scopeId);
     else next.delete('scope');
-    for (const key of BOM_SELECTION_KEYS) next.delete(key);
+    if (fallback) for (const key of BOM_SELECTION_KEYS) next.delete(key);
     setParams(next, { replace: true });
-  }, [fallback, params, scopeState.scopeId, setParams]);
+  }, [fallback, requested, params, scopeState.scopeId, setParams]);
   const refresh = React.useRef<BomRefreshTarget | null>(null);
   const navigate = useNavigate();
   useResetSelectionOnUserSwitch(BOM_SELECTION_KEYS);
@@ -138,6 +139,7 @@ const BomWorkspace: React.FC<{
   useReloadListBehindScope(scope, listQuery);
   useBomRevisionRefresh(scope.id, bomParam ? null : listQuery.reload);
   const boms = listQuery.data?.items ?? [];
+  const selected = boms.find(bom => bom.id === bomParam);
   const visibleBoms = filterText.trim()
     ? boms.filter((bom) => {
         const q = filterText.trim().toLowerCase();
@@ -151,6 +153,7 @@ const BomWorkspace: React.FC<{
 
   const selectBom = (bomId: string) => {
     const next = new URLSearchParams(searchParams);
+    next.set('scope', scope.id);
     next.set('bom', bomId);
     next.delete('bomRev');
     setSearchParams(next);
@@ -158,6 +161,7 @@ const BomWorkspace: React.FC<{
 
   const selectRevision = (bomId: string, revisionId: string | null) => {
     const next = new URLSearchParams(searchParams);
+    next.set('scope', scope.id);
     next.set('bom', bomId);
     if (revisionId) next.set('bomRev', revisionId);
     else next.delete('bomRev');
@@ -287,6 +291,7 @@ const BomWorkspace: React.FC<{
         {bomParam ? (
           <BomContainer
             key={`${scope.id}:${bomParam}`}
+            listedOwner={selected && listQuery.data ? { id: selected.ownerId, version: listQuery.data.scopeVersion } : undefined}
             scoped={scope}
             bomId={bomParam}
             revisionId={bomRevParam}

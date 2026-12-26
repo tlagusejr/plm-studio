@@ -1,12 +1,12 @@
-import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
-import type { BomDetail, Part, PdmScope } from '../src/api/types';
+import { expect, test, type Page, type Route, type APIRequestContext } from '@playwright/test';
+import type { Approval, BomDetail, Eco, Part, PdmScope } from '../src/api/types';
 import { assertNoPageHorizontalOverflow, fetchDemoUsers, uniqueProjectCode } from './helpers';
 
-async function createScope(request: APIRequestContext) {
+async function createScope(request: APIRequestContext, prefix = 'OWN') {
   const users = await fetchDemoUsers(request);
   const response = await request.post('/api/v1/pdm/scopes', {
     headers: { 'X-Demo-User': 'pm' },
-    data: { code: uniqueProjectCode('OWN'), name: 'EBOM 소유권 E2E' },
+    data: { code: uniqueProjectCode(prefix), name: 'EBOM 소유권 E2E' },
   });
   expect(response.status(), await response.text()).toBe(201);
   const { id } = (await response.json()) as PdmScope;
@@ -34,7 +34,7 @@ async function createScope(request: APIRequestContext) {
   const path = '/boms/' + empty.id;
   const line = { childPartId: bolt.id, childPartRevisionId: bolt.revision.revisionId, sortNo: 10, quantity: '2', unit: 'EA' };
   const bom = await write<BomDetail>('put', path, { rootPartRevisionId, lines: [line] });
-  return { users, id, base, headers, read, write, path, bom, line: { ...line, lineKey: bom.lines[0].lineKey } };
+  return { root, bolt, users, id, base, headers, read, write, path, bom, line: { ...line, lineKey: bom.lines[0].lineKey } };
 }
 
 async function transfer(pm: Page, ownerId: string) {
@@ -210,5 +210,180 @@ for (const mode of ['ALL', 'MBOM', 'EBOM', 'detail'] as const) {
     await expect(page.getByRole('treeitem').first()).toContainText('2 EA');
     await expect(copy).toHaveCount(0);
     expect(invalid).toEqual([]);
+  });
+}
+
+for (const mode of ['approve', 'reject', 'withdraw', 'owner', 'delay2', 'delay3', 'wait2', 'wait3', 'newer2', 'leave2', 'implicit', 'fixed', 'listOwner'] as const) {
+  test(`EBOM 보호 (${mode})`, async ({ page, request }, info) => {
+    const implicit = mode === 'implicit' || mode === 'fixed';
+    const fixed = ['fixed', 'owner', 'reject', 'delay3', 'wait3', 'listOwner'].includes(mode);
+    const ecoMode = ['approve', 'reject', 'withdraw', 'owner'].includes(mode);
+    const { users, id, base, headers, read, write, path, bom, root, bolt, line } =
+      await createScope(request, implicit ? '0000' : 'OWN');
+    const next = await write<BomDetail>('post', path + '/revisions', { change: 'NEW_ITERATION', rootPartRevisionId: bom.rootPartRevisionId });
+    const changeOwner = (ownerId: string) => write('put', '/owners/BOM/' + bom.id, { ownerId }, 'pm');
+    const current = async () => (await read<{ item: BomDetail }>(path)).item;
+    let eco: Eco | undefined;
+    if (ecoMode) {
+      await write('put', '/members/' + users.qa.id, { role: 'APPROVER' }, 'pm');
+      eco = await write<Eco>('post', '/ecos', { number: uniqueProjectCode('ECO'), title: '결재 중 초안' });
+      await write('put', '/ecos/' + eco.id, {
+        title: eco.title, items: [root, bolt, next].map(item => ({
+          entityType: item === next ? 'BOM' : 'PART', entityId: item.id, toRevisionId: item.revision.revisionId,
+        })),
+      });
+    }
+    const width = fixed ? 375 : 1440;
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(lang => {
+      sessionStorage.setItem('plm_studio_demo_user', 'engineer');
+      localStorage.setItem('plm_studio_locale', lang);
+    }, fixed ? 'en' : 'ko');
+    const revisions = page.getByTestId('pdm-bom-revision-select');
+    const row = page.getByTestId('pdm-bom-row-' + bom.id);
+    if (implicit) {
+      await page.goto('/pdm/bom');
+      await row.press('Enter');
+      if (fixed) await revisions.selectOption(next.revision.revisionId);
+    } else {
+      await page.goto(`/pdm/bom?scope=${id}&bom=${bom.id}` + (fixed ? '&bomRev=' + next.revision.revisionId : ''));
+    }
+    await page.getByRole('treeitem').first().press('Enter');
+    const qty = page.locator('[name="quantity"]');
+    const note = page.locator('[name="note"]');
+    const copy = page.getByTestId('bom-past-draft');
+    const save = page.getByTestId('bom-save-btn');
+    const reload = page.getByTestId('pdm-bom-reload-btn');
+    const puts: unknown[] = [];
+    const wrongScope: string[] = [];
+    page.on('request', r => {
+      if (r.method() === 'PUT') puts.push(r.postDataJSON());
+      if (r.url().includes(path) && !r.url().includes(base + path)) wrongScope.push(r.url());
+    });
+    const stay = async () => {
+      await revisions.selectOption(bom.revision.revisionId);
+      await expect(page.getByTestId('unsaved-stay-btn')).toBeVisible({ timeout: 2500 });
+      await page.getByTestId('unsaved-stay-btn').press('Enter');
+    };
+    const capture = async () => {
+      await assertNoPageHorizontalOverflow(page);
+      await page.screenshot({ path: info.outputPath('draft.png'), fullPage: true });
+    };
+    await expect(qty).toHaveValue('2');
+    if (['delay2', 'delay3', 'wait2', 'wait3', 'newer2', 'leave2'].includes(mode)) {
+      let hold!: (route: Route) => void;
+      const pending = new Promise<Route>(resolve => { hold = resolve; });
+      await page.route('**' + base + path, r => hold(r), { times: 1 });
+      await qty.fill('10');
+      await save.press('Enter');
+      const put = await pending;
+      const response = await put.fetch();
+      expect(response.status()).toBe(200);
+      expect((await current()).lines[0].quantity).toBe('10');
+      const value = mode.endsWith('3') ? '3' : '2';
+      await qty.fill(value);
+      if (mode === 'newer2') {
+        await write('put', path, {
+          rootPartRevisionId: next.rootPartRevisionId,
+          lines: [{ ...line, lineKey: next.lines[0].lineKey, quantity: '10', note: '다른 창에서 입력' }],
+        });
+      }
+      if (!mode.startsWith('wait')) {
+        const get = page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes(base + path + '/tree'));
+        await reload.press('Enter');
+        await get;
+      }
+      await capture();
+      await expect.soft(qty).toHaveValue(value, { timeout: 1500 });
+      if (mode === 'leave2') {
+        await revisions.selectOption(bom.revision.revisionId);
+        await page.getByTestId('unsaved-leave-btn').press('Enter');
+        await expect(revisions).toHaveValue(bom.revision.revisionId);
+        await expect(page.getByTestId('bom-readonly-banner')).toBeVisible();
+        await page.goBack();
+        await expect(revisions).toHaveValue('latest');
+        await expect(page.getByRole('treeitem').first()).toContainText('10 EA');
+        await put.fulfill({ response });
+        await expect(save).toBeDisabled();
+        await expect(copy).toHaveCount(0);
+        expect(puts).toHaveLength(1);
+        return;
+      }
+      await stay();
+      await put.fulfill({ response });
+      if (mode === 'newer2') {
+        await page.getByTestId('bom-conflict-rebase-btn').press('Enter');
+        await expect(note).toHaveValue('다른 창에서 입력');
+      }
+      await expect(save).toBeEnabled();
+      await expect(qty).toHaveValue(value);
+      expect(puts).toHaveLength(1);
+      expect((await current()).lines[0].quantity).toBe('10');
+      return;
+    }
+    await qty.fill('88');
+    await note.fill('보호할 비고');
+    if (eco) {
+      if (mode === 'owner') {
+        await changeOwner(users.pm.id);
+        await reload.press('Enter');
+        await expect(copy).toHaveValue(/보호할 비고/);
+      }
+      const submitted = await write<Eco>('post', '/ecos/' + eco.id + '/submit', { approverIds: [users.qa.id] });
+      if (mode === 'owner') await changeOwner(users.engineer.id);
+      await reload.press('Enter');
+      await expect(save).toHaveCount(0);
+      await expect(page.getByTestId('bom-readonly-banner')).toContainText('결재 대기');
+      await capture();
+      await stay();
+      await expect.soft(copy).toHaveValue(/보호할 비고/, { timeout: 2000 });
+      const approvalPath = '/api/v1/approvals/' + submitted.lastApprovalId;
+      const login = mode === 'withdraw' ? 'engineer' : 'qa';
+      const approval = await (await request.get(approvalPath, { headers: { 'X-Demo-User': login } })).json() as Approval;
+      const decision = await request.post(approvalPath + '/' + (mode === 'owner' ? 'approve' : mode), {
+        headers: { 'X-Demo-User': login, 'If-Match': '"' + approval.projectVersion + '"' }, data: { comment: '확인' },
+      });
+      expect(decision.ok(), await decision.text()).toBeTruthy();
+      await reload.press('Enter');
+      if (mode === 'reject' || mode === 'withdraw') {
+        await page.getByTestId('bom-conflict-rebase-btn').press('Enter');
+        await expect(qty).toHaveValue('88');
+        await expect(note).toHaveValue('보호할 비고');
+        await stay();
+      } else {
+        await expect(page.getByTestId('bom-readonly-banner')).toContainText('발행');
+        await stay();
+        await expect(copy).toHaveValue(/"quantity": "88"/);
+        await page.getByTestId('bom-past-discard').press('Enter');
+        await page.getByTestId('pdm-bom-discard-confirm').press('Enter');
+        await expect(copy).toHaveCount(0);
+        await expect(save).toHaveCount(0);
+      }
+    } else {
+      await changeOwner(users.pm.id);
+      if (implicit) {
+        await reload.press('Enter');
+        await expect(copy).toHaveValue(/보호할 비고/);
+        const removed = await request.delete(base + '/members/' + users.engineer.id, { headers: await headers('pm') });
+        expect(removed.ok(), await removed.text()).toBeTruthy();
+        await page.getByTestId('pdm-scope-refresh-btn').press('Enter');
+        await expect(page.getByTestId('pdm-scope-select')).not.toHaveValue(id);
+        await capture();
+        expect(wrongScope).toEqual([]);
+        await expect(page).toHaveURL(url => !url.searchParams.has('bom') && !url.searchParams.has('bomRev'));
+      } else {
+        const filter = page.getByTestId('pdm-bom-usage-filter');
+        await filter.selectOption('MBOM');
+        await expect(row).toHaveCount(0);
+        await expect(save).toBeEnabled();
+        await filter.selectOption('ALL');
+        await expect(row).toContainText(users.pm.displayName);
+        await capture();
+        await expect(save).toHaveCount(0, { timeout: 2500 });
+        await expect(copy).toHaveValue(/보호할 비고/);
+        await stay();
+      }
+    }
+    expect(puts).toHaveLength(0);
   });
 }

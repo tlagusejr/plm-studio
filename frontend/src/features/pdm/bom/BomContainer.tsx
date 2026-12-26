@@ -85,6 +85,7 @@ interface BomSaved {
 
 export interface BomContainerProps {
   scoped: PdmScope;
+  listedOwner?: { id: string; version: number };
   bomId: string;
   revisionId: string | null;
   View: React.ComponentType<BomViewProps>;
@@ -96,6 +97,7 @@ export interface BomContainerProps {
 
 export const BomContainer: React.FC<BomContainerProps> = ({
   scoped,
+  listedOwner,
   bomId,
   revisionId,
   View,
@@ -205,9 +207,20 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   // PUT 403 뒤 상세 조회까지 실패해도 이전 소유자 정보로 편집을 다시 열지 않는다.
   const [ownerUnconfirmed, setOwnerUnconfirmed] = useState(false);
   useEffect(() => setOwnerUnconfirmed(false), [data, contextKey, sessionEpoch]);
+  // 필터에 행이 없으면 판단하지 않는다. 더 새 목록에서 소유자가 다르면 상세로 다시 확인한다.
+  const changedOwnerVersion = listedOwner && data?.detail.usage === 'EBOM' &&
+    listedOwner.version > data.detailScopeVersion && listedOwner.id !== data.detail.ownerId
+    ? listedOwner.version : null;
+  const reloadDetail = dataQuery.reload;
+  useEffect(() => {
+    if (changedOwnerVersion === null) return;
+    setOwnerUnconfirmed(true);
+    void reloadDetail();
+  }, [changedOwnerVersion, reloadDetail]);
+  const checkingOwner = ownerUnconfirmed || changedOwnerVersion !== null;
   const permission: BomPermission = !permissions.canEdit
     ? { mode: 'readonly', reason: 'ROLE' }
-    : ownerUnconfirmed || (detail && !permissions.isOwner(detail.ownerId))
+    : checkingOwner || (detail && !permissions.isOwner(detail.ownerId))
       ? { mode: 'readonly', reason: 'NOT_OWNER' }
       : detail && detail.revision.revisionId !== detail.latestRevisionId
         ? { mode: 'readonly', reason: 'NOT_LATEST' }
@@ -216,7 +229,26 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           : { mode: 'edit' };
 
   const snapshot = data ? { value: toDraftValue(data.detail), version: data.detailScopeVersion } : null;
-  const draft = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot });
+  // PUT 이후 원래 값으로 되돌린 입력도 저장된 값과 다를 수 있다. 먼저 도착한 GET과 별도로
+  // 같은 방문에서 직접 편집한 값만 응답까지 보관한다.
+  type PendingEdit = { key: string; baseVersion: number; value: BomDraftValue | null };
+  const pendingEdit = useRef<PendingEdit | null>(null);
+  useEffect(() => { pendingEdit.current = null; }, [contextKey, sessionEpoch]);
+  const pending = pendingEdit.current;
+  // PUT에 이어 다른 쓰기까지 반영된 조회라면 PUT의 결과를 비교 기준으로 먼저 확정한다.
+  const deferNewer = pending?.value && snapshot && snapshot.version > pending.baseVersion + 1;
+  const raw = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot: deferNewer ? null : snapshot });
+  const followUp = pending && pending.key === raw.submission()?.key ? pending.value : null;
+  const draft = {
+    ...raw,
+    value: followUp ?? raw.value,
+    dirty: !!followUp || raw.dirty,
+    edit: (change: (value: BomDraftValue) => BomDraftValue) => {
+      const request = pendingEdit.current;
+      raw.edit(current => change(request?.value ?? current));
+      if (request) request.value = raw.submission()?.value ?? null;
+    },
+  };
   // 공통 초안 훅이 채택한 원본만 기억한다. 편집 중 재조회한 값은 비교 기준이 아니다.
   const [base, setBase] = useState<{ version: number; value: BomDraftValue } | null>(null);
   if (!draft.dirty && (base?.value ?? null) !== draft.value) {
@@ -282,10 +314,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   };
   const { hasUnsaved } = useUnsavedChanges();
   const pastDraft = permission.mode === 'readonly' && permission.reason === 'NOT_LATEST' && draft.dirty;
-  const ownerDraft = permission.mode === 'readonly' && detail?.usage === 'EBOM' && permissions.isMember &&
-    (permission.reason === 'NOT_OWNER' || permission.reason === 'ROLE') && draft.dirty;
-  useUnsavedGuard(!readDenied && (permission.mode === 'edit' || pastDraft || ownerDraft) && draft.dirty,
-    discardDraft, permission.mode === 'edit' && !save.error);
+  const readonlyDraft = permission.mode === 'readonly' && detail?.usage === 'EBOM' && permissions.isMember &&
+    permission.reason !== 'NOT_LATEST' && draft.dirty;
+  useUnsavedGuard(!readDenied && (permission.mode === 'edit' || pastDraft || readonlyDraft) && draft.dirty,
+    discardDraft, permission.mode === 'edit' && !save.error && !followUp);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
@@ -300,7 +332,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const awaitingLatest = editingEbom && stale && dataQuery.status !== 'ready';
   const failedRead = awaitingLatest && dataQuery.status === 'error';
   const conflict = draftConflict(stale, awaitingLatest ? null : draft.remote);
-  const en = (conflict || pastDraft || ownerDraft) && readStoredLocale() === 'en';
+  const en = (conflict || pastDraft || readonlyDraft) && readStoredLocale() === 'en';
   const comparing = editingEbom && !awaitingLatest && !!draft.remote;
   const merged = comparing && draft.remote && draft.value && base?.version === draft.baseVersion
     ? mergeEbom(base.value, draft.value, draft.remote.value)
@@ -380,7 +412,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     const input: BomSaveInput = submitted.value.mappings
       ? { usage: 'MBOM', body: toMbomPut(submitted.value) }
       : { usage: 'EBOM', body: toBomPut(submitted.value) };
+    const request: PendingEdit | null = input.usage === 'EBOM'
+      ? { key: submitted.key, baseVersion: submitted.baseVersion, value: null } : null;
+    pendingEdit.current = request;
     const outcome = await save.run(input, submitted.baseVersion);
+    if (pendingEdit.current === request) pendingEdit.current = null;
     if (outcome.kind === 'applied') {
       const { detail: resultDetail, createdLines } = outcome.result;
       const map = createdLines
@@ -402,6 +438,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         version: outcome.result.scopeVersion,
       };
       draft.markSaved(submitted, saved);
+      const edited = request?.value;
+      if (edited && draft.submission()?.key === submitted.key) draft.edit(() => edited);
       // 응답을 기다리며 더 입력한 경우에도 다음 비교 기준은 저장에 성공한 값이다.
       setBase(saved);
       const currentAfterSave = draft.submission();
@@ -586,7 +624,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const isLatestRevision = !!detail && detail.revision.revisionId === detail.latestRevisionId;
   const canCreateRevision =
     !!detail &&
-    !ownerUnconfirmed && permissions.canEditDraft(detail.ownerId) &&
+    !checkingOwner && permissions.canEditDraft(detail.ownerId) &&
     isLatestRevision &&
     (latestState === 'IN_WORK' || latestState === 'RELEASED');
   const canIterate = canCreateRevision && latestState === 'IN_WORK';
@@ -786,13 +824,13 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </section>
       )}
 
-      {(pastDraft || ownerDraft || blocked || failedRead) && draft.value && (
+      {(pastDraft || readonlyDraft || blocked || failedRead) && draft.value && (
         <section className="space-y-2 border-l-4 border-amber-500 p-3 text-sm">
-          {ownerDraft ? (
+          {readonlyDraft ? (
             <p role="alert" data-testid="bom-readonly-draft">
               {en
-                ? 'This BOM is read-only. Copy your unsaved draft below or discard it. Reload if you regain ownership.'
-                : '현재 이 BOM은 읽기 전용입니다. 아래에서 미저장 초안을 복사하거나 버릴 수 있습니다. 소유권을 돌려받으면 다시 조회하세요.'}
+                ? 'This BOM is read-only. Copy your unsaved draft below or discard it. Reload when editing is available again.'
+                : '현재 이 BOM은 읽기 전용입니다. 아래에서 미저장 초안을 복사하거나 버릴 수 있습니다. 다시 편집할 수 있게 되면 새로 조회하세요.'}
               {' '}(v{draft.baseVersion})
             </p>
           ) : failedRead ? (
