@@ -14,6 +14,7 @@ import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ExpectedVersion
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
+import studio.plm.core.notification.NotificationOutbox
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
 import studio.plm.pdm.api.PdmAccess
@@ -33,6 +34,7 @@ class PdmOwnerService(
     private val users: UserService,
     private val audit: AuditLogService,
     private val targets: ObjectProvider<PdmOwnedTarget>,
+    private val notifications: NotificationOutbox,
 ) {
     @Transactional
     fun put(
@@ -62,6 +64,7 @@ class PdmOwnerService(
             beforeState = "owner=${names[before]}($before)",
             afterState = "owner=${names[ownerId]}($ownerId)",
         )
+        notifications.assigned(actor, before, ownerId, PdmRefs.ref(entityType, entityId), PdmRefs.scope(scopeId), expected)
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), PdmOwnerView(entityType, entityId, ownerId))
     }
 

@@ -11,6 +11,8 @@ import studio.plm.core.common.PlmException
 import studio.plm.core.common.ScopeRef
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
+import studio.plm.core.notification.NotificationCategory
+import studio.plm.core.notification.NotificationOutbox
 import studio.plm.core.time.nowUtc
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
@@ -40,6 +42,7 @@ class ApprovalEngine(
     private val audit: AuditLogService,
     private val targetHandlers: ObjectProvider<ApprovalTargetHandler>,
     private val clock: Clock,
+    private val notifications: NotificationOutbox,
 ) {
     @Transactional(propagation = Propagation.MANDATORY)
     fun submit(command: SubmitApprovalCommand): ApprovalView {
@@ -68,6 +71,7 @@ class ApprovalEngine(
 
         handler.onSubmitted(transition(request, command.requester, null, now))
         recordAudit(request, command.requester, "APPROVAL_SUBMITTED", null)
+        notify(request, NotificationCategory.APPROVAL_REQUESTED, 1, command.approverIds.first())
         return request.toView(line)
     }
 
@@ -123,11 +127,13 @@ class ApprovalEngine(
             next.open()
             request.advanceTo(next.seq)
             recordAudit(request, actor, "APPROVAL_STEP_APPROVED", ApprovalStatus.PENDING)
+            notify(request, NotificationCategory.APPROVAL_REQUESTED, next.seq, next.approverId)
             return
         }
         request.complete(ApprovalStatus.APPROVED, now)
         handler.onApproved(transition(request, actor, comment, now))
         recordAudit(request, actor, "APPROVAL_APPROVED", ApprovalStatus.PENDING)
+        notify(request, NotificationCategory.APPROVAL_APPROVED, current.seq, request.requesterId)
     }
 
     private fun reject(
@@ -144,6 +150,7 @@ class ApprovalEngine(
         request.complete(ApprovalStatus.REJECTED, now)
         handler.onRejected(transition(request, actor, comment, now))
         recordAudit(request, actor, "APPROVAL_REJECTED", ApprovalStatus.PENDING)
+        notify(request, NotificationCategory.APPROVAL_REJECTED, current.seq, request.requesterId)
     }
 
     /** 결재선 참여 → 요청 상태 → 현재 순번 순으로 확인한다. */
@@ -208,6 +215,9 @@ class ApprovalEngine(
 
     private fun transition(request: ApprovalRequest, actor: Actor, comment: String?, at: java.time.Instant) =
         ApprovalTransitionContext(request.id, request.subjectRef, request.scopeRef, request.requesterId, actor, comment, at)
+
+    private fun notify(request: ApprovalRequest, category: NotificationCategory, seq: Int, recipientId: String) =
+        notifications.approval(category, request.id, seq, request.scopeRef, recipientId)
 
     private fun recordAudit(request: ApprovalRequest, actor: Actor, action: String, before: ApprovalStatus?) {
         audit.record(

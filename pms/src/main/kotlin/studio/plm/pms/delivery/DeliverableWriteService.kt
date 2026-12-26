@@ -10,6 +10,7 @@ import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
+import studio.plm.core.notification.NotificationOutbox
 import studio.plm.core.revision.CreateRevisionCommand
 import studio.plm.core.revision.FileMetaInput
 import studio.plm.core.revision.LifecycleState
@@ -45,6 +46,7 @@ class DeliverableWriteService(
     private val revisions: RevisionService,
     private val engine: ApprovalEngine,
     private val audit: AuditLogService,
+    private val notifications: NotificationOutbox,
 ) {
 
     @Transactional
@@ -76,6 +78,7 @@ class DeliverableWriteService(
                 required = request.required,
             ),
         )
+        notifications.assigned(actor, null, deliverable.ownerId, PmsRefs.deliverable(deliverable.id), PmsRefs.scope(projectId), expectedVersion)
         val version = finish(deliverable, "DELIVERABLE_CREATED", null, describe(deliverable), actor)
         return ProjectWriteResponse(projectId, version, deliverable.toResponse(null))
     }
@@ -112,10 +115,12 @@ class DeliverableWriteService(
         val newRequired = if (patch.requiredSet) patch.required!! else deliverable.required
 
         val before = describe(deliverable)
+        val previousOwner = deliverable.ownerId
         deliverable.title = newTitle
         deliverable.ownerId = newOwner
         deliverable.required = newRequired
         deliverables.flush()
+        notifications.assigned(actor, previousOwner, newOwner, PmsRefs.deliverable(deliverable.id), PmsRefs.scope(projectId), expectedVersion)
         val version = finish(deliverable, "DELIVERABLE_UPDATED", before, describe(deliverable), actor)
         val current = deliverable.currentRevisionId?.let { revisions.find(it)?.toResponse() }
         return ProjectWriteResponse(projectId, version, deliverable.toResponse(current))

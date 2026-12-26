@@ -73,6 +73,22 @@ $env:DB_PASSWORD='<임시-테스트-비밀번호>'
 
 CI의 `mysql-8.0` 작업은 PR과 `main`마다 MySQL 8.0.40 컨테이너의 빈 스키마에서 `:plm-app:testMysql`(종료 시 `verifyMysqlTestXml` 자동 실행)을 수행합니다.
 
+### 알림 전달과 실패 복구
+
+업무를 저장할 때 `core_notification_outbox`에 대기 행을 함께 저장하고, 서버마다 하나씩 도는 작업자가 2초마다 최대 50건을 `core_notification`으로 옮깁니다. 끄는 설정은 없습니다.
+
+- **DB 연결**: 작업자는 업무용 풀과 따로 연결 1개를 씁니다. 서버 한 대가 쓰는 연결은 업무용 최대치보다 1개 많습니다.
+- **여러 서버**: 함께 돌아도 한 번만 전달합니다. 이전 버전 서버가 처리한 업무에는 알림이 생기지 않습니다. 새 버전만 남은 뒤의 일부터 알림이 옵니다.
+- **재시도**: 실패하면 10초, 1분, 5분, 30분 뒤에 다시 시도합니다. 다섯 번째도 실패하면 `FAILED`로 남기고 `알림 전달을 5회 실패해 멈췄습니다` 오류 로그를 한 번 적습니다. 로그와 `last_error`에는 오류 종류만 있고, `INTERRUPTED`는 마지막 시도 중에 서버가 멈췄다는 뜻입니다.
+
+`FAILED` 행은 자동으로 다시 보내거나 지우지 않습니다. 원인을 고친 뒤 운영 DB 변경 승인을 받아 되돌립니다. 이미 전달된 알림이면 다시 만들지 않고 대기 행만 지웁니다.
+
+```sql
+SELECT id, category, attempts, last_error, created_at FROM core_notification_outbox WHERE status = 'FAILED' ORDER BY created_at;
+
+UPDATE core_notification_outbox SET status = 'PENDING', attempts = 0, next_attempt_at = UTC_TIMESTAMP(6) WHERE status = 'FAILED' AND id = '<대기 행 ID>';
+```
+
 ## 4. 배포 파일(`bootJar`) 빌드와 확인
 
 실행 가능한 배포 JAR는 `plm-app` 모듈에서만 만듭니다.

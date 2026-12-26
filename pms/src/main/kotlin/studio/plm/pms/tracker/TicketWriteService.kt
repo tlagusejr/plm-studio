@@ -7,6 +7,7 @@ import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.Violation
 import studio.plm.core.common.ViolationCode
+import studio.plm.core.notification.NotificationOutbox
 import studio.plm.core.user.Actor
 import studio.plm.pms.api.GateAccess
 import studio.plm.pms.api.GateStatus
@@ -33,6 +34,7 @@ class TicketWriteService(
     private val gates: GateAccess,
     private val tickets: TicketRepository,
     private val audit: AuditLogService,
+    private val notifications: NotificationOutbox,
 ) {
 
     @Transactional
@@ -72,6 +74,7 @@ class TicketWriteService(
                 status = TicketStatus.OPEN,
             ),
         )
+        notifications.assigned(actor, null, ticket.ownerId, PmsRefs.ticket(ticket.id), PmsRefs.scope(projectId), expectedVersion)
         return finish(ticket, "TICKET_CREATED", null, actor)
     }
 
@@ -105,8 +108,10 @@ class TicketWriteService(
         }
 
         val before = describe(ticket)
+        val previousOwner = ticket.ownerId
         change.applyTo(ticket)
         tickets.flush()
+        notifications.assigned(actor, previousOwner, ticket.ownerId, PmsRefs.ticket(ticket.id), PmsRefs.scope(projectId), expectedVersion)
         return finish(ticket, "TICKET_UPDATED", before, actor)
     }
 

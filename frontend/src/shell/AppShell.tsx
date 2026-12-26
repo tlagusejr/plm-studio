@@ -26,6 +26,7 @@ import { ApiError } from '../api/client';
 import type { GateStage } from '../api/types';
 import { Button, ErrorBanner, StatusBadge } from '../components/CarbonUI';
 import { LanguageToggle } from '../components/LanguageToggle';
+import { NotificationBell } from '../components/NotificationBell';
 import { NoticeBanner } from '../components/NoticeBanner';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
@@ -75,6 +76,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [logoutError, setLogoutError] = useState<ApiError | MessageKey | null>(null);
@@ -127,6 +129,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       if (document.activeElement !== menuButtonRef.current) homeLinkRef.current?.focus();
     };
   }, [mobileMenuOpen]);
+
+  // 메뉴나 알림 목록이 열린 동안 뒤 화면을 막는다.
+  const covered = mobileMenuOpen || notificationsOpen;
 
   const activeProjectId = useMemo(() => {
     const match = location.pathname.match(/^\/projects\/([^/]+)/);
@@ -256,7 +261,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#161616]">
       {/* Top Navigation Bar (48px Carbon Header) */}
-      <header inert={mobileMenuOpen} className="sticky top-0 z-30 h-12 bg-white border-b border-[#e0e0e0] flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-1.5 sm:gap-2">
+      <header inert={covered} className="sticky top-0 z-30 h-12 bg-white border-b border-[#e0e0e0] flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-1.5 sm:gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-sm:shrink-0">
           <button
             ref={menuButtonRef}
@@ -322,6 +327,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
         {/* Language Toggle + Demo User Switcher or Real Auth Account Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
+          <NotificationBell open={notificationsOpen} onOpenChange={setNotificationsOpen} />
           <LanguageToggle />
           {demoAvailable ? (
             <div className="flex items-center gap-1.5 min-w-0">
@@ -422,7 +428,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       <div className="flex flex-1 min-h-0">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:block w-60 shrink-0">{sidebarContent}</aside>
+        <aside inert={covered} className="hidden lg:block w-60 shrink-0">{sidebarContent}</aside>
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
@@ -444,7 +450,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         )}
 
         {/* Main Content */}
-        <main inert={mobileMenuOpen} className="flex-1 min-w-0 bg-white p-4 sm:p-6 overflow-x-hidden">
+        <main inert={covered} className="flex-1 min-w-0 bg-white p-4 sm:p-6 overflow-x-hidden">
           <div className="max-w-[1440px] mx-auto space-y-4">
             {!demoAvailable && currentUser && mustChangePassword && (
               <div

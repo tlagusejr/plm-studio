@@ -27,6 +27,7 @@
 | 문서 | 역할 |
 |---|---|
 | [docs/openapi.yaml](../openapi.yaml) | PMS·공통 결재함·관리자 HTTP API OpenAPI 3.0.3 계약 |
+| [docs/common/notifications.yaml](../common/notifications.yaml) | 인앱 알림 HTTP API OpenAPI 3.0.3 계약 (`NotificationContractTest`가 코드와 비교, Swagger UI에는 없음) |
 | [docs/pdm/CONTRACT.md](../pdm/CONTRACT.md) | PDM 2차 공통 계약(파일 경계, HTTP 규칙, 오류 코드, 권한·소유자 변경 규칙, 데이터·잠금·게이트 검증 기준) |
 | [docs/pdm/openapi.yaml](../pdm/openapi.yaml) | PDM HTTP API OpenAPI 3.0.3 계약 |
 | [docs/pdm/ui-contract.md](../pdm/ui-contract.md) | 프론트엔드 공통 훅(`useScopedQuery`·`useScopedMutation`·`useVersionedDraft`)과 `BomView` 컴포넌트 계약 |
