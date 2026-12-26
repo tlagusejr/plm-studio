@@ -235,3 +235,66 @@ it('403 뒤 사용자 재확인이 끝날 때까지 이전 공지를 숨기고 �
   expect(await screen.findByText('공지 2')).toBeVisible();
   expect(reads).toBe(2);
 });
+
+it('새 탭에서 실제 계정으로 로그인명이 바뀌면 연속된 사용자 확인을 마친 뒤 공개 설정을 한 번만 읽는다', async () => {
+  let checks = 0;
+  let reads = 0;
+  let confirm!: () => void;
+  stubFetch((req) => {
+    if (req.apiPath === '/demo/users') return apiErrorResponse(404, 'NOT_FOUND');
+    if (req.apiPath === '/auth/me') {
+      if (++checks === 1) return jsonResponse(admin);
+      return new Promise<Response>((resolve) => {
+        confirm = () => resolve(jsonResponse(admin));
+      });
+    }
+    if (req.apiPath === '/settings/public') {
+      reads++;
+      return jsonResponse({ UI_NOTICE_BANNER: '확인 후 공지' });
+    }
+  }, { users: false, emptyProjects: true });
+  render(<MemoryRouter initialEntries={['/projects']}><App /></MemoryRouter>);
+  await waitFor(() => expect(checks).toBe(2));
+  expect(reads).toBe(0);
+  expect(screen.queryByTestId('notice-banner')).toBeNull();
+  await act(async () => confirm());
+  expect(await screen.findByText('확인 후 공지')).toBeVisible();
+  expect(reads).toBe(1);
+});
+
+it.each([false, true])('같은 사용자 재확인 중 저장 성공 여부에 따라 기존 공지를 재사용하거나 한 번 갱신한다 (저장 %s)', async (save) => {
+  let checks = 0;
+  let reads = 0;
+  let confirm!: () => void;
+  let finish!: () => void;
+  stubFetch((req) => {
+    if (req.apiPath === '/demo/users') return jsonResponse({ items: [admin] });
+    if (req.apiPath === '/me') {
+      if (++checks === 1) return jsonResponse(admin);
+      return new Promise<Response>((resolve) => {
+        confirm = () => resolve(jsonResponse(admin));
+      });
+    }
+    if (req.apiPath === '/settings/public') return jsonResponse({ UI_NOTICE_BANNER: '공지 ' + ++reads });
+    if (req.apiPath === '/admin/audit') return apiErrorResponse(403, 'FORBIDDEN');
+    if (req.apiPath === '/admin/settings') return jsonResponse({ items: [banner] });
+    if (req.method === 'PUT') return new Promise<Response>((resolve) => {
+      finish = () => resolve(jsonResponse({ ...banner, value: '새 공지', version: 2 }));
+    });
+  }, { users: false, emptyProjects: true });
+  renderApp('/admin/settings', 'admin');
+  await screen.findByText('공지 1');
+  const user = userEvent.setup();
+  if (save) await savePending(user);
+  await user.click(within(screen.getByRole('navigation', { name: '관리자 화면' })).getByRole('link', { name: '변경 기록' }));
+  if (save) await user.click(await screen.findByTestId('unsaved-leave-btn'));
+  await waitFor(() => expect(checks).toBe(2));
+  if (save) await act(async () => finish());
+  await settle();
+  expect(screen.queryByTestId('notice-banner')).toBeNull();
+  expect(reads).toBe(1);
+  await act(async () => confirm());
+  expect(await screen.findByText(save ? '공지 2' : '공지 1')).toBeVisible();
+  await settle();
+  expect(reads).toBe(save ? 2 : 1);
+});

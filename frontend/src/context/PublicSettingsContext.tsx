@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useReducer, useState } from 'react';
 import { settingsApi } from '../api/settings';
 import { useScopedQuery } from '../hooks';
 import { useSession } from './SessionContext';
@@ -16,21 +16,38 @@ const notice = (value: unknown, limit = 1000) =>
   typeof value === 'string' && value.length <= limit && value.trim() ? value : '';
 
 export const PublicSettingsProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
-  const { currentUser, currentLogin, meLoading } = useSession();
+  const { currentUser, currentLogin, sessionEpoch, meLoading } = useSession();
+  const identity = currentUser?.login.toLowerCase() === currentLogin.toLowerCase()
+    ? JSON.stringify([sessionEpoch, currentLogin, currentUser.id, currentUser.systemRole])
+    : null;
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+  const [revision, refresh] = useReducer((n: number) => n + 1, 0);
+  const targetId = JSON.stringify([identity, revision]);
+  const [requested, setRequested] = useState<string | null>(null);
+
+  // 새 탭에서 로그인명이 바뀌면 세션이 곧바로 사용자를 재확인한다. 다음 렌더에서도 확인된 경우에만 조회한다.
+  useEffect(() => {
+    if (!meLoading) setConfirmed(identity);
+  }, [identity, meLoading]);
+  // 같은 계정의 재확인 중에는 기존 조회를 유지하고, 그 사이 저장된 새 버전은 확인이 끝나면 읽는다.
+  useEffect(() => {
+    if (!meLoading && confirmed === identity) setRequested(targetId);
+  }, [meLoading, confirmed, identity, targetId]);
+
   const query = useScopedQuery({
     scopeId: null,
-    targetId: 'public-settings',
-    enabled: !meLoading && currentUser?.login.toLowerCase() === currentLogin.toLowerCase(),
+    targetId,
+    enabled: identity !== null && requested === targetId,
     load: settingsApi.publicSettings,
   });
-  const data = query.error ? null : query.data;
+  const data = meLoading || query.error ? null : query.data;
   const size = data?.UI_DEFAULT_PAGE_SIZE;
   const value = {
     banner: notice(data?.UI_NOTICE_BANNER, 300),
     uploadNotice: notice(data?.UPLOAD_POLICY_NOTICE),
     sessionNotice: notice(data?.SESSION_IDLE_NOTICE),
     pageSize: typeof size === 'number' && Number.isInteger(size) && size >= 10 && size <= 100 ? size : DEFAULT_SIZE,
-    refresh: query.reload,
+    refresh,
   };
   return <PublicSettingsContext.Provider value={value}>{children}</PublicSettingsContext.Provider>;
 };
