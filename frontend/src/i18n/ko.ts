@@ -95,6 +95,13 @@ export const koMessages = {
   'passwordModal.submit': '비밀번호 변경',
   'passwordModal.submitting': '변경 중...',
 
+  // Notice banner & unsaved changes dialog
+  'notice.label': '공지',
+  'unsaved.title': '저장하지 않은 변경이 있습니다',
+  'unsaved.body': '지금 이동하면 저장하지 않은 변경을 잃습니다.',
+  'unsaved.stay': '계속 편집',
+  'unsaved.leave': '버리고 이동',
+
   // Admin shell
   'admin.eyebrow': '시스템 관리',
   'admin.title': '관리자',

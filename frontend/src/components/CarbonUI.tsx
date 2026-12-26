@@ -354,7 +354,9 @@ export const Modal: React.FC<{
   maxWidthClass?: string;
   testId?: string;
   closeLabel?: string;
-}> = ({ open, title, subtitle, onClose, children, maxWidthClass = 'max-w-xl', testId, closeLabel = '모달 닫기' }) => {
+  /** 창 내용의 언어. body에 붙어 화면 본문의 lang을 물려받지 못하므로 따로 적는다. */
+  lang?: string;
+}> = ({ open, title, subtitle, onClose, children, maxWidthClass = 'max-w-xl', testId, closeLabel = '모달 닫기', lang = 'ko' }) => {
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -467,6 +469,7 @@ export const Modal: React.FC<{
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      lang={lang}
       data-testid={testId}
       onClick={(e) => {
         if (e.target === e.currentTarget) onCloseRef.current();

@@ -11,7 +11,7 @@ export const ChangePasswordModal: React.FC<{
   onChanged?: () => void;
 }> = ({ open, onClose, onChanged }) => {
   const { getRequestContext, markPasswordChanged } = useSession();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -66,6 +66,7 @@ export const ChangePasswordModal: React.FC<{
       subtitle={t('passwordModal.subtitle', { policy: t('passwordModal.policyHelp') })}
       onClose={onClose}
       closeLabel={t('common.closeDialog')}
+      lang={locale}
       maxWidthClass="max-w-md"
       testId="change-password-modal"
     >

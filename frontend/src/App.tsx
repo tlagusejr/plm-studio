@@ -24,7 +24,7 @@ const PdmBomPage = React.lazy(() => import('./features/pdm/bom/PdmBomPage'));
 
 const AppContent: React.FC = () => {
   const { demoAvailable, authModeReady, meLoading, currentUser } = useSession();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
 
   if (!authModeReady) {
     return (
@@ -62,7 +62,7 @@ const AppContent: React.FC = () => {
         <Route
           path="/pdm/bom"
           element={
-            <Suspense fallback={<LoadingState label={t('app.loadingBom')} />}>
+            <Suspense fallback={<div lang={locale}><LoadingState label={t('app.loadingBom')} /></div>}>
               <PdmBomPage />
             </Suspense>
           }

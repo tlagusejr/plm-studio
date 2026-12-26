@@ -96,6 +96,13 @@ export const enMessages: Record<MessageKey, string> = {
   'passwordModal.submit': 'Change password',
   'passwordModal.submitting': 'Changing...',
 
+  // Notice banner & unsaved changes dialog
+  'notice.label': 'Notice',
+  'unsaved.title': 'You have unsaved changes',
+  'unsaved.body': 'If you leave now, your unsaved changes will be lost.',
+  'unsaved.stay': 'Keep editing',
+  'unsaved.leave': 'Discard and leave',
+
   // Admin shell
   'admin.eyebrow': 'System Administration',
   'admin.title': 'Administration',

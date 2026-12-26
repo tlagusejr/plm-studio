@@ -483,7 +483,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </button>
               </div>
             )}
-            <NoticeBanner>{children}</NoticeBanner>
+            <NoticeBanner>
+              {/* 화면 본문은 아직 한국어다. 본문 안에서 번역한 부분은 스스로 lang을 덮어쓴다. */}
+              <div lang="ko" className="space-y-4">{children}</div>
+            </NoticeBanner>
           </div>
         </main>
       </div>

@@ -3,7 +3,7 @@ import { Link, NavLink } from 'react-router-dom';
 import type { User } from '../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
-import { useI18n, type MessageKey } from '../../i18n/I18nContext';
+import { localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
 import { AdminAuditPage } from './AdminAuditPage';
 import { AdminCachePage } from './AdminCachePage';
 import { AdminCodesPage } from './AdminCodesPage';
@@ -26,7 +26,7 @@ const TABS: Array<{ to: string; labelKey: MessageKey }> = [
  */
 export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cache' | 'codes' | 'settings' }> = ({ tab }) => {
   const { currentUser, currentLogin, sessionEpoch, meError, refreshMe } = useSession();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   // 로그인 이름이 다르면 아직 이전 사용자의 /me다.
   const me = currentUser?.login.toLowerCase() === currentLogin.toLowerCase() ? currentUser : null;
   const visit = `${sessionEpoch}:${currentLogin}:${tab}`;
@@ -88,25 +88,32 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
             </NavLink>
           ))}
         </nav>
-        {tab === 'users' ? (
-          <UsersPage me={me} onForbidden={deny} />
-        ) : tab === 'audit' ? (
-          <AdminAuditPage onForbidden={deny} />
-        ) : tab === 'monitoring' ? (
-          <AdminMonitoringPage onForbidden={deny} />
-        ) : tab === 'codes' ? (
-          <AdminCodesPage key={visit} onForbidden={deny} />
-        ) : tab === 'settings' ? (
-          <AdminSettingsPage key={visit} onForbidden={deny} />
-        ) : (
-          <AdminCachePage onForbidden={deny} />
-        )}
+        {/* 탭 안쪽 업무 화면은 한국어로 남는다. */}
+        <div lang="ko">
+          {tab === 'users' ? (
+            <UsersPage me={me} onForbidden={deny} />
+          ) : tab === 'audit' ? (
+            <AdminAuditPage onForbidden={deny} />
+          ) : tab === 'monitoring' ? (
+            <AdminMonitoringPage onForbidden={deny} />
+          ) : tab === 'codes' ? (
+            <AdminCodesPage key={visit} onForbidden={deny} />
+          ) : tab === 'settings' ? (
+            <AdminSettingsPage key={visit} onForbidden={deny} />
+          ) : (
+            <AdminCachePage onForbidden={deny} />
+          )}
+        </div>
       </>
     );
   } else if (meError) {
+    const shown = localizedAuthError(meError, t);
     content = (
       <div className="space-y-3">
-        <ErrorBanner error={meError} />
+        {/* 사전에 없는 서버 메시지는 한국어 원문 그대로다. */}
+        <div lang={shown === meError ? 'ko' : locale}>
+          <ErrorBanner error={shown} />
+        </div>
         <Button variant="tertiary" size="sm" onClick={refreshMe}>
           {t('admin.retry')}
         </Button>
@@ -117,7 +124,7 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
   }
 
   return (
-    <div className="space-y-6" data-testid="admin-page">
+    <div lang={locale} className="space-y-6" data-testid="admin-page">
       <div className="border-b border-[#e0e0e0] pb-4">
         <p className="text-xs text-[#525252]">{t('admin.eyebrow')}</p>
         <h1 className="text-xl font-semibold text-[#161616] mt-0.5">{t('admin.title')}</h1>
