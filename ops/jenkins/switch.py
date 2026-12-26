@@ -138,23 +138,39 @@ def recover(host, state):
         stable(old)
         finish(state, "rejected")
         return
-    # A lost reload acknowledgement is indistinguishable from a completed reload.
-    # Reapply only the saved last good route, never promote an uncertain candidate.
+    require(job["phase"] in ("armed", "restoring", "restored"), "unknown recovery phase")
     saved = Path("routes", job["id"] + ".saved").read_bytes()
-    require(saved == rt.config(old) and LIVE.read_bytes() in (saved, rt.config(job["target"])),
+    live = LIVE.read_bytes()
+    require(saved == rt.config(old) and live in (saved, rt.config(job["target"])),
             "unknown routing state")
     permit(job)
     check(host, old)
     if old:
         host.served_assets(old)
+
+    # The file can be replaced before the signal, and the reply can be lost after it.
+    # Even a legacy "restored" journal needs fresh evidence from the proxy.
+    job["phase"] = "restoring"
+    save(state)
+    reload_needed = live != saved
+    if not reload_needed:
+        try:
+            rt.probe(old, True)
+        except (ValueError, KeyError, OSError, http.client.HTTPException):
+            event("previous-route-unconfirmed")
+            host.expect_candidate(job["target"])
+            reload_needed = True
     permit(job)
-    if job["phase"] != "restored":
+    require(LIVE.read_bytes() == live, "route changed during recovery")
+    if reload_needed:
         host.route(saved)
-        event("restored-route")
-        job["phase"] = "restored"
-        save(state)
+        event("restore-reload-sent")
     require(LIVE.read_bytes() == saved, "restored route changed")
     stable(old)
+    require(LIVE.read_bytes() == saved, "route changed during verification")
+    job["phase"] = "restored"
+    save(state)
+    event("restored-route")
     recovery_report(host, state)
     confirm("복귀 세션·저장·감사·양쪽 파일·로그·진행 요청 완료 확인", job["id"])
     host.drained(job["target"]["slot"])
@@ -225,6 +241,15 @@ def run(host, action, token, sha=None, build=None):
         return
     state = json.loads(release.read_artifact(STATE))
     if action == "resume":
+        if "pending" not in state:
+            require(state["jobs"].get(token, {}).get("status") == "restored",
+                    "no matching recovery")
+            host.proxy()
+            require(LIVE.read_bytes() == rt.config(state["active"]), "route drift")
+            check(host, state["active"])
+            stable(state["active"])
+            event("already-completed")
+            return
         require(state["pending"]["id"] == token, "different pending operation")
         recover(host, state)
         return

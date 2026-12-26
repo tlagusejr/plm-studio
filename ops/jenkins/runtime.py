@@ -125,6 +125,7 @@ def request(port, path, row=None, status=200):
         conn.request("GET", path)
         response = conn.getresponse()
         require(response.status == status and
+                (status != 503 or response.getheader("X-Plm-Release") is None) and
                 (not row or response.getheader("X-Plm-Release") == version(row)), "wrong response")
         return response.read()
     finally:
@@ -256,6 +257,12 @@ class Runtime:
         for kind in ("app", "web"):
             self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                          "--force-recreate", kind + "-" + slot)
+
+    def expect_candidate(self, row):
+        # Identify the serving route without depending on the failed candidate's archive or chunks.
+        index = request(PORT["proxy"], "/", row)
+        require(release.digest(index) == row["manifest"]["files"]["web/index.html"],
+                "unknown proxy response")
 
     def served_assets(self, row):
         probe_chunks(row, PORT["proxy"])

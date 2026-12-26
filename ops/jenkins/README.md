@@ -210,6 +210,18 @@ JAR의 공유 볼륨·오류 기록 클래스 존재만으로 기능 호환을 �
 이전 슬롯·자산·승인이 불완전하면 경로를 바꾸지 않는다. 이때 pending의 phase는 armed에 머물 수 있다.
 active는 마지막 승격 기록이므로 실제 경로는 live.conf와 프록시 응답도 함께 확인한다.
 
+설정 파일 교체와 Nginx 신호 응답만으로는 실제 경로를 알 수 없다. `pending.phase=restoring`은
+복귀 신호 전후 또는 실응답 확인 중에 멈춘 상태다. 이전 도구의 restored 기록도 다시 확인한다.
+같은 ID로 `--resume`하면 저장 설정·승인·기존 슬롯과 공유 자산을 재검사한다.
+live.conf가 이미 이전 설정이고 프록시가 이전 버전(최초에는 릴리스 헤더 없는 503)을 제공하면
+신호를 다시 보내지 않는다. 이때도 첫 정상과 추가 두 번의 연속 정상 응답이 필요하다.
+파일만 복원되고 프록시가 계속 후보의 버전과 첫 화면 해시를 반환하면 승인과 설정을 다시 확인하고
+정상 설정을 한 번 재적용한다. 경로를 식별할 수 없으면 previous-route-unconfirmed 이후 중단한다.
+프록시 응답과 저장 설정, 기존 슬롯 및 승인 상태를 점검하고 원인을 해소한 뒤 같은 ID로 재개한다.
+restore-reload-sent는 명령 반환 시점이며 stable 이후의 restored-route가 실제 복귀 확인 시점이다.
+후보에서 이미 처리 중인 요청은 그대로 두고 배출을 확인한다. 복귀가 끝난 ID의 재개는 현재 정상
+경로만 다시 확인하며 신호나 쓰기를 반복하지 않는다.
+
 `pending.phase=restored`는 경로를 되돌렸다는 뜻이다. 사후 점검까지 끝나야 jobs에 restored로 남는다.
 `pending.recovery`의 시각별 결과에서 candidateAssets는 기록된 목록으로 디스크와 프록시 청크를 비교하고,
 candidateArchive는 보관 ZIP을 따로 검사한다. 전자만 failed라면 후보에서 열어 둔 화면은 지연 로딩에
@@ -238,7 +250,7 @@ Jenkins의 보관 기간과 별도로 releases의 ZIP, 두 이미지와 태그, 
 | 준비 실패 | 전환 0회 기대 | 미측정 | 미검증 |
 | 사후 실패 | 정상 설정 복귀 기대 | 미측정 | 미검증 |
 
-`python3.13 -B -m unittest test_release test_switch`와 `sh -n deploy.sh && sh -n rollback.sh`를 실행한다.
+`python3.13 -B -m unittest test_release test_switch test_recovery`와 `sh -n deploy.sh && sh -n rollback.sh`를 실행한다.
 합성 경로로 채운 설정을 사용해 `docker compose -f docker-compose.prod.yml config --quiet`로 확인한다.
 실제 대상에서는 컨테이너 안의 nginx -t와 두 버전 실응답을 별도 확인한다. 모의 명령·임시 ZIP과
 루프백 시험에는 실제 컨테이너, Jenkins, MySQL, 브라우저 작업, 실제 전환이나 복구 시간 측정이 포함되지 않는다.
