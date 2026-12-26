@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Lock, Plus } from 'lucide-react';
 import { codesApi, type CodeGroup, type CodeItem, type GroupInput, type ItemInput } from '../../api/codes';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
@@ -127,9 +127,11 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
 
   // 최신 상태를 부른 조회가 끝나면 창의 바탕값과 버전만 바꾼다. 고친 값은 창이 들고 있다.
   const editorQuery = editor?.kind === 'item' ? itemsQuery : groupsQuery;
+  const reselectRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   useEffect(() => {
     if (!latestWanted || editorQuery.status !== 'ready') return;
     setLatestWanted(false);
+    reselectRef.current = fullySelectedField();
     setEditor((prev) => {
       if (prev?.kind === 'group') return { ...prev, base: groups.find((g) => g.code === prev.base?.code) ?? prev.base };
       if (prev?.kind === 'item') return { ...prev, base: items?.find((i) => i.id === prev.base?.id) ?? prev.base };
@@ -137,6 +139,11 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     });
     clearError();
   }, [latestWanted, editorQuery.status, groups, items, clearError]);
+  // 칸의 값이 최신으로 바뀌면 브라우저가 전체 선택을 푼다. 되살리지 않으면 이어 친 글자가 최신 값 뒤에 붙는다.
+  useLayoutEffect(() => {
+    reselectRef.current?.select();
+    reselectRef.current = null;
+  }, [editor]);
 
   const open = (next: Editor) => {
     if (write.pending) return;
@@ -402,6 +409,19 @@ function itemBody({ code, nameKo, nameEn, sortOrder, extraJson }: CodeItem, acti
   return { code, nameKo, nameEn, sortOrder, extraJson, active };
 }
 
+/** Tab으로 옮겨 가는 등으로 내용이 모두 선택된 칸. */
+function fullySelectedField(): HTMLInputElement | HTMLTextAreaElement | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) || !active.value) return null;
+  return active.selectionStart === 0 && active.selectionEnd === active.value.length ? active : null;
+}
+
+/** 초점이 안내 영역 밖의 조작 요소에 있다. 누른 버튼이 사라졌거나 창의 빈 곳을 눌렀으면 false다. */
+function movedElsewhere(messages: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active.tabIndex >= 0 && !messages?.contains(active);
+}
+
 const CodeEditorModal: React.FC<{
   editor: Editor;
   pending: boolean;
@@ -431,9 +451,17 @@ const CodeEditorModal: React.FC<{
     : [];
 
   const messageRef = useRef<HTMLDivElement | null>(null);
+  const wasLoadingLatest = useRef(false);
   useEffect(() => {
-    if (formError || error || latestError || latestLoaded) messageRef.current?.focus();
+    if (!formError && !error && !latestError && !latestLoaded) return;
+    // 최신 상태를 기다리는 동안 사용자가 옮겨 간 칸이나 버튼에서는 초점을 빼앗지 않는다. 이어 치던 글자가 다른 칸에 들어간다.
+    if (wasLoadingLatest.current && movedElsewhere(messageRef.current)) return;
+    messageRef.current?.focus();
   }, [formError, error, latestError, latestLoaded]);
+  // 위 효과가 직전 값을 읽도록 뒤에 둔다.
+  useEffect(() => {
+    wasLoadingLatest.current = loadingLatest;
+  }, [loadingLatest]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
