@@ -34,12 +34,15 @@ class RequestLoggingFilter(
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         // 보고 자체의 503은 전용 지표만 센다. 외부 요청 번호도 일반 로그와 MDC에 전달하지 않는다.
-        if (request.requestURI == request.contextPath + ClientErrorController.CLIENT_ERRORS_PATH) {
+        val endpoint = request.requestURI.removePrefix(request.contextPath)
+        if (endpoint == ClientErrorController.CLIENT_ERRORS_PATH || endpoint == ClientErrorController.CLIENT_ERRORS_ADMIN_PATH) {
             val receipt = TraceIdFilter.traceIdOf(request)
             MDC.put(TraceContext.REQUEST_ID_MDC_KEY, receipt)
             response.setHeader(TraceIdFilter.REQUEST_ID_HEADER, receipt)
-            chain.doFilter(request, response)
-            return
+            if (endpoint == ClientErrorController.CLIENT_ERRORS_PATH) {
+                chain.doFilter(request, response)
+                return
+            }
         }
         val startNanos = System.nanoTime()
         var thrown: Throwable? = null

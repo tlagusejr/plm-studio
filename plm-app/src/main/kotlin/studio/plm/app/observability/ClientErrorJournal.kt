@@ -28,7 +28,7 @@ internal class ClientErrorJournal(
 
     private fun modified(path: Path) = Files.getLastModifiedTime(path, NOFOLLOW_LINKS).toInstant()
 
-    private fun maintain(now: Instant): List<Path> {
+    fun maintain(now: Instant): List<Path> {
         Files.createDirectories(directory)
         check(Files.isDirectory(directory, NOFOLLOW_LINKS))
         val files = Files.newDirectoryStream(directory).use { entries ->
@@ -37,11 +37,14 @@ internal class ClientErrorJournal(
         }
         var bytes = 0L
         val kept = files.filter { path ->
-            bytes += Files.size(path)
-            if (bytes > archiveBytes || modified(path) <= now.minus(retention)) {
+            val size = Files.size(path)
+            if (size > archiveBytes - bytes || modified(path) <= now.minus(retention)) {
                 Files.delete(path)
                 false
-            } else true
+            } else {
+                bytes += size
+                true
+            }
         }
         if (Files.isRegularFile(active, NOFOLLOW_LINKS) && modified(active) <= now.minus(retention)) Files.delete(active)
         cleanedAt = now
@@ -93,16 +96,25 @@ internal class ClientErrorJournal(
     }
 
     /** 시작할 때만 현재 파일과 직전 압축 파일을 각 10 MiB까지 읽는다. 조회 API는 디스크에 접근하지 않는다. */
-    fun restore(now: Instant, capacity: Int, dropped: () -> Unit): List<ClientErrorEvent> {
+    fun restore(
+        now: Instant,
+        capacity: Int,
+        readFailed: () -> Unit = { error("로그 파일을 읽을 수 없습니다.") },
+        dropped: () -> Unit,
+    ): List<ClientErrorEvent> {
         val previous = maintain(now).firstOrNull()
         val events = mutableListOf<ClientErrorEvent>()
         for (path in listOfNotNull(active, previous)) {
             if (events.size == capacity || !Files.exists(path, NOFOLLOW_LINKS)) continue
-            check(Files.isRegularFile(path, NOFOLLOW_LINKS))
-            val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
-                (if (path == active) input else GZIPInputStream(input)).use { it.readNBytes(fileBytes + 1) }
+            val bytes = try {
+                check(Files.isRegularFile(path, NOFOLLOW_LINKS))
+                Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
+                    (if (path == active) input else GZIPInputStream(input)).use { it.readNBytes(fileBytes + 1) }
+                }.also { check(it.size <= fileBytes) }
+            } catch (_: Exception) {
+                readFailed()
+                continue
             }
-            check(bytes.size <= fileBytes)
             var end = bytes.size
             var inspected = 0
             while (end > 0 && events.size < capacity && inspected++ < capacity * 2) {

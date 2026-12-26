@@ -68,6 +68,17 @@ class ClientErrorJournalTest {
     }
 
     @Test
+    fun `손상된 압축 파일은 현재 파일의 유효한 기록을 가리지 않는다`() {
+        val safe = event(1)
+        Files.write(dir.resolve("client-errors.jsonl"), codec.encode(safe))
+        Files.writeString(dir.resolve("client-errors-${now.toEpochMilli()}-${UUID.randomUUID()}.jsonl.gz"), "invalid")
+        val metrics = SimpleMeterRegistry()
+        val api = controller(metrics)
+        assertThat(api.list(user, 50).items).containsExactly(safe)
+        assertThat(metrics.get("plm.client.errors.reports").tag("result", "read_failed").counter().count()).isOne()
+    }
+
+    @Test
     fun `심볼릭 링크를 따라가지 않고 기록 실패는 빈 503으로 알린 뒤 정상 복구한다`() {
         val outside = Files.writeString(dir.resolve("unrelated"), "synthetic")
         val active = Files.createSymbolicLink(dir.resolve("client-errors.jsonl"), outside)

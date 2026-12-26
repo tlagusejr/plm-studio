@@ -2,6 +2,8 @@ package studio.plm.app.observability
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.micrometer.core.instrument.MeterRegistry
+import jakarta.annotation.PostConstruct
+import jakarta.annotation.PreDestroy
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpHeaders
 import org.springframework.http.ResponseEntity
@@ -16,6 +18,8 @@ import studio.plm.core.user.Actor
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
 
 enum class ClientErrorStorage { MEMORY, FILE, FAILED }
@@ -33,19 +37,45 @@ class ClientErrorController(
         ClientErrorJournal(Path.of(it), codec)
     }
     private var storage = if (journal == null) ClientErrorStorage.MEMORY else ClientErrorStorage.FILE
+    private val cleanup = journal?.let {
+        Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("client-error-retention").factory())
+    }
     private val recent = ArrayDeque<ClientErrorEvent>()
     private val attempts = mutableMapOf<String, ArrayDeque<Attempt>>()
     private data class Attempt(val at: Instant, var cause: ClientErrorReport? = null)
 
+    private fun readFailed() {
+        storage = ClientErrorStorage.FAILED
+        count("read_failed")
+    }
+
     init {
         if (journal != null) {
             try {
-                recent.addAll(journal.restore(clock.instant(), CAPACITY) { count("dropped") })
+                recent.addAll(journal.restore(clock.instant(), CAPACITY, ::readFailed) { count("dropped") })
             } catch (_: Exception) {
-                storage = ClientErrorStorage.FAILED
-                count("read_failed")
+                readFailed()
             }
         }
+    }
+
+    @PostConstruct
+    fun startCleanup() {
+        cleanup?.scheduleWithFixedDelay({
+            synchronized(this) {
+                try {
+                    journal?.maintain(clock.instant())
+                } catch (_: Exception) {
+                    storage = ClientErrorStorage.FAILED
+                    count("cleanup_failed")
+                }
+            }
+        }, 1, 1, TimeUnit.HOURS)
+    }
+
+    @PreDestroy
+    fun stopCleanup() {
+        cleanup?.shutdownNow()
     }
 
     private fun count(result: String) = metrics.counter("plm.client.errors.reports", "result", result).increment()
@@ -121,7 +151,7 @@ class ClientErrorController(
     }
 
     @Synchronized
-    @GetMapping("/api/v1/admin/monitoring/client-errors")
+    @GetMapping(CLIENT_ERRORS_ADMIN_PATH)
     fun list(actor: Actor, @RequestParam(defaultValue = "50") limit: Int): ClientErrorList {
         if (!actor.isAdmin) throw PlmException.forbidden("관리자만 접근할 수 있습니다.")
         if (limit !in 1..CAPACITY) {
@@ -133,6 +163,7 @@ class ClientErrorController(
 
     companion object {
         const val CLIENT_ERRORS_PATH = "/api/v1/client-errors"
+        const val CLIENT_ERRORS_ADMIN_PATH = "/api/v1/admin/monitoring/client-errors"
         private const val MAX_BYTES = 8192
         private const val CAPACITY = 100
         private const val MAX_USERS = 2048

@@ -75,7 +75,10 @@ class ClientErrorHttpTest(
         assertThat(receipt).isNotBlank().isNotEqualTo(original)
         assertThat(result.getHeader("X-Request-Id")).isEqualTo(receipt)
         assertThat(send(user, payload.replace(original, UUID.randomUUID().toString())).status).isEqualTo(202)
-        mvc.get("$listPath?limit=1") { cookie(admin.cookie()) }.andExpect {
+        mvc.get("$listPath?limit=1") {
+            cookie(admin.cookie())
+            header("X-Request-Id", "SyntheticMarker")
+        }.andExpect {
             status { isOk() }
             jsonPath("$.storage") { value("MEMORY") }
             jsonPath("$.items[0].userId") { value(user.actor.userId) }
