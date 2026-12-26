@@ -90,6 +90,7 @@ export interface BomContainerProps {
   View: React.ComponentType<BomViewProps>;
   onSelectRevision: (revisionId: string | null) => void;
   onListChanged: () => void;
+  onReadDenied?: () => void;
   onOpenPart: (partId: string, partRevisionId: string) => void;
 }
 
@@ -100,6 +101,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   View,
   onSelectRevision,
   onListChanged,
+  onReadDenied,
   onOpenPart,
 }) => {
   const { currentUser, currentLogin, sessionEpoch } = useSession();
@@ -188,14 +190,24 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     target?.focus();
   }, [discardOpen]);
 
-  const data = dataQuery.data;
+  // 쓰기 거절과 달리 읽기 거절 뒤에는 훅에 남은 마지막 성공 응답도 표시하지 않는다.
+  const readDenied = !!dataQuery.data && [dataQuery.error, revisionsQuery.error].some(
+    error => error instanceof ApiError && (error.status === 401 || error.status === 403),
+  );
+  React.useLayoutEffect(() => {
+    if (readDenied) onReadDenied?.();
+  }, [readDenied, onReadDenied]);
+  const data = readDenied ? null : dataQuery.data;
   const detail = data?.detail ?? null;
   const rootPart = data?.rootPart ?? null;
   const treeLimit = data?.treeLimit ?? null;
 
+  // PUT 403 뒤 상세 조회까지 실패해도 이전 소유자 정보로 편집을 다시 열지 않는다.
+  const [ownerUnconfirmed, setOwnerUnconfirmed] = useState(false);
+  useEffect(() => setOwnerUnconfirmed(false), [data, contextKey, sessionEpoch]);
   const permission: BomPermission = !permissions.canEdit
     ? { mode: 'readonly', reason: 'ROLE' }
-    : detail && !permissions.isOwner(detail.ownerId)
+    : ownerUnconfirmed || (detail && !permissions.isOwner(detail.ownerId))
       ? { mode: 'readonly', reason: 'NOT_OWNER' }
       : detail && detail.revision.revisionId !== detail.latestRevisionId
         ? { mode: 'readonly', reason: 'NOT_LATEST' }
@@ -270,7 +282,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   };
   const { hasUnsaved } = useUnsavedChanges();
   const pastDraft = permission.mode === 'readonly' && permission.reason === 'NOT_LATEST' && draft.dirty;
-  useUnsavedGuard((permission.mode === 'edit' || pastDraft) && draft.dirty, discardDraft, permission.mode === 'edit' && !save.error);
+  const ownerDraft = permission.mode === 'readonly' && detail?.usage === 'EBOM' && permissions.isMember &&
+    (permission.reason === 'NOT_OWNER' || permission.reason === 'ROLE') && draft.dirty;
+  useUnsavedGuard(!readDenied && (permission.mode === 'edit' || pastDraft || ownerDraft) && draft.dirty,
+    discardDraft, permission.mode === 'edit' && !save.error);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
@@ -285,7 +300,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const awaitingLatest = editingEbom && stale && dataQuery.status !== 'ready';
   const failedRead = awaitingLatest && dataQuery.status === 'error';
   const conflict = draftConflict(stale, awaitingLatest ? null : draft.remote);
-  const en = (conflict || pastDraft) && readStoredLocale() === 'en';
+  const en = (conflict || pastDraft || ownerDraft) && readStoredLocale() === 'en';
   const comparing = editingEbom && !awaitingLatest && !!draft.remote;
   const merged = comparing && draft.remote && draft.value && base?.version === draft.baseVersion
     ? mergeEbom(base.value, draft.value, draft.remote.value)
@@ -405,7 +420,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     } else if (outcome.kind === 'failed') {
       const apiError = asApiError(outcome.error);
       setServerFieldErrors(mapViolationsToFieldErrors(locateMappingViolations(apiError?.violations, submitted.value), submitted.value.lines));
-      if (apiError?.isStaleVersion) {
+      if (input.usage === 'EBOM' && apiError?.status === 403) {
+        setOwnerUnconfirmed(true);
+        onLateScopeChange();
+      } else if (apiError?.isStaleVersion) {
         if (input.usage === 'EBOM') onLateScopeChange();
         else await dataQuery.reload();
       }
@@ -510,7 +528,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     setReloadSeq((seq) => seq + 1);
     void dataQuery.reload();
     void revisionsQuery.reload();
-    if (editingEbom && stale) onListChanged();
+    if (detail?.usage === 'EBOM') onListChanged();
   };
 
   const kept = useRef(false);
@@ -568,7 +586,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const isLatestRevision = !!detail && detail.revision.revisionId === detail.latestRevisionId;
   const canCreateRevision =
     !!detail &&
-    permissions.canEditDraft(detail.ownerId) &&
+    !ownerUnconfirmed && permissions.canEditDraft(detail.ownerId) &&
     isLatestRevision &&
     (latestState === 'IN_WORK' || latestState === 'RELEASED');
   const canIterate = canCreateRevision && latestState === 'IN_WORK';
@@ -621,6 +639,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     }
     triggerBrowserDownload(blob, fileName ?? 'bom.xlsx');
   };
+
+  if (readDenied) return null;
 
   return (
     <div className="space-y-4" data-testid="pdm-bom-container">
@@ -719,7 +739,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             </div>
           </div>
           {dataQuery.error ? (
-            <ErrorBanner error={toDisplayError(dataQuery.error)} onReload={() => void dataQuery.reload()} />
+            <ErrorBanner error={toDisplayError(dataQuery.error)} onReload={reloadAll} />
           ) : null}
           {treeLimit && (
             <div className="space-y-1" data-testid="pdm-bom-tree-limit">
@@ -766,9 +786,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </section>
       )}
 
-      {(pastDraft || blocked || failedRead) && draft.value && (
+      {(pastDraft || ownerDraft || blocked || failedRead) && draft.value && (
         <section className="space-y-2 border-l-4 border-amber-500 p-3 text-sm">
-          {failedRead ? (
+          {ownerDraft ? (
+            <p role="alert" data-testid="bom-readonly-draft">
+              {en
+                ? 'This BOM is read-only. Copy your unsaved draft below or discard it. Reload if you regain ownership.'
+                : '현재 이 BOM은 읽기 전용입니다. 아래에서 미저장 초안을 복사하거나 버릴 수 있습니다. 소유권을 돌려받으면 다시 조회하세요.'}
+              {' '}(v{draft.baseVersion})
+            </p>
+          ) : failedRead ? (
             <p>{en ? 'Copy your draft or retry loading the latest BOM.' : '초안을 복사하거나 최신 BOM을 다시 조회하세요.'}</p>
           ) : blocked ? (
             <p role="alert" data-testid="bom-merge-blocked">
