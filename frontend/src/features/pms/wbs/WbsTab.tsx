@@ -173,8 +173,18 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   });
   const rowAction = useProjectSave(saveOptions);
 
-  const editErrorNotice = useRef<HTMLDivElement>(null);
+  const taskErrorNotice = useRef<HTMLDivElement>(null);
   const submittedInput = useRef<HTMLInputElement | null>(null);
+  const [childTriggerId, setChildTriggerId] = useState<string | null>(null);
+  const taskTrigger = useRef<HTMLButtonElement | null>(null);
+  const overdueFilter = useRef<HTMLInputElement>(null);
+  const wasTaskOpen = useRef(false);
+  const restoreFocus = useRef<'pending' | 'filter' | null>(null);
+  const trackTrigger = useCallback((button: HTMLButtonElement | null) => {
+    // 닫은 직후 늦은 재조회가 초점을 돌려놓은 버튼까지 교체할 수 있다.
+    if (!button && taskTrigger.current === document.activeElement) restoreFocus.current = 'pending';
+    taskTrigger.current = button;
+  }, []);
   const closeTaskModal = () => {
     setTaskModalOpen(false);
     setTaskError(null);
@@ -183,17 +193,16 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const keepEditing = () => {
     if (form.saving) submittedInput.current = null;
   };
-  const dismissEditError = () => {
+  const dismissTaskError = () => {
     const target = submittedInput.current ?? taskFormRef.current?.querySelector<HTMLElement>(
       '#task-progress-input:enabled, button[type="submit"]:enabled',
     );
     setTaskError(null);
     target?.focus();
   };
-  const editError = editingTask ? taskError : null;
   useEffect(() => {
-    const notice = editErrorNotice.current;
-    if (!editError || !notice) return;
+    const notice = taskErrorNotice.current;
+    if (!taskError || !notice) return;
     const active = document.activeElement;
     // 입력칸에서 Enter로 제출하면 저장 버튼과 달리 초점이 그대로 남는다.
     if (active === document.body || active === submittedInput.current) {
@@ -203,19 +212,31 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       // 좁은 화면에서 안내가 추가되면 사용자가 선택한 버튼이 아래로 밀릴 수 있다.
       active.scrollIntoView?.({ block: 'nearest' });
     }
-  }, [editError]);
+  }, [taskError]);
 
-  // 저장 후 재조회 중에는 행이 사라져 Modal이 원래 버튼에 초점을 돌릴 수 없다.
-  const restoreEditFocus = useRef(false);
-  const editedButton = useRef<HTMLButtonElement>(null);
-  const overdueFilter = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (!restoreEditFocus.current || form.saving || loading) return;
-    restoreEditFocus.current = false;
-    if (document.activeElement === document.body) {
-      (editedButton.current ?? overdueFilter.current)?.focus();
+    const closed = wasTaskOpen.current && !taskModalOpen;
+    wasTaskOpen.current = taskModalOpen;
+    if (taskModalOpen || depModalOpen) {
+      restoreFocus.current = null;
+      return;
     }
-  }, [form.saving, loading]);
+    if (!closed && !restoreFocus.current) return;
+    const filter = overdueFilter.current;
+    const active = document.activeElement;
+    const waitingOnFilter = restoreFocus.current === 'filter' && active === filter;
+    restoreFocus.current = null;
+    // 공용 창이 복귀시켰거나 사용자가 직접 이동한 초점은 유지한다.
+    if (active !== document.body && !waitingOnFilter) return;
+    if (loading) {
+      // 행이 없는 동안에는 필터에서 Tab으로 계속 이동할 수 있다.
+      restoreFocus.current = 'filter';
+      filter?.focus();
+      return;
+    }
+    taskTrigger.current?.focus();
+    if (document.activeElement === document.body) filter?.focus();
+  }, [taskModalOpen, depModalOpen, loading, wbs]);
 
   const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;
 
@@ -314,6 +335,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const openCreateTask = (defaultParentId: string | null = null) => {
     setEditingTask(null);
+    setChildTriggerId(defaultParentId);
     setTaskBaseVersion(snapshotVersion());
     setTitle('');
     setParentId(defaultParentId ?? '');
@@ -391,7 +413,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     void form.save(sendTask, {
       onSaved: (_, isSameForm) => {
         if (!isSameForm) return;
-        restoreEditFocus.current = editingTask !== null;
         closeTaskModal();
       },
       onFailed: recheckAfter,
@@ -446,7 +467,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               ref={overdueFilter}
               type="checkbox"
               checked={showOverdueOnly}
-              onChange={(e) => setShowOverdueOnly(e.target.checked)}
+              onBlur={() => { restoreFocus.current = null; }}
+              onChange={(e) => {
+                restoreFocus.current = null;
+                setShowOverdueOnly(e.target.checked);
+              }}
             />
             지연 작업만 보기
           </label>
@@ -588,7 +613,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                       <div className={`${showEditColumn ? 'flex' : 'hidden'} sm:flex w-[44px] sm:w-20 items-center justify-end gap-0.5 shrink-0`}>
                         {canEditTask(task) && (
                           <button
-                            ref={editingTask?.id === task.id ? editedButton : undefined}
+                            ref={editingTask?.id === task.id ? trackTrigger : undefined}
                             type="button"
                             aria-label={`${task.title} 수정`}
                             data-testid={`wbs-edit-${task.id}`}
@@ -602,6 +627,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           <>
                             <button
                               type="button"
+                              ref={!editingTask && childTriggerId === task.id ? trackTrigger : undefined}
                               aria-label={`${task.title} 하위 작업 추가`}
                               data-testid={`wbs-add-child-${task.id}`}
                               onClick={() => openCreateTask(task.id)}
@@ -820,18 +846,16 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           onPointerDownCapture={keepEditing}
           className="space-y-4"
         >
-          {editError ? (
+          {taskError ? (
             <div
-              ref={editErrorNotice}
+              ref={taskErrorNotice}
               role="group"
-              aria-label={typeof editError === 'object' && editError.status === 409 ? '작업 저장 충돌' : '작업 저장 오류'}
+              aria-label={typeof taskError === 'object' && taskError.status === 409 ? '작업 저장 충돌' : '작업 저장 오류'}
               tabIndex={-1}
             >
-              <ErrorBanner error={editError} onDismiss={dismissEditError} />
+              <ErrorBanner error={taskError} onDismiss={dismissTaskError} />
             </div>
-          ) : (
-            <ErrorBanner error={taskError} onDismiss={() => setTaskError(null)} />
-          )}
+          ) : null}
           <ErrorBanner error={rechooseAssignee} />
           {editingTask && (
             <details className="text-sm">
