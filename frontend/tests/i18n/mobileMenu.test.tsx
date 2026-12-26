@@ -163,4 +163,29 @@ describe('모바일 메뉴와 다른 상태의 겹침', () => {
     closed();
     expect(document.querySelector('[inert]')).toBeNull();
   });
+
+  it.each([
+    ['ko', 'Escape'],
+    ['ko', '계속 편집'],
+    ['en', 'Escape'],
+    ['en', '계속 편집'],
+  ] as const)('확인 창을 연 채 넓은 화면이 되면(%s) %s 뒤 머리글의 PLM Studio 링크로 초점이 간다', async (locale, how) => {
+    const media = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal('matchMedia', vi.fn(() => media));
+    const { user, label, drawer } = await openMenu(locale, <Draft />);
+    act(() => within(drawer).getByRole('link', { name: label.projects }).focus());
+    await user.keyboard('{Enter}');
+    act(() => {
+      media.matches = true;
+      media.dispatchEvent(new Event('change'));
+    });
+    closed();
+    // 메뉴가 닫혀도 확인 창의 초점은 빼앗지 않는다.
+    expect(screen.getByTestId('unsaved-stay-btn')).toHaveFocus();
+    await user.keyboard(how === 'Escape' ? '{Escape}' : '{Enter}');
+    expect(screen.queryByTestId('unsaved-changes-modal')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'PLM Studio' })).toHaveFocus();
+    expect(screen.getByText('초안')).toBeInTheDocument();
+    expect(document.querySelector('[inert]')).toBeNull();
+  });
 });

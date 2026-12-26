@@ -151,7 +151,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     }`;
 
   const sidebarContent = (
-    <nav aria-label={t('nav.mainMenu')} className="flex flex-col h-full bg-[#f4f4f4] border-r border-[#e0e0e0]">
+    <nav aria-label={t('nav.mainMenu')} data-focus-stand-in="shell-home-link" className="flex flex-col h-full bg-[#f4f4f4] border-r border-[#e0e0e0]">
       <div className="px-4 py-3 border-b border-[#e0e0e0] lg:hidden flex items-center justify-between bg-white">
         <span className="font-semibold text-sm text-[#161616]">{t('nav.mobileTitle')}</span>
         <button
@@ -267,6 +267,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
           <Link
             ref={homeLinkRef}
+            id="shell-home-link"
             to="/dashboard"
             className="flex items-center gap-1.5 sm:gap-2 text-[#161616] hover:text-[#0f62fe] shrink-0 pr-1.5 sm:pr-2 border-r border-[#e0e0e0]"
           >
@@ -453,7 +454,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             )}
             {logoutError && (
               <div data-testid="logout-error-banner">
-                <ErrorBanner error={localizedAuthError(logoutError, t)} onDismiss={() => setLogoutError(null)} />
+                <ErrorBanner
+                  error={localizedAuthError(logoutError, t)}
+                  onDismiss={() => setLogoutError(null)}
+                  dismissLabel={t('common.dismissError')}
+                />
               </div>
             )}
             {passwordChanged && (

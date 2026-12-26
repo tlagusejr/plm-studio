@@ -4,6 +4,13 @@ export const koMessages = {
   'app.loadingSession': '로그인 세션을 확인하는 중입니다...',
   'app.loadingBom': 'BOM 화면을 불러오는 중입니다...',
 
+  // Shared dialog & error controls
+  'common.closeDialog': '모달 닫기',
+  'common.dismissError': '오류 닫기',
+  // api/client.ts가 만드는 문구와 같아야 한다.
+  'error.network': '서버와 연결하지 못했거나 연결이 끊겼습니다. 네트워크를 확인한 뒤 다시 시도하세요.',
+  'error.requestFailed': '요청 처리 중 오류가 발생했습니다. (HTTP {status})',
+
   // Language toggle
   'lang.groupLabel': '언어 전환',
   'lang.koLabel': '한국어',

@@ -6,6 +6,12 @@ export const enMessages: Record<MessageKey, string> = {
   'app.loadingSession': 'Checking sign-in session...',
   'app.loadingBom': 'Loading BOM workspace...',
 
+  // Shared dialog & error controls
+  'common.closeDialog': 'Close dialog',
+  'common.dismissError': 'Dismiss error',
+  'error.network': 'Could not connect to the server, or the connection was lost. Check your network and try again.',
+  'error.requestFailed': 'Something went wrong while processing your request. (HTTP {status})',
+
   // Language toggle
   'lang.groupLabel': 'Language',
   'lang.koLabel': 'Korean',

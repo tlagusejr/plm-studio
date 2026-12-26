@@ -53,15 +53,16 @@ export interface I18nContextValue {
 const authMessages: MessageKey[] = [
   'login.invalidCredentials', 'login.passwordRequired', 'header.logoutFailed',
   'passwordModal.currentRequired', 'passwordModal.currentIncorrect', 'passwordModal.samePassword',
-  'passwordModal.policyInvalid',
+  'passwordModal.policyInvalid', 'error.network', 'error.requestFailed',
 ];
 
 export function localizedAuthError(error: ApiError | MessageKey | null, t: I18nContextValue['t']) {
   if (!error) return null;
   if (typeof error === 'string') return t(error);
-  const key = authMessages.find((key) => koMessages[key] === error.message);
-  if (!key || t(key) === error.message) return error;
-  const message = t(key);
+  const params = { status: error.status };
+  const key = authMessages.find((key) => translate('ko', key, params) === error.message);
+  if (!key || t(key, params) === error.message) return error;
+  const message = t(key, params);
   return new ApiError(error.status, {
     ...error,
     message,

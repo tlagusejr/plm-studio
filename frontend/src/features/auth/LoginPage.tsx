@@ -72,7 +72,11 @@ export const LoginPage: React.FC = () => {
               {resolvedAuthNotice}
             </div>
           )}
-          <ErrorBanner error={localizedAuthError(error, t)} onDismiss={() => setError(null)} />
+          <ErrorBanner
+            error={localizedAuthError(error, t)}
+            onDismiss={() => setError(null)}
+            dismissLabel={t('common.dismissError')}
+          />
 
           <div className="space-y-1.5">
             <label htmlFor="login-username" className="block text-xs font-semibold text-[#161616]">

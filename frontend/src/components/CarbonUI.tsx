@@ -153,7 +153,8 @@ export const ErrorBanner: React.FC<{
   onReload?: () => void;
   onDismiss?: () => void;
   onViolationClick?: (v: Violation) => void;
-}> = ({ error, onReload, onDismiss, onViolationClick }) => {
+  dismissLabel?: string;
+}> = ({ error, onReload, onDismiss, onViolationClick, dismissLabel = '오류 닫기' }) => {
   if (!error) return null;
 
   if (typeof error === 'string') {
@@ -169,7 +170,7 @@ export const ErrorBanner: React.FC<{
         {onDismiss && (
           <button
             type="button"
-            aria-label="오류 닫기"
+            aria-label={dismissLabel}
             onClick={onDismiss}
             className="text-[#525252] hover:text-[#161616] p-1"
           >
@@ -276,7 +277,7 @@ export const ErrorBanner: React.FC<{
         {onDismiss && (
           <button
             type="button"
-            aria-label="오류 닫기"
+            aria-label={dismissLabel}
             onClick={onDismiss}
             className="text-[#525252] hover:text-[#161616] p-1 shrink-0"
           >
@@ -352,7 +353,8 @@ export const Modal: React.FC<{
   children: React.ReactNode;
   maxWidthClass?: string;
   testId?: string;
-}> = ({ open, title, subtitle, onClose, children, maxWidthClass = 'max-w-xl', testId }) => {
+  closeLabel?: string;
+}> = ({ open, title, subtitle, onClose, children, maxWidthClass = 'max-w-xl', testId, closeLabel = '모달 닫기' }) => {
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -368,6 +370,8 @@ export const Modal: React.FC<{
     if (openModalOverlays.length === 0) {
       rootPreviousFocus = previousFocusRef.current;
     }
+    // 창이 열린 사이 화면 폭이 바뀌면 숨거나 사라지는 메뉴는 대신 초점을 받을 요소의 id를 적어 둔다.
+    const standInId = previousFocusRef.current?.closest<HTMLElement>('[data-focus-stand-in]')?.dataset.focusStandIn;
 
     // 2. Push this modal overlay onto the stack and sync inert / aria-hidden on background siblings
     const overlayEl = overlayRef.current;
@@ -442,6 +446,9 @@ export const Modal: React.FC<{
         } else if (fallback && fallback.isConnected) {
           fallback.focus();
         }
+        if (standInId && document.activeElement === document.body) {
+          document.getElementById(standInId)?.focus();
+        }
       } else {
         const topOverlay = openModalOverlays[openModalOverlays.length - 1];
         if (prev && prev.isConnected && topOverlay.contains(prev)) {
@@ -477,7 +484,7 @@ export const Modal: React.FC<{
           </div>
           <button
             type="button"
-            aria-label="모달 닫기"
+            aria-label={closeLabel}
             onClick={() => onCloseRef.current()}
             className="p-1 text-[#161616] hover:bg-[#e0e0e0]"
           >

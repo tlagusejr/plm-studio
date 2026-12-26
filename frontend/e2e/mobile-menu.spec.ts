@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { attachRuntimeErrorTracker, switchDemoUser, uniqueProjectCode } from './helpers';
 
 const LABELS = {
@@ -9,6 +9,21 @@ const LABELS = {
 /** 초점이 메뉴 안이면 true. 브라우저 UI로 나가 문서에 초점이 없을 때도 false다. */
 const focusInDrawer = (page: Page) =>
   page.evaluate(() => !!document.activeElement?.closest('[data-testid="mobile-nav-drawer"]'));
+
+/** 이 테스트만 쓰는 범위에 pm이 고칠 수 있는 문서를 만들고 그 주소를 준다. */
+async function seedDocument(request: APIRequestContext): Promise<string> {
+  const headers = { 'X-Demo-User': 'pm' };
+  const created = await request.post('/api/v1/pdm/scopes', { headers, data: { code: uniqueProjectCode('MENU'), name: '메뉴 E2E 범위' } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { id, scopeVersion } = (await created.json()) as { id: string; scopeVersion: number };
+  const added = await request.post(`/api/v1/pdm/scopes/${id}/documents`, {
+    headers: { ...headers, 'If-Match': `"${scopeVersion}"` },
+    data: { number: `DOC-${uniqueProjectCode('D')}`, title: '메뉴 확인 문서' },
+  });
+  expect(added.ok(), await added.text()).toBeTruthy();
+  const doc = ((await added.json()) as { result: { id: string } }).result;
+  return `/pdm/documents?scope=${id}&doc=${doc.id}`;
+}
 
 for (const locale of ['ko', 'en'] as const) {
   test(`E2E 375px 메뉴를 키보드로 열면 초점이 메뉴 안에 머물고 숨은 언어 전환을 누를 수 없다 (${locale})`, async ({ page }) => {
@@ -86,21 +101,12 @@ test('E2E 메뉴를 연 채 1440px로 넓히면 메뉴가 닫히고 머리글과
 
 test('E2E 375px 메뉴 위에 이동 확인 창이 뜨면 Escape는 확인 창만 닫고, 버리고 이동하면 메뉴도 닫힌다', async ({ page, request }) => {
   const tracker = attachRuntimeErrorTracker(page);
-  const headers = { 'X-Demo-User': 'pm' };
-  const created = await request.post('/api/v1/pdm/scopes', { headers, data: { code: uniqueProjectCode('MENU'), name: '메뉴 E2E 범위' } });
-  expect(created.status(), await created.text()).toBe(201);
-  const { id, scopeVersion } = (await created.json()) as { id: string; scopeVersion: number };
-  const added = await request.post(`/api/v1/pdm/scopes/${id}/documents`, {
-    headers: { ...headers, 'If-Match': `"${scopeVersion}"` },
-    data: { number: `DOC-${uniqueProjectCode('D')}`, title: '메뉴 확인 문서' },
-  });
-  expect(added.ok(), await added.text()).toBeTruthy();
-  const doc = ((await added.json()) as { result: { id: string } }).result;
+  const url = await seedDocument(request);
 
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/dashboard');
   await switchDemoUser(page, 'pm');
-  await page.goto(`/pdm/documents?scope=${id}&doc=${doc.id}`);
+  await page.goto(url);
   const title = page.getByTestId('pdm-doc-edit-title');
   await title.fill('고친 제목');
 
@@ -129,3 +135,54 @@ test('E2E 375px 메뉴 위에 이동 확인 창이 뜨면 Escape는 확인 창�
   await expect(trigger).toBeFocused();
   tracker.assertClean();
 });
+
+for (const locale of ['ko', 'en'] as const) {
+  test(`E2E 이동 확인 창을 연 채 화면 폭이 바뀌어도 창을 닫으면 머리글로 초점이 가고 초안이 남는다 (${locale})`, async ({ page, request }) => {
+    const tracker = attachRuntimeErrorTracker(page);
+    const url = await seedDocument(request);
+    const size = { narrow: { width: 375, height: 812 }, wide: { width: 1440, height: 900 } };
+    await page.setViewportSize(size.narrow);
+    await page.goto('/dashboard');
+    await switchDemoUser(page, 'pm');
+    await page.getByTestId(`lang-toggle-${locale}`).click();
+    await page.goto(url);
+    const title = page.getByTestId('pdm-doc-edit-title');
+    await title.fill('고친 제목');
+
+    const trigger = page.getByTestId('mobile-menu-button');
+    const drawer = page.getByTestId('mobile-nav-drawer');
+    const confirm = page.getByTestId('unsaved-changes-modal');
+    const stay = page.getByTestId('unsaved-stay-btn');
+    const home = page.locator('header a[href="/dashboard"]');
+    for (const key of ['Escape', 'Enter']) {
+      await page.setViewportSize(size.narrow);
+      await trigger.press('Enter');
+      await drawer.locator('a[href="/projects"]').press('Enter');
+      await expect(stay).toBeFocused();
+      await page.setViewportSize(size.wide);
+      await expect(drawer).toHaveCount(0);
+      await expect(stay).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(confirm).toHaveCount(0);
+      await expect(home).toBeFocused();
+      await expect(title).toHaveValue('고친 제목');
+    }
+
+    // 반대로 넓은 화면의 옆 메뉴에서 연 뒤 좁아지면 옆 메뉴의 링크가 숨는다.
+    await page.locator('aside a[href="/projects"]').press('Enter');
+    await expect(stay).toBeFocused();
+    await page.setViewportSize(size.narrow);
+    await page.keyboard.press('Escape');
+    await expect(confirm).toHaveCount(0);
+    await expect(home).toBeFocused();
+    await expect(title).toHaveValue('고친 제목');
+
+    // 폭이 그대로면 전처럼 원래 링크로 돌아간다.
+    await page.setViewportSize(size.wide);
+    await page.locator('aside a[href="/projects"]').press('Enter');
+    await expect(stay).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('aside a[href="/projects"]')).toBeFocused();
+    tracker.assertClean();
+  });
+}

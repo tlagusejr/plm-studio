@@ -65,11 +65,16 @@ export const ChangePasswordModal: React.FC<{
       title={t('passwordModal.title')}
       subtitle={t('passwordModal.subtitle', { policy: t('passwordModal.policyHelp') })}
       onClose={onClose}
+      closeLabel={t('common.closeDialog')}
       maxWidthClass="max-w-md"
       testId="change-password-modal"
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-        <ErrorBanner error={localizedAuthError(error, t)} onDismiss={() => setError(null)} />
+        <ErrorBanner
+          error={localizedAuthError(error, t)}
+          onDismiss={() => setError(null)}
+          dismissLabel={t('common.dismissError')}
+        />
 
         <div className="space-y-1.5">
           <label htmlFor="current-password" className="block text-xs font-semibold text-[#161616]">
