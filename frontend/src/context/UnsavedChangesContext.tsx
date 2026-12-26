@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPath, UNSAFE_NavigationContext as NavigationContext, useLocation, type To } from 'react-router-dom';
 import { Button, Modal } from '../components/CarbonUI';
+import { useI18n } from '../i18n/I18nContext';
 
 interface UnsavedEntry {
   discard: () => void;
@@ -174,6 +175,7 @@ const UnsavedChangesModal: React.FC<{ open: boolean; onStay: () => void; onLeave
   onStay,
   onLeave,
 }) => {
+  const { locale, t } = useI18n();
   const actionsRef = useRef<HTMLDivElement | null>(null);
   const dialog = () => actionsRef.current?.closest('[role="dialog"]') ?? null;
 
@@ -208,14 +210,21 @@ const UnsavedChangesModal: React.FC<{ open: boolean; onStay: () => void; onLeave
 
   return (
     <div onKeyDown={onKeyDown}>
-      <Modal open={open} title="저장하지 않은 변경이 있습니다" onClose={onStay} testId="unsaved-changes-modal">
-        <p className="text-sm text-[#161616]">지금 이동하면 저장하지 않은 변경을 잃습니다.</p>
+      <Modal
+        open={open}
+        title={t('unsaved.title')}
+        onClose={onStay}
+        closeLabel={t('common.closeDialog')}
+        lang={locale}
+        testId="unsaved-changes-modal"
+      >
+        <p className="text-sm text-[#161616]">{t('unsaved.body')}</p>
         <div ref={actionsRef} className="flex flex-wrap justify-end gap-2">
           <Button variant="tertiary" size="md" data-testid="unsaved-stay-btn" onClick={onStay}>
-            계속 편집
+            {t('unsaved.stay')}
           </Button>
           <Button variant="danger" size="md" data-testid="unsaved-leave-btn" onClick={onLeave}>
-            버리고 이동
+            {t('unsaved.leave')}
           </Button>
         </div>
       </Modal>
