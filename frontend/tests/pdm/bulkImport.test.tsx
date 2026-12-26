@@ -438,3 +438,276 @@ describe('품목·BOM 엑셀 일괄 등록', () => {
     expect(screen.queryByTestId('pdm-import-preview')).not.toBeInTheDocument();
   });
 });
+
+const DETAIL = `${BASE}/boms/bom-1`;
+const qty = () => screen.getByTestId('bom-qty-/k1');
+const draftOf = () => JSON.parse(screen.getByTestId('bom-draft').textContent!);
+
+/** 버전과 라인을 가진 서버. 반영의 응답과 상세 조회의 지연·실패를 테스트가 정한다. */
+function installServer(commit: () => Response | Promise<Response>, parentNumber = 'ACT-100') {
+  const store = { version: 5, quantity: '1', added: false };
+  const reads: { fail: boolean; hold: ReturnType<typeof deferred>[] | null } = { fail: false, hold: null };
+  const detail = () =>
+    makeBomDetail({
+      rootPartId: 'part-root', rootPartNumber: 'ACT-100', rootPartRevisionId: 'rev-root',
+      lines: [makeLine({ lineKey: 'k1', quantity: store.quantity }), ...(store.added ? [makeLine({ lineKey: 'k2', childPartNumber: 'WASHER' })] : [])],
+    });
+  const snapshot = () => jsonResponse({ scopeVersion: store.version, item: detail() });
+  const apply = () => Object.assign(store, { version: store.version + 1, quantity: '2.25', added: true });
+  const server = install((req) => {
+    server.state.scopeVersion = store.version;
+    if (req.pathname === PREVIEW) {
+      return jsonResponse(makePreview({ scopeVersion: store.version, rows: [{ ...UPDATE_ROW, after: { ...UPDATE_ROW.after, parentNumber } }] }));
+    }
+    if (req.pathname === COMMIT) return commit();
+    if (req.pathname !== DETAIL) return undefined;
+    if (req.method === 'PUT') {
+      if (req.headers.get('If-Match') !== `"${store.version}"`) return apiErrorResponse(409, 'STALE_VERSION');
+      const { lines } = req.body as { lines: { lineKey: string; quantity: string }[] };
+      Object.assign(store, { version: store.version + 1, quantity: lines[0].quantity, added: lines.length > 1 });
+      return jsonResponse({ scopeVersion: store.version, result: detail() });
+    }
+    if (reads.fail) return Promise.reject(new TypeError('Failed to fetch'));
+    if (!reads.hold) return snapshot();
+    const reply = deferred();
+    reads.hold.push(reply);
+    return reply.promise;
+  });
+  return { ...server, store, reads, snapshot, apply };
+}
+
+async function commitFile(user: ReturnType<typeof userEvent.setup>) {
+  await previewFile(user);
+  await user.click(await screen.findByTestId('pdm-import-confirm'));
+  await user.click(screen.getByTestId('pdm-import-commit-btn'));
+}
+
+const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+
+describe('일괄 반영의 결과를 모를 때 열린 EBOM', () => {
+  it.each([
+    ['연결 끊김', lost],
+    ['500', () => apiErrorResponse(500, 'INTERNAL_ERROR')],
+    ['읽을 수 없는 200', () => new Response('<html>', { status: 200 })],
+  ])('저장된 뒤 %s: 최신 행을 다시 받을 때까지 막고, 다음 저장이 반영된 행을 보존한다', async (_name, reply) => {
+    const server = installServer(() => {
+      server.apply();
+      server.reads.fail = true;
+      return reply();
+    });
+    const user = await open('&bom=bom-1');
+    await screen.findByTestId('bom-qty-/k1');
+    await commitFile(user);
+    await screen.findByTestId('pdm-import-retry-note');
+    await user.click(screen.getByTestId('pdm-import-close-btn'));
+    await waitFor(() => expect(screen.getByTestId('pdm-bom-import-check')).toHaveTextContent('불러오지 못했습니다'));
+    expect(qty()).not.toBeVisible();
+
+    // 다시 조회가 또 실패해도 막힌 채 다시 시도할 수 있다.
+    await user.click(screen.getByTestId('pdm-bom-import-recheck-btn'));
+    await waitFor(() => expect(screen.getByTestId('pdm-bom-import-check')).toHaveTextContent('불러오지 못했습니다'));
+    expect(screen.getByTestId('pdm-bom-import-recheck-btn')).toHaveFocus();
+    server.reads.fail = false;
+    await user.click(screen.getByTestId('pdm-bom-import-recheck-btn'));
+    await waitFor(() => expect(qty()).toBeVisible());
+    expect(qty()).toHaveValue('2.25');
+    expect(screen.getByTestId('pdm-bom-container')).toHaveFocus();
+
+    fireEvent.change(qty(), { target: { value: '55' } });
+    await user.click(screen.getByTestId('bom-save'));
+    await waitFor(() => expect(server.store).toEqual({ version: 7, quantity: '55', added: true }));
+
+    // 고른 파일과 안내는 창을 닫았다 열어도 남고, 반영은 스스로 다시 보내지 않는다.
+    await user.click(screen.getByTestId('pdm-open-import-btn'));
+    expect(screen.getByTestId('pdm-import-file-name')).toHaveTextContent('자재.xlsx');
+    expect(screen.getByTestId('pdm-import-retry-note')).toBeInTheDocument();
+    expect(server.sent(COMMIT)).toHaveLength(1);
+  });
+
+  it('저장되지 않은 연결 실패는 새로 조회한 뒤 바로 편집하고 저장할 수 있다', async () => {
+    const server = installServer(lost);
+    const user = await open('&bom=bom-1');
+    await screen.findByTestId('bom-qty-/k1');
+    await commitFile(user);
+    await screen.findByTestId('pdm-import-retry-note');
+    await user.click(screen.getByTestId('pdm-import-close-btn'));
+    await waitFor(() => expect(qty()).toBeVisible());
+    fireEvent.change(qty(), { target: { value: '55' } });
+    await user.click(screen.getByTestId('bom-save'));
+    await waitFor(() => expect(server.store).toEqual({ version: 6, quantity: '55', added: false }));
+  });
+
+  it.each([400, 403, 409, 413])('%d 거절은 조회가 실패해도 막지 않는다', async (status) => {
+    const server = installServer(() => {
+      server.reads.fail = true;
+      return apiErrorResponse(status, status === 409 ? 'STALE_VERSION' : 'INVALID_INPUT');
+    });
+    const user = await open('&bom=bom-1');
+    await screen.findByTestId('bom-qty-/k1');
+    await commitFile(user);
+    await waitFor(() => expect(screen.getByTestId('pdm-import-preview-btn')).toBeEnabled());
+    expect(screen.queryByTestId('pdm-bom-import-check')).not.toBeInTheDocument();
+    expect(qty()).toBeVisible();
+  });
+
+  it('다시 조회한 뒤에야 저장이 끝나면, 그 전 행의 초안으로 덮어쓰지 못하고 초안을 버린 뒤 최신 행에서 저장한다', async () => {
+    const server = installServer(lost);
+    const user = await open('&bom=bom-1');
+    await screen.findByTestId('bom-qty-/k1');
+    await commitFile(user);
+    await screen.findByTestId('pdm-import-retry-note');
+    await user.click(screen.getByTestId('pdm-import-close-btn'));
+    await waitFor(() => expect(qty()).toBeVisible());
+    fireEvent.change(qty(), { target: { value: '55' } });
+    server.apply();
+    await user.click(screen.getByTestId('bom-save'));
+
+    const notice = await screen.findByTestId('pdm-bom-import-overtaken');
+    expect(notice).toHaveFocus();
+    expect((screen.getByTestId('bom-past-draft') as HTMLTextAreaElement).value).toContain('"quantity": "55"');
+    expect(screen.getByTestId('bom-rebase')).not.toBeVisible();
+    fireEvent.click(screen.getByTestId('bom-rebase'));
+    fireEvent.click(screen.getByTestId('bom-save'));
+    await waitFor(() => expect(draftOf()).toMatchObject({ saving: false, baseVersion: 5 }));
+    expect(server.store).toEqual({ version: 6, quantity: '2.25', added: true });
+
+    await user.click(screen.getByTestId('bom-past-discard'));
+    await user.click(screen.getByTestId('pdm-bom-discard-confirm'));
+    await waitFor(() => expect(qty()).toBeVisible());
+    expect(qty()).toHaveValue('2.25');
+    fireEvent.change(qty(), { target: { value: '55' } });
+    await user.click(screen.getByTestId('bom-save'));
+    await waitFor(() => expect(server.store).toEqual({ version: 7, quantity: '55', added: true }));
+  });
+
+  it('저장되지 않은 채 다른 변경으로 버전만 오르면 평소처럼 내 변경을 유지해 저장한다', async () => {
+    const server = installServer(lost);
+    const user = await open('&bom=bom-1');
+    await screen.findByTestId('bom-qty-/k1');
+    await commitFile(user);
+    await screen.findByTestId('pdm-import-retry-note');
+    await user.click(screen.getByTestId('pdm-import-close-btn'));
+    await waitFor(() => expect(qty()).toBeVisible());
+    fireEvent.change(qty(), { target: { value: '55' } });
+    server.store.version = 6;
+    await user.click(screen.getByTestId('bom-save'));
+    await waitFor(() => expect(draftOf().conflict).toMatchObject({ remoteVersion: 6 }));
+    expect(screen.queryByTestId('pdm-bom-import-overtaken')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('bom-rebase'));
+    await user.click(screen.getByTestId('bom-save'));
+    await waitFor(() => expect(server.store).toMatchObject({ version: 7, quantity: '55' }));
+  });
+
+  it('결과를 모르게 되기 전에 시작한 조회가 늦게 와도 편집을 열지 않는다', async () => {
+    const pending = deferred();
+    const server = installServer(() => pending.promise);
+    const user = await open('&bom=bom-1');
+    await screen.findByTestId('bom-qty-/k1');
+    await commitFile(user);
+    fireEvent.change(screen.getByTestId('pdm-scope-select'), { target: { value: 'scope-2' } });
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-summary')).toHaveTextContent('PDM-002'));
+    server.reads.hold = [];
+    fireEvent.change(screen.getByTestId('pdm-scope-select'), { target: { value: 'scope-1' } });
+    await user.click(await screen.findByTestId('pdm-bom-row-bom-1'));
+    await waitFor(() => expect(server.reads.hold).toHaveLength(1));
+    const early = server.snapshot();
+    server.apply();
+    await act(async () => pending.resolve(apiErrorResponse(502, 'INTERNAL_ERROR')));
+    await waitFor(() => expect(server.reads.hold).toHaveLength(2));
+    await act(async () => server.reads.hold![0].resolve(early));
+    expect(screen.queryByTestId('bom-qty-/k1')).not.toBeInTheDocument();
+    await act(async () => server.reads.hold![1].resolve(server.snapshot()));
+    await waitFor(() => expect(qty()).toBeVisible());
+    expect(qty()).toHaveValue('2.25');
+  });
+
+  it.each(['범위', '화면'] as const)('저장 중에 다른 %s(으)로 떠났다 돌아와도 막고, 늦은 성공 뒤 최신 행을 연다', async (left) => {
+    const pending = deferred();
+    const server = installServer(() => pending.promise);
+    const Page: React.FC = () => {
+      const [shown, setShown] = React.useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setShown((value) => !value)}>화면 전환</button>
+          {shown && <PdmBomBrowser View={TestBomView} />}
+        </>
+      );
+    };
+    renderWithProviders(<Page />, { entries: ['/pdm/bom?scope=scope-1&bom=bom-1'] });
+    const user = userEvent.setup();
+    await screen.findByTestId('bom-qty-/k1');
+    await user.click(screen.getByTestId('pdm-open-import-btn'));
+    await commitFile(user);
+    if (left === '범위') {
+      fireEvent.change(screen.getByTestId('pdm-scope-select'), { target: { value: 'scope-2' } });
+      await waitFor(() => expect(screen.getByTestId('pdm-scope-summary')).toHaveTextContent('PDM-002'));
+      fireEvent.change(screen.getByTestId('pdm-scope-select'), { target: { value: 'scope-1' } });
+      await user.click(await screen.findByTestId('pdm-bom-row-bom-1'));
+    } else {
+      fireEvent.click(screen.getByText('화면 전환'));
+      fireEvent.click(screen.getByText('화면 전환'));
+    }
+    expect(await screen.findByTestId('pdm-bom-import-check')).toHaveTextContent('저장하고 있습니다');
+    expect(qty()).not.toBeVisible();
+    server.apply();
+    await act(async () => pending.resolve(saved()));
+    await waitFor(() => expect(qty()).toBeVisible());
+    expect(qty()).toHaveValue('2.25');
+    await waitFor(() => expect(screen.getByTestId('pdm-scope-summary')).toHaveTextContent('v6'));
+    expect(server.sent(COMMIT)).toHaveLength(1);
+  });
+
+  it('다른 사용자에게는 앞 사용자의 반영을 알리지 않고, 돌아오면 최신 행을 보여 준다', async () => {
+    const pending = deferred();
+    const server = installServer(() => pending.promise);
+    const Back: React.FC = () => {
+      const { switchUser } = useSession();
+      return <button type="button" onClick={() => switchUser('pm')}>돌아오기</button>;
+    };
+    renderWithProviders(<><Session /><Back /><PdmBomBrowser View={TestBomView} /></>, { entries: ['/pdm/bom?scope=scope-1&bom=bom-1'] });
+    const user = userEvent.setup();
+    await screen.findByTestId('bom-qty-/k1');
+    await user.click(screen.getByTestId('pdm-open-import-btn'));
+    await commitFile(user);
+    fireEvent.click(screen.getByText('사용자 전환'));
+    await user.click(await screen.findByTestId('pdm-bom-row-bom-1'));
+    await screen.findByTestId('bom-row-/k1');
+    expect(screen.queryByTestId('pdm-bom-import-check')).not.toBeInTheDocument();
+    server.apply();
+    await act(async () => pending.resolve(apiErrorResponse(502, 'INTERNAL_ERROR')));
+    expect(screen.queryByTestId('pdm-bom-import-check')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('돌아오기'));
+    await user.click(await screen.findByTestId('pdm-bom-row-bom-1'));
+    await waitFor(() => expect(qty()).toBeVisible());
+    expect(qty()).toHaveValue('2.25');
+  });
+
+  it('다른 EBOM만 바꾸는 반영의 결과를 몰라도 열린 초안과 충돌 처리는 그대로다', async () => {
+    const server = installServer(lost, 'OTHER');
+    const user = await open('&bom=bom-1');
+    fireEvent.change(await screen.findByTestId('bom-qty-/k1'), { target: { value: '55' } });
+    await commitFile(user);
+    await screen.findByTestId('pdm-import-retry-note');
+    await user.click(screen.getByTestId('pdm-import-close-btn'));
+    expect(qty()).toBeVisible();
+    expect(qty()).toHaveValue('55');
+    server.apply();
+    await user.click(screen.getByTestId('bom-save'));
+    await waitFor(() => expect(draftOf().conflict).toMatchObject({ remoteVersion: 6 }));
+    expect(screen.queryByTestId('pdm-bom-import-overtaken')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('bom-rebase'));
+    expect(draftOf()).toMatchObject({ baseVersion: 6, dirty: true });
+  });
+
+  it('새 BOM 라인이 있을 때만 하위 BOM이 연결되는 조건을 알린다', async () => {
+    let rows = [NEW_ROW];
+    install((req) => (req.pathname === PREVIEW ? jsonResponse(makePreview({ rows })) : undefined));
+    const user = await open();
+    await previewFile(user);
+    await screen.findByTestId('pdm-import-additions');
+    expect(screen.queryByTestId('pdm-import-child-bom-note')).not.toBeInTheDocument();
+    rows = [{ ...UPDATE_ROW, kind: 'NEW', before: null }];
+    await user.click(screen.getByTestId('pdm-import-preview-btn'));
+    expect(await screen.findByTestId('pdm-import-child-bom-note')).toHaveTextContent('최신 개정을 루트로 쓸 때만');
+  });
+});

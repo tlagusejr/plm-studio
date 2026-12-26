@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Download, FileUp } from 'lucide-react';
 import type { EbomImportState } from './BomContainer';
+import { ApiError } from '../../../api/client';
 import { XLSX_TYPE } from '../../../api/pdm';
 import {
   PDM_IMPORT_MAX_BYTES,
@@ -30,6 +31,69 @@ const FIELD_LABELS: Record<Exclude<PdmImportField, 'number' | 'parentNumber' | '
 const TABLE_CLASS = 'max-h-72 overflow-y-auto border border-[#e0e0e0]';
 const HEAD_CLASS = 'sticky top-0 z-10 bg-[#e0e0e0] text-left text-[#161616]';
 
+/** 서버로 보낸 반영 한 번. 저장된다면 반드시 [base] 바로 다음 버전이 된다. */
+interface SentImport {
+  id: symbol;
+  scopeId: string;
+  /** 이 파일이 라인을 바꾸는 EBOM의 루트 품번. */
+  roots: ReadonlySet<string>;
+  /** If-Match로 보낸 범위 버전. */
+  base: number;
+  /** unknown은 저장됐는지, 아직 저장 중인지 알 수 없다. 서버의 확정 거절만 rejected다. */
+  state: 'sending' | 'saved' | 'rejected' | 'unknown';
+  /** 결과가 정해진 순번. 이보다 앞서 시작한 조회는 결과를 확인한 것이 아니다. */
+  settledAt: number;
+}
+
+interface ImportLog {
+  sequence: number;
+  sent: readonly SentImport[];
+}
+
+const EMPTY_LOG: ImportLog = { sequence: 0, sent: [] };
+// 화면을 떠났다 돌아와도 남도록 컴포넌트 밖에 둔다. 세션마다, 그 안에서 로그인마다 나눠 다른 사용자에게 보이지 않는다.
+const importLogs = new WeakMap<object, Map<string, ImportLog>>();
+const importListeners = new Set<() => void>();
+const subscribeImports = (listener: () => void) => {
+  importListeners.add(listener);
+  return () => void importListeners.delete(listener);
+};
+
+/** 현재 사용자가 [scopeId]에 보낸 반영. null이면 모든 범위다. */
+export function useSentImports(scopeId: string | null) {
+  const { currentLogin, getRequestContext } = useSession();
+  const read = useCallback(
+    () => importLogs.get(getRequestContext)?.get(currentLogin) ?? EMPTY_LOG,
+    [currentLogin, getRequestContext],
+  );
+  const log = useSyncExternalStore(subscribeImports, read);
+  const write = useCallback(
+    (next: ImportLog) => {
+      const logs = importLogs.get(getRequestContext) ?? new Map<string, ImportLog>();
+      importLogs.set(getRequestContext, logs.set(currentLogin, next));
+      importListeners.forEach((listener) => listener());
+    },
+    [currentLogin, getRequestContext],
+  );
+  const start = useCallback(
+    (target: Pick<SentImport, 'scopeId' | 'roots' | 'base'>) => {
+      const id = Symbol();
+      write({ ...read(), sent: [...read().sent, { ...target, id, state: 'sending', settledAt: 0 }] });
+      return (state: SentImport['state']) => {
+        const { sequence, sent } = read();
+        const settledAt = sequence + 1;
+        write({ sequence: settledAt, sent: sent.map((item) => (item.id === id ? { ...item, state, settledAt } : item)) });
+      };
+    },
+    [read, write],
+  );
+  const sent = useMemo(() => log.sent.filter((item) => scopeId === null || item.scopeId === scopeId), [log, scopeId]);
+  return { sent, settledAt: Math.max(0, ...sent.map((item) => item.settledAt)), read, start };
+}
+
+/** 서버가 4xx로 거절한 것만 저장되지 않았다고 본다. 연결 실패·5xx·취소는 저장됐을 수 있다. */
+const isRejected = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500;
+
 interface Selection {
   file: File | null;
   /** 고를 때마다 오른다. 요청의 대상 키에 넣어 이전 파일의 늦은 응답을 버린다. */
@@ -43,16 +107,12 @@ interface Selection {
  */
 export const PdmBulkImportModal: React.FC<{
   editor: EbomImportState | null;
-  onImported: (roots: Set<string>, version: number) => void;
   open: boolean;
   onClose: () => void;
   scope: PdmScope;
-  /** 서버의 자료가 화면보다 앞설 수 있을 때 불린다. 저장한 직후에는 그사이 화면을 떠났어도 불린다. */
-  onServerAhead: () => void;
-  /** 이 창이 반영의 결과를 받은 뒤 불린다. */
-  onSettled: () => void;
-}> = ({ editor, onImported, open, onClose, scope, onServerAhead, onSettled }) => {
+}> = ({ editor, open, onClose, scope }) => {
   const { sessionEpoch } = useSession();
+  const { start } = useSentImports(scope.id);
   const [selection, setSelection] = useState<Selection>({ file: null, sequence: 0 });
   const [fileError, setFileError] = useState<string | null>(null);
   const [templateError, setTemplateError] = useState<string | null>(null);
@@ -74,13 +134,26 @@ export const PdmBulkImportModal: React.FC<{
     targetId: `pdm-import-preview:${sequence}`,
     send: (input, _version, ctx) => pdmImportApi.preview(scope.id, input, ctx),
   });
-  const commitRequest = useScopedMutation<{ file: File; previewSha256: string; confirmUpdates: boolean }, PdmImportResult>({
+  const commitRequest = useScopedMutation<
+    { file: File; previewSha256: string; confirmUpdates: boolean; roots: Set<string> },
+    PdmImportResult
+  >({
     scopeId: scope.id,
     targetId: `pdm-import-commit:${sequence}`,
-    send: async (input, version, ctx) => {
-      const saved = await pdmImportApi.commit(scope.id, input, version, ctx);
-      onServerAhead();
-      return saved;
+    send: async ({ roots, ...input }, version, ctx) => {
+      // 화면을 떠나거나 사용자가 바뀌어도 결과를 남긴다. 열린 화면은 결과가 정해질 때마다 스스로 다시 조회한다.
+      const settle = start({ scopeId: scope.id, roots, base: version });
+      try {
+        const saved = await pdmImportApi.commit(scope.id, input, version, ctx);
+        if (typeof saved?.scopeVersion !== 'number') {
+          throw new ApiError(0, { code: 'INTERNAL_ERROR', message: '서버의 응답을 읽지 못했습니다.', traceId: '', violations: [] });
+        }
+        settle('saved');
+        return saved;
+      } catch (error) {
+        settle(isRejected(error) ? 'rejected' : 'unknown');
+        throw error;
+      }
     },
   });
   const busy = previewRequest.pending || commitRequest.pending;
@@ -103,7 +176,13 @@ export const PdmBulkImportModal: React.FC<{
 
   useEffect(() => {
     if (open) return;
-    select(blockedRoot ? file : null);
+    if (commitRequest.error && !isRejected(commitRequest.error)) {
+      // 결과를 확인하고 돌아올 수 있게 파일과 안내를 남긴다.
+      setPreview(null);
+      setConfirmed(false);
+    } else {
+      select(blockedRoot ? file : null);
+    }
     setTemplateError(null);
     templateDownload.clearError();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -165,20 +244,16 @@ export const PdmBulkImportModal: React.FC<{
   const runCommit = async () => {
     if (!file || !preview || !canCommit || conflicts(latestEditor.current)) return;
     const outcome = await commitRequest.run(
-      { file, previewSha256: preview.fileSha256, confirmUpdates: updates.length > 0 && confirmed },
+      { file, previewSha256: preview.fileSha256, confirmUpdates: updates.length > 0 && confirmed, roots: changedRoots },
       preview.scopeVersion,
     );
     if (outcome.kind === 'applied') {
-      onImported(changedRoots, outcome.result.scopeVersion);
       setResult(outcome.result);
-      onSettled();
     } else if (outcome.kind === 'failed') {
       // 서버의 상태를 알 수 없으므로 본 미리보기로는 다시 보내지 않는다.
       setBlockedRoot(null);
       setPreview(null);
       setConfirmed(false);
-      onServerAhead();
-      onSettled();
     }
   };
 
@@ -280,8 +355,8 @@ export const PdmBulkImportModal: React.FC<{
             <>
               <ErrorBanner error={commitError} />
               <p className="text-xs text-[#161616]" data-testid="pdm-import-retry-note">
-                {commitError.status === 0 || commitError.status >= 500
-                  ? '저장됐는지 확인하지 못했습니다. 다시 미리보기하면 이미 저장된 행은 변경 없음으로 나옵니다.'
+                {!isRejected(commitError)
+                  ? '저장됐는지 확인하지 못했습니다. 다시 미리보기하면 이미 저장된 행은 변경 없음으로 나옵니다. 이 파일이 바꾸는 EBOM은 최신 내용을 다시 조회한 뒤 편집할 수 있습니다. 창을 닫아도 고른 파일은 유지됩니다.'
                   : '저장하지 않았습니다. 고른 파일은 그대로 있으니 다시 미리보기하세요.'}
               </p>
             </>
@@ -419,6 +494,12 @@ const PreviewDetails: React.FC<{
     {additions.length > 0 && (
       <section className="space-y-2">
         <h3 className="text-sm font-semibold text-[#161616]">신규 {additions.length.toLocaleString('ko-KR')}건</h3>
+        {additions.some((row) => row.sheet === 'BOM') && (
+          <p className="text-xs text-[#525252]" data-testid="pdm-import-child-bom-note">
+            새 BOM 라인에는 자품목의 EBOM이 자품목의 최신 개정을 루트로 쓸 때만 하위 BOM이 연결됩니다. 이전 개정이 루트이면 하위 BOM
+            없이 등록됩니다. 연결 여부는 이 표에 나오지 않으니 반영한 뒤 BOM 화면에서 확인하세요.
+          </p>
+        )}
         <TableScroll label="새로 등록하는 자료" className={TABLE_CLASS} data-testid="pdm-import-additions">
           <table className="w-full text-xs">
             <thead className={HEAD_CLASS}>

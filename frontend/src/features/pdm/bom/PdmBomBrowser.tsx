@@ -31,7 +31,7 @@ import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUser
 import { BomRevisionRefresh, useBomRevisionRefresh, type BomRefreshTarget } from './useBomRevisionRefresh';
 import { BomContainer, type EbomImportState } from './BomContainer';
 import { BomRevisionOptions } from './BomRevisionOptions';
-import { PdmBulkImportModal } from './PdmBulkImportModal';
+import { PdmBulkImportModal, useSentImports } from './PdmBulkImportModal';
 
 const BOM_SELECTION_KEYS = ['bom', 'bomRev'] as const;
 
@@ -47,6 +47,8 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   const scopeState = usePdmScope();
   const refresh = React.useRef<BomRefreshTarget | null>(null);
   const navigate = useNavigate();
+  // 어느 범위에 보낸 반영이든 결과가 정해지면 화면의 범위 버전을 새로 받는다.
+  useOnImportSettled(null, () => void scopeState.reloadScopes());
   useResetSelectionOnUserSwitch(BOM_SELECTION_KEYS);
 
   return (
@@ -62,7 +64,6 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
             key={scopeState.scope.id}
             scope={scopeState.scope}
             View={View}
-            onScopeChanged={() => void scopeState.reloadScopes()}
             onOpenPart={(partId, revisionId) => navigate(partUrl(scopeState.scope!.id, partId, revisionId))}
           />
         </BomRevisionRefresh.Provider>
@@ -73,12 +74,23 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   );
 };
 
+/** 일괄 반영의 결과(저장·거절·불명)가 정해질 때마다 부른다. 처음 그릴 때는 부르지 않는다. */
+function useOnImportSettled(scopeId: string | null, onSettled: () => void) {
+  const { settledAt } = useSentImports(scopeId);
+  const seen = React.useRef(settledAt);
+  useEffect(() => {
+    if (seen.current === settledAt) return;
+    seen.current = settledAt;
+    onSettled();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledAt]);
+}
+
 const BomWorkspace: React.FC<{
   scope: PdmScope;
   View: React.ComponentType<BomViewProps>;
-  onScopeChanged: () => void;
   onOpenPart: (partId: string, partRevisionId: string) => void;
-}> = ({ scope, View, onScopeChanged, onOpenPart }) => {
+}> = ({ scope, View, onOpenPart }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
@@ -88,16 +100,12 @@ const BomWorkspace: React.FC<{
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [editor, setEditor] = useState<EbomImportState | null>(null);
-  const [imported, setImported] = useState<ReadonlyMap<string, number>>(new Map());
-  // 반영 직후 아직 이전 행이 보이는 짧은 동안에도 그 행으로 새 초안을 시작하지 못하게 한다.
-  const waiting = editor && editor.version < (imported.get(editor.root) ?? 0);
   const [filterText, setFilterText] = useState('');
   const [usageFilter, setUsageFilter] = useState<BomUsageFilter>('EBOM');
 
   useEffect(() => {
     setCreateOpen(false);
     setImportOpen(false);
-    setImported(new Map());
   }, [sessionEpoch]);
 
   const listQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
@@ -106,8 +114,8 @@ const BomWorkspace: React.FC<{
     load: (ctx) => pdmApi.listBoms(scope.id, null, ctx, usageFilter),
   });
   useReloadListBehindScope(scope, listQuery);
-  // 열어 둔 상세나, 그사이 다시 만들어진 화면을 다시 조회한다. 편집 중인 초안은 상세가 지킨다.
-  const refreshShownBom = useBomRevisionRefresh(scope.id, bomParam ? null : listQuery.reload);
+  useOnImportSettled(scope.id, () => void listQuery.reload());
+  useBomRevisionRefresh(scope.id, bomParam ? null : listQuery.reload);
   const boms = listQuery.data?.items ?? [];
   const visibleBoms = filterText.trim()
     ? boms.filter((bom) => {
@@ -261,36 +269,24 @@ const BomWorkspace: React.FC<{
       </section>
 
       <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="BOM 상세">
-        {waiting && (
-          <div role="status" className="space-y-2 text-sm">
-            {editor.refreshing ? '반영된 BOM을 불러오는 중입니다.' : (
-              <>
-                <p>반영된 BOM을 불러오지 못했습니다. 최신 내용을 다시 조회하세요.</p>
-                <Button variant="tertiary" size="sm" onClick={refreshShownBom}>다시 조회</Button>
-              </>
-            )}
-          </div>
+        {bomParam ? (
+          <BomContainer
+            key={`${scope.id}:${bomParam}`}
+            scoped={scope}
+            onImportState={setEditor}
+            bomId={bomParam}
+            revisionId={bomRevParam}
+            View={View}
+            onSelectRevision={(nextRevision) => selectRevision(bomParam, nextRevision)}
+            onListChanged={() => void listQuery.reload()}
+            onOpenPart={onOpenPart}
+          />
+        ) : (
+          <EmptyState
+            title="BOM을 선택하세요."
+            description="왼쪽 목록에서 BOM을 선택하면 트리·편집·개정 diff를 사용할 수 있습니다."
+          />
         )}
-        <div hidden={!!waiting}>
-          {bomParam ? (
-            <BomContainer
-              key={`${scope.id}:${bomParam}`}
-              scoped={scope}
-              onImportState={setEditor}
-              bomId={bomParam}
-              revisionId={bomRevParam}
-              View={View}
-              onSelectRevision={(nextRevision) => selectRevision(bomParam, nextRevision)}
-              onListChanged={() => void listQuery.reload()}
-              onOpenPart={onOpenPart}
-            />
-          ) : (
-            <EmptyState
-              title="BOM을 선택하세요."
-              description="왼쪽 목록에서 BOM을 선택하면 트리·편집·개정 diff를 사용할 수 있습니다."
-            />
-          )}
-        </div>
       </section>
 
       <CreateBomModal
@@ -309,19 +305,9 @@ const BomWorkspace: React.FC<{
       <PdmBulkImportModal
         key={sessionEpoch}
         editor={editor}
-        onImported={(roots, version) => setImported((previous) => {
-          const next = new Map(previous);
-          for (const root of roots) next.set(root, version);
-          return next;
-        })}
         open={importOpen && permissions.canEdit}
         onClose={() => setImportOpen(false)}
         scope={scope}
-        onServerAhead={() => {
-          refreshShownBom();
-          onScopeChanged();
-        }}
-        onSettled={() => void listQuery.reload()}
       />
     </div>
   );

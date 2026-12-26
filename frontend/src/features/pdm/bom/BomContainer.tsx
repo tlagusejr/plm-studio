@@ -73,6 +73,7 @@ import { BomRootRevisionSelect } from './BomRootRevisionSelect';
 import { BomRevisionOptions } from './BomRevisionOptions';
 import { MbomLineMapEditor } from './MbomLineMapEditor';
 import { MbomSourceDiffPanel } from './MbomSourceDiffPanel';
+import { useSentImports } from './PdmBulkImportModal';
 
 interface BomSaved {
   detail: BomDetail;
@@ -85,7 +86,6 @@ export interface EbomImportState {
   root: string;
   editing: boolean;
   refreshing: boolean;
-  version: number;
 }
 
 export interface BomContainerProps {
@@ -135,10 +135,15 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   /** 서버가 발급한 행 키 → 저장 전의 임시 키. */
   const rowIdsRef = useRef(new Map<string, string>());
 
-  const dataQuery = useScopedQuery<BomLoadData>({
+  const { sent: sentImports, settledAt: importSettledAt, read: readImports } = useSentImports(scoped.id);
+  /** 마지막으로 시작한 조회가 알고 있던 일괄 반영 결과의 순번. */
+  const loadStartedAtRef = useRef(0);
+  const dataQuery = useScopedQuery<BomLoadData & { importSequence: number }>({
     scopeId: scoped.id,
     targetId,
     load: async (ctx) => {
+      const importSequence = readImports().sequence;
+      loadStartedAtRef.current = importSequence;
       const detailRes = await pdmApi.getBom(scoped.id, bomId, revisionId, ctx);
       const [tree, partRes] = await Promise.all([
         pdmApi.getBomTree(scoped.id, bomId, revisionId, ctx).then(
@@ -157,6 +162,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         detailScopeVersion: detailRes.scopeVersion,
         ...tree,
         rootPart: partRes.item,
+        importSequence,
       };
     },
   });
@@ -235,12 +241,59 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const importRoot = detail?.usage === 'EBOM' ? detail.rootPartNumber : null;
   const editing = draft.dirty || save.pending;
   const refreshing = dataQuery.status === 'refreshing';
-  const version = data?.detailScopeVersion;
   React.useLayoutEffect(() => {
-    if (!importRoot || version === undefined) return;
-    onImportState?.({ root: importRoot, editing, refreshing, version });
+    if (!importRoot) return;
+    onImportState?.({ root: importRoot, editing, refreshing });
     return () => onImportState?.(null);
-  }, [onImportState, importRoot, editing, refreshing, version]);
+  }, [onImportState, importRoot, editing, refreshing]);
+
+  // 일괄 반영의 결과가 정해지기 전에 시작한 조회는 믿지 않고 다시 받는다. 편집 중인 초안은 그대로다.
+  useEffect(() => {
+    if (loadStartedAtRef.current >= importSettledAt) return;
+    void dataQuery.reload();
+    void revisionsQuery.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [importSettledAt]);
+
+  const rootImports = importRoot ? sentImports.filter((item) => item.state !== 'rejected' && item.roots.has(importRoot)) : [];
+  // 반영 전일 수 있는 행이다. 버전이 올랐거나, 결과를 모르게 된 뒤 시작한 조회가 끝나야 편집을 연다.
+  const unverified = rootImports.find(
+    (item) =>
+      data &&
+      data.detailScopeVersion <= item.base &&
+      (item.state !== 'unknown' || data.importSequence < item.settledAt),
+  );
+  // 다시 조회했을 때 저장 전이었어도 반영이 뒤늦게 끝날 수 있다. 그 전 행으로 쓴 초안은 새 행 위에 통째로 덮어쓰지 못하게 한다.
+  const cleanRef = useRef<{ version: number; rows: string } | null>(null);
+  useEffect(() => {
+    if (importRoot && !draft.dirty && draft.value && draft.baseVersion !== null) {
+      cleanRef.current = { version: draft.baseVersion, rows: JSON.stringify(toBomPut(draft.value)) };
+    }
+  }, [importRoot, draft.dirty, draft.value, draft.baseVersion]);
+  const { baseVersion: draftBase, remote: draftRemote } = draft;
+  const overtaken =
+    permission.mode === 'edit' &&
+    draft.dirty &&
+    draftBase !== null &&
+    draftRemote !== null &&
+    rootImports.some((item) => draftBase <= item.base && item.base < draftRemote.version) &&
+    // 라인이 그대로면 반영되지 않은 것이므로 평소의 충돌 안내를 따른다.
+    !(cleanRef.current?.version === draftBase && cleanRef.current.rows === JSON.stringify(toBomPut(draftRemote.value)));
+
+  // 누른 버튼이나 편집하던 칸이 사라지면 키보드 초점을 이어 줄 곳으로 옮긴다.
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const overtakenRef = useRef<HTMLElement | null>(null);
+  const recheckedRef = useRef(false);
+  useEffect(() => {
+    if (unverified || !recheckedRef.current) return;
+    recheckedRef.current = false;
+    if (document.activeElement === document.body) containerRef.current?.focus();
+  }, [unverified]);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (overtaken && (active === document.body || viewRef.current?.contains(active))) overtakenRef.current?.focus();
+  }, [overtaken]);
   const refreshRemounted = useBomRevisionRefresh(scoped.id, onLateScopeChange);
   const revisionMutation = useScopedMutation<BomRevisionCreate, PdmWriteResponse<BomDetail>>({
     scopeId: scoped.id,
@@ -526,7 +579,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     onRebase: () => {
       // 행 편집은 루트를 변경하지 않는다. 사용자가 유지하기로 한 시점에만 새 기준의 루트를 따른다.
       const remote = draft.remote;
-      if (!remote) return;
+      if (!remote || overtaken) return;
       draft.rebase();
       draft.edit((value) => ({ ...value, rootPartRevisionId: remote.value.rootPartRevisionId }));
       save.clearError();
@@ -609,7 +662,30 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   };
 
   return (
-    <div className="space-y-4" data-testid="pdm-bom-container">
+    <>
+    {unverified && (
+      <div role="status" className="space-y-2 text-sm" data-testid="pdm-bom-import-check">
+        <p>
+          {unverified.state === 'sending'
+            ? '이 BOM을 바꾸는 엑셀 일괄 등록을 저장하고 있습니다. 끝나면 최신 내용을 불러옵니다.'
+            : refreshing
+              ? '엑셀 일괄 등록 뒤의 최신 BOM을 불러오는 중입니다.'
+              : '엑셀 일괄 등록 뒤의 최신 BOM을 불러오지 못했습니다. 다시 조회하면 편집할 수 있습니다.'}
+        </p>
+        <Button
+          variant="tertiary"
+          size="sm"
+          data-testid="pdm-bom-import-recheck-btn"
+          onClick={() => {
+            recheckedRef.current = true;
+            reloadAll();
+          }}
+        >
+          다시 조회
+        </Button>
+      </div>
+    )}
+    <div ref={containerRef} tabIndex={-1} hidden={!!unverified} className="space-y-4 focus:outline-none" data-testid="pdm-bom-container">
       {data && detail && root && (
         <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -736,9 +812,19 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </p>
       )}
 
-      {pastDraft && draft.value && (
-        <section className="space-y-2 border-l-4 border-amber-500 p-3 text-sm">
-          <p role="alert">이 개정은 과거판이 되어 서버 값만 표시됩니다. 저장하지 않은 초안(기준 v{draft.baseVersion})은 아래에서 복사할 수 있습니다.</p>
+      {(pastDraft || overtaken) && draft.value && (
+        <section
+          ref={overtakenRef}
+          tabIndex={-1}
+          aria-label="저장하지 않은 초안"
+          data-testid={overtaken ? 'pdm-bom-import-overtaken' : undefined}
+          className="space-y-2 border-l-4 border-amber-500 p-3 text-sm"
+        >
+          <p role="alert">
+            {overtaken
+              ? `엑셀 일괄 등록을 보낸 뒤 이 BOM의 라인이 바뀌었습니다. 초안(기준 v${draft.baseVersion})은 바뀌기 전 라인으로 만들어 그대로 저장하면 새 내용이 사라집니다. 필요한 값을 아래에서 복사하고 초안을 버린 뒤, 최신 라인에서 다시 고치세요.`
+              : `이 개정은 과거판이 되어 서버 값만 표시됩니다. 저장하지 않은 초안(기준 v${draft.baseVersion})은 아래에서 복사할 수 있습니다.`}
+          </p>
           <ul className="break-words">
             {draft.value.lines.map((line) => (
               <li key={line.lineKey}>{line.childPartNumber} · {line.childPartName} · 수량 {line.quantity} {line.unit}</li>
@@ -759,16 +845,18 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </section>
       )}
 
-      <View
-        contextKey={contextKey}
-        load={load}
-        root={root}
-        rows={rows}
-        selectedKey={selectedKey}
-        permission={permission}
-        draft={draftState}
-        {...callbacks}
-      />
+      <div ref={viewRef} hidden={overtaken}>
+        <View
+          contextKey={contextKey}
+          load={load}
+          root={root}
+          rows={rows}
+          selectedKey={selectedKey}
+          permission={permission}
+          draft={draftState}
+          {...callbacks}
+        />
+      </div>
 
       {data && detail?.usage === 'MBOM' && detail.source && displayValue?.mappings && (
         <MbomLineMapEditor
@@ -944,6 +1032,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         )}
       </Modal>
     </div>
+    </>
   );
 };
 

@@ -295,3 +295,151 @@ for (const width of [375, 1440]) test(`동일 EBOM 초안 보호 및 저장 후 
     ['NUT-PM', '3.5', '새 비고'], ['BOLT-PM', '55', null], ['WASHER', '1', null],
   ]);
 });
+
+/** 실제 서버가 받은 반영의 응답만 끊는다. 상세 재조회는 [reread]에 따라 붙잡거나 끊고, release로 되돌린다. */
+async function loseCommitResponse(page: Page, bomId: string, reread: 'delayed' | 'failed') {
+  const state = { commits: 0, status: 0 };
+  let blocked = false;
+  let release = () => {};
+  const released = new Promise<void>((done) => { release = done; });
+  await page.route('**/import/commit', async (route) => {
+    state.commits += 1;
+    const response = await route.fetch();
+    state.status = response.status();
+    blocked = true;
+    await route.abort('connectionreset');
+  });
+  await page.route((url) => url.pathname.endsWith(`/boms/${bomId}`), async (route) => {
+    if (!blocked || route.request().method() !== 'GET') return route.fallback();
+    if (reread === 'failed') return route.abort('connectionreset');
+    await released;
+    // 다시 조회하면 붙잡힌 앞선 요청은 화면이 이미 취소했다.
+    return route.fallback().catch(() => undefined);
+  });
+  return { state, release: () => { blocked = false; release(); } };
+}
+
+for (const width of [375, 1440]) for (const reread of ['delayed', 'failed'] as const) {
+  test(`엑셀 반영 응답 유실: 재조회 ${reread} 동안 이전 행을 막고 다음 저장이 반영된 행을 보존한다 ${width}`, async ({ page, request }) => {
+    const { id, read, part, bom, template } = await seed(request);
+    const root = await part('ROOT-LOST', '조립품');
+    const bolt = await part('BOLT-LOST', '볼트');
+    const nut = await part('NUT-LOST', '너트');
+    const target = await bom(root, [[nut, '7', 3], [bolt, '2', 8]]);
+    const lines = async () =>
+      (await read<{ item: BomDetail }>(`/boms/${target.id}`)).item.lines.map((line) => [line.childPartNumber, line.quantity, line.note]);
+    await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
+    await open(page, `/pdm/bom?scope=${id}&bom=${target.id}`, width === 375 ? 'ko' : 'en');
+    await page.getByTestId('bom-tree').getByText('볼트', { exact: true }).first().click();
+    const quantity = page.locator('input[name="quantity"]');
+    await expect(quantity).toHaveValue('2');
+    const network = await loseCommitResponse(page, target.id, reread);
+
+    await page.getByTestId('pdm-open-import-btn').click();
+    await page.getByTestId('pdm-import-file-input').setInputFiles(
+      fill(template, [['WASHER', '와셔', '', 'EA']], [['ROOT-LOST', 'NUT-LOST', 3.5, 'EA', '새 비고'], ['ROOT-LOST', 'WASHER', 1, 'EA']]),
+    );
+    await page.getByTestId('pdm-import-preview-btn').click();
+    await expect(page.getByTestId('pdm-import-child-bom-note')).toBeVisible();
+    await page.getByTestId('pdm-import-confirm').check();
+    const before = await read<PdmScope>();
+    await page.getByTestId('pdm-import-commit-btn').click();
+    await expect(page.getByTestId('pdm-import-retry-note')).toBeVisible();
+    expect(network.state.status).toBe(200);
+    const imported = [['NUT-LOST', '3.5', '새 비고'], ['BOLT-LOST', '2', null], ['WASHER', '1', null]];
+    expect(await lines()).toEqual(imported);
+    await assertNoPageHorizontalOverflow(page);
+    await page.getByTestId('pdm-import-close-btn').click();
+
+    const check = page.getByTestId('pdm-bom-import-check');
+    await expect(check).toContainText(reread === 'delayed' ? '불러오는 중' : '불러오지 못했습니다');
+    await expect(quantity).toBeHidden();
+    await expect(page.getByTestId('bom-save-btn')).toBeHidden();
+    await assertNoPageHorizontalOverflow(page);
+    network.release();
+    if (reread === 'failed') {
+      await page.getByTestId('pdm-bom-import-recheck-btn').focus();
+      await page.keyboard.press('Enter');
+    }
+    await expect(check).toHaveCount(0);
+    await expect(page.getByTestId('bom-tree')).toContainText('와셔');
+    await quantity.fill('55');
+    await Promise.all([
+      page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith(target.id) && r.ok()),
+      page.getByTestId('bom-save-btn').click(),
+    ]);
+    const final = [['NUT-LOST', '3.5', '새 비고'], ['BOLT-LOST', '55', null], ['WASHER', '1', null]];
+    expect(await lines()).toEqual(final);
+    expect((await read<PdmScope>()).scopeVersion).toBe(before.scopeVersion + 2);
+
+    await page.getByTestId('pdm-open-import-btn').click();
+    await expect(page.getByTestId('pdm-import-file-name')).toContainText('합성 자재.xlsx');
+    expect(network.state.commits).toBe(1);
+    await page.reload();
+    await expect(page.getByTestId('bom-tree')).toContainText('와셔');
+    await page.getByTestId('bom-tree').getByText('볼트', { exact: true }).first().click();
+    await expect(quantity).toHaveValue('55');
+    expect(await lines()).toEqual(final);
+  });
+}
+
+for (const width of [375, 1440]) {
+  test(`엑셀 반영이 재조회보다 늦게 저장되면 이전 행의 초안이 덮어쓰지 못한다 ${width}`, async ({ page, request }) => {
+    const { id, read, part, bom, template } = await seed(request);
+    const root = await part('ROOT-LATE', '조립품');
+    const bolt = await part('BOLT-LATE', '볼트');
+    const nut = await part('NUT-LATE', '너트');
+    const target = await bom(root, [[nut, '7', 3], [bolt, '2', 8]]);
+    const lines = async () =>
+      (await read<{ item: BomDetail }>(`/boms/${target.id}`)).item.lines.map((line) => [line.childPartNumber, line.quantity, line.note]);
+    await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
+    await open(page, `/pdm/bom?scope=${id}&bom=${target.id}`);
+    // 브라우저의 연결은 끊기고 요청은 중간에 남았다가, 화면이 이전 버전을 다시 조회한 뒤에 서버에 닿는다.
+    let deliver: () => Promise<number> = () => Promise.reject(new Error('반영을 보내지 않았습니다.'));
+    await page.route('**/import/commit', async (route) => {
+      const sent = route.request();
+      const headers = await sent.allHeaders();
+      const data = sent.postDataBuffer()!;
+      deliver = async () =>
+        (await request.post(sent.url(), {
+          headers: { 'X-Demo-User': 'engineer', 'If-Match': headers['if-match'], 'Content-Type': headers['content-type'] }, data,
+        })).status();
+      await route.abort('connectionreset');
+    });
+    await page.getByTestId('pdm-open-import-btn').click();
+    await page.getByTestId('pdm-import-file-input').setInputFiles(
+      fill(template, [['WASHER', '와셔', '', 'EA']], [['ROOT-LATE', 'NUT-LATE', 3.5, 'EA', '새 비고'], ['ROOT-LATE', 'WASHER', 1, 'EA']]),
+    );
+    await page.getByTestId('pdm-import-preview-btn').click();
+    await page.getByTestId('pdm-import-confirm').check();
+    await page.getByTestId('pdm-import-commit-btn').click();
+    await expect(page.getByTestId('pdm-import-retry-note')).toBeVisible();
+    await page.getByTestId('pdm-import-close-btn').click();
+
+    // 아직 저장되지 않았으므로 다시 조회한 뒤 편집할 수 있다.
+    await page.getByTestId('bom-tree').getByText('볼트', { exact: true }).first().click();
+    const quantity = page.locator('input[name="quantity"]');
+    await quantity.fill('55');
+    expect(await deliver()).toBe(200);
+    await page.getByTestId('bom-save-btn').click();
+    const overtaken = page.getByTestId('pdm-bom-import-overtaken');
+    await expect(overtaken).toBeVisible();
+    await expect(page.getByTestId('bom-past-draft')).toHaveValue(/"quantity": "55"/);
+    await expect(page.getByTestId('bom-conflict-rebase-btn')).toBeHidden();
+    await assertNoPageHorizontalOverflow(page);
+    expect(await lines()).toEqual([['NUT-LATE', '3.5', '새 비고'], ['BOLT-LATE', '2', null], ['WASHER', '1', null]]);
+
+    await page.getByTestId('bom-past-discard').click();
+    await page.getByTestId('pdm-bom-discard-confirm').click();
+    await expect(overtaken).toHaveCount(0);
+    await expect(page.getByTestId('bom-tree')).toContainText('와셔');
+    await quantity.fill('55');
+    await Promise.all([
+      page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith(target.id) && r.ok()),
+      page.getByTestId('bom-save-btn').click(),
+    ]);
+    await page.reload();
+    await expect(page.getByTestId('bom-tree')).toContainText('와셔');
+    expect(await lines()).toEqual([['NUT-LATE', '3.5', '새 비고'], ['BOLT-LATE', '55', null], ['WASHER', '1', null]]);
+  });
+}
