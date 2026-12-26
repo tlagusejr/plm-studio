@@ -532,10 +532,9 @@ describe('저장하지 않은 초안이 있는 화면', () => {
     await ask(tab);
     await switchAccount(tab, 'qa', { signal });
     await tab.user.click(leave());
-    await settle();
+    await waitFor(modalClosed);
     stayed(tab);
     expect(discard).not.toHaveBeenCalled();
-    modalClosed();
   });
 
   it('묻는 동안 같은 계정으로 다시 로그인했으면 새로 확인해 한 번만 버리고 옮긴다', async () => {
@@ -671,9 +670,9 @@ describe('저장하지 않은 초안이 있는 화면', () => {
     await ask(tab);
     await switchAccount(tab, 'qa', { signal: false });
     await act(async () => setDrafts({ first: false, second: false }));
+    await waitFor(modalClosed);
     await settle();
     stayed(tab);
-    modalClosed();
   });
 
   it('확인하는 동안 새로 생긴 초안은 버리지 않고 다시 묻는다', async () => {
@@ -683,8 +682,8 @@ describe('저장하지 않은 초안이 있는 화면', () => {
     await tab.user.click(leave());
     await act(async () => setDrafts({ first: true, second: true }));
     await late.release();
+    await waitFor(() => expect(within(screen.getByTestId('unsaved-changes-modal')).queryByRole('status')).not.toBeInTheDocument());
     kept(tab);
-    expect(screen.getByTestId('unsaved-changes-modal')).toBeInTheDocument();
     await tab.user.click(leave());
     await waitFor(() => expect(where()).toBe('/approvals?id=shared'));
     expect(discard).toHaveBeenCalledTimes(2);
@@ -731,5 +730,64 @@ describe('로그인 상태가 바뀌었다는 신호', () => {
     await tab.user.click(screen.getByTestId('login-submit-btn'));
     await waitFor(() => expect(screen.getByTestId('notification-badge')).toHaveTextContent('3'));
     expect(Channel.sent).toEqual([signal, signal]);
+  });
+});
+
+describe('알림 확인과 다른 이동이 겹치는 순간', () => {
+  it.each([
+    ['성공', true, true], ['실패', true, true], ['성공', false, true], ['실패', false, true],
+    ['성공', true, false], ['실패', true, false], ['성공', false, false], ['실패', false, false],
+  ] as const)('첫 확인 중 뒤로 가기 후 늦은 %s 응답이 목적지를 바꾸지 않는다 (진행 %s, 읽음 %s)', async (response, proceed, read) => {
+    const tab = openTab({ draft: true, read });
+    window.history.replaceState({ idx: 0, key: 'previous', usr: null }, '', '/dashboard');
+    window.history.pushState({ idx: 1, key: 'current', usr: null }, '', '/projects');
+    act(() => setDrafts({ first: false, second: false }));
+    act(() => window.history.back());
+    await waitFor(() => expect(where()).toBe('/dashboard'));
+    act(() => window.history.forward());
+    await waitFor(() => expect(where()).toBe('/projects'));
+    act(() => setDrafts({ first: true, second: false }));
+    discard.mockClear();
+    await openList(tab);
+    if (response === '실패') tab.server.broken = (call) => (isConfirm(read)(call) ? apiErrorResponse(500, 'INTERNAL_ERROR') : undefined);
+    const late = tab.hold(isConfirm(read));
+    await tab.user.click(row(0));
+    await late.arrived();
+    act(() => window.history.back());
+    await screen.findByTestId('unsaved-changes-modal');
+    if (!proceed) await tab.user.click(screen.getByTestId('unsaved-stay-btn'));
+    tab.server.broken = null;
+    await late.release();
+    stayed(tab);
+    expect(discard).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    if (!proceed) {
+      expect(screen.queryByTestId('unsaved-changes-modal')).not.toBeInTheDocument();
+      await tab.user.click(row(1));
+      await tab.user.click(await screen.findByTestId('unsaved-leave-btn'));
+      await waitFor(() => expect(where()).toBe('/approvals?id=shared'));
+      expect(discard).toHaveBeenCalledOnce();
+      return;
+    }
+    const before = tab.calls.length;
+    await tab.user.click(screen.getByTestId('unsaved-leave-btn'));
+    await waitFor(() => expect(where()).toBe('/dashboard'));
+    expect(tab.calls.slice(before)).not.toContain(COUNT);
+    expect(discard).toHaveBeenCalledOnce();
+  });
+
+  it('데모에서도 일반 로그인이 생기면 이전 응답을 버리고 다시 누를 때 확인한다', async () => {
+    const tab = openTab({ demo: true, read: true });
+    await openList(tab);
+    const late = tab.hold(isConfirm(true));
+    await tab.user.click(row(0));
+    await late.arrived();
+    await switchAccount(tab, 'qa');
+    await late.release();
+    await canceled();
+    stayed(tab);
+    await tab.user.click(row(0));
+    await waitFor(() => expect(where()).toBe('/approvals?id=own'));
+    expect(tab.calls).not.toContain(ME);
   });
 });
