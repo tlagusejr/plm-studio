@@ -367,8 +367,8 @@ describe('읽음과 이동', () => {
     await user.click(bell());
     await user.click(await within(drawer()).findByRole('button', { name: /결재 요청/ }));
     await user.click(await screen.findByTestId('unsaved-leave-btn'));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/approvals?id=ap-a'));
     expect(discard).toHaveBeenCalledOnce();
-    expect(screen.getByTestId('where')).toHaveTextContent('/approvals?id=ap-a');
   });
 });
 
