@@ -162,20 +162,21 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const form = useProjectSave(saveOptions);
   const rowAction = useProjectSave(saveOptions);
 
-  const conflictNotice = useRef<HTMLDivElement>(null);
-  const editConflict = editingTask && typeof error === 'object' && error?.status === 409 ? error : null;
+  const editErrorNotice = useRef<HTMLDivElement>(null);
+  const editError = editingTask ? error : null;
   useEffect(() => {
-    const notice = conflictNotice.current;
-    if (!editConflict || !notice) return;
+    const notice = editErrorNotice.current;
+    if (!editError || !notice) return;
     const active = document.activeElement;
     // 저장 버튼이 비활성화되며 초점이 사라진 경우에만 안내로 옮긴다.
     if (active === document.body) {
       notice.focus();
+      notice.scrollIntoView?.({ block: 'start' });
     } else if (active && notice.closest('form')?.contains(active)) {
       // 좁은 화면에서 안내가 추가되면 사용자가 선택한 버튼이 아래로 밀릴 수 있다.
       active.scrollIntoView?.({ block: 'nearest' });
     }
-  }, [editConflict]);
+  }, [editError]);
 
   // 저장 후 재조회 중에는 행이 사라져 Modal이 원래 버튼에 초점을 돌릴 수 없다.
   const restoreEditFocus = useRef(false);
@@ -781,9 +782,14 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         testId="task-modal"
       >
         <form onSubmit={handleSaveTask} className="space-y-4">
-          {editConflict ? (
-            <div ref={conflictNotice} role="group" aria-label="작업 저장 충돌" tabIndex={-1}>
-              <ErrorBanner error={error} onDismiss={() => setError(null)} />
+          {editError ? (
+            <div
+              ref={editErrorNotice}
+              role="group"
+              aria-label={typeof editError === 'object' && editError.status === 409 ? '작업 저장 충돌' : '작업 저장 오류'}
+              tabIndex={-1}
+            >
+              <ErrorBanner error={editError} onDismiss={() => setError(null)} />
             </div>
           ) : (
             <ErrorBanner error={error} onDismiss={() => setError(null)} />
