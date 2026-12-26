@@ -28,6 +28,7 @@ import { formatPdmRevisionLabel, toDisplayError, validateRequiredText } from '..
 import { partUrl } from '../common/pdmLinks';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { BomRevisionRefresh, useBomRevisionRefresh, type BomRefreshTarget } from './useBomRevisionRefresh';
 import { BomContainer } from './BomContainer';
 import { BomRevisionOptions } from './BomRevisionOptions';
 
@@ -43,6 +44,7 @@ export interface PdmBomBrowserProps {
  */
 export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   const scopeState = usePdmScope();
+  const refresh = React.useRef<BomRefreshTarget | null>(null);
   const navigate = useNavigate();
   useResetSelectionOnUserSwitch(BOM_SELECTION_KEYS);
 
@@ -54,12 +56,14 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
         description="다단계 EBOM 구조와 개정을 편집하고 발행된 EBOM으로 MBOM을 만들며, 경로별 전개·역조회·개정 diff를 제공합니다. 하위 BOM은 고정된 루트 개정과 자품목 개정이 일치해야 합니다."
       />
       {scopeState.scope ? (
-        <BomWorkspace
-          key={scopeState.scope.id}
-          scope={scopeState.scope}
-          View={View}
-          onOpenPart={(partId, revisionId) => navigate(partUrl(scopeState.scope!.id, partId, revisionId))}
-        />
+        <BomRevisionRefresh.Provider value={refresh}>
+          <BomWorkspace
+            key={scopeState.scope.id}
+            scope={scopeState.scope}
+            View={View}
+            onOpenPart={(partId, revisionId) => navigate(partUrl(scopeState.scope!.id, partId, revisionId))}
+          />
+        </BomRevisionRefresh.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
       )}
@@ -90,6 +94,7 @@ const BomWorkspace: React.FC<{
     load: (ctx) => pdmApi.listBoms(scope.id, null, ctx, usageFilter),
   });
   useReloadListBehindScope(scope, listQuery);
+  useBomRevisionRefresh(scope.id, bomParam ? null : listQuery.reload);
   const boms = listQuery.data?.items ?? [];
   const visibleBoms = filterText.trim()
     ? boms.filter((bom) => {
