@@ -29,6 +29,10 @@ function describe({ action, beforeState, afterState }: Audit): string {
       const created = /^login=(.*), role=(.*)$/.exec(afterState ?? '');
       return created ? `사용자 추가: login ${created[1]}, 역할 ${roleLabel(created[2])}` : `사용자 추가: ${afterState ?? '—'}`;
     }
+    case 'AUTH_INITIAL_PASSWORD_SET':
+      return '초기 비밀번호 부여';
+    case 'AUTH_PASSWORD_RESET':
+      return '관리자 비밀번호 초기화';
     case 'USER_ROLE_CHANGED':
       return `역할 변경: ${roleLabel(beforeState)} → ${roleLabel(afterState)}`;
     case 'USER_DEACTIVATED':
