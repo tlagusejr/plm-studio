@@ -111,3 +111,24 @@ it('초기 부여와 관리자 초기화는 대상과 작업명만 표시하고 
   expect(table).toHaveTextContent(/admin.*kim.*초기 비밀번호 부여.*admin.*kim.*관리자 비밀번호 초기화/);
   expect(table).not.toHaveTextContent(/internal|AUTH_/);
 });
+
+it.each(['edit', 'reopen'])('추가 대기 중 옮긴 초점을 늦은 실패가 빼앗지 않는다 (%s)', async (mode) => {
+  const { user, start } = await open();
+  let reject!: (error: Error) => void;
+  vi.spyOn(adminApi, 'createUser').mockImplementationOnce(() =>
+    new Promise((_, fail) => { reject = fail; }));
+  await start();
+  await user.click(field('admin-create-submit'));
+  await waitFor(() => expect(field('admin-create-submit')).toBeDisabled());
+  if (mode === 'reopen') {
+    await user.keyboard('{Escape}');
+    await user.click(field('admin-user-create-btn'));
+  }
+  const input = field('admin-create-name');
+  await user.click(input);
+  await act(async () => reject(new Error('저장 실패')));
+  expect(input).toHaveFocus();
+  expect(notice()).toBeEmptyDOMElement();
+  if (mode === 'edit') expect(screen.getByRole('alert')).toHaveTextContent('저장 실패');
+  else expect(field('user-create-modal').querySelector('[role="alert"]')).toBeNull();
+});

@@ -155,3 +155,58 @@ test('초기 비밀번호 생략·부여와 나중에 처음 설정한 계정의
     }
   }
 });
+
+test('작은 창에서 관리자 추가 실패를 반복해도 키보드로 오류를 읽고 입력으로 돌아간다', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 375, height: 640 });
+  const bootstrap = process.env.PLM_E2E_ACCOUNT_PASSWORD;
+  if (bootstrap) {
+    expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
+    await login(page, 'account-admin', bootstrap);
+  } else {
+    await page.goto('/dashboard');
+    await switchDemoUser(page, 'admin');
+  }
+  await page.goto('/admin/users');
+  const byId = (id: string) => page.getByTestId(id);
+  const press = (key: string) => page.keyboard.press(key);
+  const alert = byId('user-create-modal').getByRole('alert');
+  for (const duplicate of [false, true]) {
+    await byId('admin-user-create-btn').press('Enter');
+    await press('Tab');
+    await page.keyboard.insertText(bootstrap ? 'account-admin' : 'admin');
+    await press('Tab');
+    await page.keyboard.insertText('합성 사용자');
+    await press('Tab');
+    await expect(byId('admin-create-role')).toBeFocused();
+    await byId('admin-create-role').selectOption('ADMIN');
+    await expect(byId('admin-grant-confirm')).toBeVisible();
+    await press('Tab');
+    await expect(byId('admin-create-password')).toBeFocused();
+    await page.keyboard.insertText(duplicate ? password() : password().slice(0, 4));
+    await press('Tab');
+    await expect(byId('admin-grant-confirm')).toBeFocused();
+    await press('Space');
+    await expect(byId('admin-grant-confirm')).toBeChecked();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await press('Tab');
+      await press('Tab');
+      await expect(byId('admin-create-submit')).toBeFocused();
+      const response = duplicate && page.waitForResponse((r) =>
+        r.request().method() === 'POST' && r.url().endsWith('/api/v1/admin/users'));
+      await press('Enter');
+      if (response) expect((await response).status()).toBe(409);
+      await expect(alert).toHaveCount(1);
+      await expect(alert).toContainText(duplicate ? /DUPLICATE/ : /비밀번호/);
+      await expect(byId('admin-user-notice')).toBeEmpty();
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(alert).toBeFocused();
+      await press('Tab');
+      if (duplicate) await press('Tab'); // 오류 닫기 버튼 다음이 login이다.
+      await expect(byId('admin-create-login')).toBeFocused();
+      for (let i = 0; i < 4; i++) await press('Tab');
+      await expect(byId('admin-grant-confirm')).toBeFocused();
+    }
+    await press('Escape');
+    await expect(byId('admin-user-create-btn')).toBeFocused();
+  }
+});
