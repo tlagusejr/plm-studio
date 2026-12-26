@@ -68,6 +68,7 @@ import {
 } from './bomDraft';
 import { BomDiffPanel } from './BomDiffPanel';
 import { BomPartPickerModal } from './BomPartPickerModal';
+import { useBomRevisionRefresh } from './useBomRevisionRefresh';
 import { BomRootRevisionSelect } from './BomRootRevisionSelect';
 import { BomRevisionOptions } from './BomRevisionOptions';
 import { MbomLineMapEditor } from './MbomLineMapEditor';
@@ -221,11 +222,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     },
     onLateScopeChange,
   });
+  const refreshRemounted = useBomRevisionRefresh(scoped.id, onLateScopeChange);
   const revisionMutation = useScopedMutation<BomRevisionCreate, PdmWriteResponse<BomDetail>>({
     scopeId: scoped.id,
     targetId: `bom-revision:${targetId}`,
     onLateScopeChange,
-    send: (payload, version, ctx) => pdmApi.createBomRevision(scoped.id, bomId, payload, version, ctx),
+    send: async (payload, version, ctx) => {
+      const result = await pdmApi.createBomRevision(scoped.id, bomId, payload, version, ctx);
+      refreshRemounted();
+      return result;
+    },
   });
 
   // 화면에 보이는 개정이 바뀌면 대상 키도 바뀌어 늦게 온 파일은 저장하지 않는다.
@@ -256,7 +262,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     setDiscardOpen(false);
   };
   const { hasUnsaved } = useUnsavedChanges();
-  useUnsavedGuard(permission.mode === 'edit' && draft.dirty, discardDraft, permission.mode === 'edit' && !save.error);
+  const pastDraft = permission.mode === 'readonly' && permission.reason === 'NOT_LATEST' && draft.dirty;
+  useUnsavedGuard((permission.mode === 'edit' || pastDraft) && draft.dirty, discardDraft, permission.mode === 'edit' && !save.error);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
@@ -498,7 +505,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     onSave: () => void onSave(),
     onDiscard: () => setDiscardOpen(true),
     onRebase: () => {
+      // 행 편집은 루트를 변경하지 않는다. 사용자가 유지하기로 한 시점에만 새 기준의 루트를 따른다.
+      const remote = draft.remote;
+      if (!remote) return;
       draft.rebase();
+      draft.edit((value) => ({ ...value, rootPartRevisionId: remote.value.rootPartRevisionId }));
       save.clearError();
       setServerFieldErrors({});
       setClientSaveError(null);
@@ -508,6 +519,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   };
 
   const revisions = revisionsQuery.data?.items ?? [];
+
+  const latestRevision = dataQuery.status !== 'ready' || !detail
+    ? null
+    : detail.revision.revisionId === detail.latestRevisionId
+      ? detail.revision
+      : revisions.find((rev) => rev.revisionId === detail.latestRevisionId);
 
   const fixedNotFound =
     !!revisionId &&
@@ -589,7 +606,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs text-[#161616]"
               >
                 <option value="latest">
-                  최신 ({formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)})
+                  최신{latestRevision ? ` (${formatPdmRevisionLabel(latestRevision.revisionLabel, latestRevision.iteration)})` : ''}
                 </option>
                 <BomRevisionOptions revisions={revisions} />
               </select>
@@ -700,6 +717,29 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </p>
       )}
 
+      {pastDraft && draft.value && (
+        <section className="space-y-2 border-l-4 border-amber-500 p-3 text-sm">
+          <p role="alert">이 개정은 과거판이 되어 서버 값만 표시됩니다. 저장하지 않은 초안(기준 v{draft.baseVersion})은 아래에서 복사할 수 있습니다.</p>
+          <ul className="break-words">
+            {draft.value.lines.map((line) => (
+              <li key={line.lineKey}>{line.childPartNumber} · {line.childPartName} · 수량 {line.quantity} {line.unit}</li>
+            ))}
+          </ul>
+          <textarea
+            aria-label="저장하지 않은 BOM 초안"
+            data-testid="bom-past-draft"
+            className="carbon-input w-full"
+            rows={6}
+            readOnly
+            onFocus={(event) => event.currentTarget.select()}
+            value={JSON.stringify(draft.value, null, 2)}
+          />
+          <Button variant="tertiary" size="sm" data-testid="bom-past-discard" onClick={() => setDiscardOpen(true)}>
+            초안 버리기
+          </Button>
+        </section>
+      )}
+
       <View
         contextKey={contextKey}
         load={load}
@@ -751,14 +791,14 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         />
       )}
 
-      {draft.value && detail && (
+      {permission.mode === 'edit' && draft.value && detail && (
         <p className="text-[11px] text-[#525252]" data-testid="pdm-bom-edit-hint">
           직접 하위 라인만 편집할 수 있으며 하위 BOM 안의 행은 그 BOM에서 고칩니다. 편집 시작 버전은 기준 v
           {draft.baseVersion ?? '—'}이며 저장은 If-Match로 그 버전을 보냅니다.
         </p>
       )}
 
-      {picker && (
+      {permission.mode === 'edit' && picker && (
         <BomPartPickerModal
           scoped={scoped}
           usage={detail?.usage ?? 'EBOM'}
