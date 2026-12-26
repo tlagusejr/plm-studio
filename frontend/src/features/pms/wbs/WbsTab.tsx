@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -162,6 +162,18 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const form = useProjectSave(saveOptions);
   const rowAction = useProjectSave(saveOptions);
 
+  // 저장 후 재조회 중에는 행이 사라져 Modal이 원래 버튼에 초점을 돌릴 수 없다.
+  const restoreEditFocus = useRef(false);
+  const editedButton = useRef<HTMLButtonElement>(null);
+  const overdueFilter = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!restoreEditFocus.current || form.saving || loading) return;
+    restoreEditFocus.current = false;
+    if (document.activeElement === document.body) {
+      (editedButton.current ?? overdueFilter.current)?.focus();
+    }
+  }, [form.saving, loading]);
+
   const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;
 
   const memberName = useCallback(
@@ -289,6 +301,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const canMemberEditProgress = (task: Task): boolean =>
     !isReadOnly && isMember && !isPm && task.isLeaf && task.assigneeId === currentUser?.id;
+  const canEditTask = (task: Task) => (!isReadOnly && isPm) || canMemberEditProgress(task);
+  const showEditColumn = visibleRows.some(({ task }) => canEditTask(task));
 
   const sendTask = (ctx: RequestContext) => {
     if (!editingTask) {
@@ -330,7 +344,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     e.preventDefault();
     void form.save(sendTask, {
       onSaved: (_, isSameForm) => {
-        if (isSameForm) setTaskModalOpen(false);
+        if (!isSameForm) return;
+        restoreEditFocus.current = editingTask !== null;
+        setTaskModalOpen(false);
       },
       onFailed: recheckAfter,
     });
@@ -381,6 +397,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           </div>
           <label className="inline-flex items-center gap-1.5 text-xs text-[#161616] bg-white border border-[#e0e0e0] px-2.5 py-1.5 cursor-pointer">
             <input
+              ref={overdueFilter}
               type="checkbox"
               checked={showOverdueOnly}
               onChange={(e) => setShowOverdueOnly(e.target.checked)}
@@ -446,7 +463,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           <div className="border border-[#e0e0e0] bg-white flex w-full overflow-hidden" data-testid="wbs-gantt-split">
             {/* Left WBS Tree Pane */}
             <div
-              className="w-[180px] sm:w-[320px] lg:w-[490px] xl:w-[540px] shrink-0 border-r border-[#161616] bg-white overflow-hidden"
+              className={`${showEditColumn ? 'w-[min(75%,280px)]' : 'w-[180px]'} sm:w-[320px] lg:w-[490px] xl:w-[540px] shrink-0 border-r border-[#161616] bg-white overflow-hidden`}
               data-testid="wbs-tree-pane"
             >
               {/* Fixed 44px Header */}
@@ -458,6 +475,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 <div className="hidden lg:block w-20 text-center shrink-0">담당자</div>
                 <div className="hidden xl:block w-14 text-right shrink-0">가중치</div>
                 <div className="w-16 text-right shrink-0 pr-1">진척률</div>
+                {showEditColumn && <div className="sm:hidden w-[44px] text-center shrink-0">수정</div>}
                 <div className="hidden sm:block w-20 text-right shrink-0">작업</div>
               </div>
 
@@ -466,7 +484,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 {visibleRows.map(({ task, depth, hasChildren }) => {
                   const isCollapsed = collapsedIds.has(task.id);
                   const isHighlighted = highlightTaskId === task.id;
-                  const canEdit = (!isReadOnly && isPm) || canMemberEditProgress(task);
                   return (
                     <div
                       key={task.id}
@@ -482,8 +499,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                       }`}
                     >
                       <div
-                        className="flex-1 min-w-0 flex items-center gap-1 overflow-hidden"
-                        style={{ paddingLeft: `${depth * 14}px` }}
+                        className="flex-1 min-w-0 flex items-center gap-1 overflow-hidden pl-[min(28px,var(--indent))] sm:pl-[var(--indent)]"
+                        style={{ '--indent': `${depth * 14}px` } as React.CSSProperties}
                       >
                         {hasChildren ? (
                           <button
@@ -522,16 +539,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                         {formatPercent(task.progress)}
                       </div>
 
-                      <div className="hidden sm:flex w-20 items-center justify-end gap-0.5 shrink-0">
-                        {canEdit && (
+                      <div className={`${showEditColumn ? 'flex' : 'hidden'} sm:flex w-[44px] sm:w-20 items-center justify-end gap-0.5 shrink-0`}>
+                        {canEditTask(task) && (
                           <button
+                            ref={editingTask?.id === task.id ? editedButton : undefined}
                             type="button"
                             aria-label={`${task.title} 수정`}
                             data-testid={`wbs-edit-${task.id}`}
                             onClick={() => openEditTask(task)}
-                            className="p-1 text-[#0f62fe] hover:bg-[#e0e0e0]"
+                            className="flex items-center justify-center w-[44px] h-[43px] sm:w-auto sm:h-auto p-1 text-[#0f62fe] hover:bg-[#e0e0e0] max-sm:focus-visible:outline-offset-[-3px]"
                           >
-                            <Edit2 className="w-3.5 h-3.5" />
+                            <Edit2 className="w-5 h-5 sm:w-3.5 sm:h-3.5" />
                           </button>
                         )}
                         {isPm && !isReadOnly && (
@@ -541,7 +559,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                               aria-label={`${task.title} 하위 작업 추가`}
                               data-testid={`wbs-add-child-${task.id}`}
                               onClick={() => openCreateTask(task.id)}
-                              className="p-1 text-[#161616] hover:bg-[#e0e0e0]"
+                              className="hidden sm:block p-1 text-[#161616] hover:bg-[#e0e0e0]"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
@@ -551,7 +569,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                               data-testid={`wbs-delete-${task.id}`}
                               disabled={rowAction.saving}
                               onClick={() => void handleDeleteTask(task)}
-                              className="p-1 text-[#da1e28] hover:bg-[#e0e0e0] disabled:opacity-50 disabled:cursor-not-allowed"
+                              className="hidden sm:block p-1 text-[#da1e28] hover:bg-[#e0e0e0] disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -845,7 +863,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
               <label htmlFor="task-sortno-input" className="block text-xs font-semibold text-[#161616] mb-1">
                 정렬 순서
@@ -877,7 +895,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 className="carbon-input font-mono-num"
               />
             </div>
-            <div>
+            <div className="col-span-2 sm:col-span-1">
               <label htmlFor="task-progress-input" className="block text-xs font-semibold text-[#161616] mb-1">
                 진척률 (%)
               </label>
