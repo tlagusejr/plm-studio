@@ -2,6 +2,7 @@ package studio.plm.pdm.vault
 
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
@@ -22,13 +23,15 @@ import java.util.Locale
 class DocumentPdfSource(
     private val documents: PdmDocumentRepository,
     private val revisions: RevisionService,
-    private val vault: PdmVaultStorage,
+    private val vault: DocumentStorage,
 ) : PdmPdfSource {
     @Transactional(readOnly = true)
     override fun findAll(scopeId: String, documentRevisionIds: Set<String>): Map<String, PdmDocumentFile> =
         lookup(scopeId, documentRevisionIds).mapValues { it.value.first }
 
-    override fun requireAvailable() = vault.requireEnabled()
+    override fun requireAvailable() {
+        if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) vault.requireEnabled() else vault.requireWritable()
+    }
 
     @Transactional(readOnly = true)
     override fun read(scopeId: String, documentId: String, documentRevisionId: String): PartAttachmentFile {
