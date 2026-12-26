@@ -126,7 +126,7 @@ def check(host, row):
 
 def consistent(state, live):
     job = state["pending"]
-    require(json.loads(release.read_artifact(STATE)) == state
+    require(rt.same_json(json.loads(release.read_artifact(STATE)), state)
             and release.read_artifact(LIVE) == live
             and release.read_artifact(Path("routes", job["id"] + ".saved")) == rt.config(state["active"]),
             "journal or route changed externally")
@@ -249,7 +249,17 @@ def apply_route(host, state, live, restoring=False):
     destination = old if restoring else target
     data = rt.config(destination)
 
+    direction = "restore" if restoring else "forward"
+    previous_signals = job.get("signals", {}).copy()
+
+    def cancel_signal():
+        if job.get("signals", {}) != previous_signals:
+            advance_pending(state, signals=previous_signals)
+            event("reload-not-dispatched")
+
     def final_guard():
+        if direction in job.get("signals", {}):
+            host.check_epoch_file(host.route_slot, job["signals"][direction])
         consistent(state, data)
         approval = permit(job)
         if job.get("failedSignals"):
@@ -257,21 +267,21 @@ def apply_route(host, state, live, restoring=False):
 
     def record_signal(epoch):
         final_guard()
-        direction = "restore" if restoring else "forward"
-        advance_pending(state, signals={**job.get("signals", {}), direction: epoch})
+        source = {} if restoring else {"sourceEpoch": host.source_epoch}
+        advance_pending(state, signals={**previous_signals, direction: epoch}, **source)
 
     def guard(signal):
         if destination:
             host.check(destination)
             rt.probe(destination)
             host.served_assets(destination)
-            rt.assets(destination)
-            rt.verify(destination)
         send = True
         if restoring and job.get("signals", {}).get("forward"):
             # Even an apparently healthy original worker may be replaced by
             # an already parsed candidate. Require a distinct recovery epoch.
-            send = True
+            observed = host.observed_epoch()
+            require(observed in (job.get("sourceEpoch"), previous_signals["forward"]),
+                    "unknown serving generation")
         elif restoring:
             if live == saved:
                 send = not serving_previous(host, old, target)
@@ -285,21 +295,29 @@ def apply_route(host, state, live, restoring=False):
         else:
             if old:
                 host.check(old)
+                rt.probe(old)
             rt.probe(old, True, target)
-        require(json.loads(STATE.read_bytes()) == state
-                and Path("routes", job["id"] + ".saved").read_bytes() == saved
-                and LIVE.read_bytes() == (data if signal else live), "routing evidence changed")
+            host.check_source_epoch(old["slot"] if old else "empty")
+        # The failed candidate must never be a prerequisite for routing back.
+        for item in (old,) if restoring else (old, target):
+            if item:
+                rt.assets(item)
+                rt.verify(item)
+        consistent(state, data if signal else live)
         permit(job)
         return send
 
+    host.defer_epoch = restoring and "forward" not in previous_signals
     host.route_slot = destination["slot"] if destination else "empty"
+    host.cancel_signal = cancel_signal
     host.record_signal = record_signal
     host.final_guard = final_guard
     host.route_guard = guard
     try:
         return host.route(data)
     finally:
-        del host.route_guard, host.route_slot, host.record_signal, host.final_guard
+        del host.route_guard, host.route_slot, host.defer_epoch
+        del host.record_signal, host.final_guard, host.cancel_signal
 
 
 def recover(host, state):

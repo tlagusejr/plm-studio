@@ -61,10 +61,21 @@ def features(data):
                     "missing shared volume")
 
 
+def same_json(actual, expected):
+    # Python equality aliases bool, int and float, including in nested dicts.
+    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
+def same_manifest(actual, expected):
+    return (type(actual["schema"]) is int and type(actual["build"]) is int
+            and all(type(item["bytes"]) is int for item in actual["files"].values())
+            and same_json(actual, expected))
+
+
 def verify(row):
     data = release.read_artifact(archive(row))
-    require(release.digest(data) == row["zip"] and
-            release.verify(archive(row), row["commit"], row["build"]) == row["manifest"],
+    require(same_json(release.digest(data), row["zip"]) and
+            same_manifest(release.verify(archive(row), row["commit"], row["build"]), row["manifest"]),
             "retained release mismatch")
     features(data)
 
@@ -87,13 +98,13 @@ def ingest(sha, build, slot):
             "no final manual success")
     data = release.read_artifact(source / "release.zip")
     row["zip"] = release.digest(data)
-    require(row["zip"] == result["zip"], "archive differs from approved download")
+    require(same_json(row["zip"], result["zip"]), "archive differs from approved download")
     path = archive(row)
     if not path.exists():
         with tempfile.TemporaryDirectory(dir="releases") as temp:
             staged = Path(temp) / "release.zip"
             staged.write_bytes(data)
-            require(release.verify(staged, sha, build) == row["manifest"], "wrong build log")
+            require(same_manifest(release.verify(staged, sha, build), row["manifest"]), "wrong build log")
             features(data)
             atomic(path, data)
     verify(row)
@@ -408,18 +419,40 @@ class Runtime:
                 time.sleep(0.25)
         raise TimeoutError("application unconfirmed; resume without sending another signal")
 
+    def check_source_epoch(self, slot):
+        self.check_epoch_file(slot, self.source_epoch)
+        require(self.observed_epoch() == self.source_epoch, "source generation changed")
+
     def route(self, data):
         cid = self.container("proxy")
         self.proxy()
-        self.stage_epoch()
+        self.source_epoch = self.observed_epoch()
+        if not self.defer_epoch:
+            self.stage_epoch()
         self.validate(data)
         require(self.container("proxy") == cid, "proxy changed during validation")
         atomic(Path("routes/live.conf"), data, public=True,
                before_replace=lambda: self.route_guard(False))
         require(self.container("proxy") == cid, "proxy changed")
         if self.route_guard(True):
-            self.arm_epoch()
-            self.final_guard()
+            # Only this scope is provably before dispatch. A command error or
+            # interruption after it must retain the intent for reconciliation.
+            try:
+                if self.defer_epoch:
+                    # A file-only rollback must leave the serving marker intact.
+                    self.stage_epoch()
+                    self.validate(data)
+                self.arm_epoch()
+                self.proxy()
+                require(self.container("proxy") == cid, "proxy changed before reload")
+                send = self.route_guard(True)
+                self.final_guard()
+            except (Exception, KeyboardInterrupt):
+                self.cancel_signal()
+                raise
+            if not send:
+                self.cancel_signal()
+                return False
             self.docker("exec", cid, "nginx", "-c", "/routes/live.conf", "-s", "reload")
             return True
         return False
