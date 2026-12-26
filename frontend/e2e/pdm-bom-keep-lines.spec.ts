@@ -253,3 +253,95 @@ test('저장 응답 전 추가 입력은 저장한 원본을 기준으로 비교
   expect(saved.request().postDataJSON().lines).toEqual([{ ...bolt, quantity: '13', note: '응답 대기 중' }]);
   expect((await bomAt(bom)).lines).toMatchObject([{ quantity: '13', note: '응답 대기 중' }]);
 });
+
+for (const mode of ['latest', 'fixed', 'note', 'before', 'after', 'structure'] as const) {
+  test(`지연 409와 원복 뒤 재편집은 다른 창의 행과 고정을 보존한다 (${mode})`, async ({ page, context, request }, info) => {
+    const { id, base, path, washer, bom, bomAt, write, read } = await seed(request);
+    const iteration = (target: string, rootPartRevisionId: string) =>
+      write<BomDetail>('post', target + '/revisions', { change: 'NEW_ITERATION', rootPartRevisionId });
+    const latest = await iteration(path, bom.rootPartRevisionId);
+    const sub = await iteration('/boms/' + bom.lines[1].childBomId, bom.lines[1].childPartRevisionId);
+    const fixed = ['fixed', 'note', 'structure'].includes(mode);
+    const other = await context.newPage();
+    const url = base + path;
+    for (const tab of [page, other]) {
+      await tab.setViewportSize({ width: fixed ? 375 : 1440, height: 900 });
+      await tab.addInitScript(lang => {
+        sessionStorage.setItem('plm_studio_demo_user', 'engineer');
+        localStorage.setItem('plm_studio_locale', lang);
+      }, fixed ? 'en' : 'ko');
+      await tab.goto(`/pdm/bom?scope=${id}&bom=${bom.id}` +
+        (fixed && tab === page ? '&bomRev=' + latest.revision.revisionId : ''));
+      await select(tab, '볼트');
+    }
+    await quantity(page).fill('10');
+    await other.locator('[name="note"]').fill('외부 비고');
+    await select(other, '너트');
+    await quantity(other).fill('3.5');
+    await other.locator('[name="note"]').fill('너트 비고');
+    await other.getByTestId('bom-replace-component-btn').press('Enter');
+    await other.getByTestId('pdm-bom-picker-child-bom-revision').selectOption(sub.revision.revisionId);
+    await expect(other.getByTestId('pdm-bom-picker-submit')).toBeEnabled();
+    await expect(other.getByTestId('pdm-bom-picker-child-bom-revision')).toHaveValue(sub.revision.revisionId);
+    await other.getByTestId('pdm-bom-picker-submit').press('Enter');
+    await other.getByTestId('bom-add-line-btn').press('Enter');
+    await other.getByTestId('pdm-bom-picker-part').selectOption(washer.id);
+    await expect(other.getByTestId('pdm-bom-picker-revision')).toHaveValue(washer.revision.revisionId);
+    await other.getByTestId('pdm-bom-picker-submit').press('Enter');
+    if (mode === 'structure') {
+      await select(other, '볼트');
+      await other.getByTestId('bom-remove-line-btn').press('Enter');
+    }
+    const { scopeVersion } = await (await save(other, url, 200)).json();
+    const server = await bomAt(latest);
+    expect(server.lines).toMatchObject([...(mode === 'structure' ? [] : [{ note: '외부 비고' }]), { quantity: '3.5', note: '너트 비고',
+      childBomRevisionId: sub.revision.revisionId }, { childPartId: washer.id }]);
+    const puts: unknown[] = [];
+    page.on('request', r => {
+      if (r.method() === 'PUT') puts.push({ version: r.headers()['if-match'], body: r.postDataJSON() });
+    });
+    let hold!: (route: Route) => void;
+    const pending = new Promise<Route>(resolve => { hold = resolve; });
+    await page.route('**' + url, route => hold(route), { times: 1 });
+    const button = page.getByTestId('bom-save-btn');
+    await button.press('Enter');
+    const put = await pending;
+    const response = await put.fetch();
+    expect(response.status()).toBe(409);
+    await quantity(page).fill('2');
+    if (mode === 'before') await quantity(page).fill('3');
+    const tree = page.waitForResponse(r => r.url().includes(url + '/tree'));
+    await page.getByTestId('pdm-bom-reload-btn').press('Enter');
+    await tree;
+    await expect(page.getByTestId('bom-refreshing-banner')).toHaveCount(0);
+    if (mode === 'note') await page.locator('[name="note"]').fill('내 비고');
+    else if (mode !== 'before' && mode !== 'after') await quantity(page).fill('3');
+    await put.fulfill({ response });
+    if (mode !== 'structure') await expect(button).not.toHaveText(/저장 중/);
+    if (mode === 'after') {
+      await expect(page.locator('[name="note"]')).toHaveValue('외부 비고');
+      await quantity(page).fill('3');
+    } else if (mode === 'structure') {
+      await expect(page.getByTestId('bom-merge-blocked')).toBeVisible();
+      await expect(page.getByTestId('bom-past-draft')).toHaveValue(/너트/);
+      expect(puts).toHaveLength(1);
+      expect((await bomAt(latest)).lines).toEqual(server.lines);
+      return;
+    } else {
+      const keep = page.getByTestId('bom-conflict-rebase-btn');
+      await expect.soft(button).toBeDisabled({ timeout: 1500 });
+      await expect.soft(keep).toBeVisible({ timeout: 1500 });
+      await assertNoPageHorizontalOverflow(page);
+      await page.screenshot({ path: info.outputPath('compare.png'), fullPage: true });
+      if (await keep.isVisible()) await keep.press('Enter');
+    }
+    expect(puts).toHaveLength(1);
+    const saved = await save(page, url, 200);
+    expect(saved.request().headers()['if-match']).toBe('"' + scopeVersion + '"');
+    const persisted = await bomAt(latest);
+    await writeFile(info.outputPath('lines.json'), JSON.stringify({ server, puts, persisted }, null, 2));
+    expect((await read<{ item: BomDetail }>(path)).item.lines).toEqual(persisted.lines);
+    expect(persisted.lines).toEqual([{ ...server.lines[0], ...(mode === 'note' ? { note: '내 비고' } : { quantity: '3' }) },
+      ...server.lines.slice(1)]);
+  });
+}

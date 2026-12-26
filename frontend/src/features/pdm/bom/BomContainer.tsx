@@ -229,26 +229,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           : { mode: 'edit' };
 
   const snapshot = data ? { value: toDraftValue(data.detail), version: data.detailScopeVersion } : null;
-  // PUT 이후 원래 값으로 되돌린 입력도 저장된 값과 다를 수 있다. 먼저 도착한 GET과 별도로
-  // 같은 방문에서 직접 편집한 값만 응답까지 보관한다.
-  type PendingEdit = { key: string; baseVersion: number; value: BomDraftValue | null };
-  const pendingEdit = useRef<PendingEdit | null>(null);
+  // 한 버전 앞선 GET도 다른 창의 쓰기일 수 있다. PUT 결과가 확정될 때까지
+  // 원복과 재편집 모두 제출 당시 원본에 묶고, 그 뒤 최신 조회를 한 번에 비교한다.
+  const pendingEdit = useRef<{ key: string; revision: number } | null>(null);
   useEffect(() => { pendingEdit.current = null; }, [contextKey, sessionEpoch]);
   const pending = pendingEdit.current;
-  // PUT에 이어 다른 쓰기까지 반영된 조회라면 PUT의 결과를 비교 기준으로 먼저 확정한다.
-  const deferNewer = pending?.value && snapshot && snapshot.version > pending.baseVersion + 1;
-  const raw = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot: deferNewer ? null : snapshot });
-  const followUp = pending && pending.key === raw.submission()?.key ? pending.value : null;
-  const draft = {
-    ...raw,
-    value: followUp ?? raw.value,
-    dirty: !!followUp || raw.dirty,
-    edit: (change: (value: BomDraftValue) => BomDraftValue) => {
-      const request = pendingEdit.current;
-      raw.edit(current => change(request?.value ?? current));
-      if (request) request.value = raw.submission()?.value ?? null;
-    },
-  };
+  const raw = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot: pending ? null : snapshot });
+  const current = raw.submission();
+  const followUp = pending && current && pending.key === current.key && pending.revision !== current.revision;
+  // 원래 값으로 돌아와도 PUT 성공 시에는 미저장 입력이 된다.
+  const draft = { ...raw, dirty: !!followUp || raw.dirty };
   // 공통 초안 훅이 채택한 원본만 기억한다. 편집 중 재조회한 값은 비교 기준이 아니다.
   const [base, setBase] = useState<{ version: number; value: BomDraftValue } | null>(null);
   if (!draft.dirty && (base?.value ?? null) !== draft.value) {
@@ -386,7 +376,9 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     permission.mode === 'edit' && !blocked && draft.baseVersion !== null
       ? {
           dirty: draft.dirty,
-          baseVersion: draft.baseVersion,
+          // 원복 중에는 조회한 기준을 먼저 보여 주되 저장과 비교에는 채택 전 버전을 쓰지 않는다.
+          baseVersion: followUp && !raw.dirty && snapshot
+            ? Math.max(snapshot.version, draft.baseVersion) : draft.baseVersion,
           saving: save.pending,
           saveError,
           conflict,
@@ -415,8 +407,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     const input: BomSaveInput = submitted.value.mappings
       ? { usage: 'MBOM', body: toMbomPut(submitted.value) }
       : { usage: 'EBOM', body: toBomPut(submitted.value) };
-    const request: PendingEdit | null = input.usage === 'EBOM'
-      ? { key: submitted.key, baseVersion: submitted.baseVersion, value: null } : null;
+    const request = input.usage === 'EBOM' ? { key: submitted.key, revision: submitted.revision } : null;
     pendingEdit.current = request;
     const outcome = await save.run(input, submitted.baseVersion);
     if (pendingEdit.current === request) pendingEdit.current = null;
@@ -441,8 +432,6 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         version: outcome.result.scopeVersion,
       };
       draft.markSaved(submitted, saved);
-      const edited = request?.value;
-      if (edited && draft.submission()?.key === submitted.key) draft.edit(() => edited);
       // 응답을 기다리며 더 입력한 경우에도 다음 비교 기준은 저장에 성공한 값이다.
       setBase(saved);
       const currentAfterSave = draft.submission();
