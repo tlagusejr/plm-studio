@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+/// <reference types="vitest/jsdom" />
+import { expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -181,4 +182,27 @@ it('실제 로그인에서만 1000자 세션 안내를 펼치고 동일 계정 �
   expect(reads).toBe(2);
   expect(screen.getByTestId('notice-banner')).toHaveTextContent('공지 2');
   expect(screen.queryByText('세션 만료 안내')).toBeNull();
+});
+
+it('영어 셸에서 공지와 세션 안내의 제목만 번역하고 관리자가 쓴 글의 언어는 지정하지 않는다', async ({ onTestFinished }) => {
+  vi.stubGlobal('localStorage', jsdom.window.localStorage);
+  onTestFinished(() => {
+    localStorage.removeItem('plm_studio_locale');
+    vi.unstubAllGlobals();
+    document.documentElement.lang = 'ko';
+  });
+  localStorage.setItem('plm_studio_locale', 'en');
+  stubFetch((req) => {
+    if (req.apiPath === '/demo/users') return apiErrorResponse(404, 'NOT_FOUND');
+    if (req.apiPath === '/auth/me') return jsonResponse(admin);
+    if (req.apiPath === '/settings/public') return jsonResponse({
+      UI_NOTICE_BANNER: '점검 중', SESSION_IDLE_NOTICE: '자리를 비울 때 로그아웃하세요',
+    });
+  }, { users: false, emptyProjects: true });
+  render(<MemoryRouter initialEntries={['/projects']}><App /></MemoryRouter>);
+  const notice = await screen.findByTestId('notice-banner');
+  expect(within(notice).getByText('Notice')).toBeVisible();
+  expect(within(notice).getByText('점검 중')).toHaveAttribute('lang', '');
+  await userEvent.setup().click(screen.getByText('Session expiration notice'));
+  expect(screen.getByText('자리를 비울 때 로그아웃하세요')).toHaveAttribute('lang', '');
 });

@@ -491,9 +491,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             {!demoAvailable && currentUser && sessionNotice && (
               <details className="border border-[#e0e0e0] bg-[#f4f4f4] text-sm text-[#161616]">
                 <summary className="cursor-pointer px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-[#0f62fe]">
-                  세션 만료 안내
+                  {t('notice.session')}
                 </summary>
-                <p className="whitespace-pre-wrap px-4 pb-3 leading-6 [overflow-wrap:anywhere]">{sessionNotice}</p>
+                <p lang="" className="whitespace-pre-wrap px-4 pb-3 leading-6 [overflow-wrap:anywhere]">{sessionNotice}</p>
               </details>
             )}
             {/* 화면 본문은 아직 한국어다. 본문 안에서 번역한 부분은 스스로 lang을 덮어쓴다. */}
