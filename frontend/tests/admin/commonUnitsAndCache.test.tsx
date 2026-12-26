@@ -57,11 +57,11 @@ it.each([min, max])('정렬 범위를 벗어나면 양쪽 경계를 안내하고
   expect(writes[0]).toMatchObject({ method: 'PUT', body: { sortOrder: value } });
 });
 
-it('연속 409에서 최초 값으로 돌아온 최신 이름도 보여 주고 명시적인 저장을 기다린다', async () => {
+it.each(['미터', '다른 이름'])('연속 409에서 최신 이름(%s)을 초안과 비교하고 명시적인 저장을 기다린다', async (latest) => {
   const { user, writes, item } = await openCodes();
   await user.click(screen.getByTestId('code-item-edit-M'));
   change('nameKo', '내 초안');
-  for (const name of ['다른 이름', '미터']) {
+  for (const name of ['다른 이름', latest]) {
     item.version++;
     item.nameKo = name;
     item.nameEn = `Meter ${item.version}`;

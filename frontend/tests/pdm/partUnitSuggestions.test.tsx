@@ -32,10 +32,13 @@ async function openParts(load: (request: MockRequest) => Response | Promise<Resp
   });
   renderApp(`/pdm/parts?scope=${scope.id}`, 'pm');
   const user = userEvent.setup();
-  const open = async () => {
+  const openModal = async () => {
     const button = await screen.findByTestId('pdm-open-create-part-btn');
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
+  };
+  const open = async () => {
+    await openModal();
     await user.type(screen.getByTestId('pdm-part-number-input'), 'P-2');
     await user.type(screen.getByTestId('pdm-part-name-input'), '부품');
   };
@@ -48,7 +51,7 @@ async function openParts(load: (request: MockRequest) => Response | Promise<Resp
   };
   await screen.findByTestId('pdm-part-row-part-1');
   expect(lookup).not.toHaveBeenCalled();
-  return { user, open, save, lookup };
+  return { user, open, openModal, save, lookup };
 }
 
 it('새 품목에서만 활성 16자 이하 코드를 서버 순서로 추천하고 선택한 코드만 저장한다', async () => {
@@ -90,7 +93,7 @@ it('늦게 도착한 추천은 공백과 소문자를 포함한 입력을 그대
 
 it.each(['창', '사용자'])('%s 전환 후 다시 조회하며 이전 응답은 버린다', async (target) => {
   let finish!: (value: Response) => void;
-  const { open, user, lookup } = await openParts(() => {
+  const { open, openModal, user, lookup } = await openParts(() => {
     if (!finish) return new Promise<Response>((resolve) => { finish = resolve; });
     return jsonResponse({ items: [code('NEW', '새 단위')] });
   });
@@ -101,7 +104,7 @@ it.each(['창', '사용자'])('%s 전환 후 다시 조회하며 이전 응답�
     fireEvent.change(screen.getByTestId('demo-user-select'), { target: { value: 'engineer' } });
     await waitFor(() => expect(screen.queryByTestId('pdm-create-part-modal')).not.toBeInTheDocument());
   }
-  await user.click(await screen.findByTestId('pdm-open-create-part-btn'));
+  await openModal();
   expect(await suggestions()).toHaveTextContent('NEW');
   finish(jsonResponse({ items: [code('OLD', '이전 단위')] }));
   await settle();

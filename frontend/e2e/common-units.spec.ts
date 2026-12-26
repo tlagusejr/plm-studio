@@ -17,14 +17,21 @@ async function openParts(page: Page) {
   await page.getByTestId('pdm-scope-name-input').fill('단위 확인');
   await page.getByTestId('pdm-create-scope-submit').click();
   await expect(page.getByTestId('pdm-scope-summary')).toContainText(scope);
+  await expect(page.getByTestId('pdm-open-create-part-btn')).toBeEnabled();
 }
 
 async function createPart(page: Page, number: string, unit: string) {
-  const posted = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/parts'));
-  await page.getByTestId('pdm-create-part-submit').press('Enter');
-  expect((await posted).postDataJSON()).toEqual({ number, name: '검증 품목', description: null, unit });
+  const [created] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/parts')),
+    page.getByTestId('pdm-create-part-submit').press('Enter'),
+  ]);
+  expect(created.status()).toBe(201);
+  expect(created.request().postDataJSON()).toEqual({ number, name: '검증 품목', description: null, unit });
   await expect(page.getByTestId('pdm-part-edit-unit')).toHaveValue(unit);
-  await page.reload();
+  const fixed = new URL(page.url());
+  fixed.searchParams.set('revision', (await created.json()).result.revision.revisionId);
+  await page.goto(fixed.href);
+  await expect(page.getByTestId('pdm-part-show-latest-btn')).toBeVisible();
   await expect(page.getByTestId('pdm-part-edit-unit')).toHaveValue(unit);
 }
 
@@ -86,9 +93,9 @@ for (const width of [1440, 375]) {
     await expect(input).toHaveValue('EA');
     await input.press('Tab');
     await expect(select).toBeFocused();
-    const writes: string[] = [];
+    let writes = 0;
     parts.on('request', (req) => {
-      if (req.method() === 'POST' && req.url().endsWith('/parts')) writes.push(req.url());
+      if (req.method() === 'POST' && req.url().endsWith('/parts')) writes++;
     });
     await parts.keyboard.press('Alt+ArrowDown');
     await parts.keyboard.type(code);
@@ -96,14 +103,17 @@ for (const width of [1440, 375]) {
     await expect(input).toHaveValue(code);
     await assertNoPageHorizontalOverflow(parts);
     await parts.screenshot({ path: info.outputPath('unit.png') });
-    expect(writes).toHaveLength(0);
+    expect(writes).toBe(0);
     await createPart(parts, code, code);
 
     await page.getByTestId(`code-item-toggle-${code}`).click();
     await expect(row.getByText('비활성', { exact: true })).toBeVisible();
     await parts.reload();
     await expect(parts.getByTestId('pdm-part-edit-unit')).toHaveValue(code);
+    const refreshed = parts.waitForResponse((r) => r.url().endsWith('/codes/UNIT_OF_MEASURE') && r.ok());
     await parts.getByTestId('pdm-open-create-part-btn').click();
+    const { items } = await (await refreshed).json();
+    expect(items).not.toContainEqual(expect.objectContaining({ code }));
     await expect(parts.getByText('추천 단위를 불러오는 중입니다.', { exact: false })).toHaveCount(0);
     await expect(select.locator(`option[value="${code}"]`)).toHaveCount(0);
     errors.assertClean();

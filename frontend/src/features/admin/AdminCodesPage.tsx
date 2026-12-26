@@ -425,17 +425,18 @@ const CodeEditorModal: React.FC<{
   /** 직접 고친 칸만 담는다. 고치지 않은 칸은 최신 상태를 불러오면 그 값을 따라가 남의 변경을 되돌리지 않는다. */
   const [draft, setDraft] = useState<Partial<Values>>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const [previous, setPrevious] = useState<Values | null>(null);
+  const [previous, setPrevious] = useState<{ base: Values; changed: Field[] } | null>(null);
   const base = baseValues(editor);
   const values = { ...base, ...draft };
   const creating = !editor.base;
   const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
   const stale = isStaleVersion(error);
   const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError;
-  // 둘 다 고친 칸. 저장하면 다른 사람의 값을 덮으므로 그 값을 보여 준다.
-  const overlapping = previous
-    ? FIELDS[editor.kind].filter((f) => draft[f] !== undefined && base[f] !== previous[f] && base[f] !== draft[f])
+  // 매번 직전 버전과 비교하되, 다음 충돌이 다른 칸에서 나도 앞서 확인한 변경을 잊지 않는다.
+  const changed = previous
+    ? FIELDS[editor.kind].filter((f) => previous.changed.includes(f) || base[f] !== previous.base[f])
     : [];
+  const overlapping = changed.filter((f) => draft[f] !== undefined && base[f] !== draft[f]);
 
   const messageRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -466,7 +467,7 @@ const CodeEditorModal: React.FC<{
           <ErrorBanner
             error={toDisplayError(error)}
             onReload={() => {
-              setPrevious(base);
+              setPrevious({ base, changed });
               onLoadLatest();
             }}
             onDismiss={stale ? undefined : onDismissError}
