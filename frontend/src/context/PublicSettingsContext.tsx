@@ -16,11 +16,11 @@ const notice = (value: unknown, limit = 1000) =>
   typeof value === 'string' && value.length <= limit && value.trim() ? value : '';
 
 export const PublicSettingsProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
-  const { currentUser, currentLogin } = useSession();
+  const { currentUser, currentLogin, meLoading } = useSession();
   const query = useScopedQuery({
     scopeId: null,
     targetId: 'public-settings',
-    enabled: currentUser?.login.toLowerCase() === currentLogin.toLowerCase(),
+    enabled: !meLoading && currentUser?.login.toLowerCase() === currentLogin.toLowerCase(),
     load: settingsApi.publicSettings,
   });
   const data = query.error ? null : query.data;

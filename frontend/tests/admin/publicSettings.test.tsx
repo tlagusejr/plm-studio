@@ -206,3 +206,32 @@ it('영어 셸에서 공지와 세션 안내의 제목만 번역하고 관리자
   await userEvent.setup().click(screen.getByText('Session expiration notice'));
   expect(screen.getByText('자리를 비울 때 로그아웃하세요')).toHaveAttribute('lang', '');
 });
+
+it('403 뒤 사용자 재확인이 끝날 때까지 이전 공지를 숨기고 공개 설정을 다시 읽지 않는다', async () => {
+  let checks = 0;
+  let reads = 0;
+  let confirm!: () => void;
+  stubFetch((req) => {
+    if (req.apiPath === '/demo/users') return jsonResponse({ items: [admin] });
+    if (req.apiPath === '/me') {
+      if (++checks === 1) return jsonResponse(admin);
+      return new Promise<Response>((resolve) => {
+        confirm = () => resolve(jsonResponse({ ...admin, systemRole: 'USER' }));
+      });
+    }
+    if (req.apiPath === '/settings/public') return jsonResponse({ UI_NOTICE_BANNER: '공지 ' + ++reads });
+    if (req.method === 'PUT') return apiErrorResponse(403, 'FORBIDDEN');
+    if (req.apiPath === '/admin/settings') return jsonResponse({ items: [banner] });
+  }, { users: false, emptyProjects: true });
+  renderApp('/admin/settings', 'admin');
+  await screen.findByText('공지 1');
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText(banner.description), '새 공지');
+  await user.click(screen.getByRole('button', { name: '전역 공지 배너 저장' }));
+  await waitFor(() => expect(checks).toBe(2));
+  expect(reads).toBe(1);
+  expect(screen.queryByTestId('notice-banner')).toBeNull();
+  await act(async () => confirm());
+  expect(await screen.findByText('공지 2')).toBeVisible();
+  expect(reads).toBe(2);
+});
