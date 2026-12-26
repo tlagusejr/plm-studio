@@ -70,11 +70,14 @@ function buildActionNotice(output: CacheActionOutput): string {
       : `캐시 '${target}'을(를) 초기화했습니다.`;
   }
   const { target, warmedCaches, failedCaches, skippedCaches, totalLoadedCount } = output.result;
+  if (failedCaches.length > 0) {
+    const summary = target === 'ALL'
+      ? `전체 워밍업 결과는 성공 ${warmedCaches.length}개, 실패 ${failedCaches.length}개, 건너뜀 ${skippedCaches.length}개, 적재 ${totalLoadedCount}건입니다.`
+      : '캐시 워밍업에 실패했습니다.';
+    return `${summary} 미리 적재하지 못한 캐시(${failedCaches.join(', ')})는 다음 조회 때 값을 읽습니다.`;
+  }
   if (target === 'ALL') {
     return `전체 워밍업을 실행했습니다 (성공 ${warmedCaches.length}개, 실패 ${failedCaches.length}개, 건너뜀 ${skippedCaches.length}개, 적재 ${totalLoadedCount}건).`;
-  }
-  if (failedCaches.length > 0) {
-    return `캐시 '${target}' 워밍업이 실패해 lazy loading으로 동작합니다.`;
   }
   if (skippedCaches.length > 0) {
     return `캐시 '${target}'에는 등록된 워밍업 대상이 없어 건너뛰었습니다.`;
@@ -84,7 +87,8 @@ function buildActionNotice(output: CacheActionOutput): string {
 
 export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbidden }) => {
   const { sessionEpoch } = useSession();
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<CacheActionOutput | null>(null);
+  const warning = notice?.kind === 'warmup' && notice.result.failedCaches.length > 0;
 
   const statsQuery = useScopedQuery<CacheStatsResponse>({
     scopeId: null,
@@ -118,7 +122,7 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     actionMutation.clearError();
     const outcome = await actionMutation.run(input, 0);
     if (outcome.kind === 'applied') {
-      setNotice(buildActionNotice(outcome.result));
+      setNotice(outcome.result);
       void statsQuery.reload();
     }
   };
@@ -205,11 +209,13 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
 
       {notice && (
         <div
-          role="status"
+          role={warning ? 'alert' : 'status'}
           data-testid="cache-action-notice"
-          className="border border-[#198038] border-l-4 bg-white p-3 text-sm text-[#161616]"
+          className={`border border-l-4 p-3 text-sm text-[#161616] [overflow-wrap:anywhere] ${
+            warning ? 'border-[#161616] border-l-[#f1c21b] bg-[#fff8e1]' : 'border-[#198038] bg-white'
+          }`}
         >
-          {notice}
+          {buildActionNotice(notice)}
         </div>
       )}
 

@@ -1,6 +1,7 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { History, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { codesApi } from '../../../api/codes';
 import { ApiError } from '../../../api/client';
 import {
   formatUtcDateTime,
@@ -409,6 +410,7 @@ const CreatePartModal: React.FC<{
             placeholder="EA"
             autoComplete="off"
           />
+          <UnitSuggestions scopeId={scope.id} unit={unit} onSelect={setUnit} />
         </div>
         <div className="flex justify-end gap-2">
           <Button variant="tertiary" size="md" onClick={onClose}>
@@ -426,6 +428,51 @@ const CreatePartModal: React.FC<{
         </div>
       </form>
     </Modal>
+  );
+};
+
+/** 새 품목 창이 닫히면 조회도 함께 사라진다. 선택할 때만 직접 입력한 값을 바꾼다. */
+const UnitSuggestions: React.FC<{
+  scopeId: string;
+  unit: string;
+  onSelect: (code: string) => void;
+}> = ({ scopeId, unit, onSelect }) => {
+  const query = useScopedQuery({
+    scopeId,
+    targetId: 'UNIT_OF_MEASURE',
+    load: (ctx) => codesApi.active('UNIT_OF_MEASURE', ctx),
+  });
+  const items = query.data?.items.filter((item) => item.active && item.code.length <= 16) ?? [];
+  if (!items.length) {
+    return (
+      <p role="status" className="mt-1 text-xs text-[#525252]">
+        {query.status === 'loading'
+          ? '추천 단위를 불러오는 중입니다. 직접 입력할 수도 있습니다.'
+          : query.status === 'error'
+            ? '추천 단위를 불러오지 못했습니다. 단위를 직접 입력하세요.'
+            : '추천 단위가 없습니다. 단위를 직접 입력하세요.'}
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <label htmlFor="pdm-unit-suggestions" className="shrink-0 text-xs text-[#525252]">추천 단위</label>
+      <select
+        id="pdm-unit-suggestions"
+        className="carbon-input min-w-0"
+        value={items.some((item) => item.code === unit) ? unit : ''}
+        onChange={(e) => onSelect(e.target.value)}
+        onKeyDown={(e) => {
+          // 추천을 확정하는 Enter가 품목 생성까지 실행하지 않게 한다.
+          if (e.key === 'Enter') e.preventDefault();
+        }}
+      >
+        <option value="" disabled>목록에서 선택 (선택 사항)</option>
+        {items.map(({ code, nameKo, nameEn }) => (
+          <option key={code} value={code}>{code} · {nameKo.trim() || nameEn.trim() || code}</option>
+        ))}
+      </select>
+    </div>
   );
 };
 
