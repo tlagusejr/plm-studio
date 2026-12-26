@@ -3,16 +3,17 @@ import { Link, NavLink } from 'react-router-dom';
 import type { User } from '../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState } from '../../components/CarbonUI';
 import { useSession } from '../../context/SessionContext';
+import { useI18n, type MessageKey } from '../../i18n/I18nContext';
 import { AdminAuditPage } from './AdminAuditPage';
 import { AdminCachePage } from './AdminCachePage';
 import { AdminMonitoringPage } from './AdminMonitoringPage';
 import { UsersPage } from './UsersPage';
 
-const TABS = [
-  { to: '/admin/users', label: '사용자' },
-  { to: '/admin/audit', label: '변경 기록' },
-  { to: '/admin/monitoring', label: '운영·모니터링' },
-  { to: '/admin/cache', label: '캐시 관리' },
+const TABS: Array<{ to: string; labelKey: MessageKey }> = [
+  { to: '/admin/users', labelKey: 'nav.admin.users' },
+  { to: '/admin/audit', labelKey: 'nav.admin.audit' },
+  { to: '/admin/monitoring', labelKey: 'nav.admin.monitoring' },
+  { to: '/admin/cache', labelKey: 'nav.admin.cache' },
 ];
 
 /**
@@ -21,6 +22,7 @@ const TABS = [
  */
 export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cache' }> = ({ tab }) => {
   const { currentUser, currentLogin, sessionEpoch, meError, refreshMe } = useSession();
+  const { t } = useI18n();
   // 로그인 이름이 다르면 아직 이전 사용자의 /me다.
   const me = currentUser?.login.toLowerCase() === currentLogin.toLowerCase() ? currentUser : null;
   const visit = `${sessionEpoch}:${currentLogin}:${tab}`;
@@ -53,10 +55,10 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
     content = (
       <div data-testid="admin-denied">
         <EmptyState
-          title="관리자만 볼 수 있습니다"
+          title={t('admin.deniedTitle')}
           action={
             <Link to="/dashboard" className="text-sm text-[#0f62fe] underline">
-              대시보드로 가기
+              {t('admin.goDashboard')}
             </Link>
           }
         />
@@ -65,20 +67,20 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
   } else if (me) {
     content = (
       <>
-        <nav aria-label="관리자 화면" className="flex border-b border-[#e0e0e0]">
+        <nav aria-label={t('admin.tabsAriaLabel')} className="flex border-b border-[#e0e0e0] overflow-x-auto">
           {TABS.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               className={({ isActive }) =>
-                `px-4 py-2.5 text-sm border-b-2 ${
+                `px-2 sm:px-4 py-2.5 text-sm border-b-2 whitespace-nowrap ${
                   isActive
                     ? 'border-[#0f62fe] text-[#161616] font-semibold'
                     : 'border-transparent text-[#525252] hover:text-[#161616] hover:bg-[#f4f4f4]'
                 }`
               }
             >
-              {item.label}
+              {t(item.labelKey)}
             </NavLink>
           ))}
         </nav>
@@ -98,19 +100,19 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
       <div className="space-y-3">
         <ErrorBanner error={meError} />
         <Button variant="tertiary" size="sm" onClick={refreshMe}>
-          다시 시도
+          {t('admin.retry')}
         </Button>
       </div>
     );
   } else {
-    content = <LoadingState label="사용자 정보를 확인하는 중입니다..." />;
+    content = <LoadingState label={t('admin.checkingUser')} />;
   }
 
   return (
     <div className="space-y-6" data-testid="admin-page">
       <div className="border-b border-[#e0e0e0] pb-4">
-        <p className="text-xs text-[#525252]">시스템 관리</p>
-        <h1 className="text-xl font-semibold text-[#161616] mt-0.5">관리자</h1>
+        <p className="text-xs text-[#525252]">{t('admin.eyebrow')}</p>
+        <h1 className="text-xl font-semibold text-[#161616] mt-0.5">{t('admin.title')}</h1>
       </div>
       {content}
     </div>
