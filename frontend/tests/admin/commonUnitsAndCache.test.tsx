@@ -105,3 +105,18 @@ it.each([
   expect(notice).toHaveTextContent(/실패.*다음 조회/);
   if (result.target === 'ALL') expect(notice).toHaveTextContent(`성공 ${result.warmedCaches.length}개`);
 });
+
+it('재조회한 이름이 초안과 같아지면 이전 충돌의 이름을 경고하지 않는다', async () => {
+  const { user, item } = await openCodes();
+  await user.click(screen.getByTestId('code-item-edit-M'));
+  change('nameKo', '내 초안');
+  for (const name of ['다른 이름', '내 초안']) {
+    item.version++;
+    item.nameKo = name;
+    await user.click(field('submit'));
+    await user.click(await screen.findByTestId('stale-reload-btn'));
+    const latest = await screen.findByTestId('code-editor-latest');
+    if (name === '내 초안') expect(latest).not.toHaveTextContent('한국어 이름');
+    else expect(latest).toHaveTextContent('한국어 이름: 다른 이름');
+  }
+});

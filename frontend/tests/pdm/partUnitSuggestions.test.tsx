@@ -111,3 +111,19 @@ it.each(['창', '사용자'])('%s 전환 후 다시 조회하며 이전 응답�
   expect(await suggestions()).not.toHaveTextContent('OLD');
   expect(lookup.mock.calls.map(([req]) => req.demoUser)).toEqual(['pm', target === '창' ? 'pm' : 'engineer']);
 });
+
+it('영어로 전환하면 영어 이름을 추천하고 비어 있으면 한국어 이름으로 대체한다', async () => {
+  const { open, user } = await openParts(() => jsonResponse({ items: [
+    { ...code('M', '미터'), nameEn: 'Meter' }, { ...code('KG', '킬로그램'), nameEn: ' ' },
+  ] }));
+  try {
+    await user.click(within(screen.getByTestId('language-toggle')).getByText('EN'));
+    await open();
+    const select = await suggestions();
+    expect(select).toHaveTextContent('M · Meter');
+    expect(select).toHaveTextContent('KG · 킬로그램');
+    expect(unit()).toHaveValue('EA');
+  } finally {
+    localStorage.removeItem('plm_studio_locale');
+  }
+});

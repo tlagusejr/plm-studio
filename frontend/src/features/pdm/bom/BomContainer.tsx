@@ -68,6 +68,8 @@ import {
 } from './bomDraft';
 import { BomDiffPanel } from './BomDiffPanel';
 import { BomPartPickerModal } from './BomPartPickerModal';
+import { useBomRevisionRefresh } from './useBomRevisionRefresh';
+import { BomRootRevisionSelect } from './BomRootRevisionSelect';
 import { BomRevisionOptions } from './BomRevisionOptions';
 import { MbomLineMapEditor } from './MbomLineMapEditor';
 import { MbomSourceDiffPanel } from './MbomSourceDiffPanel';
@@ -112,6 +114,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const [revisionBaseId, setRevisionBaseId] = useState<string | null>(null);
   /** 개정 창을 열 때의 기준 개정 라벨. 충돌 재조회로 최신 개정이 바뀌어도 부제목이 덮이지 않게 고정한다. */
   const [revisionBaseLabel, setRevisionBaseLabel] = useState<string | null>(null);
+  // 직접 고른 개정만 기억한다. 기본값은 충돌 재조회 후에도 BOM의 실제 루트를 따른다.
+  const [selectedRoot, setSelectedRoot] = useState<PdmRevisionView | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
   const [serverFieldErrors, setServerFieldErrors] = useState<BomFieldErrorMap>({});
   const [clientSaveError, setClientSaveError] = useState<string | null>(null);
@@ -160,6 +164,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     setRevisionModal(null);
     setRevisionBaseLabel(null);
     setRevisionNote('');
+    setSelectedRoot(null);
     setServerFieldErrors({});
     setClientSaveError(null);
   }, [contextKey, sessionEpoch]);
@@ -198,6 +203,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const snapshot = data ? { value: toDraftValue(data.detail), version: data.detailScopeVersion } : null;
   const draft = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot });
+  const onLateScopeChange = () => {
+    void dataQuery.reload();
+    void revisionsQuery.reload();
+    onListChanged();
+  };
   const save = useScopedMutation<BomSaveInput, BomSaved>({
     scopeId: scoped.id,
     targetId,
@@ -210,16 +220,18 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       const { result, scopeVersion } = await pdmApi.putBom(scoped.id, bomId, input.body, version, ctx);
       return { detail: result, scopeVersion, createdLines: null };
     },
-    onLateScopeChange: () => {
-      void dataQuery.reload();
-      void revisionsQuery.reload();
-      onListChanged();
-    },
+    onLateScopeChange,
   });
+  const refreshRemounted = useBomRevisionRefresh(scoped.id, onLateScopeChange);
   const revisionMutation = useScopedMutation<BomRevisionCreate, PdmWriteResponse<BomDetail>>({
     scopeId: scoped.id,
-    targetId: `bom-revision:${bomId}`,
-    send: (payload, version, ctx) => pdmApi.createBomRevision(scoped.id, bomId, payload, version, ctx),
+    targetId: `bom-revision:${targetId}`,
+    onLateScopeChange,
+    send: async (payload, version, ctx) => {
+      const result = await pdmApi.createBomRevision(scoped.id, bomId, payload, version, ctx);
+      refreshRemounted();
+      return result;
+    },
   });
 
   // 화면에 보이는 개정이 바뀌면 대상 키도 바뀌어 늦게 온 파일은 저장하지 않는다.
@@ -250,7 +262,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     setDiscardOpen(false);
   };
   const { hasUnsaved } = useUnsavedChanges();
-  useUnsavedGuard(permission.mode === 'edit' && draft.dirty, discardDraft, permission.mode === 'edit' && !save.error);
+  const pastDraft = permission.mode === 'readonly' && permission.reason === 'NOT_LATEST' && draft.dirty;
+  useUnsavedGuard((permission.mode === 'edit' || pastDraft) && draft.dirty, discardDraft, permission.mode === 'edit' && !save.error);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
@@ -492,7 +505,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     onSave: () => void onSave(),
     onDiscard: () => setDiscardOpen(true),
     onRebase: () => {
+      // 행 편집은 루트를 변경하지 않는다. 사용자가 유지하기로 한 시점에만 새 기준의 루트를 따른다.
+      const remote = draft.remote;
+      if (!remote) return;
       draft.rebase();
+      draft.edit((value) => ({ ...value, rootPartRevisionId: remote.value.rootPartRevisionId }));
       save.clearError();
       setServerFieldErrors({});
       setClientSaveError(null);
@@ -502,6 +519,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   };
 
   const revisions = revisionsQuery.data?.items ?? [];
+
+  const latestRevision = dataQuery.status !== 'ready' || !detail
+    ? null
+    : detail.revision.revisionId === detail.latestRevisionId
+      ? detail.revision
+      : revisions.find((rev) => rev.revisionId === detail.latestRevisionId);
 
   const fixedNotFound =
     !!revisionId &&
@@ -520,6 +543,16 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const revisionBlocked =
     revisionModal !== null &&
     (detail?.revision.revisionId !== revisionBaseId || !(revisionModal === 'NEW_REVISION' ? canRevise : canIterate));
+  const rootPartId = revisionModal && !revisionBlocked && detail ? detail.rootPartId : '';
+  const rootQuery = useScopedQuery({
+    scopeId: scoped.id,
+    targetId: JSON.stringify(['bom-root', targetId, rootPartId, data?.detailScopeVersion]),
+    enabled: !!rootPartId,
+    load: (ctx) => pdmApi.listPartRevisions(scoped.id, rootPartId, ctx),
+  });
+  const rootRevisions = rootQuery.status === 'ready' ? rootQuery.data?.items ?? [] : [];
+  const invalidRoot = !!selectedRoot && !rootRevisions.some((rev) => rev.revisionId === selectedRoot.revisionId);
+  const revisionDisabled = revisionMutation.pending || dataQuery.status === 'refreshing' || revisionBlocked || invalidRoot;
   const openRevisionModal = (change: RevisionChange) => {
     if (isStaleVersion(revisionMutation.error)) revisionMutation.clearError();
     setRevisionBaseId(detail?.revision.revisionId ?? null);
@@ -529,6 +562,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         : null,
     );
     setRevisionNote('');
+    setSelectedRoot(null);
     setRevisionModal(change);
   };
   const revisionCreateDisabledReason =
@@ -572,7 +606,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs text-[#161616]"
               >
                 <option value="latest">
-                  최신 ({formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)})
+                  최신{latestRevision ? ` (${formatPdmRevisionLabel(latestRevision.revisionLabel, latestRevision.iteration)})` : ''}
                 </option>
                 <BomRevisionOptions revisions={revisions} />
               </select>
@@ -683,6 +717,29 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </p>
       )}
 
+      {pastDraft && draft.value && (
+        <section className="space-y-2 border-l-4 border-amber-500 p-3 text-sm">
+          <p role="alert">이 개정은 과거판이 되어 서버 값만 표시됩니다. 저장하지 않은 초안(기준 v{draft.baseVersion})은 아래에서 복사할 수 있습니다.</p>
+          <ul className="break-words">
+            {draft.value.lines.map((line) => (
+              <li key={line.lineKey}>{line.childPartNumber} · {line.childPartName} · 수량 {line.quantity} {line.unit}</li>
+            ))}
+          </ul>
+          <textarea
+            aria-label="저장하지 않은 BOM 초안"
+            data-testid="bom-past-draft"
+            className="carbon-input w-full"
+            rows={6}
+            readOnly
+            onFocus={(event) => event.currentTarget.select()}
+            value={JSON.stringify(draft.value, null, 2)}
+          />
+          <Button variant="tertiary" size="sm" data-testid="bom-past-discard" onClick={() => setDiscardOpen(true)}>
+            초안 버리기
+          </Button>
+        </section>
+      )}
+
       <View
         contextKey={contextKey}
         load={load}
@@ -734,14 +791,14 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         />
       )}
 
-      {draft.value && detail && (
+      {permission.mode === 'edit' && draft.value && detail && (
         <p className="text-[11px] text-[#525252]" data-testid="pdm-bom-edit-hint">
           직접 하위 라인만 편집할 수 있으며 하위 BOM 안의 행은 그 BOM에서 고칩니다. 편집 시작 버전은 기준 v
           {draft.baseVersion ?? '—'}이며 저장은 If-Match로 그 버전을 보냅니다.
         </p>
       )}
 
-      {picker && (
+      {permission.mode === 'edit' && picker && (
         <BomPartPickerModal
           scoped={scoped}
           usage={detail?.usage ?? 'EBOM'}
@@ -780,16 +837,17 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         onClose={() => setRevisionModal(null)}
         testId="pdm-bom-revision-modal"
       >
-        {revisionModal && detail && (
+        {revisionModal && detail && root && (
           <form
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
+              if (revisionDisabled) return;
               void (async () => {
                 const outcome = await revisionMutation.run(
                   {
                     change: revisionModal,
-                    rootPartRevisionId: detail.rootPartRevisionId,
+                    rootPartRevisionId: selectedRoot?.revisionId ?? detail.rootPartRevisionId,
                     note: revisionNote.trim() || null,
                   },
                   dataQuery.data?.detailScopeVersion ?? 0,
@@ -823,6 +881,19 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 : '작성 중인 최신 BOM의 다음 반복(A.2 등)을 만들고 라인과 lineKey를 복사합니다.'}
               {detail.usage === 'MBOM' && ' 고정한 원본과 원본 대응도 복사합니다.'}
             </p>
+            {!revisionBlocked && (
+              <BomRootRevisionSelect
+                currentId={detail.rootPartRevisionId}
+                currentLabel={root.partRevision}
+                selected={selectedRoot}
+                revisions={rootRevisions}
+                status={rootQuery.status}
+                invalid={invalidRoot}
+                disabled={revisionMutation.pending || dataQuery.status === 'refreshing'}
+                onSelect={setSelectedRoot}
+                onRetry={() => void rootQuery.reload()}
+              />
+            )}
             <div>
               <label htmlFor="pdm-bom-revision-note" className="block text-xs font-semibold text-[#161616] mb-1">
                 메모 (선택)
@@ -844,7 +915,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 variant="primary"
                 size="md"
                 type="submit"
-                disabled={revisionMutation.pending || dataQuery.status === 'refreshing' || revisionBlocked}
+                disabled={revisionDisabled}
                 data-testid="pdm-bom-revision-confirm"
               >
                 {revisionMutation.pending ? '만드는 중...' : '만들기'}

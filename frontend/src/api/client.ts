@@ -1,3 +1,4 @@
+import { listenForClientErrors, observeApi } from '../observability/clientErrors';
 import type {
   ApiErrorBody,
   Approval,
@@ -109,8 +110,12 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export function readCookie(name: string): string | null {
   if (typeof document === 'undefined' || !document.cookie) return null;
+  return cookieValue(document.cookie, name);
+}
+
+function cookieValue(cookies: string, name: string): string | null {
   const prefix = `${name}=`;
-  for (const part of document.cookie.split(';')) {
+  for (const part of cookies.split(';')) {
     const trimmed = part.trim();
     if (trimmed.startsWith(prefix)) {
       const raw = trimmed.slice(prefix.length);
@@ -151,12 +156,47 @@ function buildHeaders(
   return headers;
 }
 
+/** 인증 헤더만 공유한다. 보고에 대한 401과 네트워크 실패는 업무 API 처리로 들어가지 않는다. */
+export function startClientErrorReporting(ctx: RequestContext) {
+  const { signal } = ctx;
+  let csrf: string | null;
+  let initialDemoUser: RequestContext['demoUser'];
+  try {
+    initialDemoUser = ctx.demoUser;
+    csrf = cookieValue(document.cookie, CSRF_COOKIE_NAME);
+  } catch {
+    // 쿠키 접근이 차단된 경우 업무 화면은 유지하고 수집만 시작하지 않는다.
+    return;
+  }
+  if ((!initialDemoUser && !csrf) || signal?.aborted) return;
+
+  function prepare() {
+    // 한 번 읽은 값으로 로그인 세대를 대조하고 같은 값만 보고 헤더에 넣는다.
+    const current = cookieValue(document.cookie, CSRF_COOKIE_NAME);
+    const demoUser = ctx.demoUser;
+    if (current !== csrf || demoUser !== initialDemoUser) return;
+    const headers = buildHeaders({ demoUser }, { contentType: 'application/json' });
+    if (current) headers['X-CSRF-Token'] = current;
+    return async (body: string) => {
+      await fetch(`${API_BASE}/client-errors`, {
+        method: 'POST', body, headers, credentials: 'same-origin', mode: 'same-origin',
+        redirect: 'error', referrerPolicy: 'no-referrer', signal,
+      });
+    };
+  }
+
+  return listenForClientErrors({ prepare }, (reason) => reason instanceof ApiError || isAbortError(reason), signal);
+}
+
+type ApiObserver = ReturnType<typeof observeApi>;
+
 /** 응답을 받지 못했거나 받다가 끊기면 브라우저가 던지는 TypeError를 이해할 수 있는 문구로 바꾼다. 취소 같은 다른 오류는 그대로 던진다. */
-async function explainNetworkFailure<T>(work: Promise<T>): Promise<T> {
+async function explainNetworkFailure<T>(work: Promise<T>, observe?: ApiObserver): Promise<T> {
   try {
     return await work;
   } catch (err) {
     if (!(err instanceof TypeError)) throw err;
+    observe?.(0, '');
     throw new ApiError(0, {
       code: 'INTERNAL_ERROR',
       message: '서버와 연결하지 못했거나 연결이 끊겼습니다. 네트워크를 확인한 뒤 다시 시도하세요.',
@@ -166,8 +206,8 @@ async function explainNetworkFailure<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-async function parseJsonOrThrow<T>(res: Response, path = ''): Promise<T> {
-  const text = await explainNetworkFailure(res.text());
+async function parseJsonOrThrow<T>(res: Response, path: string, observe: ApiObserver): Promise<T> {
+  const text = await explainNetworkFailure(res.text(), observe);
   let parsed: unknown = undefined;
   if (text) {
     try {
@@ -178,6 +218,8 @@ async function parseJsonOrThrow<T>(res: Response, path = ''): Promise<T> {
   }
 
   if (!res.ok) {
+    const trace = parsed && typeof parsed === 'object' && 'traceId' in parsed ? parsed.traceId : null;
+    observe?.(res.status, res.headers.get('X-Trace-Id') ?? (typeof trace === 'string' ? trace : ''));
     if (res.status === 401 && path !== '/auth/login' && path !== '/auth/logout') {
       unauthenticatedListener?.(path);
     }
@@ -219,6 +261,7 @@ export async function requestJson<T>(
     contentType: body !== undefined ? 'application/json' : undefined,
   });
 
+  const observe = observeApi(ctx?.signal);
   const res = await explainNetworkFailure(
     fetch(`${API_BASE}${path}`, {
       method,
@@ -227,8 +270,9 @@ export async function requestJson<T>(
       credentials: 'same-origin',
       signal: ctx?.signal,
     }),
+    observe,
   );
-  return parseJsonOrThrow<T>(res, path);
+  return parseJsonOrThrow<T>(res, path, observe);
 }
 
 /** multipart/form-data 요청. Content-Type은 브라우저가 boundary와 함께 설정한다. */
@@ -243,6 +287,7 @@ export async function requestForm<T>(
 ): Promise<T> {
   const { method = 'POST', ifMatchVersion, ctx } = options;
   const headers = buildHeaders(ctx, { method, ifMatchVersion });
+  const observe = observeApi(ctx?.signal);
   const res = await explainNetworkFailure(
     fetch(`${API_BASE}${path}`, {
       method,
@@ -251,8 +296,9 @@ export async function requestForm<T>(
       credentials: 'same-origin',
       signal: ctx?.signal,
     }),
+    observe,
   );
-  return parseJsonOrThrow<T>(res, path);
+  return parseJsonOrThrow<T>(res, path, observe);
 }
 
 /** 파일 본문 응답(기본 application/octet-stream). 오류는 다른 요청과 같은 ApiError로 던진다. */
@@ -262,6 +308,7 @@ export async function requestBlob(
 ): Promise<DocumentDownload> {
   const { ctx, ifMatchVersion, accept = 'application/octet-stream' } = options;
   const headers = buildHeaders(ctx, { method: 'GET', ifMatchVersion, accept });
+  const observe = observeApi(ctx?.signal);
   const res = await explainNetworkFailure(
     fetch(`${API_BASE}${path}`, {
       method: 'GET',
@@ -269,10 +316,11 @@ export async function requestBlob(
       credentials: 'same-origin',
       signal: ctx?.signal,
     }),
+    observe,
   );
   if (!res.ok) {
     // 오류 본문은 JSON(Error)이므로 공통 파서로 상태와 traceId를 보존한다.
-    await parseJsonOrThrow<unknown>(res, path);
+    await parseJsonOrThrow<unknown>(res, path, observe);
     throw new ApiError(res.status, {
       code: 'INTERNAL_ERROR',
       message: `다운로드에 실패했습니다. (HTTP ${res.status})`,
@@ -283,7 +331,7 @@ export async function requestBlob(
   const disposition = res.headers.get('Content-Disposition');
   const fileName = disposition ? parseDispositionFileName(disposition) : null;
   return {
-    blob: await explainNetworkFailure(res.blob()),
+    blob: await explainNetworkFailure(res.blob(), observe),
     fileName,
     contentType: res.headers.get('Content-Type'),
   };

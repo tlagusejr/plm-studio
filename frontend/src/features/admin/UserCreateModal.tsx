@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { PASSWORD_POLICY_HELP, validatePasswordPolicy } from '../../api/auth';
 import { ApiError } from '../../api/client';
 import { SYSTEM_ROLE_LABELS } from '../../api/labels';
@@ -13,19 +13,35 @@ const LOGIN_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const UserCreateModal: React.FC<{
   /** 비활성 login과 겹쳤는지 알려 주는 데 쓴다. */
   users: AdminUser[];
+  demoAvailable: boolean;
   pending: boolean;
   error: unknown;
   onCreate: (payload: AdminUserCreate) => void;
   onDismissError: () => void;
   onClose: () => void;
-}> = ({ users, pending, error, onCreate, onDismissError, onClose }) => {
+}> = ({ users, demoAvailable, pending, error, onCreate, onDismissError, onClose }) => {
   const [login, setLogin] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<SystemRole>('USER');
   const [initialPassword, setInitialPassword] = useState('');
   const [grantConfirmed, setGrantConfirmed] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  // 같은 문구로 다시 실패한 제출도 별개의 오류다.
+  const [formError, setFormError] = useState<{ message: string } | null>(null);
   const [submittedLogin, setSubmittedLogin] = useState('');
+  const formRef = useRef<HTMLFormElement>(null);
+  const movedWhilePending = useRef(false);
+
+  useLayoutEffect(() => {
+    if ((!formError && !error) || movedWhilePending.current || !document.hasFocus()) return;
+    const form = formRef.current;
+    const alert = form?.querySelector<HTMLElement>('[role="alert"]');
+    if (!form || !alert || form.closest('[inert]')) return;
+    // 저장 중 제출 버튼이 비활성화되면 초점이 body로 돌아갈 수 있다.
+    if (document.activeElement !== document.body && !form.contains(document.activeElement)) return;
+    alert.tabIndex = -1;
+    alert.focus({ preventScroll: true });
+    alert.scrollIntoView?.({ block: 'center' });
+  }, [formError, error]);
 
   const inactiveOwner =
     error instanceof ApiError && error.code === 'DUPLICATE'
@@ -34,6 +50,7 @@ export const UserCreateModal: React.FC<{
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    movedWhilePending.current = false;
     onDismissError();
     const payload: AdminUserCreate = {
       login: login.trim().toLowerCase(),
@@ -42,17 +59,17 @@ export const UserCreateModal: React.FC<{
       ...(initialPassword ? { initialPassword } : {}),
     };
     if (!LOGIN_PATTERN.test(payload.login)) {
-      setFormError('login은 영문 소문자나 숫자로 시작하고, 영문 소문자, 숫자, . _ - 로 64자까지 쓸 수 있습니다.');
+      setFormError({ message: 'login은 영문 소문자나 숫자로 시작하고, 영문 소문자, 숫자, . _ - 로 64자까지 쓸 수 있습니다.' });
       return;
     }
     if (!payload.displayName) {
-      setFormError('표시 이름을 입력하세요.');
+      setFormError({ message: '표시 이름을 입력하세요.' });
       return;
     }
     if (initialPassword) {
       const pwError = validatePasswordPolicy(initialPassword);
       if (pwError) {
-        setFormError(pwError);
+        setFormError({ message: pwError });
         return;
       }
     }
@@ -63,8 +80,14 @@ export const UserCreateModal: React.FC<{
 
   return (
     <Modal open title="사용자 추가" subtitle="login과 표시 이름은 추가한 뒤에 바꿀 수 없습니다." onClose={onClose} testId="user-create-modal">
-      <form onSubmit={submit} className="space-y-4" noValidate>
-        <ErrorBanner error={formError} />
+      <form
+        ref={formRef}
+        onSubmit={submit}
+        onFocusCapture={() => { if (pending) movedWhilePending.current = true; }}
+        className="space-y-4"
+        noValidate
+      >
+        <ErrorBanner error={formError?.message ?? null} />
         {inactiveOwner ? (
           <ErrorBanner
             error={`비활성 사용자 ${inactiveOwner.displayName}이(가) 쓰는 login입니다. 새로 추가하지 말고 사용자 목록에서 ${inactiveOwner.login}을(를) 찾아 재활성화하세요.`}
@@ -137,12 +160,15 @@ export const UserCreateModal: React.FC<{
             autoComplete="new-password"
             value={initialPassword}
             onChange={(e) => setInitialPassword(e.target.value)}
-            placeholder="비워 두면 비밀번호 없이 생성합니다"
+            aria-describedby="admin-create-password-help"
+            disabled={pending}
             className="carbon-input"
           />
-          <p className="text-[11px] text-[#525252] mt-1">
-            입력하면 첫 로그인 시 비밀번호 변경 안내가 표시됩니다.
-          </p>
+          <div id="admin-create-password-help" className="mt-2 space-y-1 text-xs leading-5 text-[#525252]">
+            <p>계정만 먼저 만들려면 비워 두세요. 관리자가 사용자 목록에서 ‘비밀번호 초기화’로 설정하기 전까지는 비밀번호로 로그인할 수 없습니다.</p>
+            <p>지금 설정하면 첫 로그인 때 사용자가 직접 비밀번호를 변경하도록 안내합니다.</p>
+            {demoAvailable && <p>데모 모드에서는 비밀번호 없이 사용자를 전환할 수 있습니다.</p>}
+          </div>
         </div>
         {role === 'ADMIN' && <AdminGrantConfirm checked={grantConfirmed} onChange={setGrantConfirmed} />}
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">

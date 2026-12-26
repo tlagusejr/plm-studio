@@ -1,6 +1,8 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { History, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { localizedName } from '../../../i18n/codeLabel';
+import { useI18n } from '../../../i18n/I18nContext';
 import { codesApi } from '../../../api/codes';
 import { ApiError } from '../../../api/client';
 import {
@@ -437,6 +439,7 @@ const UnitSuggestions: React.FC<{
   unit: string;
   onSelect: (code: string) => void;
 }> = ({ scopeId, unit, onSelect }) => {
+  const { locale } = useI18n();
   const query = useScopedQuery({
     scopeId,
     targetId: 'UNIT_OF_MEASURE',
@@ -468,8 +471,8 @@ const UnitSuggestions: React.FC<{
         }}
       >
         <option value="" disabled>목록에서 선택 (선택 사항)</option>
-        {items.map(({ code, nameKo, nameEn }) => (
-          <option key={code} value={code}>{code} · {nameKo.trim() || nameEn.trim() || code}</option>
+        {items.map((item) => (
+          <option key={item.code} value={item.code}>{item.code} · {localizedName(item, locale) || item.code}</option>
         ))}
       </select>
     </div>
