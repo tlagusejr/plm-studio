@@ -107,6 +107,34 @@ describe('시스템 설정', () => {
     expect(screen.queryByLabelText(banner.description)).toBeNull();
   });
 
+  it('설정을 불러오는 중에도 전체 공개와 입력 금지 안내를 보여 준다', async () => {
+    open((req) => req.apiPath === '/admin/settings' ? new Promise<Response>(() => {}) : undefined);
+    const note = await screen.findByRole('note');
+    expect(note).toBeVisible();
+    expect(note).toHaveTextContent('로그인한 모든 사용자가 볼 수 있습니다');
+    expect(note).toHaveTextContent('비밀값, 개인정보, 내부용 문구를 입력하지 마세요');
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it.each([
+    ['UI_NOTICE_BANNER', '전역 공지 배너', ['내 화면 위쪽에 바로 나타나고', '다른 사용자에게는 화면을 새로 열 때']],
+    ['UI_DEFAULT_PAGE_SIZE', '기본 페이지 크기', ['값만 저장됩니다', '목록의 페이지 크기는 바뀌지 않습니다']],
+    ['UPLOAD_POLICY_NOTICE', '파일 업로드 정책 안내', ['문구만 저장됩니다', '화면에 표시되지 않고', '업로드 정책도 바뀌지 않습니다']],
+    ['SESSION_IDLE_NOTICE', '세션 만료 안내', ['문구만 저장됩니다', '화면에 표시되지 않고', '세션 시간도 바뀌지 않습니다']],
+  ] as const)('%s 입력칸은 저장 전에 공개 범위와 실제 효과를 화면과 접근성 설명으로 알린다', async (key, description, effects) => {
+    const { writes } = open((req) => {
+      if (req.method !== 'GET' || req.apiPath !== '/admin/settings') return;
+      const numeric = key === 'UI_DEFAULT_PAGE_SIZE';
+      return jsonResponse({ items: [{ ...(numeric ? size : banner), key, description }] });
+    });
+    const input = await screen.findByLabelText(description);
+    for (const text of ['로그인한 모든 사용자가 볼 수 있습니다', '비밀번호나 토큰 같은 비밀값, 개인정보', ...effects]) {
+      expect(input).toHaveAccessibleDescription(expect.stringContaining(text));
+    }
+    expect(screen.getByText(new RegExp(effects[0]))).toBeVisible();
+    expect(writes()).toHaveLength(0);
+  });
+
   it.each([{}, { items: [] }, { UI_NOTICE_BANNER: '  ' }, null, 404, 500])('공개 설정 응답 %j에서는 조용히 배너를 숨긴다', async (body) => {
     const { calls } = open((req) => {
       if (req.apiPath === '/settings/public') return typeof body === 'number' ? apiErrorResponse(body, 'ERROR') : jsonResponse(body);

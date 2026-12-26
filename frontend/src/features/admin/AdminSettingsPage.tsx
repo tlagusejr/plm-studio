@@ -1,11 +1,22 @@
 import React, { useContext, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { ApiError, toApiError } from '../../api/client';
-import { settingsApi, type SystemSetting } from '../../api/settings';
+import { settingsApi, type SettingKey, type SystemSetting } from '../../api/settings';
 import { Button, ErrorBanner, LoadingState } from '../../components/CarbonUI';
 import { NoticeRefreshContext } from '../../components/NoticeBanner';
 import { useUnsavedGuard } from '../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery, useVersionedDraft } from '../../hooks';
 import { useForbidden } from './useForbidden';
+
+const VISIBILITY_ID = 'settings-visibility';
+
+/** 저장했을 때 실제로 일어나는 일. 값을 쓰는 화면이 생기면 그 항목의 문구도 함께 바꾼다. */
+const EFFECTS: Record<SettingKey, string> = {
+  UI_NOTICE_BANNER: '저장하면 내 화면 위쪽에 바로 나타나고, 다른 사용자에게는 화면을 새로 열 때 보입니다.',
+  UI_DEFAULT_PAGE_SIZE: '지금은 값만 저장됩니다. 목록의 페이지 크기는 바뀌지 않습니다.',
+  UPLOAD_POLICY_NOTICE: '지금은 문구만 저장됩니다. 화면에 표시되지 않고 업로드 정책도 바뀌지 않습니다.',
+  SESSION_IDLE_NOTICE: '지금은 문구만 저장됩니다. 화면에 표시되지 않고 세션 시간도 바뀌지 않습니다.',
+};
 
 interface EditorProps {
   setting: SystemSetting;
@@ -50,7 +61,7 @@ function SettingEditor({ setting, onForbidden, reload }: EditorProps) {
 
   const inputProps = {
     id: key,
-    'aria-describedby': `${key}-hint`,
+    'aria-describedby': `${VISIBILITY_ID} ${key}-effect ${key}-hint`,
     value: draft.value ?? '',
     disabled: mutation.pending,
     className: 'block min-w-0 border-b border-[#8d8d8d] bg-[#f4f4f4] px-3 py-2 text-sm focus:outline-2 focus:outline-[#0f62fe]',
@@ -63,6 +74,7 @@ function SettingEditor({ setting, onForbidden, reload }: EditorProps) {
         <p className="mt-1 font-mono text-xs text-[#525252]">{key}</p>
       </div>
       <div className="min-w-0 space-y-3">
+        <p id={`${key}-effect`} className="text-sm leading-5 text-[#161616]">{EFFECTS[key]}</p>
         {numeric ? (
           <input {...inputProps} type="number" min={10} max={100} step={1} required onChange={(e) => edit(e.target.value)} />
         ) : (
@@ -104,6 +116,13 @@ export const AdminSettingsPage: React.FC<{ onForbidden: () => void }> = ({ onFor
   return (
     <section data-testid="admin-settings-page" className="max-w-5xl space-y-4">
       <h2 className="text-lg font-semibold">시스템 설정</h2>
+      <div role="note" className="flex items-start gap-3 border-l-4 border-[#f1c21b] bg-[#f4f4f4] p-4 text-sm text-[#161616]">
+        <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
+        <p id={VISIBILITY_ID} className="min-w-0 leading-5">
+          <strong>여기에 저장한 값은 로그인한 모든 사용자가 볼 수 있습니다.</strong>{' '}
+          비밀번호나 토큰 같은 비밀값, 개인정보, 내부용 문구를 입력하지 마세요.
+        </p>
+      </div>
       {query.error !== null && (
         <div className="space-y-2">
           <ErrorBanner error={toApiError(query.error)} />
