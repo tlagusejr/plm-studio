@@ -35,6 +35,8 @@ function describe({ action, beforeState, afterState }: Audit): string {
       return '비활성화';
     case 'USER_REACTIVATED':
       return '재활성화';
+    case 'SETTING_UPDATED':
+      return `설정 변경: ${beforeState || '빈 값'} → ${afterState || '빈 값'}`;
     case 'CACHE_EVICT':
       return afterState ? `캐시 초기화 (${afterState.replace(/^caches=/, '')})` : '캐시 초기화';
     case 'CACHE_EVICT_ALL':
@@ -69,6 +71,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     if (audit.subjectRef.entityType === 'CODE_ITEM') {
       return `코드 항목 (${audit.afterState?.split(',')[0] || audit.subjectRef.entityId})`;
     }
+    if (audit.subjectRef.entityType === 'SETTING') return `시스템 설정 (${audit.subjectRef.entityId})`;
     if (audit.subjectRef.entityType === 'CACHE') {
       return audit.subjectRef.entityId === 'ALL' ? '캐시 전체 (ALL)' : `캐시 (${audit.subjectRef.entityId})`;
     }
