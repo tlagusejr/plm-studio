@@ -14,6 +14,7 @@ import {
   Home,
   KeyRound,
   Layers,
+  ListTree,
   LogOut,
   Menu,
   UserCheck,
@@ -41,6 +42,7 @@ const ADMIN_NAV = [
   { to: '/admin/audit', label: '변경 기록', icon: History },
   { to: '/admin/monitoring', label: '운영·모니터링', icon: Activity },
   { to: '/admin/cache', label: '캐시 관리', icon: Database },
+  { to: '/admin/codes', label: '공통 코드', icon: ListTree },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {

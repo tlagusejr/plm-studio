@@ -1,0 +1,537 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Lock, Plus } from 'lucide-react';
+import { codesApi, type CodeGroup, type CodeItem, type GroupInput, type ItemInput } from '../../api/codes';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
+import { useScopedMutation, useScopedQuery } from '../../hooks';
+import { isStaleVersion, toDisplayError } from '../pdm/common/pdmHelpers';
+import { ActiveBadge } from './UserManageModal';
+import { useForbidden } from './useForbidden';
+
+/** 서버의 코드 규칙과 같다. 서버는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. */
+const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const LOCKED_REASON = '시스템 그룹은 비활성화할 수 없습니다.';
+const MAX_INT = 2_147_483_647;
+
+type Write =
+  | { kind: 'group'; body: GroupInput; create: boolean }
+  | { kind: 'item'; groupCode: string; body: ItemInput; id?: string };
+type Written = { kind: 'group'; value: CodeGroup } | { kind: 'item'; value: CodeItem };
+
+/** 편집 창이 보여 주는 값. `base`가 null이면 추가다. 목록을 다시 읽어도 사용자가 최신 상태를 부르기 전에는 바꾸지 않는다. */
+type Editor =
+  | { kind: 'group'; base: CodeGroup | null }
+  | { kind: 'item'; base: CodeItem | null; groupCode: string; nextSort: number };
+
+type Field = 'code' | 'nameKo' | 'nameEn' | 'description' | 'sortOrder' | 'extraJson';
+type Values = Record<Field, string>;
+
+const FIELD_LABELS: Record<Field, string> = {
+  code: '코드',
+  nameKo: '한국어 이름',
+  nameEn: '영어 이름',
+  description: '설명',
+  sortOrder: '정렬 순서',
+  extraJson: '추가 속성 (JSON)',
+};
+const FIELDS: Record<Editor['kind'], Field[]> = {
+  group: ['code', 'nameKo', 'nameEn', 'description'],
+  item: ['code', 'nameKo', 'nameEn', 'sortOrder', 'extraJson'],
+};
+const MAX_LENGTH: Partial<Record<Field, number>> = { code: 64, nameKo: 120, nameEn: 120, description: 500, extraJson: 2000 };
+
+function baseValues(editor: Editor): Values {
+  const { base } = editor;
+  return {
+    code: base?.code ?? '',
+    nameKo: base?.nameKo ?? '',
+    nameEn: base?.nameEn ?? '',
+    description: (editor.kind === 'group' && editor.base?.description) || '',
+    sortOrder: editor.kind === 'item' ? String(editor.base?.sortOrder ?? editor.nextSort) : '',
+    extraJson: (editor.kind === 'item' && editor.base?.extraJson) || '',
+  };
+}
+
+function validate(kind: Editor['kind'], values: Values): string | null {
+  if (!CODE_PATTERN.test(values.code.trim())) {
+    return '코드는 영문이나 숫자로 시작하고, 영문, 숫자, . _ - 로 64자까지 쓸 수 있습니다.';
+  }
+  if (!values.nameKo.trim()) return '한국어 이름을 입력하세요.';
+  if (!values.nameEn.trim()) return '영어 이름을 입력하세요.';
+  if (kind === 'group') return null;
+  const sort = values.sortOrder.trim();
+  if (!/^-?\d+$/.test(sort) || Math.abs(Number(sort)) > MAX_INT) return '정렬 순서는 정수로 입력하세요.';
+  if (values.extraJson.trim()) {
+    try {
+      JSON.parse(values.extraJson);
+    } catch {
+      return '추가 속성은 올바른 JSON이어야 합니다.';
+    }
+  }
+  return null;
+}
+
+function toWrite(editor: Editor, values: Values): Write {
+  const common = {
+    code: values.code.trim().toUpperCase(),
+    nameKo: values.nameKo.trim(),
+    nameEn: values.nameEn.trim(),
+    active: editor.base?.active ?? true,
+  };
+  return editor.kind === 'group'
+    ? { kind: 'group', create: !editor.base, body: { ...common, description: values.description.trim() || null } }
+    : {
+        kind: 'item',
+        groupCode: editor.groupCode,
+        id: editor.base?.id,
+        body: { ...common, sortOrder: Number(values.sortOrder), extraJson: values.extraJson.trim() || null },
+      };
+}
+
+const nameOf = ({ kind, value }: Written) => `코드 ${kind === 'group' ? '그룹' : '항목'} ${value.code}`;
+
+export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbidden }) => {
+  const [picked, setPicked] = useState<string | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [latestWanted, setLatestWanted] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const groupsQuery = useScopedQuery({ scopeId: null, targetId: 'admin-code-groups', load: codesApi.groups });
+  const groups = groupsQuery.data?.items ?? [];
+  const groupCode = picked ?? groups[0]?.code ?? null;
+  const group = groups.find((g) => g.code === groupCode) ?? null;
+  // 그룹이 대상에 들어 있어, 다른 그룹을 고른 뒤 늦게 온 항목은 버려진다.
+  const itemsQuery = useScopedQuery({
+    scopeId: null,
+    targetId: `admin-code-items:${groupCode}`,
+    enabled: groupCode !== null,
+    load: (ctx) => codesApi.items(groupCode!, ctx),
+  });
+  const items = itemsQuery.data?.items ?? null;
+
+  // 한 번에 하나만 저장한다. 저장 중에는 창을 닫지 않으므로 늦은 실패가 조용히 사라지지 않는다.
+  const write = useScopedMutation<Write, Written>({
+    scopeId: null,
+    targetId: 'admin-code-write',
+    send: async (input, version, ctx) =>
+      input.kind === 'group'
+        ? { kind: 'group', value: await codesApi.saveGroup(input.body, input.create ? undefined : version, ctx) }
+        : { kind: 'item', value: await codesApi.saveItem(input.groupCode, input.body, input.id, version, ctx) },
+  });
+  useForbidden(onForbidden, groupsQuery.error, itemsQuery.error, write.error);
+
+  const { clearError } = write;
+  const reload = () => {
+    void groupsQuery.reload();
+    void itemsQuery.reload();
+  };
+
+  // 최신 상태를 부른 조회가 끝나면 창의 바탕값과 버전만 바꾼다. 고친 값은 창이 들고 있다.
+  const editorQuery = editor?.kind === 'item' ? itemsQuery : groupsQuery;
+  useEffect(() => {
+    if (!latestWanted || editorQuery.status !== 'ready') return;
+    setLatestWanted(false);
+    setEditor((prev) => {
+      if (prev?.kind === 'group') return { ...prev, base: groups.find((g) => g.code === prev.base?.code) ?? prev.base };
+      if (prev?.kind === 'item') return { ...prev, base: items?.find((i) => i.id === prev.base?.id) ?? prev.base };
+      return prev;
+    });
+    clearError();
+  }, [latestWanted, editorQuery.status, groups, items, clearError]);
+
+  const open = (next: Editor) => {
+    if (write.pending) return;
+    setNotice(null);
+    setLatestWanted(false);
+    clearError();
+    setEditor(next);
+  };
+  const close = () => {
+    if (write.pending) return;
+    setEditor(null);
+    setLatestWanted(false);
+    clearError();
+  };
+
+  const save = async (input: Write, version: number, message: (written: Written) => string) => {
+    if (write.pending) return;
+    setNotice(null);
+    const outcome = await write.run(input, version);
+    if (outcome.kind !== 'applied') return;
+    setEditor(null);
+    setNotice(message(outcome.result));
+    if (input.kind === 'group' && input.create) setPicked(outcome.result.value.code);
+    reload();
+  };
+  const toggle = (target: Written) => {
+    const active = !target.value.active;
+    const input: Write =
+      target.kind === 'group'
+        ? { kind: 'group', create: false, body: groupBody(target.value, active) }
+        : { kind: 'item', groupCode: target.value.groupCode, id: target.value.id, body: itemBody(target.value, active) };
+    void save(input, target.value.version, (w) => `${nameOf(w)}을(를) ${active ? '재활성화' : '비활성화'}했습니다.`);
+  };
+
+  const groupsError = toDisplayError(groupsQuery.error);
+  const itemsError = toDisplayError(itemsQuery.error);
+
+  return (
+    <div className="space-y-4" data-testid="admin-codes-page">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1.5 min-w-0">
+          <h2 className="text-base font-semibold text-[#161616]">공통 코드</h2>
+          <p className="text-xs text-[#525252]">여러 화면이 함께 쓰는 기준 코드와 한국어·영어 이름을 관리합니다.</p>
+        </div>
+        <Button size="sm" data-testid="code-group-create-btn" onClick={() => open({ kind: 'group', base: null })}>
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+          그룹 추가
+        </Button>
+      </div>
+
+      <div role="status" data-testid="code-notice">
+        {notice && <p className="border border-[#198038] border-l-4 bg-white p-3 text-sm text-[#161616]">{notice}</p>}
+      </div>
+      {!editor && (
+        <ErrorBanner
+          error={toDisplayError(write.error)}
+          onReload={() => {
+            clearError();
+            reload();
+          }}
+          onDismiss={clearError}
+        />
+      )}
+      {groupsError && (
+        <div className="space-y-2">
+          <ErrorBanner error={groupsError} />
+          <Button variant="tertiary" size="sm" onClick={reload} data-testid="code-groups-retry">
+            코드 그룹 다시 읽기
+          </Button>
+        </div>
+      )}
+
+      {!groupsQuery.data ? (
+        groupsQuery.status === 'loading' && <LoadingState label="코드 그룹을 불러오는 중입니다..." />
+      ) : groups.length === 0 ? (
+        <EmptyState title="등록된 코드 그룹이 없습니다." description="그룹을 추가한 뒤 코드 항목을 등록하세요." />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-[18rem_minmax(0,1fr)] gap-4 items-start">
+          <ul
+            aria-label="코드 그룹 목록"
+            className="border border-[#e0e0e0] bg-white max-h-64 lg:max-h-[70vh] overflow-y-auto"
+          >
+            {groups.map((g) => (
+              <li key={g.code} className="border-b border-[#e0e0e0] last:border-b-0">
+                <button
+                  type="button"
+                  aria-current={g.code === groupCode ? 'true' : undefined}
+                  data-testid={`code-group-${g.code}`}
+                  onClick={() => {
+                    setPicked(g.code);
+                    setNotice(null);
+                  }}
+                  className={`w-full text-left px-3 py-2.5 border-l-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] ${
+                    g.code === groupCode ? 'border-l-[#0f62fe] bg-[#edf5ff]' : 'border-l-transparent hover:bg-[#f4f4f4]'
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 text-sm font-medium text-[#161616] [overflow-wrap:anywhere]">{g.nameKo}</span>
+                    {!g.active && <ActiveBadge active={false} />}
+                  </span>
+                  <span className="block font-mono-num text-xs text-[#525252] [overflow-wrap:anywhere]">{g.code}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          <section aria-label="선택한 코드 그룹" className="min-w-0 space-y-3">
+            {group && (
+              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-3" data-testid="code-group-detail">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="min-w-0 text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">
+                      {group.nameKo} <span className="font-normal text-[#525252]">({group.nameEn})</span>
+                    </h3>
+                    <ActiveBadge active={group.active} />
+                    {group.systemLocked && (
+                      <span className="inline-flex items-center gap-1 text-xs text-[#525252]" title={LOCKED_REASON}>
+                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        시스템 그룹
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-mono-num text-xs text-[#525252] [overflow-wrap:anywhere]">{group.code}</p>
+                  {group.description && (
+                    <p className="text-xs text-[#161616] whitespace-pre-line [overflow-wrap:anywhere]">{group.description}</p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="tertiary" size="sm" data-testid="code-group-edit-btn" onClick={() => open({ kind: 'group', base: group })}>
+                    그룹 수정
+                  </Button>
+                  <Button
+                    variant="tertiary"
+                    size="sm"
+                    data-testid="code-group-toggle-btn"
+                    aria-disabled={write.pending}
+                    disabled={group.systemLocked && group.active}
+                    disabledReason={LOCKED_REASON}
+                    onClick={() => toggle({ kind: 'group', value: group })}
+                  >
+                    {group.active ? '그룹 비활성화' : '그룹 재활성화'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    data-testid="code-item-create-btn"
+                    disabled={!items}
+                    onClick={() =>
+                      open({
+                        kind: 'item',
+                        base: null,
+                        groupCode: group.code,
+                        nextSort: items && items.length > 0 ? items[items.length - 1].sortOrder + 10 : 10,
+                      })
+                    }
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    항목 추가
+                  </Button>
+                </div>
+                {!group.active && (
+                  <p className="text-xs text-[#525252]">비활성 그룹의 코드는 다른 화면에서 조회되지 않습니다.</p>
+                )}
+              </div>
+            )}
+
+            {itemsError && (
+              <div className="space-y-2">
+                <ErrorBanner error={itemsError} />
+                <Button variant="tertiary" size="sm" onClick={() => void itemsQuery.reload()} data-testid="code-items-retry">
+                  코드 항목 다시 읽기
+                </Button>
+              </div>
+            )}
+            {!items ? (
+              itemsQuery.status === 'loading' && <LoadingState label="코드 항목을 불러오는 중입니다..." />
+            ) : items.length === 0 ? (
+              <EmptyState title="등록된 코드 항목이 없습니다." />
+            ) : (
+              <TableScroll label="코드 항목 표" className="border border-[#e0e0e0] bg-white">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252] whitespace-nowrap">
+                      <th className="py-2.5 px-4 font-semibold">순서</th>
+                      <th className="py-2.5 px-4 font-semibold">코드</th>
+                      <th className="py-2.5 px-4 font-semibold">이름</th>
+                      <th className="py-2.5 px-4 font-semibold">상태</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">관리</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((item) => (
+                      <tr key={item.id} className="border-b border-[#e0e0e0] hover:bg-[#f4f4f4]" data-testid={`code-item-row-${item.code}`}>
+                        <td className="py-3 px-4 font-mono-num text-xs">{item.sortOrder}</td>
+                        <td className="cell-number py-3 px-4 font-mono-num text-xs font-semibold">{item.code}</td>
+                        <td className="cell-name py-3 px-4">
+                          <div className="text-[#161616]">{item.nameKo}</div>
+                          <div className="text-xs text-[#525252]">{item.nameEn}</div>
+                          {item.extraJson && <div className="font-mono-num text-xs text-[#525252] mt-0.5">{item.extraJson}</div>}
+                        </td>
+                        <td className="py-3 px-4">
+                          <ActiveBadge active={item.active} />
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              variant="tertiary"
+                              size="sm"
+                              aria-label={`${item.code} 수정`}
+                              data-testid={`code-item-edit-${item.code}`}
+                              onClick={() => open({ kind: 'item', base: item, groupCode: item.groupCode, nextSort: item.sortOrder })}
+                            >
+                              수정
+                            </Button>
+                            <Button
+                              variant="tertiary"
+                              size="sm"
+                              // disabled로 막으면 저장하는 동안 키보드 초점을 잃는다.
+                              aria-disabled={write.pending}
+                              aria-label={`${item.code} ${item.active ? '비활성화' : '재활성화'}`}
+                              data-testid={`code-item-toggle-${item.code}`}
+                              onClick={() => toggle({ kind: 'item', value: item })}
+                            >
+                              {item.active ? '비활성화' : '재활성화'}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableScroll>
+            )}
+          </section>
+        </div>
+      )}
+
+      {editor && (
+        <CodeEditorModal
+          editor={editor}
+          pending={write.pending}
+          error={write.error}
+          loadingLatest={latestWanted && editorQuery.status !== 'error'}
+          latestError={latestWanted ? editorQuery.error : null}
+          onLoadLatest={() => {
+            setLatestWanted(true);
+            void editorQuery.reload();
+          }}
+          onSave={(input) =>
+            void save(input, editor.base?.version ?? 0, (w) => `${nameOf(w)}을(를) ${editor.base ? '수정' : '추가'}했습니다.`)
+          }
+          onDismissError={clearError}
+          onClose={close}
+        />
+      )}
+    </div>
+  );
+};
+
+function groupBody({ code, nameKo, nameEn, description }: CodeGroup, active: boolean): GroupInput {
+  return { code, nameKo, nameEn, description, active };
+}
+function itemBody({ code, nameKo, nameEn, sortOrder, extraJson }: CodeItem, active: boolean): ItemInput {
+  return { code, nameKo, nameEn, sortOrder, extraJson, active };
+}
+
+const CodeEditorModal: React.FC<{
+  editor: Editor;
+  pending: boolean;
+  error: unknown;
+  /** 충돌 뒤 최신 상태를 읽는 중이다. */
+  loadingLatest: boolean;
+  /** 최신 상태를 읽지 못한 오류. */
+  latestError: unknown;
+  onLoadLatest: () => void;
+  onSave: (input: Write) => void;
+  onDismissError: () => void;
+  onClose: () => void;
+}> = ({ editor, pending, error, loadingLatest, latestError, onLoadLatest, onSave, onDismissError, onClose }) => {
+  /** 직접 고친 칸만 담는다. 고치지 않은 칸은 최신 상태를 불러오면 그 값을 따라가 남의 변경을 되돌리지 않는다. */
+  const [draft, setDraft] = useState<Partial<Values>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [previous, setPrevious] = useState<Values | null>(null);
+  const base = baseValues(editor);
+  const values = { ...base, ...draft };
+  const creating = !editor.base;
+  const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
+  const stale = isStaleVersion(error);
+  const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError;
+  // 둘 다 고친 칸. 저장하면 다른 사람의 값을 덮으므로 그 값을 보여 준다.
+  const overlapping = previous
+    ? FIELDS[editor.kind].filter((f) => draft[f] !== undefined && base[f] !== previous[f] && base[f] !== draft[f])
+    : [];
+
+  const messageRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (formError || error || latestError || latestLoaded) messageRef.current?.focus();
+  }, [formError, error, latestError, latestLoaded]);
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    // 낡은 버전으로는 다시 보내지 않는다. 최신 상태를 본 뒤 사용자가 직접 다시 저장한다.
+    if (pending || loadingLatest || stale) return;
+    const problem = validate(editor.kind, values);
+    setFormError(problem);
+    if (problem) return;
+    onSave(toWrite(editor, values));
+  };
+
+  return (
+    <Modal
+      open
+      title={`${noun} ${creating ? '추가' : '수정'}`}
+      subtitle={editor.kind === 'item' ? editor.groupCode : editor.base?.code}
+      onClose={onClose}
+      testId="code-editor-modal"
+    >
+      <form onSubmit={submit} className="space-y-4" noValidate>
+        <div ref={messageRef} tabIndex={-1} className="space-y-4 empty:hidden focus:outline-none" data-testid="code-editor-messages">
+          <ErrorBanner error={formError} />
+          <ErrorBanner
+            error={toDisplayError(error)}
+            onReload={() => {
+              setPrevious((prev) => prev ?? base);
+              onLoadLatest();
+            }}
+            onDismiss={stale ? undefined : onDismissError}
+          />
+          {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
+          {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
+          {latestLoaded && (
+            <div role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1" data-testid="code-editor-latest">
+              <p>최신 상태를 불러왔습니다. 직접 고친 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.</p>
+              {overlapping.map((f) => (
+                <p key={f} className="[overflow-wrap:anywhere]">
+                  다른 사용자가 저장한 {FIELD_LABELS[f]}: <strong>{base[f] || '(비어 있음)'}</strong>
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {FIELDS[editor.kind].map((field) => {
+          const id = `code-editor-${field}`;
+          const required = field !== 'description' && field !== 'extraJson';
+          const fixed = field === 'code' && editor.kind === 'group' && !creating;
+          const props = {
+            id,
+            'data-testid': id,
+            value: values[field],
+            required,
+            disabled: fixed,
+            maxLength: MAX_LENGTH[field],
+            'aria-describedby': field === 'code' || field === 'sortOrder' ? `${id}-help` : undefined,
+            onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+              setDraft((prev) => ({ ...prev, [field]: e.target.value })),
+          };
+          return (
+            <div key={field}>
+              <label htmlFor={id} className="block text-xs font-semibold text-[#161616] mb-1">
+                {FIELD_LABELS[field]}
+                {required && ' *'}
+              </label>
+              {required ? (
+                <input
+                  type="text"
+                  autoComplete="off"
+                  inputMode={field === 'sortOrder' ? 'numeric' : undefined}
+                  className={`carbon-input ${field === 'code' || field === 'sortOrder' ? 'font-mono-num' : ''}`}
+                  {...props}
+                />
+              ) : (
+                <textarea rows={3} className={`carbon-input ${field === 'extraJson' ? 'font-mono-num' : ''}`} {...props} />
+              )}
+              {field === 'code' && (
+                <p id={`${id}-help`} className="mt-1 text-xs text-[#525252]">
+                  {fixed ? '그룹 코드는 바꿀 수 없습니다.' : '영문, 숫자, . _ - 로 입력하면 대문자로 저장합니다.'}
+                </p>
+              )}
+              {field === 'sortOrder' && (
+                <p id={`${id}-help`} className="mt-1 text-xs text-[#525252]">
+                  작은 수가 먼저 나오고, 같으면 코드 순서로 나옵니다.
+                </p>
+              )}
+            </div>
+          );
+        })}
+        <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+          <Button variant="tertiary" onClick={onClose} disabled={pending}>
+            닫기
+          </Button>
+          <Button type="submit" data-testid="code-editor-submit" disabled={pending || loadingLatest || stale}>
+            {pending ? '저장 중...' : creating ? '추가' : '저장'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+};
