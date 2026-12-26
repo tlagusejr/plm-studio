@@ -51,6 +51,7 @@ import type {
   UserList,
   Wbs,
 } from './types';
+import { createLinkedAbortController } from './dateUtils';
 
 const API_BASE = '/api/v1';
 
@@ -206,7 +207,7 @@ async function explainNetworkFailure<T>(work: Promise<T>, observe?: ApiObserver)
   }
 }
 
-async function parseJsonOrThrow<T>(res: Response, path: string, observe: ApiObserver): Promise<T> {
+async function parseJsonOrThrow<T>(res: Response, path: string, observe: ApiObserver, endsSession: () => boolean = () => true): Promise<T> {
   const text = await explainNetworkFailure(res.text(), observe);
   let parsed: unknown = undefined;
   if (text) {
@@ -220,7 +221,7 @@ async function parseJsonOrThrow<T>(res: Response, path: string, observe: ApiObse
   if (!res.ok) {
     const trace = parsed && typeof parsed === 'object' && 'traceId' in parsed ? parsed.traceId : null;
     observe?.(res.status, res.headers.get('X-Trace-Id') ?? (typeof trace === 'string' ? trace : ''));
-    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/logout') {
+    if (res.status === 401 && path !== '/auth/login' && path !== '/auth/logout' && endsSession()) {
       unauthenticatedListener?.(path);
     }
     if (parsed && typeof parsed === 'object' && 'code' in parsed && 'message' in parsed) {
@@ -273,6 +274,68 @@ export async function requestJson<T>(
     observe,
   );
   return parseJsonOrThrow<T>(res, path, observe);
+}
+
+/**
+ * 알림 전용 요청. 화면에 보이는 사용자의 ID를 함께 보내, 다른 탭에서 계정이 바뀌었으면 서버가 읽거나 바꾸지 않고 401로 끝내게 한다.
+ */
+function fetchNotifications(path: string, userId: string, ctx: RequestContext, method: 'GET' | 'POST', observe: ApiObserver): Promise<Response> {
+  return explainNetworkFailure(
+    fetch(`${API_BASE}${path}`, {
+      method,
+      headers: { ...buildHeaders(ctx, { method }), 'X-Expected-User-Id': userId },
+      credentials: 'same-origin',
+      signal: ctx.signal,
+    }),
+    observe,
+  );
+}
+
+/** 알림 API가 성공 상태를 보냈지만 계약과 맞지 않아 확인에 쓸 수 없다. */
+export class InvalidNotificationResponse extends Error {}
+
+/** 목록과 읽음 처리. 401은 다른 보호 API처럼 바로 만료로 처리한다. */
+export async function requestNotifications<T>(path: string, userId: string, ctx: RequestContext, method: 'GET' | 'POST' = 'GET'): Promise<T> {
+  const observe = observeApi(ctx.signal);
+  const res = await fetchNotifications(path, userId, ctx, method, observe);
+  if (res.ok && res.status !== (method === 'POST' ? 204 : 200)) throw new InvalidNotificationResponse();
+  return parseJsonOrThrow<T>(res, path, observe, () => !ctx.signal?.aborted);
+}
+
+const UNREAD_COUNT_PATH = '/notifications/unread-count';
+const SESSION_CHECK_TIMEOUT_MS = 10_000;
+
+/** 로그인 세션이 아직 그 사용자의 것인지 /auth/me로 한 번 확인한다. 응답이 없거나 실패하면 확인하지 못한 것으로 본다. */
+async function isSessionOf(userId: string, signal: AbortSignal | undefined): Promise<boolean> {
+  const { controller, cleanup } = createLinkedAbortController(signal);
+  const timer = setTimeout(() => controller.abort(), SESSION_CHECK_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE}/auth/me`, {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: controller.signal,
+    });
+    return res.ok && ((await res.json()) as { id?: unknown } | null)?.id === userId;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    cleanup();
+  }
+}
+
+/**
+ * 안 읽은 알림 수(GET) 전용 요청. 화면이 스스로 부르는 보조 조회라, 401이어도 세션이 [userId]의 것으로 확인되면 로그아웃시키지 않는다.
+ *
+ * 세션이 끝났거나 확인하지 못하면 다른 보호 API의 401처럼 만료로 처리한다. 그사이 취소됐거나 사용자가 바뀌었으면 알리지 않는다.
+ */
+export async function requestUnreadCount<T>(userId: string, ctx: RequestContext): Promise<T> {
+  const observe = observeApi(ctx.signal);
+  const res = await fetchNotifications(UNREAD_COUNT_PATH, userId, ctx, 'GET', observe);
+  if (res.ok && res.status !== 200) throw new InvalidNotificationResponse();
+  // 데모 사용자에게는 끝낼 로그인 세션이 없다.
+  const confirmed = res.status === 401 && !ctx.demoUser && !ctx.signal?.aborted && (await isSessionOf(userId, ctx.signal));
+  return parseJsonOrThrow<T>(res, UNREAD_COUNT_PATH, observe, () => !confirmed && !ctx.signal?.aborted);
 }
 
 /** multipart/form-data 요청. Content-Type은 브라우저가 boundary와 함께 설정한다. */

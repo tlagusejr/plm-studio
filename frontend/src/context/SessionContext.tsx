@@ -9,6 +9,7 @@ import {
   type RequestContext,
 } from '../api/client';
 import type { Project, User, UserList } from '../api/types';
+import { announceAccountChange } from './accountSignal';
 
 const STORAGE_KEY = 'plm_studio_demo_user';
 const SESSION_EXPIRED_MESSAGE = '세션이 만료되었거나 종료되었습니다. 다시 로그인해 주세요.';
@@ -338,6 +339,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const loginWithPassword = useCallback(
     async (login: string, password: string): Promise<AuthUser> => {
       const user = await authApi.login({ login, password });
+      announceAccountChange();
       abortControllerRef.current.abort();
       abortControllerRef.current = new AbortController();
       epochRef.current += 1;
@@ -373,6 +375,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
         });
       }
     }
+    announceAccountChange();
     abortControllerRef.current.abort();
     abortControllerRef.current = new AbortController();
     epochRef.current += 1;
