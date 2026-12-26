@@ -15,6 +15,8 @@ import { DashboardPage } from './features/pms/dashboard/DashboardPage';
 import { ProjectDetailPage } from './features/pms/projects/ProjectDetailPage';
 import { ProjectsPage } from './features/pms/projects/ProjectsPage';
 import { TicketsPage } from './features/pms/tickets/TicketsPage';
+import { ClientErrorBoundary, ClientErrorSession } from './observability/ClientErrorBoundary';
+import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { AppShell } from './shell/AppShell';
 
 // D의 bom-view는 통합 단계에서 합쳐진다. 동적 import로 두어 C 단독 테스트에서
@@ -23,11 +25,12 @@ const PdmBomPage = React.lazy(() => import('./features/pdm/bom/PdmBomPage'));
 
 const AppContent: React.FC = () => {
   const { demoAvailable, authModeReady, meLoading, currentUser } = useSession();
+  const { locale, t } = useI18n();
 
   if (!authModeReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#f4f4f4] p-4">
-        <LoadingState label="인증 상태를 확인하는 중입니다..." />
+        <LoadingState label={t('app.loadingAuthMode')} />
       </div>
     );
   }
@@ -36,7 +39,7 @@ const AppContent: React.FC = () => {
     if (meLoading) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-[#f4f4f4] p-4">
-          <LoadingState label="로그인 세션을 확인하는 중입니다..." />
+          <LoadingState label={t('app.loadingSession')} />
         </div>
       );
     }
@@ -60,7 +63,7 @@ const AppContent: React.FC = () => {
         <Route
           path="/pdm/bom"
           element={
-            <Suspense fallback={<LoadingState label="BOM 화면을 불러오는 중입니다..." />}>
+            <Suspense fallback={<div lang={locale}><LoadingState label={t('app.loadingBom')} /></div>}>
               <PdmBomPage />
             </Suspense>
           }
@@ -83,14 +86,26 @@ const AppContent: React.FC = () => {
 };
 
 /** UnsavedChangesProvider는 첫 렌더에 마운트되어 BrowserRouter보다 먼저 popstate 리스너를 등록해야 한다. */
+const LocalizedRoutes: React.FC = () => {
+  const { locale } = useI18n();
+  return (
+    <ClientErrorBoundary locale={locale}>
+      <UnsavedChangesProvider>
+        <AppContent />
+      </UnsavedChangesProvider>
+    </ClientErrorBoundary>
+  );
+};
+
 export const AppRoutes: React.FC = () => (
-  <UnsavedChangesProvider>
-    <AppContent />
-  </UnsavedChangesProvider>
+  <I18nProvider>
+    <LocalizedRoutes />
+  </I18nProvider>
 );
 
 export const App: React.FC = () => (
   <SessionProvider>
+    <ClientErrorSession />
     <AppRoutes />
   </SessionProvider>
 );
