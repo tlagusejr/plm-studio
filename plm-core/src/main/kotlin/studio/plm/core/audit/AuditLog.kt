@@ -56,13 +56,13 @@ class CoreAuditLog(
 
     override fun getId(): String = id
 
-    fun toView() = AuditView(
+    fun toView(includeState: Boolean = true) = AuditView(
         id = id,
         actorId = actorId,
         action = action,
         subjectRef = ExternalArtifactRef(subjectModule, subjectType, subjectId, subjectRevisionId),
-        beforeState = beforeState,
-        afterState = afterState,
+        beforeState = if (includeState) beforeState else null,
+        afterState = if (includeState) afterState else null,
         occurredAt = occurredAt,
         traceId = traceId,
     )
@@ -78,9 +78,19 @@ interface CoreAuditLogRepository : Repository<CoreAuditLog, String> {
         limit: Limit,
     ): List<CoreAuditLog>
 
-    fun findByScopeModuleAndScopeIdInOrderByOccurredAtDescIdDesc(
+    @Query(
+        """
+        select l from CoreAuditLog l
+        where l.scopeModule = :scopeModule
+          and (l.scopeId in :scopeIds or (l.scopeId = :authScopeId and l.action in :authActions))
+        order by l.occurredAt desc, l.id desc
+        """,
+    )
+    fun findAdminChanges(
         scopeModule: String,
         scopeIds: Collection<String>,
+        authScopeId: String,
+        authActions: Collection<String>,
         limit: Limit,
     ): List<CoreAuditLog>
 
