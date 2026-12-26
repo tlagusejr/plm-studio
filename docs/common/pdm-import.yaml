@@ -1,0 +1,283 @@
+openapi: 3.0.3
+info:
+  title: PLM Studio 품목·BOM 엑셀 일괄 등록 API
+  version: '1.0'
+  description: |-
+    품목과 EBOM 라인을 엑셀 파일 하나로 새로 등록하거나 바꾼다. 파일에 없는 품목과 라인은 그대로 두고 아무것도 삭제하지 않는다. MBOM은 대상이 아니다.
+    공통 HTTP 규칙은 docs/openapi.yaml, PDM 규칙은 docs/pdm/CONTRACT.md를 따른다. 이 문서는 일괄 등록 세 경로만 다루며 BulkImportContractTest가 실제 동작과 대조한다.
+
+    ## 순서
+    양식 받기 → 미리보기(DB를 바꾸지 않음) → 사용자 확인 → 반영(모두 저장하거나 모두 취소). 반영 한 번에 범위 버전은 정확히 1 오른다.
+
+    ## 반영의 확인 순서
+    401 인증 → 400 파일·해시·헤더 → 404 범위 → 403 멤버·편집 역할·소유자 → 409 버전 → 400 행 오류·변경 없음·변경 미확인 → 409 순환.
+
+    ## 409 구별
+    | code | 원인 | 처리 |
+    |---|---|---|
+    | STALE_VERSION | 미리보기 뒤에 범위의 다른 쓰기가 끝났다. 미리보기의 전후 값이 낡았다 | 다시 미리보기하고 다시 확인한다 |
+    | BOM_CYCLE | 파일과 기존 EBOM을 합치면 순환이 생긴다. violations에 행이 있다 | 파일을 고친다 |
+    | LOCK_CONFLICT (범위 잠금) | commit에서 같은 범위의 다른 쓰기를 5초 넘게 기다렸거나 데드락이다 | 저장된 것은 없다. 다시 미리보기한다 |
+    | LOCK_CONFLICT (공통) | 로그인 세션의 마지막 사용 시각을 갱신하다가 다른 요청과 겹쳤다. 업무 처리 전에 끝나므로 어느 경로에서나 날 수 있다 | 일괄 등록의 문제가 아니다. 같은 요청을 사용자가 다시 한다 |
+
+    두 LOCK_CONFLICT는 본문이 같다. template과 preview는 업무 자료를 잠그지 않으므로 여기서 나는 409는 공통 LOCK_CONFLICT뿐이다. commit에서는 어느 쪽이든 저장된 것이 없다.
+    클라이언트는 어떤 409에도 요청을 자동으로 다시 보내지 않는다.
+servers:
+  - url: /api/v1
+x-limits:
+  # 하나라도 넘으면 일부만 읽지 않고 400으로 거절한다. ZIP 머리말의 크기를 믿지 않고 읽으면서 센다.
+  uploadBytes: 20971520
+  unzippedBytes: 20971520
+  zipEntries: 200
+  dataRows: 2000
+x-template:
+  # 시트 이름과 첫 행의 머리글, 순서가 같아야 한다. `*`는 필수 열이며 머리글에서 빼도 읽는다. 다른 시트를 더하면 거절한다.
+  품목: ['품번*', '이름*', '설명', '단위*']
+  BOM: ['모품번*', '자품번*', '수량*', '단위*', '비고']
+paths:
+  /pdm/scopes/{scopeId}/import/template:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getPdmImportTemplate
+      summary: 머리글만 있는 빈 양식
+      description: '범위를 읽을 수 있으면 받는다. Content-Disposition은 attachment이고 이름은 pdm-import-template.xlsx다. X-Content-Type-Options: nosniff, Cache-Control: private, no-store를 붙인다.'
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/SessionConflict'}
+  /pdm/scopes/{scopeId}/import/preview:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: previewPdmImport
+      summary: 미리보기
+      description: |-
+        편집 역할이 필요하다. DB를 바꾸지 않는다. 읽을 수 없는 파일, 다른 양식, 상한 초과는 400이고, 행의 문제는 200에 valid=false와 errors로 모두 알린다.
+        오류가 있는 행은 errors에만 있고 rows와 summary에서 빠진다. 순환과 소유자가 아닌 대상도 행 오류다.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportPreview'}
+              examples:
+                valid:
+                  summary: 신규와 변경이 섞인 파일
+                  value:
+                    scopeVersion: 12
+                    fileSha256: 5f0c0b7e9a1d4c2f8e6b3a7d9c1e5f4a2b8d6c0e7f3a9b1d5c4e2f8a6b0d7c3e
+                    valid: true
+                    summary:
+                      parts: {created: 1, updated: 1, unchanged: 0}
+                      boms: {created: 1, updated: 0, unchanged: 0}
+                      lines: {created: 1, updated: 0, unchanged: 0}
+                    rows:
+                      - {sheet: 품목, row: 2, kind: NEW, before: null, after: {number: A-100, name: 구동부, description: null, unit: EA}}
+                      - {sheet: 품목, row: 3, kind: UPDATE, before: {number: B-200, name: 나사}, after: {number: B-200, name: 육각 나사}}
+                      - {sheet: BOM, row: 2, kind: NEW, before: null, after: {parentNumber: A-100, childNumber: B-200, quantity: '4', unit: EA, note: null}}
+                    errors: []
+                invalid:
+                  summary: 행 오류
+                  value:
+                    scopeVersion: 12
+                    fileSha256: 5f0c0b7e9a1d4c2f8e6b3a7d9c1e5f4a2b8d6c0e7f3a9b1d5c4e2f8a6b0d7c3e
+                    valid: false
+                    summary:
+                      parts: {created: 0, updated: 0, unchanged: 0}
+                      boms: {created: 0, updated: 0, unchanged: 0}
+                      lines: {created: 0, updated: 0, unchanged: 0}
+                    rows: []
+                    errors:
+                      - {sheet: 품목, row: 2, column: 단위, code: REQUIRED, message: 필수 값입니다.}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/SessionConflict'}
+  /pdm/scopes/{scopeId}/import/commit:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: commitPdmImport
+      summary: 반영
+      description: |-
+        편집 역할이 필요하다. 파일을 처음부터 다시 검증하고 한 트랜잭션으로 모두 저장하거나 모두 취소한다.
+        If-Match는 미리보기의 scopeVersion이다. UPDATE 행이 있으면 confirmUpdates=true가 필요하다. 새로 등록하거나 바꿀 행이 없으면 400이고 버전은 그대로다.
+      parameters:
+        - {name: If-Match, in: header, required: true, description: '미리보기의 scopeVersion을 큰따옴표로 감싼 값', schema: {type: string, example: '"12"'}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, previewSha256]
+              properties:
+                file: {type: string, format: binary}
+                previewSha256: {type: string, description: '미리보기의 fileSha256. 올린 파일의 SHA-256과 다르면 400'}
+                confirmUpdates: {type: boolean, default: false}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportResult'}
+              examples:
+                saved:
+                  value:
+                    scopeId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f01
+                    scopeVersion: 13
+                    summary:
+                      parts: {created: 1, updated: 1, unchanged: 0}
+                      boms: {created: 1, updated: 0, unchanged: 0}
+                      lines: {created: 1, updated: 0, unchanged: 0}
+        '400':
+          description: '파일·해시·헤더 오류, 행 오류, 변경 미확인, 바꿀 내용 없음. 행 오류의 violations[].field는 `시트!행:열`이다.'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                row:
+                  summary: 행 오류
+                  value:
+                    code: INVALID_INPUT
+                    message: 엑셀의 오류를 고친 뒤 다시 올리세요.
+                    traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a20
+                    violations: [{code: REQUIRED, message: 필수 값입니다., field: '품목!2:단위'}]
+                unconfirmed:
+                  summary: 변경 미확인
+                  value:
+                    code: INVALID_INPUT
+                    message: 기존 자료의 변경을 확인해야 반영할 수 있습니다.
+                    traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a20
+                    violations: [{code: REQUIRED, message: 기존 자료의 변경을 확인해야 반영할 수 있습니다., field: confirmUpdates}]
+                changedFile:
+                  summary: 미리보기한 파일과 다름
+                  value:
+                    code: INVALID_INPUT
+                    message: 미리보기한 파일과 다릅니다. 다시 미리보기하세요.
+                    traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a20
+                    violations: [{code: INVALID_FORMAT, message: 미리보기한 파일과 다릅니다. 다시 미리보기하세요., field: previewSha256}]
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409':
+          description: STALE_VERSION, BOM_CYCLE, LOCK_CONFLICT. 구별과 처리는 문서 첫머리의 표를 따른다.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                cycle:
+                  summary: 순환
+                  value:
+                    code: BOM_CYCLE
+                    message: BOM에 직접·간접 순환을 만들 수 없습니다.
+                    traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a20
+                    violations: [{code: COMPONENT_CYCLE, message: 품목 순환을 만들 수 없습니다., field: 'BOM!2:자품번'}]
+components:
+  responses:
+    Error:
+      description: docs/openapi.yaml의 공통 오류와 같은 본문
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    SessionConflict:
+      description: 공통 LOCK_CONFLICT. 로그인 세션 갱신의 잠금 경합이며 업무 처리 전에 끝난다.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    ImportRowKind:
+      type: string
+      description: 'NEW는 새 품목이나 새 라인, UPDATE는 기존 값이 바뀌는 행, UNCHANGED는 값이 같아 참조로만 쓰는 행'
+      enum: [NEW, UPDATE, UNCHANGED]
+    ImportCounts:
+      type: object
+      required: [created, updated, unchanged]
+      properties:
+        created: {type: integer}
+        updated: {type: integer}
+        unchanged: {type: integer}
+    ImportSummary:
+      type: object
+      description: 'boms는 모품번 단위로 센다. 기존 BOM에 라인을 더하기만 해도 BOM은 updated다.'
+      required: [parts, boms, lines]
+      properties:
+        parts: {$ref: '#/components/schemas/ImportCounts'}
+        boms: {$ref: '#/components/schemas/ImportCounts'}
+        lines: {$ref: '#/components/schemas/ImportCounts'}
+    ImportRowView:
+      type: object
+      required: [sheet, row, kind, before, after]
+      properties:
+        sheet: {type: string, description: '품목 또는 BOM'}
+        row: {type: integer, description: 엑셀의 행 번호}
+        kind: {$ref: '#/components/schemas/ImportRowKind'}
+        before:
+          type: object
+          nullable: true
+          description: 'NEW면 null'
+          additionalProperties: {type: string, nullable: true}
+        after:
+          type: object
+          description: 'NEW는 모든 값, UPDATE는 품번과 바뀌는 값, UNCHANGED는 품번만 담는다. 이름은 number, name, description, unit / parentNumber, childNumber, quantity, unit, note'
+          additionalProperties: {type: string, nullable: true}
+    ImportError:
+      type: object
+      required: [sheet, row, column, code, message]
+      properties:
+        sheet: {type: string}
+        row: {type: integer, description: 엑셀의 행 번호}
+        column: {type: string, nullable: true, description: '양식의 열 이름(`*` 없음). 양식에 없는 열이면 null'}
+        code: {type: string, description: 'docs/openapi.yaml의 ViolationCode. 소유자가 아니면 FORBIDDEN'}
+        message: {type: string}
+    ImportPreview:
+      type: object
+      required: [scopeVersion, fileSha256, valid, summary, rows, errors]
+      properties:
+        scopeVersion: {type: integer, format: int64}
+        fileSha256: {type: string}
+        valid: {type: boolean}
+        summary: {$ref: '#/components/schemas/ImportSummary'}
+        rows: {type: array, items: {$ref: '#/components/schemas/ImportRowView'}}
+        errors: {type: array, items: {$ref: '#/components/schemas/ImportError'}}
+    ImportResult:
+      type: object
+      required: [scopeId, scopeVersion, summary]
+      properties:
+        scopeId: {type: string}
+        scopeVersion: {type: integer, format: int64}
+        summary: {$ref: '#/components/schemas/ImportSummary'}
+    Error:
+      type: object
+      required: [code, message, traceId, violations]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        traceId: {type: string}
+        violations:
+          type: array
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code: {type: string}
+              message: {type: string}
+              field: {type: string, nullable: true}
+              entityId: {type: string, nullable: true}

@@ -11,6 +11,7 @@
 | 1 | [기능 안내](features.md) | 오너 · 사용자 | PMS, PDM, BOM/MBOM, 설계 변경(ECR/ECO/ECN), 공통 결재함, 관리자 기능과 현재 제한·보류 항목 |
 | 2 | [빠른 시작·체험 가이드](quickstart.md) | 처음 실행하는 사람 | macOS/Linux·Windows 실행 방법, 데모 계정 7종과 권한 차이, 추천 체험 시나리오, 문제 해결 |
 | 3 | [운영·배포 준비 안내](operations.md) | 운영자 · 관리자 | 실행 프로파일(`local`·`test`·`mysql`·`prod`), 환경 변수, MySQL 준비, 배포 전 필수 점검 요약 |
+| 4 | [품목·BOM 엑셀 일괄 등록 안내](excel-import.md) | 사용자 | 양식 채우기, 미리보기와 반영, 자주 나는 오류, 한도 |
 
 ## 관련 입구
 
