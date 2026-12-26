@@ -240,7 +240,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     const reopenedWith = reopenedWithRef.current;
     setFailure(reopenedWith);
     if (!reopenedWith) void countRef.current.reload();
-    const focusables = () => Array.from(drawer.querySelectorAll<HTMLElement>('button:not([disabled])'));
+    // 읽음 직후 초점이 있는 행에서 Tab을 누르면 같은 행의 이동 버튼으로 이어진다.
+    const focusables = () => Array.from(drawer.querySelectorAll<HTMLElement>('button:not([disabled]), li:focus'));
     focusables()[0]?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -543,6 +544,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                       return (
                         <li
                           key={n.id}
+                          tabIndex={-1}
                           data-testid="notification-item"
                           data-unread={fresh}
                           className={`flex items-start gap-1 border-b border-[#e0e0e0] border-l-[3px] ${fresh ? 'border-l-[#0f62fe] bg-[#edf5ff]' : 'border-l-transparent'}`}
@@ -571,7 +573,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                               data-testid="notification-read"
                               disabled={actionsBlocked}
                               onClick={(e) => {
-                                e.currentTarget.closest('li')?.querySelector('button')?.focus();
+                                // 읽음 버튼은 사라지고 이동 버튼은 수 조회 중 비활성화된다.
+                                e.currentTarget.closest('li')?.focus();
                                 void readOne(n.id);
                               }}
                               className="shrink-0 px-2 py-3 text-xs text-[#0f62fe] hover:underline"
