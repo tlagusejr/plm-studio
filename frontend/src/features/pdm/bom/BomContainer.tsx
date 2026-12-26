@@ -316,8 +316,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   };
   const { hasUnsaved } = useUnsavedChanges();
   const pastDraft = permission.mode === 'readonly' && permission.reason === 'NOT_LATEST' && draft.dirty;
-  const readonlyDraft = permission.mode === 'readonly' && detail?.usage === 'EBOM' && permissions.isMember &&
-    permission.reason !== 'NOT_LATEST' && draft.dirty;
+  // 조회된 범위의 비멤버 관리자도 같은 방문에서 직접 편집한 초안을 복사할 수 있다.
+  const adminReader = currentUser?.systemRole === 'ADMIN' && scoped.myRole === null &&
+    !!scoped.id && detail?.id === bomId;
+  const readonlyDraft = permission.mode === 'readonly' && detail?.usage === 'EBOM' &&
+    (permissions.isMember || adminReader) && permission.reason !== 'NOT_LATEST' && draft.dirty;
   // 편집 중 열린 이동 확인은 읽기 전용 전환 시 자동 이동 없이 닫는다.
   // 이후의 이탈은 복사 가능한 초안에 대해 새로 확인한다.
   useUnsavedGuard(!readDenied && permission.mode === 'edit' && draft.dirty,

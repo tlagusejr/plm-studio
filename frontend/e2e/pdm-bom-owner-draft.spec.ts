@@ -409,3 +409,141 @@ for (const mode of ['approve', 'reject', 'withdraw', 'owner', 'review409', 'dela
     expect(puts).toHaveLength(mode === 'review409' ? 1 : 0);
   });
 }
+
+for (const [mode, fixed, action] of [
+  ['admin', false, 'restore'], ['admin', true, 'leave'],
+  ['adminPut', false, 'discard'], ['adminPut', true, 'restore'],
+  ['adminViewer', false, 'discard'], ['regularViewer', true, 'discard'],
+  ['regular', false, 'removed'], ['admin', false, 'user'], ['admin', true, 'scope'],
+] as const) {
+  test(`EBOM 멤버 자격 변경 (${mode}, ${fixed ? 'fixed' : 'latest'}, ${action})`, async ({ page, context, request }, info) => {
+    const { users, id, base, headers, write, path, bom } = await createScope(request);
+    const target = await write<BomDetail>('post', path + '/revisions', {
+      change: 'NEW_ITERATION', rootPartRevisionId: bom.rootPartRevisionId,
+    });
+    const login = mode.startsWith('admin') ? 'admin' : 'engineer';
+    const member = '/members/' + users[login].id;
+    const editor = () => write('put', member, { role: 'EDITOR' }, 'pm');
+    const assign = () => write('put', '/owners/BOM/' + bom.id, { ownerId: users[login].id }, 'pm');
+    if (login === 'admin') {
+      await editor();
+      await assign();
+    }
+    const otherScope = action === 'scope' ? await createScope(request) : null;
+    const pm = await context.newPage();
+    const lang = mode === 'adminPut' || mode === 'adminViewer' ? 'en' : 'ko';
+    const revision = fixed ? target.revision.revisionId : 'latest';
+    for (const [tab, account] of [[page, login], [pm, 'pm']] as const) {
+      await tab.setViewportSize({ width: fixed ? 375 : 1440, height: 900 });
+      await tab.addInitScript(({ account, lang }) => {
+        sessionStorage.setItem('plm_studio_demo_user', account);
+        localStorage.setItem('plm_studio_locale', lang);
+      }, { account, lang });
+      await tab.goto(`/pdm/bom?scope=${id}&bom=${bom.id}` + (fixed ? '&bomRev=' + revision : ''));
+      await tab.getByRole('treeitem').first().press('Enter');
+    }
+    const qty = page.locator('[name="quantity"]');
+    const note = page.locator('[name="note"]');
+    const save = page.getByTestId('bom-save-btn');
+    const copy = page.getByTestId('bom-past-draft');
+    const revisions = page.getByTestId('pdm-bom-revision-select');
+    const reload = page.getByTestId('pdm-bom-reload-btn');
+    const stay = page.getByTestId('unsaved-stay-btn');
+    const writes: string[] = [];
+    page.on('request', r => { if (r.method() === 'PUT') writes.push(new URL(r.url()).pathname); });
+    const refreshScope = async () => {
+      const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/pdm/scopes');
+      await page.getByTestId('pdm-scope-refresh-btn').press('Enter');
+      const scopes = (await (await response).json()).items as PdmScope[];
+      return scopes.find(item => item.id === id);
+    };
+    const server = async () => {
+      const res = await request.get(base + path + (fixed ? '?revisionId=' + revision : ''), {
+        headers: { 'X-Demo-User': login },
+      });
+      expect(res.status()).toBe(200);
+      return (await res.json()).item as BomDetail;
+    };
+    await qty.fill('88');
+    await note.fill('보호할 초안');
+    await transfer(pm, users.pm.id);
+    if (mode === 'adminPut') {
+      const denied = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(base + path));
+      await save.press('Enter');
+      expect((await denied).status()).toBe(403);
+    } else await reload.press('Enter');
+    await expect(copy).toHaveValue(/보호할 초안/);
+    await revisions.selectOption(bom.revision.revisionId);
+    await stay.press('Enter');
+    await expect(revisions).toHaveValue(revision);
+    const viewer = mode.endsWith('Viewer');
+    if (viewer) await write('put', member, { role: 'VIEWER' }, 'pm');
+    else {
+      const removed = await request.delete(base + member, { headers: await headers('pm') });
+      expect(removed.ok(), await removed.text()).toBeTruthy();
+    }
+    const scope = await refreshScope();
+    if (action === 'removed') {
+      expect(scope).toBeUndefined();
+      await expect(page.getByTestId('pdm-bom-container')).toHaveCount(0);
+      await expect(copy).toHaveCount(0);
+      expect(writes).toEqual([]);
+      return;
+    }
+    expect(scope?.myRole).toBe(viewer ? 'VIEWER' : null);
+    if (!viewer) await expect(page.getByTestId('pdm-scope-summary')).toContainText('ADMIN');
+    const detail = page.waitForResponse(r => new URL(r.url()).pathname === base + path && r.request().method() === 'GET');
+    await reload.press('Enter');
+    expect((await detail).status()).toBe(200);
+    await expect(page.getByTestId('bom-refreshing-banner')).toHaveCount(0);
+    expect((await server()).lines[0]).toMatchObject({ quantity: '2', note: null });
+    await expect(save).toHaveCount(0);
+    await expect(qty).toHaveCount(0);
+    await assertNoPageHorizontalOverflow(page);
+    await page.screenshot({ path: info.outputPath('readonly.png'), fullPage: true });
+    await expect.soft(copy).toHaveValue(/보호할 초안/, { timeout: 1500 });
+    await revisions.selectOption(bom.revision.revisionId);
+    await expect(stay).toBeVisible({ timeout: 2000 });
+    await stay.press('Enter');
+    await expect(revisions).toHaveValue(revision);
+    await copy.focus();
+    await expect(copy).toHaveValue(/"quantity": "88"/);
+    expect(await copy.evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart)).toBe((await copy.inputValue()).length);
+    const expected = mode === 'adminPut' ? [base + path] : [];
+    expect(writes).toEqual(expected);
+    if (action === 'restore') {
+      await editor();
+      await assign();
+      expect((await refreshScope())?.myRole).toBe('EDITOR');
+      await reload.press('Enter');
+      await page.getByTestId('bom-conflict-rebase-btn').press('Enter');
+      await expect(qty).toBeFocused();
+      await expect(qty).toHaveValue('88');
+      await expect(note).toHaveValue('보호할 초안');
+      expect(writes).toEqual(expected);
+      const success = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(base + path));
+      await save.press('Enter');
+      expect((await success).status()).toBe(200);
+      expect((await server()).lines[0]).toMatchObject({ quantity: '88', note: '보호할 초안' });
+      expected.push(base + path);
+    } else if (action === 'discard') {
+      await page.getByTestId('bom-past-discard').press('Enter');
+      await page.getByTestId('pdm-bom-discard-confirm').press('Enter');
+      await expect(revisions).toBeFocused();
+      await expect(save).toHaveCount(0);
+    } else {
+      const picker = action === 'leave' ? revisions : page.getByTestId(otherScope ? 'pdm-scope-select' : 'demo-user-select');
+      const next = action === 'leave' ? bom.revision.revisionId : otherScope?.id ?? 'pm';
+      await picker.selectOption(next);
+      await page.getByTestId('unsaved-leave-btn').press('Enter');
+      await expect(picker).toHaveValue(next);
+      if (action !== 'leave') await expect(page.getByTestId('pdm-bom-container')).toHaveCount(0);
+      else {
+        await revisions.selectOption(revision);
+        await expect(page.getByRole('treeitem').first()).toContainText('2 EA');
+      }
+    }
+    await expect(copy).toHaveCount(0);
+    expect(writes).toEqual(expected);
+  });
+}
