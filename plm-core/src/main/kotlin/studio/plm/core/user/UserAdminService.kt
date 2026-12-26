@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.audit.AuditView
+import studio.plm.core.auth.AuthService
 import studio.plm.core.auth.CoreAuthSessionRepository
 import studio.plm.core.auth.CoreUserCredential
 import studio.plm.core.auth.CoreUserCredentialRepository
@@ -63,7 +64,11 @@ class UserAdminService(
     @Transactional(readOnly = true)
     fun audit(actor: Actor): List<AuditView> {
         actor.requireAdmin()
-        return audit.listScopes(ModuleCodes.CORE, ADMIN_AUDIT_SCOPES)
+        return audit.listAdminChanges(
+            ADMIN_AUDIT_SCOPES,
+            AuthService.AUTH_SCOPE,
+            setOf(AuthService.ACTION_INITIAL_PASSWORD_SET, AuthService.ACTION_PASSWORD_RESET),
+        )
     }
 
     fun create(
@@ -96,6 +101,12 @@ class UserAdminService(
                 )
             }
             record(actor, user, "USER_CREATED", null, "login=${user.login}, role=${user.systemRole}")
+            if (passwordHash != null) {
+                audit.record(
+                    actor.userId, AuthService.AUTH_SCOPE, ExternalArtifactRef(ModuleCodes.CORE, USER, user.id),
+                    AuthService.ACTION_INITIAL_PASSWORD_SET,
+                )
+            }
             user
         }
     }

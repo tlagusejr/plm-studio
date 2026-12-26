@@ -9,7 +9,7 @@ info:
     [브라우저 오류 계약](./client-errors.yaml)은 오류 접수와 관리자 조회를 별도로 정의한다.
     이 문서의 23개 작업과 달리 해당 2개 작업은 경로에 /api/v1을 포함한다.
     기존 명세의 데모 전용 인증 설명은 실제 로그인 도입 전 기준이다.
-    POST /admin/users의 AdminUserCreate에는 서버와 프런트가 지원하는 선택 입력 initialPassword가 빠져 있다.
+    POST /admin/users의 [AdminUserCreate](../openapi.yaml#/components/schemas/AdminUserCreate)는 initialPassword를 선택 입력으로 받는다.
     생략·null·빈 문자열이면 자격 증명을 만들지 않는다. 지정하면 NewPassword 정책을 적용하고
     다음 로그인에서 mustChangePassword가 true다. 이 입력은 응답에 포함되지 않는다.
     프런트의 AuthUser는 기존 사용자 응답도 다루므로 authMode와 mustChangePassword를 선택 필드로 선언하지만
