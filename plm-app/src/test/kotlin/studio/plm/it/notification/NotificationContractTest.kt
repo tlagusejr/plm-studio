@@ -70,12 +70,21 @@ class NotificationContractTest {
     }
 
     @Test
+    fun `모든 경로가 화면의 사용자 ID를 선택 헤더로 받는다`() {
+        operations.forEach { (key, body) ->
+            assertThat(body["parameters"] as List<Map<String, Any?>>).describedAs(key).contains(mapOf("\$ref" to "#/components/parameters/ExpectedUser"))
+        }
+        val header = ((spec["components"] as Map<String, Any?>)["parameters"] as Map<String, Map<String, Any?>>).getValue("ExpectedUser")
+        assertThat(header).containsEntry("name", NotificationController.EXPECTED_USER_HEADER).containsEntry("in", "header").containsEntry("required", false)
+    }
+
+    @Test
     fun `응답 필드와 제한값과 분류가 코드와 같다`() {
         assertSameFields("Notification", NotificationView::class)
         assertSameFields("NotificationList", NotificationList::class)
         assertSameFields("UnreadCount", UnreadCount::class)
 
-        val limit = (operations.getValue("get /notifications")["parameters"] as List<Map<String, Any?>>).single()
+        val limit = (operations.getValue("get /notifications")["parameters"] as List<Map<String, Any?>>).single { "name" in it }
         val schema = limit["schema"] as Map<String, Any?>
         assertThat(limit["name"]).isEqualTo("limit")
         assertThat(schema["minimum"]).isEqualTo(1)

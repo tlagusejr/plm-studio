@@ -7,10 +7,13 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.request
 import org.springframework.transaction.IllegalTransactionStateException
 import studio.plm.app.auth.AuthCookieSupport
+import studio.plm.app.notification.NotificationController
 import studio.plm.core.auth.AuthService
 import studio.plm.core.notification.CoreNotificationOutbox
 import studio.plm.core.notification.NotificationOutbox
@@ -278,6 +281,42 @@ class NotificationHttpTest : NotificationFixture() {
         }
         assertThat(unread(me)).isEqualTo(1)
         listOf("/${notification.id}/read", "/read-all").forEach { assertThat(send(it, value(AuthCookieSupport.CSRF_COOKIE))).isEqualTo(204) }
+        assertThat(unread(me)).isZero()
+    }
+
+    @Test
+    fun `화면의 사용자가 로그인한 사용자와 다르면 읽거나 바꾸지 않고 401이며 세션은 남는다`() {
+        val old = login()
+        val me = login()
+        val password = "Plm" + UUID.randomUUID().toString().take(8) + "7"
+        auth.ensureCredentialIfAbsent(uid(me), password)
+        val notification = delivery(uid(me)).also(::enqueue)
+        await("전달") { unread(me) == 1 }
+        val session = auth.login(me, password)
+        fun send(method: String, path: String, expected: String?, csrf: String = session.csrfToken) =
+            mvc.request(HttpMethod.valueOf(method), "/api/v1$path") {
+                cookie(Cookie(AuthCookieSupport.SESSION_COOKIE, session.sessionToken))
+                header(AuthCookieSupport.CSRF_HEADER, csrf)
+                expected?.let { header(NotificationController.EXPECTED_USER_HEADER, it) }
+            }.andReturn().response
+        val all = listOf("GET" to "", "GET" to "/unread-count", "POST" to "/${notification.id}/read", "POST" to "/read-all")
+
+        listOf(uid(old), "", uid(me).uppercase(), "${uid(me)},${uid(old)}").forEach { expected ->
+            all.forEach { (method, path) ->
+                val reply = send(method, "/notifications$path", expected)
+                assertThat(reply.status).describedAs("$method $path [$expected]").isEqualTo(401)
+                assertThat(reply.contentAsString).contains("UNAUTHENTICATED").doesNotContain(notification.id)
+            }
+        }
+        // 기존 CSRF 검사가 먼저다.
+        assertThat(send("POST", "/notifications/read-all", uid(old), csrf = "wrong").status).isEqualTo(403)
+        assertThat(unread(me)).isEqualTo(1)
+        assertThat(send("GET", "/auth/me", null).status).isEqualTo(200)
+
+        // 같은 사용자이거나 헤더가 없으면 그대로 처리한다.
+        listOf(uid(me), null).forEach { expected ->
+            all.forEach { (method, path) -> assertThat(send(method, "/notifications$path", expected).status).isEqualTo(if (method == "GET") 200 else 204) }
+        }
         assertThat(unread(me)).isZero()
     }
 

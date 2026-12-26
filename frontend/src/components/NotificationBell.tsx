@@ -53,16 +53,19 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   const ready = !meLoading && currentUser?.login.toLowerCase() === currentLogin.toLowerCase();
+  const userId = currentUser?.id ?? '';
   const count = useScopedQuery({
     scopeId: null,
     targetId: 'notification-count',
     enabled: ready,
-    load: (ctx) => notificationsApi.unreadCount(currentUser?.id ?? '', ctx),
+    load: (ctx) => notificationsApi.unreadCount(userId, ctx),
   });
-  const list = useScopedQuery({ scopeId: null, targetId: 'notifications', enabled: ready && open, load: notificationsApi.list });
+  const list = useScopedQuery({ scopeId: null, targetId: 'notifications', enabled: ready && open, load: (ctx) => notificationsApi.list(userId, ctx) });
   // 읽음 요청이 끝난 알림. 목록을 다시 받기 전에도 읽은 것으로 보여 준다.
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [readFailed, setReadFailed] = useState(false);
+  const [failure, setFailure] = useState<'notifications.readFailed' | 'notifications.openFailed' | null>(null);
+  // 기다리는 이동. 다른 알림을 누르거나 목록을 닫으면 바뀌어, 먼저 누른 이동은 일어나지 않는다.
+  const moveRef = useRef(0);
   const identity = `${sessionEpoch}:${currentLogin}`;
   const identityRef = useRef(identity);
   identityRef.current = identity;
@@ -103,7 +106,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   useEffect(() => {
     const drawer = drawerRef.current;
     if (!open || !drawer) return undefined;
-    setReadFailed(false);
+    setFailure(null);
     void countRef.current.reload();
     const focusables = () => Array.from(drawer.querySelectorAll<HTMLElement>('button:not([disabled])'));
     focusables()[0]?.focus();
@@ -126,32 +129,52 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      moveRef.current += 1;
       window.removeEventListener('keydown', onKeyDown);
       if (document.activeElement && document.activeElement !== document.body) return;
       bellRef.current?.focus();
     };
   }, [open, close]);
 
-  /** 사용자가 바뀐 뒤 늦게 끝난 요청은 새 사용자의 화면을 바꾸지 않는다. */
-  const markRead = async (ids: string[], send: (ctx: RequestContext) => Promise<void>) => {
+  /** 읽음으로 바꿨으면 true. 사용자가 바뀐 뒤 늦게 끝난 요청은 새 사용자의 화면을 바꾸지 않는다. */
+  const markRead = async (ids: string[], send: (ctx: RequestContext) => Promise<void>): Promise<boolean> => {
     const sentBy = identityRef.current;
-    setReadFailed(false);
+    setFailure(null);
     try {
       await send(getRequestContext());
-      if (identityRef.current !== sentBy) return;
+      if (identityRef.current !== sentBy) return false;
       setReadIds((prev) => new Set([...prev, ...ids]));
       void countRef.current.reload();
+      return true;
     } catch {
-      if (identityRef.current === sentBy) setReadFailed(true);
+      if (identityRef.current === sentBy) setFailure('notifications.readFailed');
+      return false;
     }
   };
-  const readOne = (id: string) => markRead([id], (ctx) => notificationsApi.markRead(id, ctx));
+  const readOne = (id: string) => markRead([id], (ctx) => notificationsApi.markRead(id, userId, ctx));
 
-  /** 읽음 요청의 결과를 기다리지 않고 옮긴다. 저장하지 않은 초안이 있으면 이동 확인 창이 뜨고, 취소하면 그대로 남는다. */
-  const openTarget = (n: AppNotification) => {
-    if (isUnread(n)) void readOne(n.id);
+  /**
+   * 서버가 아직 이 화면의 사용자라고 확인한 뒤에만 옮긴다. 다른 탭에서 계정이 바뀌었으면 새 사용자의 화면을 열지 않는다.
+   *
+   * 읽음 요청이 그 확인을 겸하고, 이미 읽은 알림이거나 읽음만 실패했으면 수를 물어 확인한다.
+   * 저장하지 않은 초안이 있으면 이동 확인 창이 뜨고, 취소하면 그대로 남는다.
+   */
+  const openTarget = async (n: AppNotification) => {
+    const move = ++moveRef.current;
+    const ctx = getRequestContext();
+    const isCurrent = () => moveRef.current === move && !ctx.signal?.aborted;
+    const read = isUnread(n) && (await readOne(n.id));
     const url = notificationUrl(n);
-    if (!url) return;
+    if (!url || !isCurrent()) return;
+    if (!read) {
+      try {
+        await notificationsApi.unreadCount(userId, ctx);
+      } catch {
+        if (isCurrent()) setFailure('notifications.openFailed');
+        return;
+      }
+      if (!isCurrent()) return;
+    }
     close();
     navigate(url);
   };
@@ -211,15 +234,15 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                   onClick={() => {
                     // 누른 뒤 버튼이 비활성으로 바뀌어도 초점이 목록 밖으로 빠지지 않게 한다.
                     panelRef.current?.focus();
-                    void markRead(items.map((n) => n.id), notificationsApi.markAllRead);
+                    void markRead(items.map((n) => n.id), (ctx) => notificationsApi.markAllRead(userId, ctx));
                   }}
                 >
                   {t('notifications.readAll')}
                 </Button>
               </div>
-              {readFailed && (
+              {failure && (
                 <p role="alert" className="border-b border-[#e0e0e0] px-4 py-2 text-xs text-[#da1e28]">
-                  {t('notifications.readFailed')}
+                  {t(failure)}
                 </p>
               )}
               <div className="flex-1 overflow-y-auto">
@@ -240,7 +263,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                           data-unread={fresh}
                           className={`flex items-start gap-1 border-b border-[#e0e0e0] border-l-[3px] ${fresh ? 'border-l-[#0f62fe] bg-[#edf5ff]' : 'border-l-transparent'}`}
                         >
-                          <button type="button" onClick={() => openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
+                          <button type="button" onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
                             {fresh && <span className="sr-only">{t('notifications.unread')} </span>}
                             {/* 화면이 모르는 분류는 서버의 한국어 문구를 그대로 보여 준다. */}
                             <span lang={categoryKey ? undefined : 'ko'} className={`block text-sm break-words ${fresh ? 'font-semibold' : ''}`}>

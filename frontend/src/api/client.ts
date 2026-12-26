@@ -232,6 +232,25 @@ export async function requestJson<T>(
   return parseJsonOrThrow<T>(res, path);
 }
 
+/**
+ * 알림 전용 요청. 화면에 보이는 사용자의 ID를 함께 보내, 다른 탭에서 계정이 바뀌었으면 서버가 읽거나 바꾸지 않고 401로 끝내게 한다.
+ */
+function fetchNotifications(path: string, userId: string, ctx: RequestContext, method: 'GET' | 'POST'): Promise<Response> {
+  return explainNetworkFailure(
+    fetch(`${API_BASE}${path}`, {
+      method,
+      headers: { ...buildHeaders(ctx, { method }), 'X-Expected-User-Id': userId },
+      credentials: 'same-origin',
+      signal: ctx.signal,
+    }),
+  );
+}
+
+/** 목록과 읽음 처리. 401은 다른 보호 API처럼 바로 만료로 처리한다. */
+export async function requestNotifications<T>(path: string, userId: string, ctx: RequestContext, method: 'GET' | 'POST' = 'GET'): Promise<T> {
+  return parseJsonOrThrow<T>(await fetchNotifications(path, userId, ctx, method), path, () => !ctx.signal?.aborted);
+}
+
 const UNREAD_COUNT_PATH = '/notifications/unread-count';
 const SESSION_CHECK_TIMEOUT_MS = 10_000;
 
@@ -260,14 +279,7 @@ async function isSessionOf(userId: string, signal: AbortSignal | undefined): Pro
  * 세션이 끝났거나 확인하지 못하면 다른 보호 API의 401처럼 만료로 처리한다. 그사이 취소됐거나 사용자가 바뀌었으면 알리지 않는다.
  */
 export async function requestUnreadCount<T>(userId: string, ctx: RequestContext): Promise<T> {
-  const res = await explainNetworkFailure(
-    fetch(`${API_BASE}${UNREAD_COUNT_PATH}`, {
-      method: 'GET',
-      headers: buildHeaders(ctx),
-      credentials: 'same-origin',
-      signal: ctx.signal,
-    }),
-  );
+  const res = await fetchNotifications(UNREAD_COUNT_PATH, userId, ctx, 'GET');
   // 데모 사용자에게는 끝낼 로그인 세션이 없다.
   const confirmed = res.status === 401 && !ctx.demoUser && !ctx.signal?.aborted && (await isSessionOf(userId, ctx.signal));
   return parseJsonOrThrow<T>(res, UNREAD_COUNT_PATH, () => !confirmed && !ctx.signal?.aborted);

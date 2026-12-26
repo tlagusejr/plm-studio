@@ -80,6 +80,7 @@ export const enMessages: Record<MessageKey, string> = {
   'notifications.loading': 'Loading notifications...',
   'notifications.loadFailed': 'Couldn’t load notifications. Try opening them again later.',
   'notifications.readFailed': 'Couldn’t mark as read. Please try again.',
+  'notifications.openFailed': 'Couldn’t confirm your sign-in, so the item wasn’t opened. Please try again.',
   'notifications.category.APPROVAL_REQUESTED': 'Your approval is requested',
   'notifications.category.APPROVAL_APPROVED': 'Your request was approved',
   'notifications.category.APPROVAL_REJECTED': 'Your request was rejected',

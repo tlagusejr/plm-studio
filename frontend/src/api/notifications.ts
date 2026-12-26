@@ -1,5 +1,5 @@
 import { bomUrl, documentUrl, ecnUrl, ecoUrl, ecrUrl, partUrl } from '../features/pdm/common/pdmLinks';
-import { requestJson, requestUnreadCount, type RequestContext } from './client';
+import { requestNotifications, requestUnreadCount, type RequestContext } from './client';
 
 /** 계약은 docs/common/notifications.yaml이다. */
 export interface AppNotification {
@@ -18,10 +18,11 @@ export interface AppNotification {
 
 const LIST_LIMIT = 50;
 
+/** [userId]는 화면에 보이는 사용자다. 로그인한 사용자가 다르면 서버가 거절한다. */
 export const notificationsApi = {
   /** 최신순. 응답에 목록이 없으면 빈 목록으로 본다. */
-  async list(ctx: RequestContext): Promise<AppNotification[]> {
-    const res = await requestJson<{ items?: AppNotification[] } | undefined>(`/notifications?limit=${LIST_LIMIT}`, { ctx });
+  async list(userId: string, ctx: RequestContext): Promise<AppNotification[]> {
+    const res = await requestNotifications<{ items?: AppNotification[] } | undefined>(`/notifications?limit=${LIST_LIMIT}`, userId, ctx);
     return Array.isArray(res?.items) ? res.items : [];
   },
   /** 응답에 수가 없으면 0으로 본다. */
@@ -29,11 +30,11 @@ export const notificationsApi = {
     const res = await requestUnreadCount<{ count?: number } | undefined>(userId, ctx);
     return typeof res?.count === 'number' && res.count > 0 ? res.count : 0;
   },
-  markRead(id: string, ctx: RequestContext): Promise<void> {
-    return requestJson<void>(`/notifications/${encodeURIComponent(id)}/read`, { method: 'POST', ctx });
+  markRead(id: string, userId: string, ctx: RequestContext): Promise<void> {
+    return requestNotifications<void>(`/notifications/${encodeURIComponent(id)}/read`, userId, ctx, 'POST');
   },
-  markAllRead(ctx: RequestContext): Promise<void> {
-    return requestJson<void>('/notifications/read-all', { method: 'POST', ctx });
+  markAllRead(userId: string, ctx: RequestContext): Promise<void> {
+    return requestNotifications<void>('/notifications/read-all', userId, ctx, 'POST');
   },
 };
 
