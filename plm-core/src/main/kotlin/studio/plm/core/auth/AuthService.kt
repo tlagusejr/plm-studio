@@ -416,6 +416,7 @@ class AuthService(
         const val ACTION_LOGIN_FAILED = "AUTH_LOGIN_FAILED"
         const val ACTION_LOGOUT = "AUTH_LOGOUT"
         const val ACTION_PASSWORD_CHANGED = "AUTH_PASSWORD_CHANGED"
+        const val ACTION_INITIAL_PASSWORD_SET = "AUTH_INITIAL_PASSWORD_SET"
         const val ACTION_PASSWORD_RESET = "AUTH_PASSWORD_RESET"
         private const val ANONYMOUS_ACTOR = "ANONYMOUS"
         private const val LAST_SEEN_TOUCH_INTERVAL_SECONDS = 300L

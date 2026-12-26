@@ -13,12 +13,13 @@ const LOGIN_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const UserCreateModal: React.FC<{
   /** 비활성 login과 겹쳤는지 알려 주는 데 쓴다. */
   users: AdminUser[];
+  demoAvailable: boolean;
   pending: boolean;
   error: unknown;
   onCreate: (payload: AdminUserCreate) => void;
   onDismissError: () => void;
   onClose: () => void;
-}> = ({ users, pending, error, onCreate, onDismissError, onClose }) => {
+}> = ({ users, demoAvailable, pending, error, onCreate, onDismissError, onClose }) => {
   const [login, setLogin] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<SystemRole>('USER');
@@ -137,12 +138,15 @@ export const UserCreateModal: React.FC<{
             autoComplete="new-password"
             value={initialPassword}
             onChange={(e) => setInitialPassword(e.target.value)}
-            placeholder="비워 두면 비밀번호 없이 생성합니다"
+            aria-describedby="admin-create-password-help"
+            disabled={pending}
             className="carbon-input"
           />
-          <p className="text-[11px] text-[#525252] mt-1">
-            입력하면 첫 로그인 시 비밀번호 변경 안내가 표시됩니다.
-          </p>
+          <div id="admin-create-password-help" className="mt-2 space-y-1 text-xs leading-5 text-[#525252]">
+            <p>계정만 먼저 만들려면 비워 두세요. 관리자가 사용자 목록에서 ‘비밀번호 초기화’로 설정하기 전까지는 비밀번호로 로그인할 수 없습니다.</p>
+            <p>지금 설정하면 첫 로그인 때 사용자가 직접 비밀번호를 변경하도록 안내합니다.</p>
+            {demoAvailable && <p>데모 모드에서는 비밀번호 없이 사용자를 전환할 수 있습니다.</p>}
+          </div>
         </div>
         {role === 'ADMIN' && <AdminGrantConfirm checked={grantConfirmed} onChange={setGrantConfirmed} />}
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
