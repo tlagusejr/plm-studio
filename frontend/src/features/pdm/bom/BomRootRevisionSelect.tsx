@@ -58,11 +58,14 @@ export function BomRootRevisionSelect({
         ) : unavailable ? (
           <>기존 {currentLabel} · {status === 'error' ? '개정 목록을 불러오지 못했습니다.' : '개정 목록이 비어 있습니다.'}</>
         ) : latest.revisionId !== currentId ? (
-          <>기존 {currentLabel} · 최신 {label(latest)}. 선택한 루트가 미발행 상태라면 BOM과 같은 ECO에 넣으세요.</>
+          <>기존 {currentLabel} · 최신 {label(latest)}.</>
         ) : selected && !invalid && selected.revisionId !== currentId ? (
           <>기존 루트(최신) {currentLabel} · 선택한 루트 {label(selected)}</>
         ) : (
           <>기존 {currentLabel} · 최신 개정입니다.</>
+        )}
+        {!loading && !unavailable && !invalid && (
+          <p>발행된 루트 개정을 선택하거나 최신 작성 중 개정을 선택해 BOM과 같은 ECO에 넣으세요.</p>
         )}
         {!loading && invalid && selected && (
           <p className="text-[#da1e28]">

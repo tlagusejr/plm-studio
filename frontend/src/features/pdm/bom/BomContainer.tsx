@@ -202,6 +202,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const snapshot = data ? { value: toDraftValue(data.detail), version: data.detailScopeVersion } : null;
   const draft = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot });
+  const onLateScopeChange = () => {
+    void dataQuery.reload();
+    void revisionsQuery.reload();
+    onListChanged();
+  };
   const save = useScopedMutation<BomSaveInput, BomSaved>({
     scopeId: scoped.id,
     targetId,
@@ -214,15 +219,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       const { result, scopeVersion } = await pdmApi.putBom(scoped.id, bomId, input.body, version, ctx);
       return { detail: result, scopeVersion, createdLines: null };
     },
-    onLateScopeChange: () => {
-      void dataQuery.reload();
-      void revisionsQuery.reload();
-      onListChanged();
-    },
+    onLateScopeChange,
   });
   const revisionMutation = useScopedMutation<BomRevisionCreate, PdmWriteResponse<BomDetail>>({
     scopeId: scoped.id,
     targetId: `bom-revision:${targetId}`,
+    onLateScopeChange,
     send: (payload, version, ctx) => pdmApi.createBomRevision(scoped.id, bomId, payload, version, ctx),
   });
 
