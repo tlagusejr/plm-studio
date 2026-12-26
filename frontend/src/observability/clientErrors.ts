@@ -1,11 +1,11 @@
 export const kinds = {
-  JS: '자바스크립트 실행 오류',
-  PROMISE: '처리되지 않은 Promise 거부',
-  REACT: '화면 렌더링 실패',
-  CHUNK: '화면 코드 로드 실패',
-  RESOURCE: '리소스 로드 실패',
-  API_5XX: '서버 요청 오류',
-  NETWORK: '네트워크 연결 실패',
+  JS: 'client.JS',
+  PROMISE: 'client.PROMISE',
+  REACT: 'client.REACT',
+  CHUNK: 'client.CHUNK',
+  RESOURCE: 'client.RESOURCE',
+  API_5XX: 'client.API_5XX',
+  NETWORK: 'client.NETWORK',
 } as const;
 type Kind = keyof typeof kinds;
 const names = ['Error', 'TypeError', 'ReferenceError', 'RangeError', 'SyntaxError', 'URIError', 'EvalError'] as const;
@@ -122,14 +122,21 @@ export function reportRenderError(reason: unknown) {
   capture?.('REACT', { reason });
 }
 
-export function listenForClientErrors(send: Transport, ignore: (reason: unknown) => boolean, signal?: AbortSignal) {
+export function listenForClientErrors(
+  send: Transport, ignore: (reason: unknown) => boolean, signal?: AbortSignal, canSend = () => true,
+) {
   const seen = new Map<string, number>();
   const pending: { body: string; at: number }[] = [];
   const chunks = new WeakSet<object>();
   let expiry: number | undefined;
 
   function deliver(body: string) {
-    if (signal?.aborted || !reserveSend()) return;
+    try {
+      if (signal?.aborted || !canSend() || !reserveSend()) return;
+    } catch {
+      // 쿠키를 읽을 수 없으면 재연결된 대기분도 전송하지 않는다.
+      return;
+    }
     void send(body).catch(() => { /* 보고 요청은 재보고하거나 업무 세션에 전달하지 않는다. */ });
   }
 

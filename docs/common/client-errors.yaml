@@ -27,6 +27,7 @@ paths:
         '400': {$ref: '#/components/responses/Invalid'}
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SessionConflict'}
         '413': {description: 8192바이트 초과. 본문 없음}
         '429':
           description: 요청 한도 초과. 본문 없음
@@ -55,6 +56,7 @@ paths:
         '400': {$ref: '#/components/responses/Invalid'}
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SessionConflict'}
 components:
   securitySchemes:
     session: {type: apiKey, in: cookie, name: PLM_SESSION}
@@ -68,6 +70,11 @@ components:
           schema: {$ref: '../openapi.yaml#/components/schemas/Error'}
     Unauthenticated:
       description: UNAUTHENTICATED
+      content:
+        application/json:
+          schema: {$ref: '../openapi.yaml#/components/schemas/Error'}
+    SessionConflict:
+      description: LOCK_CONFLICT (세션의 마지막 사용 시각 갱신 중 잠금 경합)
       content:
         application/json:
           schema: {$ref: '../openapi.yaml#/components/schemas/Error'}

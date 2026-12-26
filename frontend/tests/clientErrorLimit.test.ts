@@ -62,3 +62,37 @@ it.each(['{', '{}', '["SyntheticMarker"]', '[1e99]', JSON.stringify(Array(21).fi
     expect(sessionStorage.getItem(key)).toBe(JSON.stringify([Date.now()]));
   },
 );
+
+it('다른 탭에서 로그인 교체 시 대기분을 버리고 409와 연결 실패를 포함해 실제 전송 20회만 센다', async () => {
+  vi.resetModules();
+  const { startClientErrorReporting, setUnauthenticatedListener } = await import('../src/api/client');
+  const logout = vi.fn();
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 409 }))
+    .mockRejectedValueOnce(new TypeError('SyntheticMarker'));
+  vi.stubGlobal('fetch', fetch);
+  setUnauthenticatedListener(logout);
+  try {
+    document.cookie = 'PLM_CSRF=' + crypto.randomUUID() + '; path=/';
+    stop = startClientErrorReporting({});
+    trigger(1);
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    trigger(2);
+    document.cookie = 'PLM_CSRF=' + crypto.randomUUID() + '; path=/';
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    stop?.();
+    stop = startClientErrorReporting({});
+    for (let i = 3; i <= 21; i++) trigger(i);
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(20);
+    trigger(22);
+    expect(fetch).toHaveBeenCalledTimes(20);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body).line)).not.toContain(2);
+    expect(logout).not.toHaveBeenCalled();
+  } finally {
+    setUnauthenticatedListener(null);
+    document.cookie = 'PLM_CSRF=; Max-Age=0; path=/';
+    vi.unstubAllGlobals();
+  }
+});

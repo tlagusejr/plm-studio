@@ -157,13 +157,12 @@ export function startClientErrorReporting(ctx: RequestContext) {
   const csrf = readCookie(CSRF_COOKIE_NAME);
   if ((!ctx.demoUser && !csrf) || ctx.signal?.aborted) return;
   return listenForClientErrors(async (body) => {
-    if (readCookie(CSRF_COOKIE_NAME) !== csrf) return;
     const headers = buildHeaders(ctx, { method: 'POST', contentType: 'application/json' });
     await fetch(`${API_BASE}/client-errors`, {
       method: 'POST', body, headers, credentials: 'same-origin', mode: 'same-origin',
       redirect: 'error', referrerPolicy: 'no-referrer', signal: ctx.signal,
     });
-  }, (reason) => reason instanceof ApiError || isAbortError(reason), ctx.signal);
+  }, (reason) => reason instanceof ApiError || isAbortError(reason), ctx.signal, () => readCookie(CSRF_COOKIE_NAME) === csrf);
 }
 
 type ApiObserver = ReturnType<typeof observeApi>;

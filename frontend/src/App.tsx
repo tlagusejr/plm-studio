@@ -86,20 +86,27 @@ const AppContent: React.FC = () => {
 };
 
 /** UnsavedChangesProvider는 첫 렌더에 마운트되어 BrowserRouter보다 먼저 popstate 리스너를 등록해야 한다. */
+const LocalizedRoutes: React.FC = () => {
+  const { locale } = useI18n();
+  return (
+    <ClientErrorBoundary locale={locale}>
+      <UnsavedChangesProvider>
+        <AppContent />
+      </UnsavedChangesProvider>
+    </ClientErrorBoundary>
+  );
+};
+
 export const AppRoutes: React.FC = () => (
   <I18nProvider>
-    <UnsavedChangesProvider>
-      <AppContent />
-    </UnsavedChangesProvider>
+    <LocalizedRoutes />
   </I18nProvider>
 );
 
 export const App: React.FC = () => (
   <SessionProvider>
     <ClientErrorSession />
-    <ClientErrorBoundary>
-      <AppRoutes />
-    </ClientErrorBoundary>
+    <AppRoutes />
   </SessionProvider>
 );
 
