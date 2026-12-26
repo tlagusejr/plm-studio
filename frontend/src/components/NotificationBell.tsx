@@ -91,7 +91,22 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
       });
     },
   });
-  const list = useScopedQuery({ scopeId: null, targetId: 'notifications', enabled: ready && open, load: (ctx) => notificationsApi.list(userId, ctx) });
+  // 이동하지 못해 목록을 다시 열 때 알릴 까닭과 마지막으로 받은 목록.
+  const reopenedWithRef = useRef<Failure | null>(null);
+  const receivedRef = useRef<{ userId: string; items: AppNotification[] } | null>(null);
+  const list = useScopedQuery({
+    scopeId: null,
+    targetId: 'notifications',
+    enabled: ready && open,
+    load: async (ctx) => {
+      const received = receivedRef.current;
+      // 스스로 다시 연 목록은 조회하지 않는다. 그사이 로그아웃했으면 401로 화면과 초안이 사라진다.
+      if (reopenedWithRef.current && received?.userId === userId) return received.items;
+      const items = await notificationsApi.list(userId, ctx);
+      receivedRef.current = { userId, items };
+      return items;
+    },
+  });
   // 읽음 요청이 끝난 알림. 목록을 다시 받기 전에도 읽은 것으로 보여 준다.
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -99,7 +114,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const moveRef = useRef<{ cancel: (reason: Failure | null) => void } | null>(null);
   const [opening, setOpening] = useState<object | null>(null);
   const [slow, setSlow] = useState(false);
-  const reopenedWithRef = useRef<Failure | null>(null);
+  // 다른 창의 로그인 변경으로 이동을 취소했다는 안내. 목록은 열지 않고 벨 아래에 보여 준다.
+  const [canceled, setCanceled] = useState(false);
   const { confirmLeave, hasUnsaved, untilNextNavigation } = useUnsavedChanges();
   const identity = `${sessionEpoch}:${currentLogin}`;
   const identityRef = useRef(identity);
@@ -130,6 +146,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   useEffect(() => setReadIds(new Set()), [identity]);
   // 사용자가 바뀌거나 다른 화면으로 옮기면 닫는다. 읽은 표시는 다시 열어 새 목록을 받을 때까지 남긴다.
   useEffect(close, [identity, location.pathname, close]);
+  useEffect(() => setCanceled(false), [identity, location.pathname, open]);
 
   const countRef = useRef(count);
   countRef.current = count;
@@ -164,9 +181,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   useEffect(() => {
     const drawer = drawerRef.current;
     if (!open || !drawer) return undefined;
-    setFailure(reopenedWithRef.current);
+    const reopenedWith = reopenedWithRef.current;
     reopenedWithRef.current = null;
-    void countRef.current.reload();
+    setFailure(reopenedWith);
+    if (!reopenedWith) void countRef.current.reload();
     const focusables = () => Array.from(drawer.querySelectorAll<HTMLElement>('button:not([disabled])'));
     focusables()[0]?.focus();
 
@@ -198,12 +216,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   /** 읽음으로 바꿨으면 true. 사용자가 바뀐 뒤 늦게 끝난 요청은 새 사용자의 화면을 바꾸지 않는다. */
   const markRead = async (ids: string[], send: (ctx: RequestContext) => Promise<void>, move?: AbortSignal): Promise<boolean> => {
     const sentBy = identityRef.current;
+    const left = leftRef.current;
     setFailure(null);
     try {
       await send(getRequestContext());
       if (identityRef.current !== sentBy) return false;
       setReadIds((prev) => new Set([...prev, ...ids]));
-      void countRef.current.reload();
+      // 기다리는 동안 창을 떠났거나 로그인 상태가 바뀌었으면 돌아올 때나 목록을 열 때 다시 읽는다.
+      if (leftRef.current === left) void countRef.current.reload();
       return true;
     } catch {
       if (!move?.aborted && identityRef.current === sentBy) setFailure('notifications.readFailed');
@@ -303,10 +323,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     close();
     // 저장하지 않은 초안이 있으면 묻는다. 묻는 동안 계정이 바뀔 수 있어 새로 확인하고, 실패하면 초안을 둔 채 목록에서 알린다.
     confirmLeave(() => navigate(url), async (signal) => {
+      const accountChanges = accountChangesRef.current;
       const result = await confirmUser(ctx, async () => false, signal);
       if (!signal.aborted && result !== 'ok' && result !== 'stopped') {
-        reopenedWithRef.current = result;
-        onOpenChange(true);
+        if (accountChangesRef.current !== accountChanges) setCanceled(true);
+        else {
+          reopenedWithRef.current = result;
+          onOpenChange(true);
+        }
       }
       if (result === 'ok') cancelMove();
       return result === 'ok';
@@ -337,6 +361,29 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
           </span>
         )}
       </button>
+      {canceled &&
+        createPortal(
+          <div
+            role="alert"
+            lang={locale}
+            data-testid="notification-canceled"
+            className="fixed right-2.5 top-14 z-30 flex w-96 max-w-[calc(100vw-1.25rem)] items-start gap-2 border border-[#e0e0e0] border-l-[3px] border-l-[#da1e28] bg-white px-4 py-3 text-xs text-[#161616]"
+          >
+            <p className="min-w-0 flex-1 break-words">{t('notifications.moveCanceled')}</p>
+            <button
+              type="button"
+              aria-label={t('notifications.dismiss')}
+              onClick={() => {
+                bellRef.current?.focus();
+                setCanceled(false);
+              }}
+              className="shrink-0 p-1 hover:bg-[#e0e0e0]"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>,
+          document.body,
+        )}
       {open &&
         createPortal(
           <div

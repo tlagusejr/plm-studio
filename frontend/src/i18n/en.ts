@@ -110,6 +110,7 @@ export const enMessages: Record<MessageKey, string> = {
   'notifications.loadFailed': 'Couldn’t load notifications. Try opening them again later.',
   'notifications.readFailed': 'Couldn’t mark as read. Please try again.',
   'notifications.moveCanceled': 'You left this window or the sign-in changed in another one, so the item wasn’t opened. Select the notification again.',
+  'notifications.dismiss': 'Dismiss message',
   'notifications.opening': 'Opening the notification...',
   'notifications.cancelOpen': 'Cancel',
   'notifications.openFailed': 'Couldn’t confirm your sign-in, so the item wasn’t opened. Please try again.',

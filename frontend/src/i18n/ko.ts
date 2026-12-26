@@ -109,6 +109,7 @@ export const koMessages = {
   'notifications.loadFailed': '알림을 불러오지 못했습니다. 잠시 후 다시 여세요.',
   'notifications.readFailed': '읽음으로 바꾸지 못했습니다. 다시 시도하세요.',
   'notifications.moveCanceled': '창을 옮겼거나 다른 창에서 로그인 상태가 바뀌어 이동을 취소했습니다. 알림을 다시 누르세요.',
+  'notifications.dismiss': '안내 닫기',
   'notifications.opening': '알림을 여는 중입니다...',
   'notifications.cancelOpen': '열기 취소',
   'notifications.openFailed': '로그인 상태를 확인하지 못해 이동하지 않았습니다. 다시 시도하세요.',
