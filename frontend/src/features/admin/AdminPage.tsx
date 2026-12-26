@@ -5,6 +5,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState } from '../../components/
 import { useSession } from '../../context/SessionContext';
 import { AdminAuditPage } from './AdminAuditPage';
 import { AdminCachePage } from './AdminCachePage';
+import { AdminCodesPage } from './AdminCodesPage';
 import { AdminMonitoringPage } from './AdminMonitoringPage';
 import { UsersPage } from './UsersPage';
 
@@ -13,13 +14,14 @@ const TABS = [
   { to: '/admin/audit', label: '변경 기록' },
   { to: '/admin/monitoring', label: '운영·모니터링' },
   { to: '/admin/cache', label: '캐시 관리' },
+  { to: '/admin/codes', label: '공통 코드' },
 ];
 
 /**
  * 관리자 화면의 접근 확인과 탭. 지금 로그인한 사용자가 ADMIN이라고 확인된 뒤에만 아래 화면을 그린다.
  * 관리자 API는 아래 화면만 부르므로, 확인 전이나 ADMIN이 아닐 때는 요청이 나가지 않는다.
  */
-export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cache' }> = ({ tab }) => {
+export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cache' | 'codes' }> = ({ tab }) => {
   const { currentUser, currentLogin, sessionEpoch, meError, refreshMe } = useSession();
   // 로그인 이름이 다르면 아직 이전 사용자의 /me다.
   const me = currentUser?.login.toLowerCase() === currentLogin.toLowerCase() ? currentUser : null;
@@ -65,13 +67,13 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
   } else if (me) {
     content = (
       <>
-        <nav aria-label="관리자 화면" className="flex border-b border-[#e0e0e0]">
+        <nav aria-label="관리자 화면" className="flex flex-wrap border-b border-[#e0e0e0]">
           {TABS.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               className={({ isActive }) =>
-                `px-4 py-2.5 text-sm border-b-2 ${
+                `whitespace-nowrap px-3 sm:px-4 py-2.5 text-sm border-b-2 ${
                   isActive
                     ? 'border-[#0f62fe] text-[#161616] font-semibold'
                     : 'border-transparent text-[#525252] hover:text-[#161616] hover:bg-[#f4f4f4]'
@@ -88,6 +90,8 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
           <AdminAuditPage onForbidden={deny} />
         ) : tab === 'monitoring' ? (
           <AdminMonitoringPage onForbidden={deny} />
+        ) : tab === 'codes' ? (
+          <AdminCodesPage key={visit} onForbidden={deny} />
         ) : (
           <AdminCachePage onForbidden={deny} />
         )}

@@ -11,7 +11,19 @@ import { useForbidden } from './useForbidden';
 const roleLabel = (role: string | null): string =>
   role === 'ADMIN' || role === 'USER' ? SYSTEM_ROLE_LABELS[role] : (role ?? '—');
 
+const CODE_ACTIONS: Record<string, string> = {
+  CODE_GROUP_CREATED: '코드 그룹 추가',
+  CODE_GROUP_UPDATED: '코드 그룹 수정',
+  CODE_GROUP_DEACTIVATED: '코드 그룹 비활성화',
+  CODE_GROUP_REACTIVATED: '코드 그룹 재활성화',
+  CODE_ITEM_CREATED: '코드 항목 추가',
+  CODE_ITEM_UPDATED: '코드 항목 수정',
+  CODE_ITEM_DEACTIVATED: '코드 항목 비활성화',
+  CODE_ITEM_REACTIVATED: '코드 항목 재활성화',
+};
+
 function describe({ action, beforeState, afterState }: Audit): string {
+  if (Object.hasOwn(CODE_ACTIONS, action)) return CODE_ACTIONS[action];
   switch (action) {
     case 'USER_CREATED': {
       const created = /^login=(.*), role=(.*)$/.exec(afterState ?? '');
@@ -53,6 +65,10 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     return user ? `${user.displayName} (${user.login})` : userDisplayName(userId);
   };
   const targetOf = (audit: Audit) => {
+    if (audit.subjectRef.entityType === 'CODE_GROUP') return `코드 그룹 (${audit.subjectRef.entityId})`;
+    if (audit.subjectRef.entityType === 'CODE_ITEM') {
+      return `코드 항목 (${audit.afterState?.split(',')[0] || audit.subjectRef.entityId})`;
+    }
     if (audit.subjectRef.entityType === 'CACHE') {
       return audit.subjectRef.entityId === 'ALL' ? '캐시 전체 (ALL)' : `캐시 (${audit.subjectRef.entityId})`;
     }
