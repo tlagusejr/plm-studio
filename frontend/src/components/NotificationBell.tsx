@@ -78,24 +78,35 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   // 창을 떠나거나 다른 탭에서 로그인 상태가 바뀐 횟수. 그 전에 보낸 확인은 지금 사용자의 확인으로 쓰지 않는다.
   const leftRef = useRef(0);
   const accountChangesRef = useRef(0);
-  const countSentRef = useRef<{ left: number } | null>(null);
+  type CountRequest = { left: number; panel: HTMLDivElement | null };
+  const countSentRef = useRef<CountRequest | null>(null);
+  const skipListOnceRef = useRef(false);
+  const [listAttempt, setListAttempt] = useState(0);
   const count = useScopedQuery({
     scopeId: null,
     targetId: 'notification-count',
     enabled: ready,
-    load: (ctx) => {
-      const sent = { left: leftRef.current };
+    load: async (ctx) => {
+      const mark = loginMark();
+      const sent: CountRequest = { left: leftRef.current, panel: null };
       countSentRef.current = sent;
-      return notificationsApi.unreadCount(userId, ctx).finally(() => {
+      try {
+        const value = await notificationsApi.unreadCount(userId, ctx);
+        // 활성화 때 수로 사용자를 확인한 뒤, 그때 열려 있던 목록만 새로 받는다.
+        if (sent.panel && sent.panel === panelRef.current && countSentRef.current === sent &&
+            sent.left === leftRef.current && !ctx.signal?.aborted && loginMark() === mark && !moveRef.current) {
+          setListAttempt((attempt) => attempt + 1);
+        }
+        return value;
+      } finally {
         if (countSentRef.current === sent) countSentRef.current = null;
-      });
+      }
     },
   });
   // 이동하지 못해 목록을 다시 열 때 알릴 까닭과 마지막으로 받은 목록.
   const reopenedWithRef = useRef<Failure | null>(null);
   const receivedRef = useRef<{ userId: string; items: AppNotification[] } | null>(null);
-  // 실패 후 다시 시도하는 동안에는 이전 목록이 다시 나타나지 않게 한다.
-  const [listAttempt, setListAttempt] = useState(0);
+
   const list = useScopedQuery({
     scopeId: null,
     targetId: `notifications-${listAttempt}`,
@@ -105,7 +116,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
       // 스스로 다시 연 목록은 조회하지 않는다. 그사이 로그아웃했으면 401로 화면과 초안이 사라진다.
       if (reopenedWithRef.current && received?.userId === userId) return received.items;
       const items = await notificationsApi.list(userId, ctx);
-      receivedRef.current = { userId, items };
+      if (!ctx.signal?.aborted) receivedRef.current = { userId, items };
       return items;
     },
   });
@@ -126,11 +137,20 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const unread = count.error ? 0 : (count.data ?? 0);
   const badge = unread > 99 ? '99+' : String(unread);
   const listFailed = list.status === 'error';
-  const items = listFailed ? [] : (list.data ?? []);
+  const refreshing = list.status === 'refreshing' || list.status === 'loading';
+  const checking = count.status === 'refreshing' && !!countSentRef.current?.panel;
+  const actionsBlocked = list.status !== 'ready' || checking;
+  // 다시 열 때 이전 응답에서 확실한 것은 이 창에서 읽음을 마친 행뿐이다.
+  const items = listFailed ? [] : (list.data ?? []).filter((item) => !refreshing || readIds.has(item.id));
   const isUnread = (n: AppNotification) => n.readAt === null && !readIds.has(n.id);
+
+  const countLabel = refreshing || count.status === 'refreshing'
+    ? t('notifications.refreshing')
+    : unread > 0 ? t('notifications.unreadCount', { count: badge }) : t('notifications.noUnread');
 
   const close = useCallback(() => {
     reopenedWithRef.current = null;
+    skipListOnceRef.current = false;
     onOpenChange(false);
   }, [onOpenChange]);
 
@@ -140,6 +160,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     moveRef.current = null;
     move.cancel(reason);
     setOpening(null);
+    if (reason === 'notifications.moveCanceled') skipListOnceRef.current = true;
     if (reason) setFailure(reason);
   }, []);
   useEffect(() => {
@@ -167,7 +188,18 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     // 탭을 되찾으면 두 사건이 이어서 온다. 떠난 뒤에 보낸 조회가 아직 있으면 그 결과를 쓴다.
     const refresh = () => {
       cancelMove('notifications.moveCanceled');
-      if (countSentRef.current?.left !== leftRef.current) void countRef.current.reload();
+      if (countSentRef.current?.left === leftRef.current) return;
+      void countRef.current.reload();
+      // 이동 취소 직후에는 기존처럼 수만 확인한다. 신호만 받은 경우에도 목록을 열지 않는다.
+      const panel = panelRef.current;
+      if (panel && countSentRef.current && !skipListOnceRef.current && !reopenedWithRef.current) {
+        countSentRef.current.panel = panel;
+        // 갱신으로 비활성화되거나 사라질 버튼에 초점을 남기지 않는다.
+        if (panel.contains(document.activeElement) && document.activeElement?.closest('li, [data-testid="notification-read-all"]')) {
+          panel.focus();
+        }
+      }
+      skipListOnceRef.current = false;
     };
     const onVisibility = () => (document.visibilityState === 'hidden' ? leave() : refresh());
     window.addEventListener('blur', leave);
@@ -427,13 +459,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
               </div>
               <div className="flex items-center justify-between gap-2 border-b border-[#e0e0e0] px-4 py-2">
                 <p role="status" className="text-xs text-[#525252]">
-                  {unread > 0 ? t('notifications.unreadCount', { count: badge }) : t('notifications.noUnread')}
+                  {countLabel}
                 </p>
                 <Button
                   variant="tertiary"
                   size="sm"
                   data-testid="notification-read-all"
-                  disabled={list.status !== 'ready' || (unread === 0 && !items.some(isUnread))}
+                  disabled={actionsBlocked || (unread === 0 && !items.some(isUnread))}
                   onClick={() => {
                     // 누른 뒤 버튼이 비활성으로 바뀌어도 초점이 목록 밖으로 빠지지 않게 한다.
                     panelRef.current?.focus();
@@ -483,7 +515,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                   </div>
                 ) : items.length === 0 ? (
                   <p className="px-4 py-8 text-center text-sm text-[#525252]">
-                    {t(list.data ? 'notifications.empty' : 'notifications.loading')}
+                    {t(refreshing ? 'notifications.loading' : 'notifications.empty')}
                   </p>
                 ) : (
                   <ul>
@@ -498,7 +530,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                           data-unread={fresh}
                           className={`flex items-start gap-1 border-b border-[#e0e0e0] border-l-[3px] ${fresh ? 'border-l-[#0f62fe] bg-[#edf5ff]' : 'border-l-transparent'}`}
                         >
-                          <button type="button" disabled={list.status !== 'ready'} onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
+                          <button type="button" disabled={actionsBlocked} onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
                             {fresh && <span className="sr-only">{t('notifications.unread')} </span>}
                             {/* 화면이 모르는 분류는 서버의 한국어 문구를 그대로 보여 준다. */}
                             <span lang={categoryKey ? undefined : 'ko'} className={`block text-sm break-words ${fresh ? 'font-semibold' : ''}`}>
@@ -513,7 +545,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                             <button
                               type="button"
                               data-testid="notification-read"
-                              disabled={list.status !== 'ready'}
+                              disabled={actionsBlocked}
                               onClick={(e) => {
                                 e.currentTarget.closest('li')?.querySelector('button')?.focus();
                                 void readOne(n.id);
