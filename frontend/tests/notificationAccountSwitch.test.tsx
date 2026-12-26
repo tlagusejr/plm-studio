@@ -49,6 +49,8 @@ function openTab({ demo = false, start = '/projects' } = {}) {
     broken: undefined as ((call: string) => Response | undefined) | undefined,
   };
   const calls: string[] = [];
+  /** 응답까지 끝난 요청. */
+  const answers: string[] = [];
   const sentUsers: (string | null)[] = [];
   const reply = (req: MockRequest, call: string): Response | undefined => {
     if (req.apiPath === '/auth/login') {
@@ -83,6 +85,7 @@ function openTab({ demo = false, start = '/projects' } = {}) {
       const res = reply(req, call);
       await browser.delay?.(call);
       if (req.signal?.aborted) throw new DOMException('취소', 'AbortError');
+      answers.push(call);
       return res;
     },
     { users: false },
@@ -93,10 +96,10 @@ function openTab({ demo = false, start = '/projects' } = {}) {
       <Where />
     </MemoryRouter>,
   );
-  return { browser, calls, sentUsers, user: userEvent.setup() };
+  return { browser, calls, answers, sentUsers, user: userEvent.setup() };
 }
 
-const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 20)));
+const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 50)));
 const badge = (text: string) => waitFor(() => expect(screen.getByTestId('notification-badge')).toHaveTextContent(text));
 const activate = () => act(async () => void fireEvent.focus(window));
 const openDrawer = async (user: ReturnType<typeof userEvent.setup>, count: number) => {
@@ -256,7 +259,10 @@ describe('다른 탭에서 계정을 바꾼 뒤 이전 탭의 알림', () => {
     for (const back of ['qa', 'director']) {
       tab.browser.cookie = back;
       tab.browser.cookie = 'pm';
+      const answered = tab.answers.length;
       await activate();
+      await waitFor(() => expect(tab.answers.slice(answered)).toEqual([COUNT]));
+      await settle();
       await badge('1');
       expect(screen.queryByTestId('auth-expired-notice')).not.toBeInTheDocument();
     }
@@ -301,7 +307,7 @@ describe('정상 사용', () => {
     await openDrawer(tab.user, 1);
     tab.browser.broken = () => apiErrorResponse(500, 'INTERNAL_ERROR');
     await tab.user.click(firstNotice());
-    expect(await screen.findByRole('alert')).toHaveTextContent('이동하지 않았습니다');
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('이동하지 않았습니다'));
     expect(screen.getByTestId('where')).toHaveTextContent('/projects');
     tab.browser.broken = undefined;
     await tab.user.click(firstNotice());
@@ -311,7 +317,7 @@ describe('정상 사용', () => {
   it('확인을 기다리는 동안 목록을 닫으면 옮기지 않고, 다른 알림을 누르면 마지막 것만 연다', async () => {
     const tab = openTab();
     tab.browser.boxes.pm.push(notice('x2'));
-    await badge(/* 처음 조회 */ '2');
+    await badge('2');
     await openDrawer(tab.user, 2);
     let slow = deferred();
     tab.browser.delay = (call) => (call.startsWith('POST') ? slow.promise : undefined);

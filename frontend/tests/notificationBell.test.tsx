@@ -90,6 +90,8 @@ const badge = (text: string) => waitFor(() => expect(screen.getByTestId('notific
 const noBadge = () => expect(screen.queryByTestId('notification-badge')).not.toBeInTheDocument();
 const drawer = () => screen.getByTestId('notification-drawer');
 const closed = () => expect(screen.queryByTestId('notification-drawer')).not.toBeInTheDocument();
+/** 알림을 누르면 사용자를 확인한 뒤 목록을 닫고 옮긴다. */
+const moved = () => waitFor(closed);
 
 describe('이동 주소', () => {
   const target = (category: string, targetModule: string, targetType: string) =>
@@ -269,7 +271,7 @@ describe('읽음과 이동', () => {
     await badge('2');
     await user.click(bell());
     await user.click((await within(drawer()).findAllByRole('button', { name: /결재 요청이 도착했습니다/ }))[0]);
-    closed();
+    await moved();
     expect(screen.getByTestId('where')).toHaveTextContent('/approvals?id=ap-a');
     expect(calls).toContain('pm POST /notifications/a/read');
     await badge('1');
@@ -285,12 +287,13 @@ describe('읽음과 이동', () => {
     await badge('1');
     await user.click(bell());
     await user.click(await within(drawer()).findByRole('button', { name: /결재 요청/ }));
+    await moved();
     await waitFor(noBadge);
     hold = true;
     await user.click(bell());
     expect(within(drawer()).getByTestId('notification-item')).toHaveAttribute('data-unread', 'false');
     await act(async () => reopened.resolve(jsonResponse({ items: [item('b'), item('a', { readAt: '2026-12-26T02:00:00Z' })] })));
-    expect(within(drawer()).getAllByTestId('notification-read')).toHaveLength(1);
+    await waitFor(() => expect(within(drawer()).getAllByTestId('notification-read')).toHaveLength(1));
   });
 
   it('이미 읽은 알림은 다시 읽음 처리하지 않고 옮긴다', async () => {
@@ -299,6 +302,7 @@ describe('읽음과 이동', () => {
     await waitFor(() => expect(calls).toHaveLength(1));
     await user.click(bell());
     await user.click(await within(drawer()).findByRole('button', { name: /반려되었습니다/ }));
+    await moved();
     expect(screen.getByTestId('where')).toHaveTextContent('/approvals?box=sent&id=ap-a');
     expect(calls.filter((c) => c.includes('POST'))).toEqual([]);
   });
@@ -309,6 +313,7 @@ describe('읽음과 이동', () => {
     await badge('1');
     await user.click(bell());
     await user.click(await within(drawer()).findByRole('button', { name: /결재 요청/ }));
+    await moved();
     expect(screen.getByTestId('where')).toHaveTextContent('/approvals?id=ap-a');
     await badge('1');
   });
@@ -350,7 +355,7 @@ describe('읽음과 이동', () => {
     await badge('1');
     await user.click(bell());
     await user.click(await within(drawer()).findByRole('button', { name: /결재 요청/ }));
-    const confirm = screen.getByTestId('unsaved-changes-modal');
+    const confirm = await screen.findByTestId('unsaved-changes-modal');
     expect(within(confirm).getByTestId('unsaved-stay-btn')).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(screen.queryByTestId('unsaved-changes-modal')).not.toBeInTheDocument();
@@ -361,7 +366,7 @@ describe('읽음과 이동', () => {
 
     await user.click(bell());
     await user.click(await within(drawer()).findByRole('button', { name: /결재 요청/ }));
-    await user.click(screen.getByTestId('unsaved-leave-btn'));
+    await user.click(await screen.findByTestId('unsaved-leave-btn'));
     expect(discard).toHaveBeenCalledOnce();
     expect(screen.getByTestId('where')).toHaveTextContent('/approvals?id=ap-a');
   });

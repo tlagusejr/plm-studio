@@ -47,11 +47,12 @@ describe('알림이 가리킨 결재와 화면의 처리 대상', () => {
     await user.click(await screen.findByTestId(`approval-item-${id}`));
     await shows(id);
   };
-  /** 벨을 열어 그 결재의 알림을 누른다. */
+  /** 벨을 열어 그 결재의 알림을 누르고, 사용자를 확인해 옮길 때까지 기다린다. */
   const ring = async (id: string) => {
     await user.click(screen.getByTestId('notification-bell'));
     const rows = await screen.findAllByTestId('notification-item');
     await user.click(within(rows[ORDER.indexOf(id)]).getAllByRole('button')[0]);
+    await waitFor(() => expect(screen.queryByTestId('notification-drawer')).not.toBeInTheDocument());
   };
   /** 어떤 결재도 처리할 수 없고 상세와 의견도 없다. */
   const nothingToDecide = () => {
