@@ -84,7 +84,12 @@ def ingest(sha, build, slot):
     require(row["zip"] == result["zip"], "archive differs from approved download")
     path = archive(row)
     if not path.exists():
-        atomic(path, data)
+        with tempfile.TemporaryDirectory(dir="releases") as temp:
+            staged = Path(temp) / "release.zip"
+            staged.write_bytes(data)
+            require(release.verify(staged, sha, build) == row["manifest"], "wrong build log")
+            features(data)
+            atomic(path, data)
     verify(row)
     current(row)
     return row
@@ -119,7 +124,9 @@ def probe(row, proxy=False, adjacent=None):
         request(port, "/", status=503)
         return
     require(json.loads(request(port, "/actuator/health", row))["status"] == "UP", "not healthy")
-    request(port, "/api/v1/auth/me", row, 401)
+    require(json.loads(request(port, "/api/v1/auth/me", row, 401))["code"] == "UNAUTHENTICATED",
+            "unexpected auth response")
+    request(port, "/actuator/prometheus", row, 401)
     index = request(port, "/", row)
     require(release.digest(index) == row["manifest"]["files"]["web/index.html"], "wrong index")
     for item in (row, adjacent):
@@ -215,7 +222,7 @@ class Runtime:
             (root / "slot.conf").write_text(slot.replace("@SLOT@", row["slot"]))
             (root / "Dockerfile").write_bytes((HERE / "Dockerfile").read_bytes())
             for kind in ("app", "web"):
-                tag = f"plm-switch-{row['slot']}-{version(row)}:{kind}"
+                tag = f"plm-switch-{row['slot']}-{version(row)}:{kind}-{time.time_ns()}"
                 self.docker("build", "--network=none", "--platform=linux/arm64", "--target", kind,
                             "--build-arg", "JRE=" + self.env["JRE"], "--build-arg",
                             "NGINX=" + self.env["NGINX"], "-t", tag, temp)
@@ -240,6 +247,13 @@ class Runtime:
             self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                          "--force-recreate", kind + "-" + slot)
 
+    def proxy(self):
+        info, = json.loads(self.docker("inspect", self.container("proxy")))
+        mounts = {m["Destination"]: (m["Source"], m["RW"]) for m in info["Mounts"]}
+        require(info["State"]["Running"] and info["Image"] == self.image(self.env["NGINX"])
+                and all(mounts["/" + name] == (str(Path.cwd() / name), False)
+                        for name in ("assets", "routes")), "wrong proxy")
+
     def check(self, row):
         slot = row["slot"]
         for kind in ("app", "web"):
@@ -260,10 +274,17 @@ class Runtime:
                     "PLM_PDM_VOLUME_BIND_ROOT=" + self.env["BIND_ROOT"],
                     "DB_URL=jdbc:mysql://" + self.env["MYSQL_HOST"] + "/plm_switch",
                     "PLM_PDM_VOLUME_ID=" + self.env["VOLUME_ID"])), "configuration drift")
+                # A source path can be replaced while an old bind still points to its former inode.
+                for mount, key in (("/srv/plm", "VOLUME_SOURCE"), ("/var/log/plm", slot.upper() + "_LOG")):
+                    source = Path(self.env[key]).stat()
+                    require(self.docker("exec", cid, "stat", "-c", "%d:%i", mount)
+                            == f"{source.st_dev}:{source.st_ino}", "replaced bind")
                 marker = self.docker("exec", cid, "sh", "-ec",
                                      "for d in /srv/plm /srv/plm/objects /srv/plm/staging /var/log/plm; "
                                      'do test -r "$d" && test -w "$d" && test -x "$d" || exit 1; done; '
-                                     "cat /srv/plm/.plm-volume")
+                                     "test $(wc -l < /srv/plm/.plm-volume) = 1; "
+                                     "test $(wc -c < /srv/plm/.plm-volume) = "
+                                     + str(len(self.env["VOLUME_ID"]) + 1) + "; cat /srv/plm/.plm-volume")
                 require(marker == self.env["VOLUME_ID"], "wrong marker")
 
     def drained(self, slot):
@@ -280,8 +301,10 @@ class Runtime:
                     if (cols := line.split()) and cols[1].endswith(":1F90")), "requests remain")
 
     def init(self):
-        require(not self.compose("ps", "--all", "-q"), "project already exists")
-        atomic(Path("routes/live.conf"), config(None), public=True)
+        if self.compose("ps", "--all", "-q"):
+            require(self.compose("ps", "--all", "--services") == "proxy", "project already exists")
+            self.proxy()
+            return
         self.compose("up", "-d", "--no-build", "--pull", "never", "proxy")
 
     def validate(self, data):
@@ -289,6 +312,7 @@ class Runtime:
         self.execute("proxy", "nginx", "-t", "-c", "/routes/test.conf")
 
     def route(self, data):
+        self.proxy()
         self.validate(data)
         atomic(Path("routes/live.conf"), data, public=True)
         self.execute("proxy", "nginx", "-c", "/routes/live.conf", "-s", "reload")

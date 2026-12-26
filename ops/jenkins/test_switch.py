@@ -63,7 +63,9 @@ class SwitchTest(unittest.TestCase):
         self.host.init.side_effect = lambda: sw.LIVE.write_bytes(rt.config(None))
         self.host.route.side_effect = sw.LIVE.write_bytes
         self.host.reusable.return_value = False
-        self.host.build.side_effect = lambda row: row.update(images={"app": "jar", "web": "site"})
+        self.host.image.side_effect = lambda name: name
+        self.host.build.side_effect = lambda row: row.update(
+            images={kind: dict(tag=kind, digest=kind) for kind in ("app", "web")})
         Path("approvals").mkdir()
         sw.run(self.host, "init", "init")
         synthetic(SHA, 1)
@@ -191,6 +193,83 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(sw.LIVE.read_bytes(), old)
         self.assertEqual(self.host.start.call_count, 2)
 
+    def test_init_retry_and_interrupted_prepare(self):
+        sw.run(self.host, "init", "init")
+        self.host.init.assert_called_once()
+        self.approve("first", SHA, 1)
+        self.host.start.side_effect = SystemExit()
+        with self.assertRaises(SystemExit):
+            sw.run(self.host, "deploy", "first", SHA, 1)
+        sw.run(self.host, "resume", "first")
+        self.host.start.assert_called_once()
+        self.host.route.assert_not_called()
+        self.assertIsNone(self.state()["active"])
+
+    def test_pending_requests_prevent_promotion_and_unsafe_reuse(self):
+        self.first()
+        self.approve("next", OTHER, 2)
+        self.host.drained.side_effect = ValueError("requests remain")
+        with self.assertRaises(ValueError):
+            sw.run(self.host, "deploy", "next", OTHER, 2)
+        self.assertEqual(self.state()["active"]["commit"], SHA)
+        self.assertEqual(self.state()["pending"]["phase"], "restored")
+        self.host.drained.side_effect = None
+        sw.run(self.host, "resume", "next")
+        self.assertEqual(self.host.route.call_count, 3)
+        self.assertEqual(self.host.start.call_count, 2)
+
+    def test_wrong_image_or_missing_rollback_material(self):
+        self.first()
+        self.approve("next", OTHER, 2)
+        sw.run(self.host, "deploy", "next", OTHER, 2)
+        self.approve("back", SHA, 1)
+        self.host.image.side_effect = None
+        self.host.image.return_value = "changed"
+        with self.assertRaises(ValueError):
+            sw.run(self.host, "rollback", "back")
+        self.assertEqual(self.state()["active"]["commit"], OTHER)
+        self.assertEqual(self.host.route.call_count, 2)
+
+    def test_image_context_contains_only_verified_files_and_templates(self):
+        self.approve("first", SHA, 1)
+        row = rt.ingest(SHA, 1, "blue")
+        host = object.__new__(rt.Runtime)
+        host.env = {"JRE": "jre", "NGINX": "nginx"}
+        host.image = Mock(return_value="sha256:" + "1" * 64)
+
+        def build(*args):
+            self.assertEqual(args[0], "build")
+            self.assertIn("--network=none", args)
+            root = Path(args[-1])
+            self.assertEqual({str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()},
+                             set(row["manifest"]["files"]) | {"Dockerfile", "slot.conf"})
+            for key, expected in row["manifest"]["files"].items():
+                self.assertEqual(release.digest((root / key).read_bytes()), expected)
+            self.assertIn(rt.version(row), (root / "slot.conf").read_text())
+
+        host.docker = Mock(side_effect=build)
+        host.build(row)
+        self.assertEqual(host.docker.call_count, 2)
+        self.assertEqual(set(row["images"]), {"app", "web"})
+
+    def test_changed_bind_or_cache_stops_readiness(self):
+        host = object.__new__(rt.Runtime)
+        host.env = dict(VOLUME_SOURCE="assets", BLUE_LOG="routes", CONFIG_TREE="config",
+                        MYSQL_HOST="synthetic", VOLUME_ID="demo", BIND_ROOT="/files")
+        host.container = Mock(return_value="cid")
+        mounts = [dict(Destination=dst, Source=src, RW=rw) for dst, src, rw in
+                  [("/srv/plm", "other", True), ("/run/plm", "config", False),
+                   ("/var/log/plm", "routes", True)]]
+        info = {"State": {"Running": True}, "Image": "app", "Mounts": mounts,
+                "Config": {"Env": ["PLM_CACHE_PROVIDER=caffeine"]}}
+        host.docker = Mock(side_effect=lambda *args: json.dumps([info]))
+        row = {"slot": "blue", "images": {"app": {"digest": "app"}}}
+        with self.assertRaisesRegex(ValueError, "bind"):
+            host.check(row)
+        mounts[0]["Source"] = "assets"
+        with self.assertRaisesRegex(ValueError, "configuration"):
+            host.check(row)
+
     def test_exclusive_lock(self):
         with open("lock", "a") as lock, patch.object(sys, "argv", ["switch", "deploy", str(Path.cwd()), "x", "--init"]):
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -210,26 +289,38 @@ class SwitchTest(unittest.TestCase):
 
 class LoopbackTest(unittest.TestCase):
     def test_actual_status_and_version(self):
-        row = dict(commit=SHA, build=1)
+        row = dict(commit=SHA, build=1, slot="blue", manifest={"files": {
+            "web/index.html": release.digest(b"synthetic"),
+            "web/assets/new.js": release.digest(b"chunk")}})
+        old = {"manifest": {"files": {"web/assets/old.js": release.digest(b"old")}}}
+        responses = {"/actuator/health": b'{"status":"UP"}',
+                     "/api/v1/auth/me": b'{"code":"UNAUTHENTICATED"}',
+                     "/assets/new.js": b"chunk", "/assets/old.js": b"old"}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                self.send_response(401 if self.path.startswith("/api/") else 200)
+                self.send_response(401 if self.path in ("/api/v1/auth/me", "/actuator/prometheus") else 200)
                 self.send_header("X-Plm-Release", rt.version(row))
                 self.end_headers()
-                self.wfile.write(b"synthetic")
+                self.wfile.write(responses.get(self.path, b"synthetic"))
 
             def log_message(self, *_):
                 pass
 
-        with socketserver.TCPServer(("127.0.0.1", 15228), Handler) as server:
-            thread = threading.Thread(target=server.serve_forever)
+        with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, args=(0.02,))
             thread.start()
             try:
-                self.assertEqual(rt.request(15228, "/", row), b"synthetic")
-                rt.request(15228, "/api/v1/auth/me", row, 401)
+                self.assertEqual(rt.request(port, "/", row), b"synthetic")
+                with patch.dict(rt.PORT, blue=port, proxy=port):
+                    rt.probe(row)
+                    rt.probe(row, True, old)
+                    responses["/assets/old.js"] = b"wrong"
+                    with self.assertRaisesRegex(ValueError, "chunk"):
+                        rt.probe(row, True, old)
                 with self.assertRaises(ValueError):
-                    rt.request(15228, "/", dict(row, build=2))
+                    rt.request(port, "/", dict(row, build=2))
             finally:
                 server.shutdown()
                 thread.join()

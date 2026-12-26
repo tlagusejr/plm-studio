@@ -90,7 +90,9 @@ def check(host, row):
 
 def finish(state, status):
     job = state.pop("pending")
-    state["jobs"][job["id"]] = dict(args=job["args"], status=status)
+    state["jobs"][job["id"]] = dict(args=job["args"], status=status, completed=time.time_ns())
+    if status == "promoted":
+        state["jobs"][job["id"]]["release"] = job["target"]
     save(state)
     event(status)
 
@@ -98,6 +100,16 @@ def finish(state, status):
 def recover(host, state):
     job = state["pending"]
     old = state["active"]
+    if job["phase"] == "initializing":
+        if not LIVE.exists():
+            rt.atomic(LIVE, rt.config(None), public=True)
+        require(LIVE.read_bytes() == rt.config(None), "unexpected initial route")
+        host.init()
+        host.proxy()
+        stable(None)
+        finish(state, "initialized")
+        return
+    host.proxy()
     if job["phase"] == "preparing":
         require(LIVE.read_bytes() == rt.config(old), "unexpected route")
         stable(old)
@@ -112,10 +124,15 @@ def recover(host, state):
     check(host, old)
     rt.assets(job["target"])
     permit(job)
-    host.route(saved)
-    event("restored-route")
+    if job["phase"] != "restored":
+        host.route(saved)
+        event("restored-route")
+        job["phase"] = "restored"
+        save(state)
+    require(LIVE.read_bytes() == saved, "restored route changed")
     stable(old, job["target"])
     confirm("복귀 세션·저장·감사·양쪽 파일·로그·진행 요청 완료 확인", job["id"])
+    host.drained(job["target"]["slot"])
     finish(state, "restored")
 
 
@@ -123,7 +140,12 @@ def prepare(host, state, job, target):
     old = state["active"]
     permit(job)
     check(host, old)
-    rt.probe(old, True)
+    if state["previous"]:
+        rt.verify(state["previous"])
+        rt.assets(state["previous"])
+        for image in state["previous"]["images"].values():
+            require(host.image(image["tag"]) == image["digest"], "lost previous image")
+    rt.probe(old, True, state["previous"])
     confirm("기준 화면·연속 조회·양방향 호환·DB 단일 적용 확인", job["id"])
     if job["args"][0] == "deploy":
         host.build(target)
@@ -132,6 +154,9 @@ def prepare(host, state, job, target):
         rt.assets(target)
     rt.assets(target, publish=True)
     permit(job)
+    host.proxy()
+    check(host, old)
+    rt.probe(old, True)
     with readiness(host):
         if not host.reusable(target):
             host.start(target)
@@ -155,14 +180,18 @@ def prepare(host, state, job, target):
 
 def run(host, action, token, sha=None, build=None):
     require(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", token), "invalid operation id")
-    if action == "init":
-        require(not STATE.exists() and not LIVE.exists(), "already initialized")
+    require(action in ("deploy", "rollback", "init", "resume"), "unknown action")
+    if action == "init" and not STATE.exists():
+        require(not LIVE.exists(), "orphaned route")
         for name in ("releases", "routes", "assets"):
-            Path(name).mkdir()
+            path = Path(name)
+            path.mkdir(exist_ok=True)
+            require(not path.is_symlink() and not any(path.iterdir()), "nonempty initial state")
         Path("assets").chmod(0o755)
-        host.init()
-        stable(None)
-        save(dict(active=None, previous=None, jobs={}))
+        state = dict(active=None, previous=None, jobs={},
+                     pending=dict(id=token, args=["init"], phase="initializing"))
+        save(state)
+        recover(host, state)
         return
     state = json.loads(release.read_artifact(STATE))
     if action == "resume":
@@ -171,6 +200,12 @@ def run(host, action, token, sha=None, build=None):
         return
     require("pending" not in state, "resume pending operation first")
     old = state["active"]
+    host.proxy()
+    if action == "init":
+        require(state["jobs"].get(token, {}).get("status") == "initialized", "already initialized")
+        rt.probe(old, True)
+        event("already-initialized")
+        return
     args = [action, sha, build]
     require(LIVE.read_bytes() == rt.config(old), "route drift")
     if token in state["jobs"]:
@@ -201,6 +236,8 @@ def run(host, action, token, sha=None, build=None):
         check(host, old)
         check(host, target)
         rt.probe(target, True, old)
+        if old:
+            host.drained(old["slot"])
         permit(job)
     except (Exception, KeyboardInterrupt):
         event("failure-detected")
@@ -226,6 +263,7 @@ def main():
     os.chdir(args.state)
     with open("lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(sys.stdin.isatty(), "interactive operator required")
         if args.resume:
             action = "resume"
         elif args.command == "deploy":
