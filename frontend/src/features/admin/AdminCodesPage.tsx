@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Lock, Plus } from 'lucide-react';
 import { codesApi, type CodeGroup, type CodeItem, type GroupInput, type ItemInput } from '../../api/codes';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
@@ -402,6 +402,39 @@ function itemBody({ code, nameKo, nameEn, sortOrder, extraJson }: CodeItem, acti
   return { code, nameKo, nameEn, sortOrder, extraJson, active };
 }
 
+type TextField = HTMLInputElement | HTMLTextAreaElement;
+type Selected = { field: TextField; value: string } | null;
+
+/**
+ * 칸의 값이 최신으로 바뀌면 브라우저가 전체 선택을 푼다. 되살리지 않으면 이어 친 글자가 최신 값 뒤에 붙는다.
+ *
+ * React가 DOM을 고치기 직전에 읽고 고친 직후에 되살린다. 둘 사이에는 사용자의 입력이 끼어들 수 없어,
+ * 먼저 옮긴 초점이나 친 글자를 되돌리지 않는다. 훅에는 고치기 직전 시점이 없어 클래스로 둔다.
+ */
+class KeepFullSelection extends React.Component<{ children: React.ReactNode }> {
+  getSnapshotBeforeUpdate(): Selected {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || !field.value) return null;
+    return field.selectionStart === 0 && field.selectionEnd === field.value.length ? { field, value: field.value } : null;
+  }
+
+  componentDidUpdate(_props: unknown, _state: unknown, selected: Selected) {
+    if (!selected || selected.field !== document.activeElement || selected.field.value === selected.value) return;
+    // select()와 달리 초점을 옮기지 않는다.
+    selected.field.setSelectionRange(0, selected.field.value.length);
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
+
+/** 초점이 안내 영역 밖의 조작 요소에 있다. 누른 버튼이 사라졌거나 창의 빈 곳을 눌렀으면 false다. */
+function movedElsewhere(messages: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active.tabIndex >= 0 && !messages?.contains(active);
+}
+
 const CodeEditorModal: React.FC<{
   editor: Editor;
   pending: boolean;
@@ -431,9 +464,16 @@ const CodeEditorModal: React.FC<{
     : [];
 
   const messageRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (formError || error || latestError || latestLoaded) messageRef.current?.focus();
-  }, [formError, error, latestError, latestLoaded]);
+  const wasLoadingLatest = useRef(false);
+  // 재조회 버튼이 사라지는 커밋에서 바로 복귀해야 다음 Tab이 모달 닫기로 가지 않는다.
+  useLayoutEffect(() => {
+    const finishedReload = wasLoadingLatest.current && !loadingLatest;
+    wasLoadingLatest.current = loadingLatest;
+    // 재시도를 시작하며 이전 오류가 사라져도 누른 버튼의 초점을 유지한다.
+    if (loadingLatest || (!formError && !error && !latestError && !latestLoaded)) return;
+    if (finishedReload && movedElsewhere(messageRef.current)) return;
+    messageRef.current?.focus();
+  }, [loadingLatest, formError, error, latestError, latestLoaded]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -478,51 +518,53 @@ const CodeEditorModal: React.FC<{
           )}
         </div>
 
-        {FIELDS[editor.kind].map((field) => {
-          const id = `code-editor-${field}`;
-          const required = field !== 'description' && field !== 'extraJson';
-          const fixed = field === 'code' && editor.kind === 'group' && !creating;
-          const props = {
-            id,
-            'data-testid': id,
-            value: values[field],
-            required,
-            disabled: fixed,
-            maxLength: MAX_LENGTH[field],
-            'aria-describedby': field === 'code' || field === 'sortOrder' ? `${id}-help` : undefined,
-            onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-              setDraft((prev) => ({ ...prev, [field]: e.target.value })),
-          };
-          return (
-            <div key={field}>
-              <label htmlFor={id} className="block text-xs font-semibold text-[#161616] mb-1">
-                {FIELD_LABELS[field]}
-                {required && ' *'}
-              </label>
-              {required ? (
-                <input
-                  type="text"
-                  autoComplete="off"
-                  inputMode={field === 'sortOrder' ? 'numeric' : undefined}
-                  className={`carbon-input ${field === 'code' || field === 'sortOrder' ? 'font-mono-num' : ''}`}
-                  {...props}
-                />
-              ) : (
-                <textarea rows={3} className={`carbon-input ${field === 'extraJson' ? 'font-mono-num' : ''}`} {...props} />
-              )}
-              {field === 'code' && (
-                <p id={`${id}-help`} className="mt-1 text-xs text-[#525252]">
-                  {fixed ? '그룹 코드는 바꿀 수 없습니다.' : '영문, 숫자, . _ - 로 입력하면 대문자로 저장합니다.'}
-                </p>
-              )}
-              {field === 'sortOrder' && (
-                <p id={`${id}-help`} className="mt-1 text-xs text-[#525252]">
-                  작은 수가 먼저 나오고, 같으면 코드 순서로 나옵니다.
-                </p>
-              )}
-            </div>
-          );
-        })}
+        <KeepFullSelection>
+          {FIELDS[editor.kind].map((field) => {
+            const id = `code-editor-${field}`;
+            const required = field !== 'description' && field !== 'extraJson';
+            const fixed = field === 'code' && editor.kind === 'group' && !creating;
+            const props = {
+              id,
+              'data-testid': id,
+              value: values[field],
+              required,
+              disabled: fixed,
+              maxLength: MAX_LENGTH[field],
+              'aria-describedby': field === 'code' || field === 'sortOrder' ? `${id}-help` : undefined,
+              onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+                setDraft((prev) => ({ ...prev, [field]: e.target.value })),
+            };
+            return (
+              <div key={field}>
+                <label htmlFor={id} className="block text-xs font-semibold text-[#161616] mb-1">
+                  {FIELD_LABELS[field]}
+                  {required && ' *'}
+                </label>
+                {required ? (
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    inputMode={field === 'sortOrder' ? 'numeric' : undefined}
+                    className={`carbon-input ${field === 'code' || field === 'sortOrder' ? 'font-mono-num' : ''}`}
+                    {...props}
+                  />
+                ) : (
+                  <textarea rows={3} className={`carbon-input ${field === 'extraJson' ? 'font-mono-num' : ''}`} {...props} />
+                )}
+                {field === 'code' && (
+                  <p id={`${id}-help`} className="mt-1 text-xs text-[#525252]">
+                    {fixed ? '그룹 코드는 바꿀 수 없습니다.' : '영문, 숫자, . _ - 로 입력하면 대문자로 저장합니다.'}
+                  </p>
+                )}
+                {field === 'sortOrder' && (
+                  <p id={`${id}-help`} className="mt-1 text-xs text-[#525252]">
+                    작은 수가 먼저 나오고, 같으면 코드 순서로 나옵니다.
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </KeepFullSelection>
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
           <Button variant="tertiary" onClick={onClose} disabled={pending}>
             닫기
