@@ -106,6 +106,7 @@ export const enMessages: Record<MessageKey, string> = {
   'notifications.read': 'Mark as read',
   'notifications.unread': 'Unread',
   'notifications.empty': 'You have no notifications.',
+  'notifications.countFailed': 'Couldn’t check the unread count.',
   'notifications.refreshing': 'Refreshing notifications…',
   'notifications.loading': 'Loading notifications...',
   'notifications.loadFailed': 'Couldn’t load notifications.',

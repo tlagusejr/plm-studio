@@ -105,6 +105,7 @@ export const koMessages = {
   'notifications.read': '읽음',
   'notifications.unread': '안 읽음',
   'notifications.empty': '받은 알림이 없습니다.',
+  'notifications.countFailed': '안 읽은 알림 수를 확인하지 못했습니다.',
   'notifications.refreshing': '알림을 갱신하고 있습니다.',
   'notifications.loading': '알림을 불러오는 중입니다...',
   'notifications.loadFailed': '알림을 불러오지 못했습니다.',

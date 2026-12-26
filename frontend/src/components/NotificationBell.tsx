@@ -80,6 +80,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const accountChangesRef = useRef(0);
   type CountRequest = { left: number; panel: HTMLDivElement | null };
   const countSentRef = useRef<CountRequest | null>(null);
+  // 활성화 확인 실패 때만 이전 목록을 숨긴다. 열 때 별도로 받은 새 목록은 읽기 전용으로 남긴다.
+  const panelCheckFailedRef = useRef(false);
   const skipListOnceRef = useRef(false);
   const [listAttempt, setListAttempt] = useState(0);
   const count = useScopedQuery({
@@ -94,10 +96,16 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
         const value = await notificationsApi.unreadCount(userId, ctx);
         // 활성화 때 수로 사용자를 확인한 뒤, 그때 열려 있던 목록만 새로 받는다.
         if (sent.panel && sent.panel === panelRef.current && countSentRef.current === sent &&
-            sent.left === leftRef.current && !ctx.signal?.aborted && loginMark() === mark && !moveRef.current) {
+            !ctx.signal?.aborted && !moveRef.current) {
+          // 다시 이탈한 사이 받은 수로 기존 목록의 동작을 허용하지 않는다.
+          if (sent.left !== leftRef.current || loginMark() !== mark) throw new Error('Stale notification count');
           setListAttempt((attempt) => attempt + 1);
         }
+        if (countSentRef.current === sent) panelCheckFailedRef.current = false;
         return value;
+      } catch (error) {
+        if (countSentRef.current === sent) panelCheckFailedRef.current = !!sent.panel;
+        throw error;
       } finally {
         if (countSentRef.current === sent) countSentRef.current = null;
       }
@@ -138,13 +146,15 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const badge = unread > 99 ? '99+' : String(unread);
   const listFailed = list.status === 'error';
   const refreshing = list.status === 'refreshing' || list.status === 'loading';
-  const checking = count.status === 'refreshing' && !!countSentRef.current?.panel;
-  const actionsBlocked = list.status !== 'ready' || checking;
+  const countFailed = count.status === 'error';
+  const checking = count.status === 'loading' || count.status === 'refreshing';
+  const hideList = listFailed || ((countFailed || checking) && panelCheckFailedRef.current);
+  const actionsBlocked = list.status !== 'ready' || checking || countFailed;
   // 다시 열 때 이전 응답에서 확실한 것은 이 창에서 읽음을 마친 행뿐이다.
   const items = listFailed ? [] : (list.data ?? []).filter((item) => !refreshing || readIds.has(item.id));
   const isUnread = (n: AppNotification) => n.readAt === null && !readIds.has(n.id);
 
-  const countLabel = refreshing || count.status === 'refreshing'
+  const countLabel = countFailed ? null : refreshing || checking
     ? t('notifications.refreshing')
     : unread > 0 ? t('notifications.unreadCount', { count: badge }) : t('notifications.noUnread');
 
@@ -497,23 +507,30 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                 </p>
               )}
               <div className="flex-1 overflow-y-auto">
-                {listFailed ? (
+                {(listFailed || countFailed) && (
                   <div className="px-4 py-8 text-center text-sm text-[#525252]">
-                    <p role="alert">{t('notifications.loadFailed')}</p>
+                    <p role="alert">{t(listFailed ? 'notifications.loadFailed' : 'notifications.countFailed')}</p>
                     <Button
                       variant="tertiary"
                       size="sm"
                       className="mt-3"
+                      disabled={checking}
                       onClick={() => {
                         panelRef.current?.focus();
-                        setListAttempt((attempt) => attempt + 1);
-                        void count.reload();
+                        if (countFailed) {
+                          void count.reload();
+                          if (countSentRef.current) countSentRef.current.panel = panelRef.current;
+                        } else {
+                          setListAttempt((attempt) => attempt + 1);
+                          void count.reload();
+                        }
                       }}
                     >
                       {t('notifications.retry')}
                     </Button>
                   </div>
-                ) : items.length === 0 ? (
+                )}
+                {hideList ? null : items.length === 0 ? (
                   <p className="px-4 py-8 text-center text-sm text-[#525252]">
                     {t(refreshing ? 'notifications.loading' : 'notifications.empty')}
                   </p>
