@@ -1,0 +1,62 @@
+name: plm-switch
+x-app: &app
+  platform: linux/arm64
+  user: "10001:10001"
+  read_only: true
+  tmpfs: [/tmp]
+  environment:
+    SPRING_PROFILES_ACTIVE: prod
+    SPRING_CONFIG_IMPORT: configtree:/run/plm/
+    SPRING_FLYWAY_ENABLED: "false"
+    DB_URL: jdbc:mysql://${MYSQL_HOST:?}/plm_switch
+    PLM_PDM_VOLUME_PROVIDER: shared
+    PLM_PDM_VOLUME_ROOT: /srv/plm
+    PLM_PDM_VOLUME_BIND_ROOT: ${BIND_ROOT:?}
+    PLM_PDM_VOLUME_ID: ${VOLUME_ID:?}
+    PLM_ALLOW_LOOPBACK_METRICS: "false"
+    PLM_CACHE_PROVIDER: none
+    PLM_CACHE_WARMUP_ENABLED: "false"
+    PLM_CLIENT_ERROR_LOG_DIR: /var/log/plm
+x-volume: &volume
+  type: bind
+  source: ${VOLUME_SOURCE:?}
+  target: /srv/plm
+  bind: {create_host_path: false}
+x-config: &config
+  type: bind
+  source: ${CONFIG_TREE:?}
+  target: /run/plm
+  read_only: true
+  bind: {create_host_path: false}
+x-log: &log
+  type: bind
+  target: /var/log/plm
+  bind: {create_host_path: false}
+services:
+  app-blue:
+    <<: *app
+    image: "${BLUE_APP:-plm-unused:blue}"
+    volumes: [*volume, *config, {<<: *log, source: "${BLUE_LOG:?}"}]
+  app-green:
+    <<: *app
+    image: "${GREEN_APP:-plm-unused:green}"
+    volumes: [*volume, *config, {<<: *log, source: "${GREEN_LOG:?}"}]
+  web-blue:
+    platform: linux/arm64
+    image: "${BLUE_WEB:-plm-unused:blue}"
+    ports: ["127.0.0.1:18139:8080"]
+  web-green:
+    platform: linux/arm64
+    image: "${GREEN_WEB:-plm-unused:green}"
+    ports: ["127.0.0.1:18140:8080"]
+  proxy:
+    platform: linux/arm64
+    image: "${NGINX:?}"
+    entrypoint: [nginx, -c, /routes/live.conf, -g, "daemon off;"]
+    ports: ["127.0.0.1:18138:8080"]
+    volumes:
+      - {type: bind, source: "${STATE:?}/routes", target: /routes, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${STATE:?}/assets", target: /assets, read_only: true, bind: {create_host_path: false}}
+networks:
+  default:
+    name: plm-switch-private

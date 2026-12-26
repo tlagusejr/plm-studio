@@ -1,0 +1,245 @@
+"""Operator-only, single-host release journal and route changes."""
+import argparse
+import contextlib
+import fcntl
+import http.client
+import json
+import os
+import re
+import signal
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release
+import runtime as rt
+from release import require
+
+STATE = Path("journal.json")
+LIVE = Path("routes/live.conf")
+SAFETY = ("shared-volume", "isolated-logs", "same-synthetic-db", "single-migrator",
+          "bidirectional-schema", "late-commit-cache", "permissions-delegation",
+          "session-csrf", "files-audit", "notifications", "chat-mcp-policy",
+          "protected-metrics", "no-rewind")
+
+
+def save(state):
+    rt.atomic(STATE, json.dumps(state, sort_keys=True).encode())
+
+
+def event(name):
+    print(f"{time.time_ns()} {name}", flush=True)
+
+
+def confirm(label, token):
+    require(sys.stdin.isatty() and input(f"{label} [{token}] > ") == token, "operator stopped")
+
+
+def permit(job):
+    doc = json.loads(release.read_artifact(Path("approvals", job["id"] + ".json")))
+    require(doc["id"] == job["id"] and doc["from"] == job["from"] and doc["to"] == job["to"]
+            and type(doc["expires"]) is int and time.time() < doc["expires"]
+            and all(doc["checks"][key] is True for key in SAFETY), "missing safety approval")
+
+
+@contextlib.contextmanager
+def readiness(host):
+    def expired(*_):
+        raise RuntimeError("readiness deadline")
+    previous = signal.signal(signal.SIGALRM, expired)
+    host.deadline = time.monotonic() + 60
+    signal.setitimer(signal.ITIMER_REAL, 60)
+    try:
+        yield
+        require(time.monotonic() <= host.deadline, "readiness deadline")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        host.deadline = None
+
+
+def wait_for(row, proxy=False, adjacent=None, seconds=10):
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            rt.probe(row, proxy, adjacent)
+            return
+        except (OSError, ValueError, http.client.HTTPException, KeyError):
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.25)
+
+
+def stable(row, adjacent=None):
+    wait_for(row, True, adjacent)
+    event("first-normal")
+    for _ in range(2):
+        time.sleep(0.25)
+        rt.probe(row, True, adjacent)
+    event("stable")
+
+
+def check(host, row):
+    if row:
+        rt.verify(row)
+        rt.assets(row)
+        host.check(row)
+        rt.probe(row)
+
+
+def finish(state, status):
+    job = state.pop("pending")
+    state["jobs"][job["id"]] = dict(args=job["args"], status=status)
+    save(state)
+    event(status)
+
+
+def recover(host, state):
+    job = state["pending"]
+    old = state["active"]
+    if job["phase"] == "preparing":
+        require(LIVE.read_bytes() == rt.config(old), "unexpected route")
+        stable(old)
+        finish(state, "rejected")
+        return
+    # A lost reload acknowledgement is indistinguishable from a completed reload.
+    # Reapply only the saved last good route, never promote an uncertain candidate.
+    saved = Path("routes", job["id"] + ".saved").read_bytes()
+    require(saved == rt.config(old) and LIVE.read_bytes() in (saved, rt.config(job["target"])),
+            "unknown routing state")
+    permit(job)
+    check(host, old)
+    rt.assets(job["target"])
+    permit(job)
+    host.route(saved)
+    event("restored-route")
+    stable(old, job["target"])
+    confirm("복귀 세션·저장·감사·양쪽 파일·로그·진행 요청 완료 확인", job["id"])
+    finish(state, "restored")
+
+
+def prepare(host, state, job, target):
+    old = state["active"]
+    permit(job)
+    check(host, old)
+    rt.probe(old, True)
+    confirm("기준 화면·연속 조회·양방향 호환·DB 단일 적용 확인", job["id"])
+    if job["args"][0] == "deploy":
+        host.build(target)
+    else:
+        rt.verify(target)
+        rt.assets(target)
+    rt.assets(target, publish=True)
+    permit(job)
+    with readiness(host):
+        if not host.reusable(target):
+            host.start(target)
+        wait_for(target, seconds=55)
+        host.check(target)
+        check(host, old)
+    host.validate(rt.config(target))
+    host.validate(rt.config(old))
+    confirm("교차 파일·로그·지표·세션·경계 쓰기 및 양방향 안전 확인", job["id"])
+    if job["args"][0] == "deploy":
+        rt.current(target)
+    check(host, old)
+    check(host, target)
+    rt.probe(old, True, target)
+    require(LIVE.read_bytes() == rt.config(old), "route changed during preparation")
+    permit(job)
+    rt.atomic(Path("routes", job["id"] + ".saved"), LIVE.read_bytes())
+    job.update(phase="armed", target=target)
+    save(state)
+
+
+def run(host, action, token, sha=None, build=None):
+    require(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", token), "invalid operation id")
+    if action == "init":
+        require(not STATE.exists() and not LIVE.exists(), "already initialized")
+        for name in ("releases", "routes", "assets"):
+            Path(name).mkdir()
+        Path("assets").chmod(0o755)
+        host.init()
+        stable(None)
+        save(dict(active=None, previous=None, jobs={}))
+        return
+    state = json.loads(release.read_artifact(STATE))
+    if action == "resume":
+        require(state["pending"]["id"] == token, "different pending operation")
+        recover(host, state)
+        return
+    require("pending" not in state, "resume pending operation first")
+    old = state["active"]
+    args = [action, sha, build]
+    require(LIVE.read_bytes() == rt.config(old), "route drift")
+    if token in state["jobs"]:
+        record = state["jobs"][token]
+        require(record["args"] == args and record["status"] == "promoted", "used operation id")
+        check(host, old)
+        rt.probe(old, True)
+        event("already-completed")
+        return
+    if action == "rollback":
+        target = state["previous"]
+        require(old and target and target["slot"] != old["slot"], "no previous pair")
+    else:
+        slot = "green" if old and old["slot"] == "blue" else "blue"
+        target = rt.ingest(sha, build, slot)
+    require(not old or old["commit"] != target["commit"], "same commit")
+    job = dict(id=token, args=args, phase="preparing", to=rt.version(target))
+    job["from"] = rt.version(old) if old else "empty"
+    state["pending"] = job
+    save(state)
+    event("preparing")
+    try:
+        prepare(host, state, job, target)
+        host.route(rt.config(target))
+        event("reloaded")
+        stable(target, old)
+        confirm("실제 기존 화면·지연 쓰기·첫 조회·감사·오류·연속성·요청 완료 확인", token)
+        check(host, old)
+        check(host, target)
+        rt.probe(target, True, old)
+        permit(job)
+    except (Exception, KeyboardInterrupt):
+        event("failure-detected")
+        recover(host, json.loads(STATE.read_bytes()))
+        raise
+    state.update(active=target, previous=old)
+    finish(state, "promoted")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("deploy", "rollback"))
+    parser.add_argument("state", type=Path)
+    parser.add_argument("id")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--init", action="store_true")
+    group.add_argument("--resume", action="store_true")
+    group.add_argument("--release", nargs=2, metavar=("SHA", "BUILD"))
+    args = parser.parse_args()
+    require(args.state.resolve(strict=True) == args.state and args.state.stat().st_uid == os.getuid()
+            and args.state.stat().st_mode & 0o077 == 0, "private state directory required")
+    os.umask(0o077)
+    os.chdir(args.state)
+    with open("lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.resume:
+            action = "resume"
+        elif args.command == "deploy":
+            require(args.init or args.release, "specify --init or --release")
+            action = "init" if args.init else "deploy"
+        else:
+            require(not args.init and not args.release, "rollback takes no release")
+            action = "rollback"
+        sha, build = args.release or (None, None)
+        run(rt.Runtime(), action, args.id, sha, int(build) if build else None)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Exception, KeyboardInterrupt) as error:
+        sys.exit(f"중단 ({type(error).__name__}). 기록과 현재 경로를 확인하세요. pending이면 --resume으로 복구하세요.")

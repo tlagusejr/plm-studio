@@ -1,0 +1,294 @@
+"""Local ARM64 runtime. No commands, contexts or compose overrides from the release."""
+import http.client
+import io
+import json
+import os
+import platform
+import re
+import stat
+import subprocess
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+import release
+from release import require
+
+HERE = Path(__file__).resolve().parent
+PORT = {"blue": 18139, "green": 18140, "proxy": 18138}
+SHA = r"[a-f0-9]{40}"
+
+
+def atomic(path, data, public=False):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+        if public:
+            os.fchmod(out.fileno(), 0o644)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def version(row):
+    return f"{row['commit']}-{row['build']}"
+
+
+def archive(row):
+    return Path("releases", version(row) + ".zip")
+
+
+def features(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as bundle, zipfile.ZipFile(
+            io.BytesIO(bundle.read("server.jar"))) as jar:
+        require("BOOT-INF/classes/studio/plm/app/observability/ClientErrorJournal.class" in jar.namelist(),
+                "missing client error journal")
+        pdm, = [name for name in jar.namelist() if re.fullmatch(r"BOOT-INF/lib/pdm-[0-9].*\.jar", name)]
+        with zipfile.ZipFile(io.BytesIO(jar.read(pdm))) as library:
+            require("studio/plm/pdm/shared/SharedVolumeSettings.class" in library.namelist()
+                    and "studio/plm/pdm/vault/SharedVolume.class" in library.namelist(),
+                    "missing shared volume")
+
+
+def verify(row):
+    data = release.read_artifact(archive(row))
+    require(release.digest(data) == row["zip"] and
+            release.verify(archive(row), row["commit"], row["build"]) == row["manifest"],
+            "retained release mismatch")
+    features(data)
+
+
+def current(row):
+    sha = row["commit"]
+    require(release.output("git", "ls-remote", "--exit-code", release.REMOTE, "refs/heads/main")
+            == f"{sha}\trefs/heads/main" and release.ci(sha) == row["manifest"]["ci"],
+            "main or CI moved")
+
+
+def ingest(sha, build, slot):
+    require(re.fullmatch(SHA, sha) and release.positive(build), "invalid identity")
+    source = Path("inbox", str(build))
+    result = json.loads(release.read_artifact(source / "result.json"))
+    row = dict(commit=sha, build=build, slot=slot, manifest=result["manifest"])
+    require(result["result"] == "SUCCESS" and result["manual"] is True
+            and result["building"] is False and result["number"] == build
+            and result["artifacts"] == ["release.zip"] and result["main"] == sha,
+            "no final manual success")
+    data = release.read_artifact(source / "release.zip")
+    row["zip"] = release.digest(data)
+    require(row["zip"] == result["zip"], "archive differs from approved download")
+    path = archive(row)
+    if not path.exists():
+        atomic(path, data)
+    verify(row)
+    current(row)
+    return row
+
+
+def assets(row, publish=False):
+    with zipfile.ZipFile(archive(row)) as bundle:
+        for name, expected in row["manifest"]["files"].items():
+            if name.startswith("web/assets/"):
+                path = Path(name.removeprefix("web/"))
+                if publish and not path.exists():
+                    atomic(path, bundle.read(name), public=True)
+                require(release.digest(release.read_artifact(path)) == expected,
+                        "missing or conflicting retained chunk")
+
+
+def request(port, path, row=None, status=200):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        require(response.status == status and
+                (not row or response.getheader("X-Plm-Release") == version(row)), "wrong response")
+        return response.read()
+    finally:
+        conn.close()
+
+
+def probe(row, proxy=False, adjacent=None):
+    port = PORT["proxy" if proxy else row["slot"]]
+    if not row:
+        request(port, "/", status=503)
+        return
+    require(json.loads(request(port, "/actuator/health", row))["status"] == "UP", "not healthy")
+    request(port, "/api/v1/auth/me", row, 401)
+    index = request(port, "/", row)
+    require(release.digest(index) == row["manifest"]["files"]["web/index.html"], "wrong index")
+    for item in (row, adjacent):
+        if item:
+            for name, expected in item["manifest"]["files"].items():
+                if name.startswith("web/assets/"):
+                    data = request(port, name[3:], None if proxy else row)
+                    require(release.digest(data) == expected, "wrong chunk")
+
+
+def config(row):
+    route = "proxy_pass http://web-" + row["slot"] + ":8080;" if row else "return 503;"
+    return (HERE / "nginx.conf").read_text().replace("@ROUTE@", route).encode()
+
+
+def settings():
+    require(platform.system() == "Linux" and platform.machine() in ("aarch64", "arm64"),
+            "Linux ARM64 required")
+    options = {}
+    for line in release.read_artifact(Path("settings")).decode().splitlines():
+        if line and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            require(key not in options and value, "missing or duplicate setting")
+            options[key] = value
+    require(set(options) == {"JRE", "NGINX", "VOLUME_SOURCE", "VOLUME_ID", "BIND_ROOT",
+                             "BLUE_LOG", "GREEN_LOG", "MYSQL_HOST", "CONFIG_TREE"}, "wrong settings")
+    for key in ("JRE", "NGINX"):
+        require(re.fullmatch(r"[a-z0-9./_-]+@sha256:[a-f0-9]{64}", options[key]), "pin base")
+    require(re.fullmatch(r"[a-zA-Z0-9.-]+", options["MYSQL_HOST"])
+            and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", options["VOLUME_ID"]),
+            "invalid host or marker")
+    paths = [Path.cwd()]
+    for key in ("BIND_ROOT", "VOLUME_SOURCE", "BLUE_LOG", "GREEN_LOG", "CONFIG_TREE"):
+        raw = options[key]
+        path = Path(raw)
+        require(re.fullmatch(r"/[a-zA-Z0-9_./-]+", raw) and str(path) == raw
+                and ".." not in path.parts and raw != "/", "invalid path")
+        if key == "BIND_ROOT":
+            continue
+        require(path.resolve(strict=True) == path and path.is_dir() and
+                all(not path.is_relative_to(p) and not p.is_relative_to(path)
+                    and not path.samefile(p) for p in paths), "overlapping or linked directory")
+        paths.append(path)
+        if key == "CONFIG_TREE":
+            require({p.name for p in path.iterdir()} == {"DB_USER", "DB_PASSWORD", "PLM_METRICS_TOKEN"}
+                    and all(p.is_file() and not p.is_symlink() and p.stat().st_size
+                            and not p.stat().st_mode & 0o077 for p in path.iterdir()), "invalid configtree")
+        else:
+            require(path.stat().st_uid == 10001 and stat.S_IMODE(path.stat().st_mode) == 0o700,
+                    "wrong directory owner or mode")
+    return options
+
+
+class Runtime:
+    def __init__(self):
+        self.env = settings()
+        self.env.update(STATE=str(Path.cwd()), PATH=os.environ["PATH"], HOME=os.environ["HOME"])
+        self.deadline = None
+
+    def docker(self, *args):
+        timeout = 300 if not self.deadline else max(0.01, self.deadline - time.monotonic())
+        return subprocess.check_output(["docker", "--host", "unix:///var/run/docker.sock", *args],
+                                       env=self.env, stderr=subprocess.DEVNULL, timeout=timeout,
+                                       text=True).strip()
+
+    def compose(self, *args):
+        return self.docker("compose", "--env-file", "/dev/null", "-p", "plm-switch",
+                           "-f", str(HERE / "docker-compose.prod.yml"), *args)
+
+    def container(self, service):
+        cid = self.compose("ps", "--all", "-q", service)
+        require(re.fullmatch("[a-f0-9]{12,64}", cid), "expected one service")
+        return cid
+
+    def execute(self, service, *args):
+        return self.docker("exec", self.container(service), *args)
+
+    def image(self, name):
+        identity = self.docker("image", "inspect", "-f", "{{.Os}}/{{.Architecture}} {{.Id}}", name)
+        require(re.fullmatch(r"linux/arm64 sha256:[0-9a-f]{64}", identity), "wrong image")
+        return identity.split()[1]
+
+    def build(self, row):
+        row["images"] = {}
+        with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(archive(row)) as bundle:
+            root = Path(temp)
+            for name in row["manifest"]["files"]:
+                bundle.extract(name, root)
+                (root / name).chmod(0o644)
+            for path in (root / "web", root / "web/assets"):
+                path.chmod(0o755)
+            slot = (HERE / "slot.conf").read_text().replace("@VERSION@", version(row))
+            (root / "slot.conf").write_text(slot.replace("@SLOT@", row["slot"]))
+            (root / "Dockerfile").write_bytes((HERE / "Dockerfile").read_bytes())
+            for kind in ("app", "web"):
+                tag = f"plm-switch-{row['slot']}-{version(row)}:{kind}"
+                self.docker("build", "--network=none", "--platform=linux/arm64", "--target", kind,
+                            "--build-arg", "JRE=" + self.env["JRE"], "--build-arg",
+                            "NGINX=" + self.env["NGINX"], "-t", tag, temp)
+                row["images"][kind] = dict(tag=tag, digest=self.image(tag))
+
+    def reusable(self, row):
+        for kind in ("app", "web"):
+            service = kind + "-" + row["slot"]
+            if not self.compose("ps", "-q", service):
+                return False
+            if self.docker("inspect", "-f", "{{.Image}}", self.container(service)) != row["images"][kind]["digest"]:
+                return False
+        return True
+
+    def start(self, row):
+        slot = row["slot"]
+        for kind, image in row["images"].items():
+            require(self.image(image["tag"]) == image["digest"], "tag changed")
+            self.env[slot.upper() + "_" + kind.upper()] = image["tag"]
+        self.drained(slot)
+        for kind in ("app", "web"):
+            self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                         "--force-recreate", kind + "-" + slot)
+
+    def check(self, row):
+        slot = row["slot"]
+        for kind in ("app", "web"):
+            cid = self.container(kind + "-" + slot)
+            info, = json.loads(self.docker("inspect", cid))
+            require(info["State"]["Running"] and info["Image"] == row["images"][kind]["digest"],
+                    "unexpected container")
+            if kind == "app":
+                mounts = {m["Destination"]: (m["Source"], m["RW"]) for m in info["Mounts"]}
+                for target, key in (("/srv/plm", "VOLUME_SOURCE"), ("/run/plm", "CONFIG_TREE"),
+                                    ("/var/log/plm", slot.upper() + "_LOG")):
+                    require(mounts[target] == (self.env[key], key != "CONFIG_TREE"), "wrong bind")
+                env = info["Config"]["Env"]
+                require(all(value in env for value in (
+                    "PLM_PDM_VOLUME_PROVIDER=shared", "PLM_PDM_VOLUME_ROOT=/srv/plm",
+                    "PLM_CLIENT_ERROR_LOG_DIR=/var/log/plm", "SPRING_PROFILES_ACTIVE=prod",
+                    "PLM_CACHE_PROVIDER=none", "SPRING_FLYWAY_ENABLED=false",
+                    "PLM_PDM_VOLUME_BIND_ROOT=" + self.env["BIND_ROOT"],
+                    "DB_URL=jdbc:mysql://" + self.env["MYSQL_HOST"] + "/plm_switch",
+                    "PLM_PDM_VOLUME_ID=" + self.env["VOLUME_ID"])), "configuration drift")
+                marker = self.docker("exec", cid, "sh", "-ec",
+                                     "for d in /srv/plm /srv/plm/objects /srv/plm/staging /var/log/plm; "
+                                     'do test -r "$d" && test -w "$d" && test -x "$d" || exit 1; done; '
+                                     "cat /srv/plm/.plm-volume")
+                require(marker == self.env["VOLUME_ID"], "wrong marker")
+
+    def drained(self, slot):
+        # No old proxy worker may still dispatch to this slot. Fail closed on any TCP
+        # socket other than LISTEN/TIME_WAIT, including partially received requests.
+        self.execute("proxy", "sh", "-ec",
+                     'set -- $(cat /proc/1/task/1/children); test "$#" = 1')
+        for kind in ("web", "app"):
+            service = kind + "-" + slot
+            if self.compose("ps", "--all", "-q", service):
+                sockets = self.execute(service, "cat", "/proc/net/tcp", "/proc/net/tcp6")
+                require("local_address" in sockets and all(
+                    cols[3] in ("0A", "06") for line in sockets.splitlines()
+                    if (cols := line.split()) and cols[1].endswith(":1F90")), "requests remain")
+
+    def init(self):
+        require(not self.compose("ps", "--all", "-q"), "project already exists")
+        atomic(Path("routes/live.conf"), config(None), public=True)
+        self.compose("up", "-d", "--no-build", "--pull", "never", "proxy")
+
+    def validate(self, data):
+        atomic(Path("routes/test.conf"), data, public=True)
+        self.execute("proxy", "nginx", "-t", "-c", "/routes/test.conf")
+
+    def route(self, data):
+        self.validate(data)
+        atomic(Path("routes/live.conf"), data, public=True)
+        self.execute("proxy", "nginx", "-c", "/routes/live.conf", "-s", "reload")
