@@ -210,7 +210,6 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   if (!draft.dirty && (base?.value ?? null) !== draft.value) {
     setBase(draft.value && draft.baseVersion !== null ? { value: draft.value, version: draft.baseVersion } : null);
   }
-  const en = readStoredLocale() === 'en';
   const onLateScopeChange = () => {
     void dataQuery.reload();
     void revisionsQuery.reload();
@@ -282,8 +281,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stale, draft.baseVersion]);
-  const conflict = draftConflict(stale, draft.remote);
-  const comparing = permission.mode === 'edit' && detail?.usage === 'EBOM' && !!draft.remote;
+  const editingEbom = permission.mode === 'edit' && detail?.usage === 'EBOM';
+  const awaitingLatest = editingEbom && stale && dataQuery.status !== 'ready';
+  const failedRead = awaitingLatest && dataQuery.status === 'error';
+  const conflict = draftConflict(stale, awaitingLatest ? null : draft.remote);
+  const en = (conflict || pastDraft) && readStoredLocale() === 'en';
+  const comparing = editingEbom && !awaitingLatest && !!draft.remote;
   const merged = comparing && draft.remote && draft.value && base?.version === draft.baseVersion
     ? mergeEbom(base.value, draft.value, draft.remote.value)
     : null;
@@ -403,7 +406,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       const apiError = asApiError(outcome.error);
       setServerFieldErrors(mapViolationsToFieldErrors(locateMappingViolations(apiError?.violations, submitted.value), submitted.value.lines));
       if (apiError?.isStaleVersion) {
-        onLateScopeChange();
+        if (input.usage === 'EBOM') onLateScopeChange();
+        else await dataQuery.reload();
       }
     }
   };
@@ -504,7 +508,9 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const reloadAll = () => {
     setReloadSeq((seq) => seq + 1);
-    onLateScopeChange();
+    void dataQuery.reload();
+    void revisionsQuery.reload();
+    if (editingEbom && stale) onListChanged();
   };
 
   const kept = useRef(false);
@@ -532,7 +538,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     onRebase: () => {
       // 행 편집은 루트를 변경하지 않는다. 사용자가 유지하기로 한 시점에만 새 기준의 루트를 따른다.
       const remote = draft.remote;
-      if (!remote || permission.mode !== 'edit' || save.pending || blocked) return;
+      if (!remote || permission.mode !== 'edit' || save.pending || blocked || awaitingLatest) return;
       kept.current = !!merged;
       draft.rebase();
       setBase(remote);
@@ -760,9 +766,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </section>
       )}
 
-      {(pastDraft || blocked) && draft.value && (
+      {(pastDraft || blocked || failedRead) && draft.value && (
         <section className="space-y-2 border-l-4 border-amber-500 p-3 text-sm">
-          {blocked ? (
+          {failedRead ? (
+            <p>{en ? 'Copy your draft or retry loading the latest BOM.' : '초안을 복사하거나 최신 BOM을 다시 조회하세요.'}</p>
+          ) : blocked ? (
             <p role="alert" data-testid="bom-merge-blocked">
               {en
                 ? 'Unable to match the draft safely. Copy it before discarding, then re-enter your changes on the latest BOM.'
@@ -772,7 +780,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           ) : <p role="alert">이 개정은 과거판이 되어 서버 값만 표시됩니다. 저장하지 않은 초안(기준 v{draft.baseVersion})은 아래에서 복사할 수 있습니다.</p>}
           <ul className="break-words">
             {draft.value.lines.map((line) => (
-              <li key={line.lineKey}>{line.childPartNumber} · {line.childPartName} · 수량 {line.quantity} {line.unit}</li>
+              <li key={line.lineKey}>{line.childPartNumber} · {line.childPartName} · {en ? 'Quantity' : '수량'} {line.quantity} {line.unit}</li>
             ))}
           </ul>
           <textarea
@@ -861,7 +869,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       )}
 
       <Modal open={discardOpen} title="BOM 변경 내용을 버릴까요?" onClose={() => setDiscardOpen(false)} testId="pdm-bom-discard-modal">
-        <p className="text-sm text-[#161616]">저장하지 않은 라인 변경을 모두 버리고 최신 서버 내용으로 되돌립니다.</p>
+        <p className="text-sm text-[#161616]">
+          {failedRead
+            ? '저장하지 않은 라인 변경을 모두 버리고 최신 서버 내용을 다시 조회합니다.'
+            : '저장하지 않은 라인 변경을 모두 버리고 최신 서버 내용으로 되돌립니다.'}
+        </p>
         <div className="flex justify-end gap-2">
           <Button variant="tertiary" size="md" onClick={() => setDiscardOpen(false)}>
             취소
@@ -873,6 +885,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             onClick={() => {
               discardConfirmedRef.current = true;
               discardDraft();
+              if (failedRead) onLateScopeChange();
             }}
           >
             버리기

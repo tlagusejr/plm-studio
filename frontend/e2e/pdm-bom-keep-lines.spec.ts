@@ -1,4 +1,5 @@
-import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { expect, test, type Page, type Route, type APIRequestContext } from '@playwright/test';
 import type { BomDetail, Part, PdmScope } from '../src/api/types';
 import { assertNoPageHorizontalOverflow, fetchDemoUsers, uniqueProjectCode } from './helpers';
 
@@ -55,7 +56,7 @@ async function seed(request: APIRequestContext) {
 }
 
 const quantity = (page: Page) => page.locator('input[name="quantity"]');
-const select = (page: Page, name: string) => page.getByTestId('bom-tree').getByText(name, { exact: true }).first().click();
+const select = (page: Page, name: string) => page.getByRole('treeitem').filter({ hasText: name }).first().press('Enter');
 async function save(page: Page, url: string, status: number) {
   const response = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith(url));
   await page.getByTestId('bom-save-btn').press('Enter');
@@ -103,7 +104,9 @@ for (const width of [1440, 375]) {
     expect(saved.request().headers()['if-match']).toBe('"' + scopeVersion + '"');
     await page.reload();
     const persisted = await bomAt(bom);
-    await info.attach('PUT and reload', { body: JSON.stringify({ result, puts, persisted }), contentType: 'application/json' });
+    const evidence = info.outputPath('put-and-reload.json');
+    await writeFile(evidence, JSON.stringify({ result, puts, persisted }, null, 2));
+    await info.attach('PUT and reload', { path: evidence, contentType: 'application/json' });
     expect(persisted.lines).toEqual([{ ...result.lines[0], quantity: '55' }, ...result.lines.slice(1)]);
     expect(puts[1]).toMatchObject({ rootPartRevisionId: bom.rootPartRevisionId, lines: [
       { lineKey: bom.lines[0].lineKey, quantity: '55', note: '같은 행의 새 비고' },
@@ -147,6 +150,7 @@ for (const width of [1440, 375]) {
     await rejected;
     await expect(page.getByTestId('bom-conflict-rebase-btn')).toHaveCount(0);
     await expect(quantity(page)).toHaveValue('55');
+    await expect(page.getByTestId('bom-past-draft')).toHaveValue(/"quantity": "55"/);
     await capture('error');
     await page.getByTestId('bom-conflict-reload-btn').press('Enter');
     await expect(page.getByTestId('bom-overlaps')).toContainText(/“4”.*“55”/);
@@ -154,7 +158,7 @@ for (const width of [1440, 375]) {
     await page.getByTestId('bom-conflict-rebase-btn').press('Enter');
     await expect(quantity(page)).toBeFocused();
     await expect(quantity(page)).toHaveValue('55');
-    const second = await update([{ ...bolt, quantity: '4', note: '두 번째' }, { ...nut, sortNo: 5, unit: 'kg' }]);
+    await update([{ ...bolt, quantity: '4', note: '두 번째' }, { ...nut, sortNo: 5, unit: 'kg' }]);
     await save(page, url, 409);
     await page.getByTestId('bom-conflict-rebase-btn').press('Enter');
     await expect(quantity(page)).toBeFocused();
@@ -178,7 +182,7 @@ for (const width of [1440, 375]) {
     await expect(copy).toHaveValue(/"quantity": "89"/);
     expect(await copy.evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart)).toBe((await copy.inputValue()).length);
     await capture('copy');
-    await page.getByTestId('pdm-bom-revision-select').selectOption(second.revision.revisionId);
+    await page.getByTestId('pdm-bom-revision-select').selectOption(bom.revision.revisionId);
     await page.getByTestId('unsaved-stay-btn').press('Enter');
     await expect(copy).toHaveValue(/"quantity": "89"/);
     await page.getByTestId('bom-past-discard').press('Enter');
@@ -217,3 +221,35 @@ for (const fixed of [false, true]) {
     expect((await bomAt(bom)).lines).toEqual(bom.lines);
   });
 }
+
+test('저장 응답 전 추가 입력은 저장한 원본을 기준으로 비교하고 다른 창의 수량과 삭제를 지킨다', async ({ page, request }) => {
+  const { id, path, base, bom, write, bomAt } = await seed(request);
+  const url = base + path;
+  await page.addInitScript(() => sessionStorage.setItem('plm_studio_demo_user', 'engineer'));
+  await page.goto(`/pdm/bom?scope=${id}&bom=${bom.id}`);
+  await select(page, '볼트');
+  await quantity(page).fill('10');
+  let hold!: (route: Route) => void;
+  const delayed = new Promise<Route>(resolve => { hold = resolve; });
+  await page.route('**' + url, route => hold(route), { times: 1 });
+  await page.getByTestId('bom-save-btn').press('Enter');
+  const put = await delayed;
+  const response = await put.fetch();
+  expect(response.status()).toBe(200);
+  const note = page.locator('[name="note"]');
+  await note.fill('응답 대기 중');
+  await put.fulfill({ response });
+  const { scopeVersion } = await response.json();
+  await expect(page.getByTestId('bom-base-version')).toContainText('v' + scopeVersion);
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue('응답 대기 중');
+  const [bolt] = put.request().postDataJSON().lines;
+  await write('put', path, { rootPartRevisionId: bom.rootPartRevisionId, lines: [{ ...bolt, quantity: '13' }] });
+  await save(page, url, 409);
+  await page.getByTestId('bom-conflict-rebase-btn').press('Enter');
+  await expect(quantity(page)).toHaveValue('13');
+  await expect(note).toHaveValue('응답 대기 중');
+  const saved = await save(page, url, 200);
+  expect(saved.request().postDataJSON().lines).toEqual([{ ...bolt, quantity: '13', note: '응답 대기 중' }]);
+  expect((await bomAt(bom)).lines).toMatchObject([{ quantity: '13', note: '응답 대기 중' }]);
+});

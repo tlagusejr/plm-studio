@@ -40,7 +40,9 @@ export function mergeEbom(base: BomDraftValue | null, draft: BomDraftValue, late
   const remote = index(latest);
   if (original.size !== base.lines.length || local.size !== draft.lines.length || remote.size !== latest.lines.length ||
       base.lines.some(line => !line.lineKey || line.temp) || latest.lines.some(line => !line.lineKey || line.temp) ||
-      draft.lines.some(line => !line.lineKey || line.temp === original.has(line.lineKey))) return null;
+      draft.lines.some(line => !line.lineKey || (line.temp ? original.has(line.lineKey) : !original.has(line.lineKey)))) {
+    return null;
+  }
   if (structuralChange(original, draft) && structuralChange(original, latest)) return null;
 
   const overlaps: Overlap[] = [];
