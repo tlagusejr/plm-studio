@@ -213,6 +213,22 @@ test('그룹의 충돌 안내에서 두 제출값을 확인한 뒤 명시적으�
   expect(calls).toEqual(['PUT', 'GET', 'PUT', 'GET']);
 });
 
+// 의도적으로 끊은 응답의 진단만 격리한다. 같은 관리자의 실제 수집 한도는 뒤의 수집 검사에서 사용한다.
+async function isolateNetworkReport(page: Page) {
+  const endpoint = new URL('/api/v1/client-errors', page.url()).href;
+  const reports: { method: string; url: string; kind: string }[] = [];
+  await page.route('**/api/v1/client-errors*', async (route) => {
+    const req = route.request();
+    const report = { method: req.method(), url: req.url(), kind: req.postDataJSON()?.kind };
+    reports.push(report);
+    if (reports.length !== 1 || report.method !== 'POST' || report.url !== endpoint || report.kind !== 'NETWORK') {
+      return route.continue();
+    }
+    await route.fulfill({ status: 202 });
+  });
+  return () => expect(reports).toEqual([{ method: 'POST', url: endpoint, kind: 'NETWORK' }]);
+}
+
 for (const width of [375, 1440]) {
   for (const locale of ['ko', 'en']) {
     for (const target of ['group', 'item']) {
@@ -238,6 +254,7 @@ for (const width of [375, 1440]) {
               const pathname = new URL(req.url()).pathname;
               if (pathname.startsWith(groups)) calls.push(`${req.method()} ${pathname}`);
             });
+            const checkReport = lost ? await isolateNetworkReport(page) : null;
             let status = 0;
             await page.route(`**${path}`, async (route) => {
               const response = await route.fetch();
@@ -267,6 +284,7 @@ for (const width of [375, 1440]) {
               await expect(summary).not.toContainText('저장하지 못했습니다');
               await expect(summary.getByRole('alert')).toContainText('저장 결과를 확인할 수 없습니다');
               await expect(summary).toContainText('목록에서 반영 여부를 확인하세요');
+              checkReport!();
             } else {
               await expect(summary).toContainText('저장했습니다');
             }
@@ -328,6 +346,7 @@ test('저장 버튼으로 보낸 응답이 유실되면 전송값을 유지하�
   const submit = page.getByTestId('code-editor-submit');
   const messages = page.getByTestId('code-editor-messages');
   await name.fill('버튼 제출');
+  const checkReport = await isolateNetworkReport(page);
   await page.route(`**${url}`, async (route) => {
     await route.fetch();
     await route.abort('connectionreset');
@@ -346,4 +365,5 @@ test('저장 버튼으로 보낸 응답이 유실되면 전송값을 유지하�
   await expect(name).toHaveValue('새 초안');
   expect(calls).toEqual(['PUT', 'PUT']);
   expect((await read())[0]).toMatchObject({ ...red, nameKo: '버튼 제출', version: 1 });
+  checkReport();
 });
