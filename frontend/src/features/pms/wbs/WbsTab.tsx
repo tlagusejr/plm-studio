@@ -163,13 +163,25 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const rowAction = useProjectSave(saveOptions);
 
   const editErrorNotice = useRef<HTMLDivElement>(null);
+  const submittedInput = useRef<HTMLInputElement | null>(null);
+  const keepEditing = () => {
+    if (form.saving) submittedInput.current = null;
+  };
+  const dismissEditError = () => {
+    const taskForm = editErrorNotice.current?.closest('form');
+    const target = submittedInput.current ?? taskForm?.querySelector<HTMLElement>(
+      '#task-progress-input:enabled, button[type="submit"]:enabled',
+    );
+    setError(null);
+    target?.focus();
+  };
   const editError = editingTask ? error : null;
   useEffect(() => {
     const notice = editErrorNotice.current;
     if (!editError || !notice) return;
     const active = document.activeElement;
-    // 저장 버튼이 비활성화되며 초점이 사라진 경우에만 안내로 옮긴다.
-    if (active === document.body) {
+    // 입력칸에서 Enter로 제출하면 저장 버튼과 달리 초점이 그대로 남는다.
+    if (active === document.body || active === submittedInput.current) {
       notice.focus();
       notice.scrollIntoView?.({ block: 'start' });
     } else if (active && notice.closest('form')?.contains(active)) {
@@ -358,6 +370,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const handleSaveTask = (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.saving) return;
+    const active = document.activeElement;
+    submittedInput.current = active instanceof HTMLInputElement && active.form === e.currentTarget ? active : null;
     void form.save(sendTask, {
       onSaved: (_, isSameForm) => {
         if (!isSameForm) return;
@@ -780,8 +795,15 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         }
         onClose={() => setTaskModalOpen(false)}
         testId="task-modal"
+        maxWidthClass="max-w-xl [&_h2]:line-clamp-2 [&_h2]:break-all"
       >
-        <form onSubmit={handleSaveTask} className="space-y-4">
+        <form
+          onSubmit={handleSaveTask}
+          onFocusCapture={keepEditing}
+          onInputCapture={keepEditing}
+          onPointerDownCapture={keepEditing}
+          className="space-y-4"
+        >
           {editError ? (
             <div
               ref={editErrorNotice}
@@ -789,12 +811,18 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               aria-label={typeof editError === 'object' && editError.status === 409 ? '작업 저장 충돌' : '작업 저장 오류'}
               tabIndex={-1}
             >
-              <ErrorBanner error={editError} onDismiss={() => setError(null)} />
+              <ErrorBanner error={editError} onDismiss={dismissEditError} />
             </div>
           ) : (
             <ErrorBanner error={error} onDismiss={() => setError(null)} />
           )}
           <ErrorBanner error={rechooseAssignee} />
+          {editingTask && (
+            <details className="text-sm">
+              <summary className="cursor-pointer">작업명 전체 보기</summary>
+              <p className="mt-1 break-all">{editingTask.title}</p>
+            </details>
+          )}
 
           <div>
             <label htmlFor="task-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
