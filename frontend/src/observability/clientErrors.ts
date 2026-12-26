@@ -131,7 +131,9 @@ export function reportRenderError(reason: unknown) {
 }
 
 export function listenForClientErrors(
-  send: Transport, ignore: (reason: unknown) => boolean, signal?: AbortSignal, canSend = () => true,
+  transport: Transport | { prepare: () => Transport | undefined },
+  ignore: (reason: unknown) => boolean,
+  signal?: AbortSignal,
 ) {
   const seen = new Map<string, number>();
   const pending: { body: string; at: number }[] = [];
@@ -140,12 +142,13 @@ export function listenForClientErrors(
 
   function deliver(body: string) {
     try {
-      if (signal?.aborted || !canSend() || !reserveSend()) return;
+      if (signal?.aborted) return;
+      const send = typeof transport === 'function' ? transport : transport.prepare();
+      if (!send || !reserveSend()) return;
+      void send(body).catch(() => { /* 보고 실패는 재보고하거나 업무 세션에 전달하지 않는다. */ });
     } catch {
-      // 쿠키를 읽을 수 없으면 재연결된 대기분도 전송하지 않는다.
-      return;
+      // 준비 실패는 횟수에 포함하지 않고 해당 보고만 버린다.
     }
-    void send(body).catch(() => { /* 보고 요청은 재보고하거나 업무 세션에 전달하지 않는다. */ });
   }
 
   function expire() {

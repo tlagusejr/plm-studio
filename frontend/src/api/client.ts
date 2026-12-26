@@ -110,8 +110,12 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export function readCookie(name: string): string | null {
   if (typeof document === 'undefined' || !document.cookie) return null;
+  return cookieValue(document.cookie, name);
+}
+
+function cookieValue(cookies: string, name: string): string | null {
   const prefix = `${name}=`;
-  for (const part of document.cookie.split(';')) {
+  for (const part of cookies.split(';')) {
     const trimmed = part.trim();
     if (trimmed.startsWith(prefix)) {
       const raw = trimmed.slice(prefix.length);
@@ -154,21 +158,34 @@ function buildHeaders(
 
 /** 인증 헤더만 공유한다. 보고에 대한 401과 네트워크 실패는 업무 API 처리로 들어가지 않는다. */
 export function startClientErrorReporting(ctx: RequestContext) {
+  const { signal } = ctx;
   let csrf: string | null;
+  let initialDemoUser: RequestContext['demoUser'];
   try {
-    csrf = readCookie(CSRF_COOKIE_NAME);
+    initialDemoUser = ctx.demoUser;
+    csrf = cookieValue(document.cookie, CSRF_COOKIE_NAME);
   } catch {
     // 쿠키 접근이 차단된 경우 업무 화면은 유지하고 수집만 시작하지 않는다.
     return;
   }
-  if ((!ctx.demoUser && !csrf) || ctx.signal?.aborted) return;
-  return listenForClientErrors(async (body) => {
-    const headers = buildHeaders(ctx, { method: 'POST', contentType: 'application/json' });
-    await fetch(`${API_BASE}/client-errors`, {
-      method: 'POST', body, headers, credentials: 'same-origin', mode: 'same-origin',
-      redirect: 'error', referrerPolicy: 'no-referrer', signal: ctx.signal,
-    });
-  }, (reason) => reason instanceof ApiError || isAbortError(reason), ctx.signal, () => readCookie(CSRF_COOKIE_NAME) === csrf);
+  if ((!initialDemoUser && !csrf) || signal?.aborted) return;
+
+  function prepare() {
+    // 한 번 읽은 값으로 로그인 세대를 대조하고 같은 값만 보고 헤더에 넣는다.
+    const current = cookieValue(document.cookie, CSRF_COOKIE_NAME);
+    const demoUser = ctx.demoUser;
+    if (current !== csrf || demoUser !== initialDemoUser) return;
+    const headers = buildHeaders({ demoUser }, { contentType: 'application/json' });
+    if (current) headers['X-CSRF-Token'] = current;
+    return async (body: string) => {
+      await fetch(`${API_BASE}/client-errors`, {
+        method: 'POST', body, headers, credentials: 'same-origin', mode: 'same-origin',
+        redirect: 'error', referrerPolicy: 'no-referrer', signal,
+      });
+    };
+  }
+
+  return listenForClientErrors({ prepare }, (reason) => reason instanceof ApiError || isAbortError(reason), signal);
 }
 
 type ApiObserver = ReturnType<typeof observeApi>;
