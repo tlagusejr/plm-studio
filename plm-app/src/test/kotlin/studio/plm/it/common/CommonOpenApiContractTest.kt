@@ -28,6 +28,7 @@ import org.yaml.snakeyaml.Yaml
 import studio.plm.app.auth.AuthCookieSupport
 import studio.plm.app.web.ActorInterceptor
 import studio.plm.core.auth.AuthService
+import studio.plm.core.auth.CoreAuthSessionRepository
 import studio.plm.core.auth.PasswordHasher
 import studio.plm.core.cache.PlmCacheNames
 import studio.plm.core.code.GroupInput
@@ -57,6 +58,7 @@ class CommonOpenApiContractTest @Autowired constructor(
     private val mapper: ObjectMapper,
     private val users: UserService,
     private val auth: AuthService,
+    private val sessionRows: CoreAuthSessionRepository,
     private val userRows: CoreUserRepository,
     private val transactions: PlatformTransactionManager,
 ) {
@@ -309,6 +311,8 @@ class CommonOpenApiContractTest @Autowired constructor(
                 if (access == "ADMIN" || path in setOf("/auth/password", "/auth/logout")) add("403")
                 if (op.has("requestBody") || path.endsWith("/errors") || path.endsWith("/slow-requests")) add("400")
                 if ('{' in path) add("404")
+                // ActorInterceptor는 보호 경로의 GET에서도 세션 최종 접속 시각을 갱신할 수 있다.
+                if (access == "USER" || access == "ADMIN") add("409")
                 if (authWrites[path] == method) add("409")
                 if (method != "get" && (path.startsWith(groups) || path == setting)) add("409")
             }
@@ -329,6 +333,29 @@ class CommonOpenApiContractTest @Autowired constructor(
             (copy["paths"][path][method]["responses"] as ObjectNode).remove("409")
             assertThrows<AssertionError> { verifyAccessAndErrors(copy) }
         }
+    }
+
+    @Test
+    fun `보호 조회와 캐시 작업별 409 누락 및 공개 인증 모드의 잘못된 409를 검출한다`() {
+        verifyAccessAndErrors(spec)
+        val reads = listOf(
+            "/auth/me", "/auth/users", "/admin/monitoring/summary", "/admin/monitoring/errors",
+            "/admin/monitoring/slow-requests", "/admin/cache/stats", "/codes/{groupCode}", groups, items,
+            "/settings/public", "/admin/settings",
+        )
+        val cacheActions = listOf("/admin/cache/evict", "/admin/cache/warmup")
+        for ((method, paths) in mapOf("get" to reads, "post" to cacheActions)) {
+            for (path in paths) {
+                val copy = spec.deepCopy()
+                (copy["paths"][path][method]["responses"] as ObjectNode).remove("409")
+                val error = assertThrows<AssertionError> { verifyAccessAndErrors(copy) }
+                assertThat(error.message).contains("$method $base$path")
+            }
+        }
+        val mode = spec.deepCopy()
+        val responses = mode["paths"]["/auth/mode"]["get"]["responses"] as ObjectNode
+        responses.set<JsonNode>("409", mode["paths"]["/auth/login"]["post"]["responses"]["409"])
+        assertThrows<AssertionError> { verifyAccessAndErrors(mode) }
     }
 
     @Test
@@ -444,6 +471,37 @@ class CommonOpenApiContractTest @Autowired constructor(
                 results.forEach { assertThat(it.json()["code"].asText()).isEqualTo("LOCK_CONFLICT") }
             }
         }
+    }
+
+    @Test
+    fun `세션 최종 접속 갱신이 막히면 보호 조회와 캐시 쓰기만 잠금 충돌을 반환한다`() {
+        val session = adminSession
+        val id = checkNotNull(auth.authenticateSession(session.cookie.value)).sessionId
+        val tx = TransactionTemplate(transactions)
+        val independent = TransactionTemplate(transactions).apply {
+            propagationBehavior = TransactionDefinition.PROPAGATION_NOT_SUPPORTED
+        }
+        fun protectedRequests(status: Int) {
+            for ((method, path) in listOf("GET" to "/auth/me", "POST" to "/admin/cache/warmup")) {
+                val response = send(method, path, status, session = session)
+                if (status == 409) assertThat(response.json()["code"].asText()).isEqualTo("LOCK_CONFLICT")
+            }
+        }
+        protectedRequests(200)
+        val previous = sessionRows.findById(id).orElseThrow().lastSeenAt.minusSeconds(301)
+        tx.executeWithoutResult { check(sessionRows.updateLastSeen(id, previous) == 1) }
+        tx.executeWithoutResult {
+            // 다른 연결은 커밋된 이전 시각을 읽지만 같은 세션 행의 UPDATE에서는 대기한다.
+            check(sessionRows.updateLastSeen(id, previous.plusSeconds(1)) == 1)
+            independent.executeWithoutResult {
+                send("GET", "/auth/mode", 200, session = session)
+                send("GET", "/auth/me", 200, demo = admin.login)
+                protectedRequests(409)
+            }
+            it.setRollbackOnly()
+        }
+        protectedRequests(200)
+        assertThat(sessionRows.findById(id).orElseThrow().lastSeenAt).isAfter(previous)
     }
 
     // 동일한 유효 입력을 익명, 일반 사용자, CSRF 없는 관리자, 정상 관리자 순서로 보낸다.

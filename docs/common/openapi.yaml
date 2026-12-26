@@ -25,7 +25,13 @@ info:
     기본 유효 기간은 발급부터 12시간이다. 최근 사용 시각 갱신은 만료 시각을 연장하지 않는다.
     mustChangePassword는 클라이언트가 변경을 안내하는 표시다. 보호 경로에서 이를 일괄 차단하지 않는다.
 
-    ## 충돌과 오류
+    ## 세션 갱신 중 잠금 충돌
+    USER·ADMIN 경로에서 유효한 세션의 최종 접속 시각이 5분 넘게 지났으면 요청 처리 전에
+    그 시각을 갱신한다. 세션 행 잠금 대기 시간이 초과되면 조회 GET과 캐시 비우기·예열 POST도
+    409 LOCK_CONFLICT를 반환한다. 이 경우 요청한 작업은 아직 시작되지 않았다.
+    데모 사용자 인증과 /auth/mode, /auth/login, /auth/logout은 이 갱신을 거치지 않는다.
+
+    ## 업무 처리 중 충돌과 오류
     코드 그룹·항목·설정 PUT은 해당 행의 version 하나를 큰따옴표로 감싸 If-Match에 보낸다.
     If-Match가 없거나 형식이 잘못되면 HTTP 400과 최상위 code로 INVALID_INPUT을 반환한다.
     violations[0].code는 누락 시 IF_MATCH_REQUIRED, 형식 오류 시 IF_MATCH_INVALID다.
@@ -119,6 +125,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/AuthMe'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /auth/users:
     get:
@@ -133,6 +140,7 @@ paths:
             application/json:
               schema: {$ref: '../openapi.yaml#/components/schemas/UserList'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /auth/password:
     put:
@@ -202,6 +210,7 @@ paths:
               schema: {$ref: '#/components/schemas/MonitoringSummary'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/monitoring/errors:
     get:
@@ -220,6 +229,7 @@ paths:
         '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/monitoring/slow-requests:
     get:
@@ -238,6 +248,7 @@ paths:
         '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/cache/stats:
     get:
@@ -253,6 +264,7 @@ paths:
               schema: {$ref: '#/components/schemas/CacheStats'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/cache/evict:
     post:
@@ -278,6 +290,7 @@ paths:
         '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/cache/warmup:
     post:
@@ -303,6 +316,7 @@ paths:
         '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /codes/{groupCode}:
     get:
@@ -320,6 +334,7 @@ paths:
               schema: {$ref: '#/components/schemas/CodeItems'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/code-groups:
     get:
@@ -335,6 +350,7 @@ paths:
               schema: {$ref: '#/components/schemas/CodeGroups'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
     post:
       tags: [공통 코드]
@@ -408,6 +424,7 @@ paths:
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
         '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
     post:
       tags: [공통 코드]
@@ -481,6 +498,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PublicSettings'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/settings:
     get:
@@ -496,6 +514,7 @@ paths:
               schema: {$ref: '#/components/schemas/Settings'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/settings/{key}:
     put:
