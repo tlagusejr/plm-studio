@@ -27,7 +27,7 @@ kill %1
 
 모두 404여야 한다. `bootRun`으로 띄우면 `/swagger-ui`는 302, 나머지 세 파일은 200이다.
 
-## 2. `prod`가 빈 MySQL에서 기동하고 보호 API가 401이다
+## 2. `prod`가 빈 MySQL에서 기동하고 미인증 보호 API 요청에 401을 반환한다
 
 비밀번호는 이 컨테이너에서만 쓰고 버리는 값이다.
 
@@ -47,7 +47,7 @@ docker exec plm-smoke mysql -uplm -p"$DB_PASSWORD" plm_smoke \
 kill %1
 ```
 
-`code`는 `X-Demo-User: pm`을 함께 보낸다. 그래도 401이어야 한다.
+`code`는 `X-Demo-User: pm`을 함께 보낸다. 세션이 없으므로 401이어야 한다. 로그인한 사용자는 세션과 업무 권한을 확인하고 쓰기에서는 CSRF를 검사한다. 이 시험은 파일 저장소를 켜지 않는다. 두 슬롯의 파일 검증은 [공유 볼륨 절차](guide/operations.md#shared-volume)에 따라 별도 환경에서 수행한다.
 
 ## 3. 데모를 켠 `prod`는 기동을 거부한다
 
@@ -57,7 +57,7 @@ kill %1
 java -jar "$JAR" --spring.profiles.active=prod --plm.demo-mode.enabled=true; echo "종료 코드 $?"
 ```
 
-`prod 프로파일에서는 데모 모드와 시드를 켤 수 없습니다.`를 남기고 0이 아닌 코드로 끝나야 한다. `PLM_DEMO`와 `PLM_SEED`는 `local`과 `test`만 읽는다. `prod`에 넣으면 거부하지 않고 무시하며, 데모는 꺼진 채로 401이다.
+`prod 프로파일에서는 데모 모드와 시드를 켤 수 없습니다.`를 남기고 0이 아닌 코드로 끝나야 한다. `PLM_DEMO`와 `PLM_SEED`는 `local`과 `test`만 읽는다. `prod`에 넣으면 거부하지 않고 무시하며, 데모는 꺼져 있고 미인증 보호 API 요청은 401이다.
 
 ## 정리
 
