@@ -66,7 +66,35 @@ function position(value: number) {
 
 const version = assetVersion();
 const minute = 60_000;
-const sent: number[] = [];
+const sendLimit = 20;
+const sentKey = 'plm.clientErrors.sentAt';
+let sent: number[] | undefined;
+
+function restoreSendTimes(): number[] {
+  try {
+    const raw = window.sessionStorage.getItem(sentKey);
+    if (!raw || raw.length > 512) return [];
+    const times: unknown = JSON.parse(raw);
+    if (Array.isArray(times) && times.length <= sendLimit && times.every(Number.isSafeInteger)) return times;
+  } catch {
+    // 저장소 접근이 차단되거나 기록이 손상되면 현재 문서에서 다시 센다.
+  }
+  return [];
+}
+
+function reserveSend() {
+  const now = Date.now();
+  sent = (sent ?? restoreSendTimes()).filter(at => at > now - minute && at <= now);
+  if (sent.length >= sendLimit) return false;
+  sent.push(now);
+  try {
+    window.sessionStorage.setItem(sentKey, JSON.stringify(sent));
+  } catch {
+    // 쓰기가 실패해도 현재 문서의 한도는 유지한다.
+  }
+  return true;
+}
+
 type Transport = (body: string) => Promise<void>;
 interface Context {
   reason?: unknown;
@@ -101,10 +129,7 @@ export function listenForClientErrors(send: Transport, ignore: (reason: unknown)
   let expiry: number | undefined;
 
   function deliver(body: string) {
-    const now = Date.now();
-    while (sent.length && sent[0] <= now - minute) sent.shift();
-    if (sent.length >= 20 || signal?.aborted) return;
-    sent.push(now);
+    if (signal?.aborted || !reserveSend()) return;
     void send(body).catch(() => { /* 보고 요청은 재보고하거나 업무 세션에 전달하지 않는다. */ });
   }
 
