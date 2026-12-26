@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { FileUp, Plus, Search } from 'lucide-react';
 import { LIFECYCLE_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
@@ -29,8 +29,9 @@ import { partUrl } from '../common/pdmLinks';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { BomRevisionRefresh, useBomRevisionRefresh, type BomRefreshTarget } from './useBomRevisionRefresh';
-import { BomContainer } from './BomContainer';
+import { BomContainer, type EbomImportState } from './BomContainer';
 import { BomRevisionOptions } from './BomRevisionOptions';
+import { PdmBulkImportModal, useSentImports } from './PdmBulkImportModal';
 
 const BOM_SELECTION_KEYS = ['bom', 'bomRev'] as const;
 
@@ -46,6 +47,8 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   const scopeState = usePdmScope();
   const refresh = React.useRef<BomRefreshTarget | null>(null);
   const navigate = useNavigate();
+  // 어느 범위에 보낸 반영이든 결과가 정해지면 화면의 범위 버전을 새로 받는다.
+  useOnImportSettled(null, () => void scopeState.reloadScopes());
   useResetSelectionOnUserSwitch(BOM_SELECTION_KEYS);
 
   return (
@@ -71,6 +74,18 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   );
 };
 
+/** 일괄 반영의 결과(저장·거절·불명)가 정해질 때마다 부른다. 처음 그릴 때는 부르지 않는다. */
+function useOnImportSettled(scopeId: string | null, onSettled: () => void) {
+  const { settledAt } = useSentImports(scopeId);
+  const seen = React.useRef(settledAt);
+  useEffect(() => {
+    if (seen.current === settledAt) return;
+    seen.current = settledAt;
+    onSettled();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledAt]);
+}
+
 const BomWorkspace: React.FC<{
   scope: PdmScope;
   View: React.ComponentType<BomViewProps>;
@@ -83,10 +98,15 @@ const BomWorkspace: React.FC<{
   const bomParam = searchParams.get('bom');
   const bomRevParam = searchParams.get('bomRev');
   const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [editor, setEditor] = useState<EbomImportState | null>(null);
   const [filterText, setFilterText] = useState('');
   const [usageFilter, setUsageFilter] = useState<BomUsageFilter>('EBOM');
 
-  useEffect(() => setCreateOpen(false), [sessionEpoch]);
+  useEffect(() => {
+    setCreateOpen(false);
+    setImportOpen(false);
+  }, [sessionEpoch]);
 
   const listQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
     scopeId: scope.id,
@@ -94,6 +114,7 @@ const BomWorkspace: React.FC<{
     load: (ctx) => pdmApi.listBoms(scope.id, null, ctx, usageFilter),
   });
   useReloadListBehindScope(scope, listQuery);
+  useOnImportSettled(scope.id, () => void listQuery.reload());
   useBomRevisionRefresh(scope.id, bomParam ? null : listQuery.reload);
   const boms = listQuery.data?.items ?? [];
   const visibleBoms = filterText.trim()
@@ -126,8 +147,14 @@ const BomWorkspace: React.FC<{
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
       <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="BOM 목록">
         <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#161616]">BOM 목록</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-[#161616] mr-auto">BOM 목록</h2>
+            {permissions.canEdit && (
+              <Button variant="tertiary" size="sm" data-testid="pdm-open-import-btn" onClick={() => setImportOpen(true)}>
+                <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
+                엑셀 일괄 등록
+              </Button>
+            )}
             <Button
               variant="primary"
               size="sm"
@@ -246,6 +273,7 @@ const BomWorkspace: React.FC<{
           <BomContainer
             key={`${scope.id}:${bomParam}`}
             scoped={scope}
+            onImportState={setEditor}
             bomId={bomParam}
             revisionId={bomRevParam}
             View={View}
@@ -273,6 +301,13 @@ const BomWorkspace: React.FC<{
           if (usageFilter !== 'ALL' && usageFilter !== detail.usage) setUsageFilter(detail.usage);
           else void listQuery.reload();
         }}
+      />
+      <PdmBulkImportModal
+        key={sessionEpoch}
+        editor={editor}
+        open={importOpen && permissions.canEdit}
+        onClose={() => setImportOpen(false)}
+        scope={scope}
       />
     </div>
   );
