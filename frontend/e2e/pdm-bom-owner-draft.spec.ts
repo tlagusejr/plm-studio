@@ -213,11 +213,11 @@ for (const mode of ['ALL', 'MBOM', 'EBOM', 'detail'] as const) {
   });
 }
 
-for (const mode of ['approve', 'reject', 'withdraw', 'owner', 'delay2', 'delay3', 'wait2', 'wait3', 'newer2', 'leave2', 'implicit', 'fixed', 'listOwner'] as const) {
+for (const mode of ['approve', 'reject', 'withdraw', 'owner', 'review409', 'delay2', 'delay3', 'wait2', 'wait3', 'newer2', 'leave2', 'implicit', 'fixed', 'listOwner'] as const) {
   test(`EBOM 보호 (${mode})`, async ({ page, request }, info) => {
     const implicit = mode === 'implicit' || mode === 'fixed';
     const fixed = ['fixed', 'owner', 'reject', 'delay3', 'wait3', 'listOwner'].includes(mode);
-    const ecoMode = ['approve', 'reject', 'withdraw', 'owner'].includes(mode);
+    const ecoMode = ['approve', 'reject', 'withdraw', 'owner', 'review409'].includes(mode);
     const { users, id, base, headers, read, write, path, bom, root, bolt, line } =
       await createScope(request, implicit ? '0000' : 'OWN');
     const next = await write<BomDetail>('post', path + '/revisions', { change: 'NEW_ITERATION', rootPartRevisionId: bom.rootPartRevisionId });
@@ -331,7 +331,22 @@ for (const mode of ['approve', 'reject', 'withdraw', 'owner', 'delay2', 'delay3'
       }
       const submitted = await write<Eco>('post', '/ecos/' + eco.id + '/submit', { approverIds: [users.qa.id] });
       if (mode === 'owner') await changeOwner(users.engineer.id);
-      await reload.press('Enter');
+      if (mode === 'review409') {
+        let hold!: (route: Route) => void;
+        const pending = new Promise<Route>(resolve => { hold = resolve; });
+        await page.route('**' + base + path, route => hold(route), { times: 1 });
+        await save.press('Enter');
+        const put = await pending;
+        const response = await put.fetch();
+        expect(response.status()).toBe(409);
+        await revisions.selectOption(bom.revision.revisionId);
+        await expect(page.getByTestId('unsaved-stay-btn')).toBeVisible();
+        await put.fulfill({ response });
+        await expect(page.getByTestId('unsaved-stay-btn')).toHaveCount(0);
+        await expect(revisions).toHaveValue('latest');
+      } else {
+        await reload.press('Enter');
+      }
       await expect(save).toHaveCount(0);
       await expect(page.getByTestId('bom-readonly-banner')).toContainText('결재 대기');
       await capture();
@@ -340,7 +355,7 @@ for (const mode of ['approve', 'reject', 'withdraw', 'owner', 'delay2', 'delay3'
       const approvalPath = '/api/v1/approvals/' + submitted.lastApprovalId;
       const login = mode === 'withdraw' ? 'engineer' : 'qa';
       const approval = await (await request.get(approvalPath, { headers: { 'X-Demo-User': login } })).json() as Approval;
-      const decision = await request.post(approvalPath + '/' + (mode === 'owner' ? 'approve' : mode), {
+      const decision = await request.post(approvalPath + '/' + (mode === 'owner' || mode === 'review409' ? 'approve' : mode), {
         headers: { 'X-Demo-User': login, 'If-Match': '"' + approval.projectVersion + '"' }, data: { comment: '확인' },
       });
       expect(decision.ok(), await decision.text()).toBeTruthy();
@@ -384,6 +399,6 @@ for (const mode of ['approve', 'reject', 'withdraw', 'owner', 'delay2', 'delay3'
         await stay();
       }
     }
-    expect(puts).toHaveLength(0);
+    expect(puts).toHaveLength(mode === 'review409' ? 1 : 0);
   });
 }

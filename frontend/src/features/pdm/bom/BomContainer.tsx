@@ -316,8 +316,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const pastDraft = permission.mode === 'readonly' && permission.reason === 'NOT_LATEST' && draft.dirty;
   const readonlyDraft = permission.mode === 'readonly' && detail?.usage === 'EBOM' && permissions.isMember &&
     permission.reason !== 'NOT_LATEST' && draft.dirty;
-  useUnsavedGuard(!readDenied && (permission.mode === 'edit' || pastDraft || readonlyDraft) && draft.dirty,
+  // 편집 중 열린 이동 확인은 읽기 전용 전환 시 자동 이동 없이 닫는다.
+  // 이후의 이탈은 복사 가능한 초안에 대해 새로 확인한다.
+  useUnsavedGuard(!readDenied && permission.mode === 'edit' && draft.dirty,
     discardDraft, permission.mode === 'edit' && !save.error && !followUp);
+  useUnsavedGuard(!readDenied && (pastDraft || readonlyDraft), discardDraft, false);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
