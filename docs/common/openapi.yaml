@@ -1,0 +1,900 @@
+openapi: 3.0.3
+info:
+  title: PLM Studio 공통 API
+  version: 1.0.0
+  description: |
+    개발자용 계약. 경로는 /api/v1 기준이며 시간은 UTC ISO 8601, ID는 소문자 UUID다.
+    [시스템·PMS](../openapi.yaml)의 /demo/users, /me, /admin/users(생성·목록·역할·활성·업무),
+    /admin/audit, 결재함과 [PDM](../pdm/openapi.yaml)의 범위별 API는 원래 명세를 따른다.
+    기존 명세의 데모 전용 인증 설명은 실제 로그인 도입 전 기준이다.
+    POST /admin/users의 AdminUserCreate에는 서버와 프런트가 지원하는 선택 입력 initialPassword가 빠져 있다.
+    생략·null·빈 문자열이면 자격 증명을 만들지 않는다. 지정하면 NewPassword 정책을 적용하고
+    다음 로그인에서 mustChangePassword가 true다. 이 입력은 응답에 포함되지 않는다.
+    프런트의 AuthUser는 기존 사용자 응답도 다루므로 authMode와 mustChangePassword를 선택 필드로 선언하지만
+    /auth/login, /auth/me, /auth/password의 응답에는 두 필드가 항상 있다.
+    코드 편집 화면이 전송하는 active, sortOrder와 수정 시 code도 서버에서는 생략할 수 있다.
+
+    ## 인증과 권한
+    x-access는 PUBLIC(익명), SESSION_OPTIONAL(로그아웃), USER(인증된 일반 사용자와 관리자),
+    ADMIN(관리자 전용)을 구분한다. 일반 사용자도 /settings/public 호출 전에 인증해야 한다.
+    보호 경로는 비어 있지 않은 PLM_SESSION 쿠키 하나를 우선한다. 중복·만료·폐기·비활성은 401이다.
+    세션이 유효한 쓰기에는 PLM_CSRF 쿠키에서 읽은 값을 X-CSRF-Token 헤더 하나로 보낸다.
+    헤더 누락·중복·불일치는 403이다. 세션 쿠키가 없을 때만 데모 모드의 X-Demo-User 하나로
+    활성 사용자를 선택할 수 있으며 이 경우 CSRF 검사는 없다. 로그인에는 기존 세션이나 CSRF가 필요 없다.
+    쿠키는 Path=/, SameSite=Lax이며 Secure는 설정을 따른다. PLM_SESSION만 HttpOnly다.
+    기본 유효 기간은 발급부터 12시간이다. 최근 사용 시각 갱신은 만료 시각을 연장하지 않는다.
+    mustChangePassword는 클라이언트가 변경을 안내하는 표시다. 보호 경로에서 이를 일괄 차단하지 않는다.
+
+    ## 충돌과 오류
+    코드 그룹·항목·설정 PUT은 해당 행의 version 하나를 큰따옴표로 감싸 If-Match에 보낸다.
+    누락은 400 IF_MATCH_REQUIRED, 형식 오류는 400 IF_MATCH_INVALID다. 409 STALE_VERSION이면
+    그룹 목록, 해당 그룹의 관리 항목 목록 또는 관리자 설정 목록을 다시 읽고 최신 version과 값을
+    확인한 뒤 저장한다. 자동 재전송하지 않는다. 중복은 DUPLICATE, 잠금 경합은 LOCK_CONFLICT,
+    금지된 상태 변경은 INVALID_TRANSITION으로 구분한다.
+    오류는 기존 Error 스키마의 code, message, traceId, violations 배열을 반환한다.
+    위반에는 code와 message, 해당 시 field와 entityId가 있다. X-Trace-Id로 요청을 찾는다.
+    지원하지 않는 메서드는 405 METHOD_NOT_ALLOWED와 Allow 헤더, 예기치 않은 오류는 500 INTERNAL_ERROR다.
+servers:
+  - url: /api/v1
+security:
+  - session: []
+  - demoUser: []
+tags:
+  - name: 인증
+  - name: 모니터링
+  - name: 캐시
+  - name: 공통 코드
+  - name: 시스템 설정
+paths:
+  /auth/mode:
+    get:
+      tags: [인증]
+      summary: 로그인 방식 조회
+      description: 데모 활성 여부와 비밀번호 로그인 지원 여부를 반환한다.
+      x-access: PUBLIC
+      security: []
+      responses:
+        '200':
+          description: 로그인 방식 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthMode'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /auth/login:
+    post:
+      tags: [인증]
+      summary: 비밀번호 로그인
+      description: login을 trim 후 소문자로 정규화한다. 빈 입력은 400이다. 로그인 실패는 계정 존재·활성·잠금과 관계없이 401이다. 기본 설정에서 비밀번호 오류 5회로 15분 잠긴다. 성공하면 두 쿠키를 발급하고 authMode는 SESSION이다.
+      x-access: PUBLIC
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Login'}
+      responses:
+        '200':
+          description: 비밀번호 로그인 결과
+          headers:
+            Set-Cookie: {$ref: '#/components/headers/AuthCookies'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthMe'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /auth/logout:
+    post:
+      tags: [인증]
+      summary: 로그아웃
+      description: 활성 세션은 CSRF를 확인하고 폐기한다. 세션이 없거나 이미 만료·폐기됐어도 204로 두 쿠키를 만료시킨다. 세션 중복은 401이다.
+      x-access: SESSION_OPTIONAL
+      security:
+        - {}
+        - session: []
+          csrf: []
+      responses:
+        '204':
+          description: 성공, 본문 없음
+          headers:
+            Set-Cookie: {$ref: '#/components/headers/AuthCookies'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /auth/me:
+    get:
+      tags: [인증]
+      summary: 현재 인증 정보 조회
+      description: 데모 인증이면 authMode는 DEMO이고 mustChangePassword는 false다.
+      x-access: USER
+      responses:
+        '200':
+          description: 현재 인증 정보 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthMe'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /auth/users:
+    get:
+      tags: [인증]
+      summary: 멤버·담당자 후보 조회
+      description: 활성 items와 표시용 inactiveItems를 각각 login 순으로 반환한다.
+      x-access: USER
+      responses:
+        '200':
+          description: 멤버·담당자 후보 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '../openapi.yaml#/components/schemas/UserList'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /auth/password:
+    put:
+      tags: [인증]
+      summary: 내 비밀번호 변경
+      description: 현재 비밀번호 불일치 또는 같은 값으로 변경하면 400이다. 기존 세션을 모두 폐기하며 세션 방식에서만 두 쿠키를 다시 발급한다.
+      x-access: USER
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangePassword'}
+      responses:
+        '200':
+          description: 내 비밀번호 변경 결과
+          headers:
+            Set-Cookie: {$ref: '#/components/headers/AuthCookies'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthMe'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/users/{userId}/password-reset:
+    post:
+      tags: [인증]
+      summary: 관리자가 사용자 비밀번호 초기화
+      description: 자격 증명이 없으면 생성한다. 대상의 기존 세션을 모두 폐기하고 mustChangePassword를 설정한다. If-Match는 사용하지 않는다.
+      x-access: ADMIN
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      parameters:
+        - {$ref: '../openapi.yaml#/components/parameters/UserId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordReset'}
+      responses:
+        '204':
+          description: 성공, 본문 없음
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/monitoring/summary:
+    get:
+      tags: [모니터링]
+      summary: 현재 서버의 JVM·DB 풀·HTTP 통계 조회
+      description: 기동 후 누계와 메모리 버퍼의 현재 건수를 구분한다. 일반 요청 통계에서 health 탐침은 제외한다.
+      x-access: ADMIN
+      responses:
+        '200':
+          description: 현재 서버의 JVM·DB 풀·HTTP 통계 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MonitoringSummary'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/monitoring/errors:
+    get:
+      tags: [모니터링]
+      summary: 최근 서버 5xx 오류 조회
+      description: 최신순이다. totalRecorded는 누적 기록 수이며 응답 건수와 다를 수 있다.
+      x-access: ADMIN
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: 최근 서버 5xx 오류 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MonitoringErrors'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/monitoring/slow-requests:
+    get:
+      tags: [모니터링]
+      summary: 최근 느린 요청 조회
+      description: 소요 시간이 thresholdMs 이상인 요청을 최신순으로 반환한다. 오류와 별도 버퍼를 쓴다.
+      x-access: ADMIN
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: 최근 느린 요청 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MonitoringSlowRequests'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/cache/stats:
+    get:
+      tags: [캐시]
+      summary: 캐시별 통계와 마지막 워밍업 결과 조회
+      description: 기본 TTL과 최대 항목 수는 로그인별 두 슬롯이 300초·2000개, 활성 목록이 300초·16개, 코드가 1800초·1000개, 설정 두 슬롯이 600초·64개다. 실제 설정은 ttlSeconds와 maxSize를 본다.
+      x-access: ADMIN
+      responses:
+        '200':
+          description: 캐시별 통계와 마지막 워밍업 결과 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheStats'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/cache/evict:
+    post:
+      tags: [캐시]
+      summary: 한 슬롯 또는 전체 캐시 초기화
+      description: 감사 기록 커밋 뒤 대상 캐시를 비운다.
+      x-access: ADMIN
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CacheTarget'}
+      responses:
+        '200':
+          description: 한 슬롯 또는 전체 캐시 초기화 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheEviction'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/cache/warmup:
+    post:
+      tags: [캐시]
+      summary: 한 슬롯 또는 전체 캐시 워밍업
+      description: warmupEnabled는 기동 시의 설정이다. 수동 실행은 실패·건너뜀 목록도 200으로 돌려준다. 공급자가 none이면 건너뛴다.
+      x-access: ADMIN
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CacheTarget'}
+      responses:
+        '200':
+          description: 한 슬롯 또는 전체 캐시 워밍업 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CacheWarmup'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /codes/{groupCode}:
+    get:
+      tags: [공통 코드]
+      summary: 활성 그룹의 활성 코드 조회
+      description: sortOrder, code 오름차순이다. 그룹이 없거나 비활성이면 404다.
+      x-access: USER
+      parameters:
+        - {$ref: '#/components/parameters/GroupCode'}
+      responses:
+        '200':
+          description: 활성 그룹의 활성 코드 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeItems'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/code-groups:
+    get:
+      tags: [공통 코드]
+      summary: 전체 그룹 조회
+      description: 비활성을 포함해 code 오름차순으로 반환한다.
+      x-access: ADMIN
+      responses:
+        '200':
+          description: 전체 그룹 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeGroups'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+    post:
+      tags: [공통 코드]
+      summary: 그룹 생성
+      description: active 기본값은 true다. systemLocked를 true로 지정하면 409다.
+      x-access: ADMIN
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GroupCreate'}
+      responses:
+        '201':
+          description: 생성한 리소스
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeGroup'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/code-groups/{groupCode}:
+    put:
+      tags: [공통 코드]
+      summary: 그룹 수정
+      description: 그룹 코드는 변경할 수 없다. 잠금 변경과 시스템 그룹 비활성화는 409다. active 생략 시 유지하고 description 생략 시 비운다.
+      x-access: ADMIN
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      parameters:
+        - {$ref: '#/components/parameters/GroupCode'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GroupUpdate'}
+      responses:
+        '200':
+          description: 그룹 수정 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeGroup'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/code-groups/{groupCode}/items:
+    get:
+      tags: [공통 코드]
+      summary: 그룹의 전체 항목 조회
+      description: 비활성을 포함해 sortOrder, code 오름차순으로 반환한다.
+      x-access: ADMIN
+      parameters:
+        - {$ref: '#/components/parameters/GroupCode'}
+      responses:
+        '200':
+          description: 그룹의 전체 항목 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeItems'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+    post:
+      tags: [공통 코드]
+      summary: 코드 항목 생성
+      description: sortOrder 기본값은 0, active 기본값은 true다. 그룹 내 코드 중복은 409다.
+      x-access: ADMIN
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      parameters:
+        - {$ref: '#/components/parameters/GroupCode'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ItemCreate'}
+      responses:
+        '201':
+          description: 생성한 리소스
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeItem'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/code-groups/{groupCode}/items/{itemId}:
+    put:
+      tags: [공통 코드]
+      summary: 코드 항목 수정
+      description: 항목 코드는 변경할 수 있다. code가 null이거나 생략되면 유지한다. sortOrder와 active도 생략하면 유지한다. extraJson 생략 시 비운다.
+      x-access: ADMIN
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      parameters:
+        - {$ref: '#/components/parameters/GroupCode'}
+        - {$ref: '#/components/parameters/ItemId'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ItemUpdate'}
+      responses:
+        '200':
+          description: 코드 항목 수정 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CodeItem'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /settings/public:
+    get:
+      tags: [시스템 설정]
+      summary: 인증한 사용자에게 공개된 설정 조회
+      description: 서버에 등록된 키 중 행이 있고 isPublic이 true인 값만 반환한다. 기본 네 키는 모두 공개다. 관리자용 메타데이터와 version은 포함하지 않는다.
+      x-access: USER
+      responses:
+        '200':
+          description: 인증한 사용자에게 공개된 설정 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicSettings'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/settings:
+    get:
+      tags: [시스템 설정]
+      summary: 관리자용 설정 목록 조회
+      description: 비공개를 포함해 등록된 키의 값과 메타데이터를 반환한다.
+      x-access: ADMIN
+      responses:
+        '200':
+          description: 관리자용 설정 목록 조회 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settings'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+  /admin/settings/{key}:
+    put:
+      tags: [시스템 설정]
+      summary: 한 설정의 값 변경
+      description: 키의 대소문자를 구분한다. value 외 필드와 null을 거부한다. 값이 같으면 version을 유지한다.
+      x-access: ADMIN
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
+      parameters:
+        - {$ref: '#/components/parameters/SettingKey'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingUpdate'}
+      responses:
+        '200':
+          description: 한 설정의 값 변경 결과
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Setting'}
+        '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
+        '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
+        '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
+components:
+  securitySchemes:
+    session: {type: apiKey, in: cookie, name: PLM_SESSION}
+    csrf: {type: apiKey, in: header, name: X-CSRF-Token}
+    demoUser: {$ref: '../openapi.yaml#/components/securitySchemes/demoUser'}
+  headers:
+    AuthCookies:
+      description: PLM_SESSION과 PLM_CSRF 각각에 Set-Cookie 헤더 하나. 로그아웃은 Max-Age=0, 비밀번호 변경은 세션 인증일 때만 발급한다.
+      schema: {type: string}
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: 범위 밖이면 400이다. 실제 건수는 버퍼 용량과 보관 건수를 넘지 않는다.
+      schema: {type: integer, format: int32, minimum: 1, maximum: 500, default: 50}
+    GroupCode:
+      name: groupCode
+      in: path
+      required: true
+      description: 앞뒤 공백 제거 후 대문자로 조회한다. 형식이 틀리면 404다.
+      schema: {type: string, pattern: '^\s*[A-Za-z0-9][A-Za-z0-9._-]{0,63}\s*$'}
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    SettingKey:
+      name: key
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/SettingKey'}
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: 해당 행의 version. 앞뒤 공백 제거 후 0 이상 Long 최댓값 이하의 강한 태그 하나만 허용한다.
+      schema: {type: string, pattern: '^"(0|[1-9][0-9]{0,18})"$'}
+  schemas:
+    AuthMode:
+      type: object
+      required: [demoEnabled, passwordLoginEnabled]
+      properties:
+        demoEnabled: {type: boolean}
+        passwordLoginEnabled: {type: boolean, enum: [true]}
+    AuthMe:
+      type: object
+      required: [id, login, displayName, systemRole, mustChangePassword, authMode]
+      properties:
+        id: {type: string, format: uuid}
+        login: {type: string}
+        displayName: {type: string}
+        systemRole: {$ref: '../openapi.yaml#/components/schemas/SystemRole'}
+        mustChangePassword: {type: boolean}
+        authMode: {type: string, enum: [SESSION, DEMO]}
+    Login:
+      type: object
+      required: [login, password]
+      properties:
+        login: {type: string, pattern: '\S'}
+        password: {type: string, format: password, writeOnly: true, pattern: '\S'}
+    NewPassword:
+      type: string
+      format: password
+      writeOnly: true
+      description: 영문과 숫자를 모두 포함하고 UTF-16 기준 8자 이상, UTF-8 기준 72바이트 이하여야 한다.
+      minLength: 8
+      x-max-utf8-bytes: 72
+      pattern: '^(?=[\s\S]*[A-Za-z])(?=[\s\S]*[0-9])'
+    ChangePassword:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: {type: string, format: password, writeOnly: true, pattern: '\S'}
+        newPassword: {$ref: '#/components/schemas/NewPassword'}
+    PasswordReset:
+      type: object
+      required: [newPassword]
+      properties:
+        newPassword: {$ref: '#/components/schemas/NewPassword'}
+
+    MonitoringSummary:
+      type: object
+      required: [status, generatedAt, uptimeSeconds, jvm, dbPool, http, slowRequestThresholdMs, ringBufferCapacity]
+      properties:
+        status: {type: string, enum: [UP]}
+        generatedAt: {type: string, format: date-time}
+        uptimeSeconds: {type: integer, format: int64}
+        jvm: {$ref: '#/components/schemas/JvmMetrics'}
+        dbPool: {$ref: '#/components/schemas/DbPoolMetrics'}
+        http: {$ref: '#/components/schemas/HttpMetrics'}
+        slowRequestThresholdMs: {$ref: '#/components/schemas/Threshold'}
+        ringBufferCapacity: {$ref: '#/components/schemas/Capacity'}
+    Threshold:
+      type: integer
+      format: int64
+      minimum: 1
+      description: 느린 요청의 최소 소요 시간(ms). 기본 설정은 1000이다.
+    Capacity:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 10000
+      description: 인스턴스별 각 버퍼의 용량. 기본 설정은 100건이며 재시작하면 기록이 사라진다.
+    JvmMetrics:
+      type: object
+      required: [heapUsedBytes, heapMaxBytes, heapUsagePercent, liveThreads, peakThreads, availableProcessors]
+      properties:
+        heapUsedBytes: {type: integer, format: int64}
+        heapMaxBytes: {type: integer, format: int64}
+        heapUsagePercent: {type: number, format: double}
+        liveThreads: {type: integer, format: int32}
+        peakThreads: {type: integer, format: int32}
+        availableProcessors: {type: integer, format: int32}
+    DbPoolMetrics:
+      type: object
+      required: [poolName, activeConnections, idleConnections, totalConnections, maxConnections, pendingThreads]
+      properties:
+        poolName: {type: string, nullable: true}
+        activeConnections: {type: integer, format: int32}
+        idleConnections: {type: integer, format: int32}
+        totalConnections: {type: integer, format: int32}
+        maxConnections: {type: integer, format: int32}
+        pendingThreads: {type: integer, format: int32}
+    HttpMetrics:
+      type: object
+      required: [totalRequests, serverErrorRequests, slowRequests, recentErrorCount, recentSlowRequestCount]
+      properties:
+        totalRequests: {type: integer, format: int64}
+        serverErrorRequests: {type: integer, format: int64}
+        slowRequests: {type: integer, format: int64}
+        recentErrorCount: {type: integer, format: int32}
+        recentSlowRequestCount: {type: integer, format: int32}
+    MonitoringErrors:
+      type: object
+      required: [items, capacity, totalRecorded]
+      properties:
+        items: {type: array, maxItems: 500, items: {$ref: '#/components/schemas/RuntimeError'}}
+        capacity: {$ref: '#/components/schemas/Capacity'}
+        totalRecorded: {type: integer, format: int64}
+    RuntimeError:
+      type: object
+      required: [occurredAt, traceId, requestId, method, path, status, errorCode, exceptionType, userId]
+      properties:
+        occurredAt: {type: string, format: date-time}
+        traceId: {type: string}
+        requestId: {type: string}
+        method: {type: string}
+        path: {type: string}
+        status: {type: integer, format: int32}
+        errorCode: {type: string}
+        exceptionType: {type: string}
+        userId: {type: string, format: uuid, nullable: true}
+    MonitoringSlowRequests:
+      type: object
+      required: [items, thresholdMs, capacity, totalRecorded]
+      properties:
+        items: {type: array, maxItems: 500, items: {$ref: '#/components/schemas/SlowRequest'}}
+        thresholdMs: {$ref: '#/components/schemas/Threshold'}
+        capacity: {$ref: '#/components/schemas/Capacity'}
+        totalRecorded: {type: integer, format: int64}
+    SlowRequest:
+      type: object
+      required: [occurredAt, traceId, requestId, method, path, status, durationMs, userId]
+      properties:
+        occurredAt: {type: string, format: date-time}
+        traceId: {type: string}
+        requestId: {type: string}
+        method: {type: string}
+        path: {type: string}
+        status: {type: integer, format: int32}
+        durationMs: {type: integer, format: int64}
+        userId: {type: string, format: uuid, nullable: true}
+
+    CacheName:
+      type: string
+      enum: [active-actor-by-login, user-view-by-login, user-list-active, common-code-by-group, system-settings-public, system-settings-all]
+    CacheTarget:
+      type: object
+      nullable: true
+      description: 본문·cacheName 생략 또는 null은 전체다. 빈 문자열, ALL 및 미등록 이름은 400이다.
+      properties:
+        cacheName:
+          type: string
+          nullable: true
+          enum: [active-actor-by-login, user-view-by-login, user-list-active, common-code-by-group, system-settings-public, system-settings-all, null]
+    Provider: {type: string, enum: [caffeine, none]}
+    Target:
+      type: string
+      enum: [ALL, active-actor-by-login, user-view-by-login, user-list-active, common-code-by-group, system-settings-public, system-settings-all]
+    CacheStats:
+      type: object
+      required: [provider, enabled, warmupEnabled, generatedAt, caches]
+      properties:
+        provider: {$ref: '#/components/schemas/Provider'}
+        enabled: {type: boolean}
+        warmupEnabled: {type: boolean}
+        generatedAt: {type: string, format: date-time}
+        caches: {type: array, items: {$ref: '#/components/schemas/CacheEntry'}}
+    CacheEntry:
+      type: object
+      required: [name, description, estimatedSize, hitCount, missCount, hitRate, evictionCount, ttlSeconds, maxSize,
+                 warmupStatus, lastWarmedAt, lastWarmupLoadedCount, lastWarmupDurationMs, lastWarmupError]
+      properties:
+        name: {$ref: '#/components/schemas/CacheName'}
+        description: {type: string}
+        estimatedSize: {type: integer, format: int64}
+        hitCount: {type: integer, format: int64}
+        missCount: {type: integer, format: int64}
+        hitRate: {type: number, format: double, minimum: 0, maximum: 1}
+        evictionCount: {type: integer, format: int64}
+        ttlSeconds: {type: integer, format: int64}
+        maxSize: {type: integer, format: int64}
+        warmupStatus: {type: string, enum: [NEVER, SUCCEEDED, FAILED, SKIPPED]}
+        lastWarmedAt: {type: string, format: date-time, nullable: true}
+        lastWarmupLoadedCount: {type: integer, format: int32}
+        lastWarmupDurationMs: {type: integer, format: int64}
+        lastWarmupError: {type: string, nullable: true}
+    CacheEviction:
+      type: object
+      required: [provider, target, evictedCaches, occurredAt]
+      properties:
+        provider: {$ref: '#/components/schemas/Provider'}
+        target: {$ref: '#/components/schemas/Target'}
+        evictedCaches: {type: array, items: {$ref: '#/components/schemas/CacheName'}}
+        occurredAt: {type: string, format: date-time}
+    CacheWarmup:
+      type: object
+      required: [provider, target, warmedCaches, failedCaches, skippedCaches, totalLoadedCount, occurredAt]
+      properties:
+        provider: {$ref: '#/components/schemas/Provider'}
+        target: {$ref: '#/components/schemas/Target'}
+        warmedCaches: {type: array, items: {$ref: '#/components/schemas/CacheName'}}
+        failedCaches: {type: array, items: {$ref: '#/components/schemas/CacheName'}}
+        skippedCaches: {type: array, items: {$ref: '#/components/schemas/CacheName'}}
+        totalLoadedCount: {type: integer, format: int32}
+        occurredAt: {type: string, format: date-time}
+
+    InputCode:
+      type: string
+      description: 공백 포함 최대 64자다. 앞뒤 공백 제거 후 대문자로 저장한다.
+      maxLength: 64
+      pattern: '^\s*[A-Za-z0-9][A-Za-z0-9._-]{0,63}\s*$'
+    OptionalCode:
+      type: string
+      nullable: true
+      description: 수정 시 생략하거나 null이면 유지한다. 지정하면 InputCode와 같은 규칙을 따른다.
+      maxLength: 64
+      pattern: '^\s*[A-Za-z0-9][A-Za-z0-9._-]{0,63}\s*$'
+    StoredCode: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,63}$'}
+    CodeName:
+      type: string
+      description: 공백만 입력할 수 없다. 길이 검사 후 앞뒤 공백을 제거한다.
+      pattern: '\S'
+      maxLength: 120
+    ExtraJson:
+      type: string
+      nullable: true
+      maxLength: 2000
+      description: JSON 값 하나를 담은 문자열이다. 빈 문자열과 공백은 null로 저장한다.
+    CodeGroups:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/CodeGroup'}}
+    CodeItems:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/CodeItem'}}
+    GroupCreate:
+      type: object
+      required: [code, nameKo, nameEn]
+      properties:
+        code: {$ref: '#/components/schemas/InputCode'}
+        nameKo: {$ref: '#/components/schemas/CodeName'}
+        nameEn: {$ref: '#/components/schemas/CodeName'}
+        description: {type: string, nullable: true, maxLength: 500}
+        systemLocked: {type: boolean}
+        active: {type: boolean}
+    GroupUpdate:
+      type: object
+      required: [nameKo, nameEn]
+      properties:
+        code: {$ref: '#/components/schemas/OptionalCode'}
+        nameKo: {$ref: '#/components/schemas/CodeName'}
+        nameEn: {$ref: '#/components/schemas/CodeName'}
+        description: {type: string, nullable: true, maxLength: 500}
+        systemLocked: {type: boolean}
+        active: {type: boolean}
+    CodeGroup:
+      type: object
+      required: [code, nameKo, nameEn, description, systemLocked, active, version]
+      properties:
+        code: {$ref: '#/components/schemas/StoredCode'}
+        nameKo: {$ref: '#/components/schemas/CodeName'}
+        nameEn: {$ref: '#/components/schemas/CodeName'}
+        description: {type: string, nullable: true, maxLength: 500}
+        systemLocked: {type: boolean}
+        active: {type: boolean}
+        version: {type: integer, format: int64}
+    ItemCreate:
+      type: object
+      required: [code, nameKo, nameEn]
+      properties:
+        code: {$ref: '#/components/schemas/InputCode'}
+        nameKo: {$ref: '#/components/schemas/CodeName'}
+        nameEn: {$ref: '#/components/schemas/CodeName'}
+        sortOrder: {type: integer, format: int32}
+        extraJson: {$ref: '#/components/schemas/ExtraJson'}
+        active: {type: boolean}
+    ItemUpdate:
+      type: object
+      required: [nameKo, nameEn]
+      properties:
+        code: {$ref: '#/components/schemas/OptionalCode'}
+        nameKo: {$ref: '#/components/schemas/CodeName'}
+        nameEn: {$ref: '#/components/schemas/CodeName'}
+        sortOrder: {type: integer, format: int32}
+        extraJson: {$ref: '#/components/schemas/ExtraJson'}
+        active: {type: boolean}
+    CodeItem:
+      type: object
+      required: [id, groupCode, code, nameKo, nameEn, sortOrder, extraJson, active, version]
+      properties:
+        id: {type: string, format: uuid}
+        groupCode: {$ref: '#/components/schemas/StoredCode'}
+        code: {$ref: '#/components/schemas/StoredCode'}
+        nameKo: {$ref: '#/components/schemas/CodeName'}
+        nameEn: {$ref: '#/components/schemas/CodeName'}
+        sortOrder: {type: integer, format: int32}
+        extraJson: {$ref: '#/components/schemas/ExtraJson'}
+        active: {type: boolean}
+        version: {type: integer, format: int64}
+
+    SettingKey:
+      type: string
+      enum: [UI_NOTICE_BANNER, UI_DEFAULT_PAGE_SIZE, UPLOAD_POLICY_NOTICE, SESSION_IDLE_NOTICE]
+    Banner: {type: string, maxLength: 300}
+    Notice: {type: string, maxLength: 1000}
+    PageSize: {type: integer, format: int32, minimum: 10, maximum: 100}
+    PublicSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        UI_NOTICE_BANNER: {$ref: '#/components/schemas/Banner'}
+        UI_DEFAULT_PAGE_SIZE: {$ref: '#/components/schemas/PageSize'}
+        UPLOAD_POLICY_NOTICE: {$ref: '#/components/schemas/Notice'}
+        SESSION_IDLE_NOTICE: {$ref: '#/components/schemas/Notice'}
+    SettingValue:
+      description: |
+        키별 타입과 한도는 PublicSettings의 동명 속성과 같다. UI_DEFAULT_PAGE_SIZE만 INTEGER(10~100)이며
+        숫자 문자열과 소수는 거부한다. 나머지는 STRING으로 UI_NOTICE_BANNER는 300자, 두 안내 문구는
+        각각 1000자까지다. 빈 문자열도 허용한다. 문자열 길이는 서버의 UTF-16 코드 단위 기준이다.
+      oneOf:
+        - {$ref: '#/components/schemas/PageSize'}
+        - {$ref: '#/components/schemas/Notice'}
+    SettingUpdate:
+      type: object
+      required: [value]
+      additionalProperties: false
+      properties:
+        value: {$ref: '#/components/schemas/SettingValue'}
+    Settings:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Setting'}}
+    Setting:
+      type: object
+      required: [key, value, valueType, isPublic, description, version]
+      properties:
+        key: {$ref: '#/components/schemas/SettingKey'}
+        value: {$ref: '#/components/schemas/SettingValue'}
+        valueType: {type: string, enum: [STRING, INTEGER]}
+        isPublic: {type: boolean}
+        description: {type: string}
+        version: {type: integer, format: int64}

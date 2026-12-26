@@ -1,0 +1,510 @@
+package studio.plm.it.common
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import jakarta.servlet.http.Cookie
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.http.HttpMethod
+import org.springframework.http.MediaType
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.test.context.TestPropertySource
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import studio.plm.app.auth.AuthCookieSupport
+import studio.plm.app.web.ActorInterceptor
+import studio.plm.core.auth.AuthService
+import studio.plm.core.auth.PasswordHasher
+import studio.plm.core.cache.PlmCacheNames
+import studio.plm.core.code.GroupInput
+import studio.plm.core.code.ItemInput
+import studio.plm.core.common.ErrorCode
+import studio.plm.core.common.ExpectedVersion
+import studio.plm.core.setting.SystemSettingKey
+import studio.plm.core.user.SystemRole
+import studio.plm.core.user.UserService
+import studio.plm.it.core.CoreIntegrationTest
+import studio.plm.pms.api.ItemsResponse
+import java.io.File
+import java.time.Instant
+import java.util.UUID
+import kotlin.reflect.KClass
+import kotlin.reflect.KType
+import kotlin.reflect.full.primaryConstructor
+import kotlin.reflect.full.withNullability
+import kotlin.reflect.jvm.kotlinFunction
+
+@CoreIntegrationTest
+@TestPropertySource(properties = ["plm.demo-mode.enabled=true", "plm.demo-mode.seed=false", "plm.auth.bcrypt-strength=4"])
+class CommonOpenApiContractTest @Autowired constructor(
+    @Qualifier("requestMappingHandlerMapping") private val mapping: RequestMappingHandlerMapping,
+    private val mvc: MockMvc,
+    private val mapper: ObjectMapper,
+    private val users: UserService,
+    private val auth: AuthService,
+) {
+    private fun read(file: String): ObjectNode =
+        File(System.getProperty("plm.repo.root"), "docs/$file").reader(Charsets.UTF_8).use {
+            mapper.valueToTree(Yaml(LoaderOptions().apply { isAllowDuplicateKeys = false }).load<Any>(it))
+        }
+
+    private val spec = read("common/openapi.yaml")
+    private val system = read("openapi.yaml")
+    private val schemas = spec.at("/components/schemas")
+    private val base = "/api/v1"
+    private val groups = "/admin/code-groups"
+    private val group = "$groups/{groupCode}"
+    private val items = "$group/items"
+    private val item = "$items/{itemId}"
+    private val setting = "/admin/settings/{key}"
+    private val reset = "/admin/users/{userId}/password-reset"
+
+    private fun JsonNode.keys() = fieldNames().asSequence().toSet()
+    private fun JsonNode.strings() = map { it.asText() }.toSet()
+    private fun JsonNode.schema() = at("/content/application~1json/schema")
+    private fun JsonNode.resolve(doc: JsonNode = spec): JsonNode {
+        val ref = get("\$ref")?.asText() ?: return this
+        val root = if (ref.startsWith("../openapi.yaml#")) system else doc
+        return root.at(ref.substringAfter('#')).also { assertThat(it.isMissingNode).describedAs(ref).isFalse() }
+    }
+
+    // 실제로 등록된 MVC 매핑에서 출발한다. 기존 명세와 겹치거나 새 매핑이 문서에 빠져도 실패한다.
+    private val handlers = mapping.handlerMethods.filterValues {
+        it.beanType.packageName.substringAfterLast('.') in setOf("auth", "cache", "code", "setting", "observability")
+    }.flatMap { (info, handler) ->
+        info.patternValues.flatMap { path ->
+            info.methodsCondition.methods.map { method -> "${method.name.lowercase()} $path" to handler }
+        }
+    }.toMap()
+
+    private fun verifyRoutes(doc: JsonNode) {
+        val server = doc.at("/servers/0/url").asText()
+        val routes = doc["paths"].properties().flatMap { (path, methods) -> methods.keys().map { "$it $server$path" } }
+        assertThat(routes).containsExactlyInAnyOrderElementsOf(handlers.keys)
+    }
+
+    @Test
+    fun `공통 컨트롤러의 모든 매핑을 한 번씩만 정의한다`() {
+        verifyRoutes(spec)
+        val existing = system["paths"].keys() + read("pdm/openapi.yaml")["paths"].keys()
+        assertThat(spec["paths"].keys().intersect(existing)).isEmpty()
+    }
+
+    @Test
+    fun `임시 사본에서 경로와 메서드와 응답 필드를 각각 빼면 서버 대조가 실패한다`() {
+        val paths = spec.deepCopy()
+        (paths["paths"] as ObjectNode).remove("/auth/me")
+        assertThrows<AssertionError> { verifyRoutes(paths) }
+        val methods = spec.deepCopy()
+        (methods["paths"][groups] as ObjectNode).remove("post")
+        assertThrows<AssertionError> { verifyRoutes(methods) }
+        val fields = spec.deepCopy()
+        val authMe = fields.at("/components/schemas/AuthMe")
+        (authMe["properties"] as ObjectNode).remove("mustChangePassword")
+        val required = authMe["required"] as ArrayNode
+        required.remove(required.indexOfFirst { it.asText() == "mustChangePassword" })
+        assertThrows<AssertionError> { verifyHandlers(fields) }
+    }
+
+    @Test
+    fun `원본의 상태 코드와 파라미터 및 중첩 DTO가 실제 핸들러와 일치한다`() {
+        verifyHandlers(spec)
+    }
+
+    private fun verifyHandlers(doc: JsonNode) {
+        handlers.forEach { (route, handler) ->
+            val path = route.substringAfter(" $base")
+            val method = route.substringBefore(' ')
+            val op = doc["paths"][path][method]
+            val status = handler.getMethodAnnotation(ResponseStatus::class.java)?.code?.value() ?: 200
+            val responses = op["responses"]
+            assertThat(responses.keys().filter { it.startsWith("2") }).describedAs(route).containsExactly(status.toString())
+            val response = responses[status.toString()]
+            val function = handler.method.kotlinFunction!!
+            if (status == 204) {
+                assertThat(response.has("content")).isFalse()
+            } else {
+                val source = if (path == "/auth/users") system else doc
+                verifyType(source, response.schema(), function.returnType, route)
+            }
+            val params = op.path("parameters").map { it.resolve(doc) }
+            val expected = Regex("\\{(\\w+)}").findAll(path).map { it.groupValues[1] }.toMutableSet()
+            if (handler.methodParameters.any { it.parameterType == ExpectedVersion::class.java }) expected += "If-Match"
+            handler.methodParameters.filter { it.hasParameterAnnotation(RequestParam::class.java) }.forEach {
+                expected += it.parameter.name
+                val limit = params.single { p -> p["name"].asText() == it.parameter.name }
+                assertThat(limit["schema"]["default"].asText()).isEqualTo(it.getParameterAnnotation(RequestParam::class.java)!!.defaultValue)
+            }
+            assertThat(params.map { it["name"].asText() }).describedAs(route).containsExactlyInAnyOrderElementsOf(expected)
+            params.forEach {
+                val location = when (it["name"].asText()) {
+                    "limit" -> "query"
+                    "If-Match" -> "header"
+                    else -> "path"
+                }
+                assertThat(it["in"].asText()).isEqualTo(location)
+                assertThat(it["required"].booleanValue()).isEqualTo(location != "query")
+            }
+            val body = handler.methodParameters.singleOrNull { it.hasParameterAnnotation(RequestBody::class.java) }
+            assertThat(op.has("requestBody")).describedAs(route).isEqualTo(body != null)
+            if (body != null) {
+                val request = op["requestBody"]
+                assertThat(request["required"].booleanValue()).isEqualTo(body.getParameterAnnotation(RequestBody::class.java)!!.required)
+                val schema = request.schema().resolve(doc)
+                if (body.parameterType != JsonNode::class.java) {
+                    verifyFields(doc, schema, body.parameterType.kotlin, route, request = true)
+                } else if (path == setting) {
+                    assertThat(schema["properties"].keys()).containsExactly("value")
+                    assertThat(schema["required"].strings()).containsExactly("value")
+                    assertThat(schema["additionalProperties"].booleanValue()).isFalse()
+                    verifySettingValue(schema["properties"]["value"].resolve(doc))
+                } else {
+                    // JsonNode를 GroupInput/ItemInput으로 변환한다. POST에서만 code가 필수다.
+                    val input = if (path == items || path == item) ItemInput::class else GroupInput::class
+                    verifyFields(doc, schema, input, route, request = true)
+                }
+            }
+        }
+    }
+
+    private fun verifyType(doc: JsonNode, node: JsonNode, type: KType, field: String) {
+        val schema = node.resolve(doc)
+        val klass = type.classifier as KClass<*>
+        assertThat(schema.path("nullable").asBoolean()).describedAs(field).isEqualTo(type.isMarkedNullable)
+        fun scalar(kind: String, format: String? = null) {
+            assertThat(schema.path("type").asText()).describedAs(field).isEqualTo(kind)
+            assertThat(schema.path("format").asText(null)).describedAs(field).isEqualTo(format)
+        }
+        when (klass) {
+            Boolean::class -> scalar("boolean")
+            Int::class -> scalar("integer", "int32")
+            Long::class -> scalar("integer", "int64")
+            Double::class -> scalar("number", "double")
+            Instant::class -> scalar("string", "date-time")
+            String::class -> when (field.substringAfterLast('.')) {
+                "id", "userId" -> scalar("string", "uuid")
+                "password", "currentPassword", "newPassword" -> {
+                    scalar("string", "password")
+                    assertThat(schema["writeOnly"].booleanValue()).isTrue()
+                }
+                else -> scalar("string")
+            }
+            Any::class -> verifySettingValue(schema)
+            Map::class -> {
+                scalar("object")
+                assertThat(schema["properties"].keys()).isEqualTo(SystemSettingKey.entries.map { it.name }.toSet())
+                assertThat(schema.path("required").strings()).isEmpty()
+                assertThat(schema["additionalProperties"].booleanValue()).isFalse()
+            }
+            List::class, ItemsResponse::class -> {
+                val list = if (klass == List::class) schema else {
+                    scalar("object")
+                    assertThat(schema["properties"].keys()).containsExactly("items")
+                    assertThat(schema["required"].strings()).containsExactly("items")
+                    schema["properties"]["items"]
+                }
+                assertThat(list["type"].asText()).isEqualTo("array")
+                verifyType(doc, list["items"], type.arguments.single().type!!, "$field[]")
+            }
+            else -> if (klass.java.isEnum) {
+                scalar("string")
+                assertThat(schema["enum"].strings()).isEqualTo(klass.java.enumConstants.map { it.toString() }.toSet())
+            } else verifyFields(doc, schema, klass, field)
+        }
+    }
+
+    private fun verifyFields(doc: JsonNode, schema: JsonNode, klass: KClass<*>, label: String, request: Boolean = false) {
+        val fields = klass.primaryConstructor!!.parameters.associateBy { it.name!! }
+        assertThat(schema["type"].asText()).isEqualTo("object")
+        assertThat(schema["properties"].keys()).describedAs(label).isEqualTo(fields.keys)
+        val required = fields.filterValues { !request || !it.type.isMarkedNullable }.keys.toMutableSet()
+        if (request && label.startsWith("post ") && "code" in fields) required.add("code")
+        assertThat(schema.path("required").strings()).describedAs(label).isEqualTo(required)
+        fields.forEach { (name, parameter) ->
+            val property = schema["properties"][name]
+            // 코드 입력의 선택 boolean/int는 생략만 가능하며 명시적인 null은 거절한다.
+            val optionalInput = request && (klass == GroupInput::class || klass == ItemInput::class)
+            val nonNull = optionalInput && (name in required || name in setOf("active", "systemLocked", "sortOrder"))
+            verifyType(doc, property, if (nonNull) parameter.type.withNullability(false) else parameter.type, "$label.$name")
+        }
+    }
+
+    private fun verifySettingValue(schema: JsonNode) {
+        assertThat(schema["oneOf"].map { it["\$ref"].asText() })
+            .containsExactlyInAnyOrder("#/components/schemas/PageSize", "#/components/schemas/Notice")
+    }
+
+    @Test
+    fun `인증 방식과 오류 참조는 경로별 접근 조건을 따른다`() {
+        val schemes = spec.at("/components/securitySchemes")
+        assertThat(schemes["session"]["name"].asText()).isEqualTo(AuthCookieSupport.SESSION_COOKIE)
+        assertThat(schemes["session"]["in"].asText()).isEqualTo("cookie")
+        assertThat(schemes["csrf"]["name"].asText()).isEqualTo(AuthCookieSupport.CSRF_HEADER)
+        assertThat(schemes["csrf"]["in"].asText()).isEqualTo("header")
+        assertThat(schemes["demoUser"].resolve()["name"].asText()).isEqualTo(ActorInterceptor.DEMO_USER_HEADER)
+        val errors = mapOf(
+            "400" to "InvalidInput", "401" to "Unauthenticated", "403" to "Forbidden",
+            "404" to "NotFound", "409" to "Conflict", "500" to "InternalError",
+        )
+        handlers.keys.forEach { route ->
+            val path = route.substringAfter(" $base")
+            val method = route.substringBefore(' ')
+            val op = spec["paths"][path][method]
+            val access = when {
+                path in setOf("/auth/mode", "/auth/login") -> "PUBLIC"
+                path == "/auth/logout" -> "SESSION_OPTIONAL"
+                path.startsWith("/admin/") -> "ADMIN"
+                else -> "USER"
+            }
+            assertThat(op["x-access"].asText()).describedAs(route).isEqualTo(access)
+            val session = if (method == "get") setOf("session") else setOf("session", "csrf")
+            val security = when (access) {
+                "PUBLIC" -> emptySet()
+                "SESSION_OPTIONAL" -> setOf(emptySet(), session)
+                else -> setOf(session, setOf("demoUser"))
+            }
+            assertThat((op["security"] ?: spec["security"]).map { it.keys() }.toSet()).describedAs(route).isEqualTo(security)
+            val expected = buildSet {
+                add("500")
+                if (path != "/auth/mode") add("401")
+                if (access == "ADMIN" || path in setOf("/auth/password", "/auth/logout")) add("403")
+                if (op.has("requestBody") || path.endsWith("/errors") || path.endsWith("/slow-requests")) add("400")
+                if ('{' in path) add("404")
+                if (method != "get" && (path.startsWith(groups) || path == setting)) add("409")
+            }
+            val responses = op["responses"]
+            assertThat(responses.keys().filterNot { it.startsWith("2") }.toSet()).describedAs(route).isEqualTo(expected)
+            expected.forEach {
+                assertThat(responses[it]["\$ref"].asText()).isEqualTo("../openapi.yaml#/components/responses/${errors[it]}")
+                assertThat(responses[it].resolve().schema()["\$ref"].asText()).isEqualTo("#/components/schemas/Error")
+            }
+        }
+    }
+
+    private fun syntheticPassword() = UUID.randomUUID().toString() + "a1"
+    private val password = syntheticPassword()
+    private val admin by lazy { users.create("a-${UUID.randomUUID()}", "관리자", SystemRole.ADMIN) }
+    private val user by lazy { users.create("u-${UUID.randomUUID()}", "사용자") }
+
+    private class Session(val cookie: Cookie, val csrf: String)
+    private val adminSession by lazy {
+        auth.ensureCredentialIfAbsent(admin.id, password)
+        val result = auth.login(admin.login, password)
+        Session(Cookie(AuthCookieSupport.SESSION_COOKIE, result.sessionToken), result.csrfToken)
+    }
+
+    private fun MockHttpServletResponse.session(): Session {
+        fun cookieValue(name: String) = getHeaders("Set-Cookie").single { it.startsWith("$name=") }
+            .substringAfter('=').substringBefore(';')
+        return Session(Cookie("PLM_SESSION", cookieValue("PLM_SESSION")), cookieValue("PLM_CSRF"))
+    }
+
+    private fun MockHttpServletResponse.json(): JsonNode = mapper.readTree(contentAsByteArray)
+
+    private fun send(
+        method: String, url: String, status: Int, body: Map<String, Any?>? = null,
+        session: Session? = null, demo: String? = null, version: Long? = null, csrf: Boolean = true,
+    ): MockHttpServletResponse {
+        val req = request(HttpMethod.valueOf(method), base + url)
+        if (body != null) req.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(body))
+        if (demo != null) req.header("X-Demo-User", demo)
+        if (version != null) req.header("If-Match", "\"$version\"")
+        if (session != null) {
+            req.cookie(session.cookie)
+            if (csrf && method != "GET") req.header("X-CSRF-Token", session.csrf)
+        }
+        val response = mvc.perform(req).andReturn().response
+        assertThat(response.status).describedAs("$method $url").isEqualTo(status)
+        if (status == 204) assertThat(response.contentAsByteArray).isEmpty()
+        if (status >= 400) {
+            val error = response.json()
+            assertThat(error.keys()).isEqualTo(system.at("/components/schemas/Error/required").strings())
+            assertThat(error["traceId"].asText()).isEqualTo(response.getHeader("X-Trace-Id"))
+            assertThat(error["violations"].isArray).isTrue()
+            val code = ErrorCode.valueOf(error["code"].asText())
+            assertThat(code.httpStatus).isEqualTo(status)
+        }
+        return response
+    }
+
+    @Test
+    fun `로그인과 변경 및 로그아웃에서 세션과 CSRF 적용 조건을 확인한다`() {
+        auth.ensureCredentialIfAbsent(user.id, password)
+        val credentials = mapOf("login" to user.login, "password" to password)
+        send("GET", "/auth/mode", 200)
+        send("POST", "/auth/login", 400, credentials - "password")
+        send("POST", "/auth/login", 401, credentials + ("password" to syntheticPassword()))
+        val login = send("POST", "/auth/login", 200, credentials)
+        val session = login.session()
+        assertThat(login.json()["authMode"].asText()).isEqualTo(ActorInterceptor.AUTH_MODE_SESSION)
+        for (url in listOf("/auth/users", "/auth/me", "/settings/public", "/codes/DOC_TYPE")) {
+            send("GET", url, 401)
+            send("GET", url, 200, session = session)
+        }
+        val demo = send("GET", "/auth/me", 200, demo = user.login).json()
+        assertThat(demo["authMode"].asText()).isEqualTo(ActorInterceptor.AUTH_MODE_DEMO)
+        val change = mapOf("currentPassword" to password, "newPassword" to syntheticPassword())
+        send("PUT", "/auth/password", 401, change)
+        send("PUT", "/auth/password", 403, change, session, csrf = false)
+        send("PUT", "/auth/password", 400, change - "currentPassword", session)
+        val rotated = send("PUT", "/auth/password", 200, change, session).session()
+        send("GET", "/auth/me", 401, session = session, demo = user.login)
+        send("POST", "/auth/logout", 403, session = rotated, csrf = false)
+        send("POST", "/auth/logout", 204, session = rotated)
+        send("GET", "/auth/me", 401, session = rotated)
+        send("POST", "/auth/logout", 204)
+    }
+
+    // 동일한 유효 입력을 익명, 일반 사용자, CSRF 없는 관리자, 정상 관리자 순서로 보낸다.
+    private fun adminCall(
+        method: String, path: String, url: String = path, body: Map<String, Any?>? = null,
+        version: Long? = null, status: Int = 200,
+    ): MockHttpServletResponse {
+        val op = spec["paths"][path][method.lowercase()]
+        assertThat(op["x-access"].asText()).isEqualTo("ADMIN")
+        send(method, url, 401, body, version = version)
+        send(method, url, 403, body, demo = user.login, version = version)
+        if (method != "GET") {
+            send(method, url, 403, body, adminSession, version = version, csrf = false)
+            if (version != null) send(method, url, 400, body, adminSession)
+            val schema = op["requestBody"].schema().resolve()
+            schema.path("required").forEach {
+                send(method, url, 400, body!! - it.asText(), adminSession, version = version)
+            }
+        }
+        return send(method, url, status, body, adminSession, version = version)
+    }
+
+    @Test
+    fun `관리자 초기화와 일반 사용자 로그인에서 비밀번호 규칙과 변경 표시를 확인한다`() {
+        val url = reset.replace("{userId}", user.id)
+        val newPassword = schemas["NewPassword"]
+        assertThat(newPassword["minLength"].intValue()).isEqualTo(PasswordHasher.MIN_LENGTH)
+        assertThat(newPassword["x-max-utf8-bytes"].intValue()).isEqualTo(PasswordHasher.MAX_UTF8_BYTES)
+        val policy = Regex(newPassword["pattern"].asText())
+        assertThat(policy.containsMatchIn(password)).isTrue()
+        assertThat(policy.containsMatchIn("0".repeat(12))).isFalse()
+        send("POST", url, 400, mapOf("newPassword" to "0".repeat(12)), adminSession)
+        adminCall("POST", reset, url, mapOf("newPassword" to password), status = 204)
+        val login = send("POST", "/auth/login", 200, mapOf("login" to user.login, "password" to password))
+        assertThat(login.json()["mustChangePassword"].booleanValue()).isTrue()
+    }
+
+    @Test
+    fun `모니터링 한도와 캐시 대상의 경계 및 권한을 비교한다`() {
+        val limit = spec.at("/components/parameters/Limit/schema")
+        adminCall("GET", "/admin/monitoring/summary")
+        for (list in listOf("errors", "slow-requests")) {
+            val path = "/admin/monitoring/$list"
+            adminCall("GET", path)
+            for (bound in listOf("minimum", "maximum")) {
+                val n = limit[bound].intValue()
+                send("GET", "$path?limit=$n", 200, session = adminSession)
+                val outside = if (bound == "minimum") n - 1 else n + 1
+                send("GET", "$path?limit=$outside", 400, session = adminSession)
+            }
+        }
+        val names = PlmCacheNames.ALL_SET
+        assertThat(schemas["CacheName"]["enum"].strings()).isEqualTo(names)
+        assertThat(schemas["Target"]["enum"].strings()).isEqualTo(names + "ALL")
+        val target = schemas["CacheTarget"]["properties"]["cacheName"]
+        assertThat(target["enum"].map { it.textValue() }.toSet()).isEqualTo(names + setOf(null))
+        val stats = adminCall("GET", "/admin/cache/stats").json()
+        assertThat(stats["caches"].map { it["name"].asText() }.toSet()).isEqualTo(names)
+        for (action in listOf("evict", "warmup")) {
+            val path = "/admin/cache/$action"
+            assertThat(adminCall("POST", path).json()["target"].asText()).isEqualTo("ALL")
+            send("POST", path, 400, mapOf("cacheName" to "ALL"), adminSession)
+            val one = send("POST", path, 200, mapOf("cacheName" to names.first()), adminSession)
+            assertThat(one.json()["target"].asText()).isEqualTo(names.first())
+        }
+    }
+
+    @Test
+    fun `If-Match와 코드 입력 형식은 서버가 허용하는 경계와 일치한다`() {
+        val match = spec.at("/components/parameters/IfMatch/schema")
+        assertThat(match["type"].asText()).isEqualTo("string")
+        val pattern = Regex(match["pattern"].asText())
+        for (tag in listOf("\"0\"", "\"123\"", "1", "\"01\"", "*", "W/\"1\"", "\"1\", \"2\"")) {
+            assertThat(pattern.matches(tag)).isEqualTo(runCatching { ExpectedVersion.parse(tag) }.isSuccess)
+        }
+        val names = mapOf("nameKo" to "분류", "nameEn" to "Category")
+        val input = schemas["InputCode"]
+        val update = schemas["OptionalCode"]
+        assertThat(input["pattern"]).isEqualTo(update["pattern"])
+        assertThat(input["maxLength"]).isEqualTo(update["maxLength"])
+        val max = input["maxLength"].intValue()
+        for (code in listOf("a".repeat(max), "a".repeat(max + 1), "-abc", "z_1.a-b", "a!")) {
+            val accepted = code.length <= max && Regex(input["pattern"].asText()).matches(code)
+            send("POST", groups, if (accepted) 201 else 400, names + ("code" to code), adminSession)
+        }
+    }
+
+    @Test
+    fun `그룹과 항목의 생성 필수값과 수정 버전 및 JSON 형식을 비교한다`() {
+        val names = mapOf("nameKo" to "분류", "nameEn" to "Category")
+        val key = "G-${UUID.randomUUID()}".uppercase()
+        val path = "$groups/$key"
+        adminCall("GET", groups)
+        val create = names + ("code" to key)
+        adminCall("POST", groups, body = create, status = 201)
+        send("POST", groups, 409, create, adminSession)
+        adminCall("PUT", group, path, names + ("description" to "수정"), version = 0)
+        adminCall("GET", items, "$path/items")
+        val row = adminCall("POST", items, "$path/items", names + ("code" to "A"), status = 201).json()
+        val itemUrl = "$path/items/${row["id"].asText()}"
+        send("PUT", itemUrl, 400, names + ("extraJson" to "{}{}"), adminSession, version = 0)
+        send("PUT", itemUrl, 400, names + ("sortOrder" to "1"), adminSession, version = 0)
+        adminCall("PUT", item, itemUrl, names + ("sortOrder" to 1), version = 0)
+        for (url in listOf(path, itemUrl)) {
+            val stale = send("PUT", url, 409, names, adminSession, version = 0)
+            assertThat(stale.json()["code"].asText()).isEqualTo("STALE_VERSION")
+        }
+        send("GET", "/codes/$key", 200, demo = user.login)
+        send("GET", "/codes/not-found", 404, demo = user.login)
+    }
+
+    @Test
+    fun `설정은 키별 값 범위를 지키고 인증 공개 응답에는 공개된 값만 담는다`() {
+        val list = adminCall("GET", "/admin/settings").json()["items"]
+        val visible = send("GET", "/settings/public", 200, demo = user.login).json()
+        assertThat(visible.keys()).isEqualTo(list.filter { it["isPublic"].booleanValue() }.map { it["key"].asText() }.toSet())
+        assertThat(visible.keys()).isEqualTo(SystemSettingKey.entries.map { it.name }.toSet())
+        for (row in list) {
+            val key = row["key"].asText()
+            val url = "/admin/settings/$key"
+            val version = row["version"].longValue()
+            assertThat(visible[key]).isEqualTo(row["value"])
+            val schema = schemas["PublicSettings"]["properties"][key].resolve()
+            val number = key == "UI_DEFAULT_PAGE_SIZE"
+            assertThat(schema["type"].asText()).isEqualTo(if (number) "integer" else "string")
+            assertThat(row["valueType"].asText()).isEqualTo(if (number) "INTEGER" else "STRING")
+            val max = schema[if (number) "maximum" else "maxLength"].intValue()
+            val valid = mapOf("value" to if (number) max else "가".repeat(max))
+            val invalid = if (number) listOf(max + 1, "20", 20.5) else listOf("가".repeat(max + 1), 10)
+            for (value in invalid) send("PUT", url, 400, mapOf("value" to value), adminSession, version = version)
+            send("PUT", url, 400, valid + ("isPublic" to false), adminSession, version = version)
+            val saved = adminCall("PUT", setting, url, valid, version).json()
+            assertThat(saved["value"]).isEqualTo(mapper.valueToTree<JsonNode>(valid["value"]))
+            val stale = send("PUT", url, 409, valid, adminSession, version = version)
+            assertThat(stale.json()["code"].asText()).isEqualTo("STALE_VERSION")
+            if (number) {
+                val min = schema["minimum"].intValue()
+                val next = saved["version"].longValue()
+                send("PUT", url, 400, mapOf("value" to min - 1), adminSession, version = next)
+                send("PUT", url, 200, mapOf("value" to min), adminSession, version = next)
+            }
+        }
+    }
+}
