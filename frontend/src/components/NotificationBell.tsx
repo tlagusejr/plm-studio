@@ -94,9 +94,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   // 이동하지 못해 목록을 다시 열 때 알릴 까닭과 마지막으로 받은 목록.
   const reopenedWithRef = useRef<Failure | null>(null);
   const receivedRef = useRef<{ userId: string; items: AppNotification[] } | null>(null);
+  // 실패 후 다시 시도하는 동안에는 이전 목록이 다시 나타나지 않게 한다.
+  const [listAttempt, setListAttempt] = useState(0);
   const list = useScopedQuery({
     scopeId: null,
-    targetId: 'notifications',
+    targetId: `notifications-${listAttempt}`,
     enabled: ready && open,
     load: async (ctx) => {
       const received = receivedRef.current;
@@ -123,7 +125,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
 
   const unread = count.error ? 0 : (count.data ?? 0);
   const badge = unread > 99 ? '99+' : String(unread);
-  const items = list.data ?? [];
+  const listFailed = list.status === 'error';
+  const items = listFailed ? [] : (list.data ?? []);
   const isUnread = (n: AppNotification) => n.readAt === null && !readIds.has(n.id);
 
   const close = useCallback(() => {
@@ -367,14 +370,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
         aria-expanded={open}
         disabled={!ready}
         onClick={() => onOpenChange(true)}
-        className="relative h-8 w-8 shrink-0 inline-flex items-center justify-center text-[#161616] hover:bg-[#f4f4f4] disabled:opacity-50"
+        className="h-9 w-8 shrink-0 inline-flex flex-col gap-px items-center justify-center text-[#161616] hover:bg-[#f4f4f4] disabled:opacity-50"
       >
         <Bell className="w-4 h-4" aria-hidden="true" />
         {unread > 0 && (
           <span
             data-testid="notification-badge"
             aria-hidden="true"
-            className="absolute top-0 right-0 min-w-4 h-4 px-1 bg-[#da1e28] text-white text-[10px] leading-4 font-semibold text-center"
+            className="min-w-4 h-4 px-1 bg-[#da1e28] text-white text-[10px] leading-4 font-semibold text-center"
           >
             {badge}
           </span>
@@ -430,7 +433,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                   variant="tertiary"
                   size="sm"
                   data-testid="notification-read-all"
-                  disabled={unread === 0 && !items.some(isUnread)}
+                  disabled={list.status !== 'ready' || (unread === 0 && !items.some(isUnread))}
                   onClick={() => {
                     // 누른 뒤 버튼이 비활성으로 바뀌어도 초점이 목록 밖으로 빠지지 않게 한다.
                     panelRef.current?.focus();
@@ -462,9 +465,25 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                 </p>
               )}
               <div className="flex-1 overflow-y-auto">
-                {items.length === 0 ? (
+                {listFailed ? (
+                  <div className="px-4 py-8 text-center text-sm text-[#525252]">
+                    <p role="alert">{t('notifications.loadFailed')}</p>
+                    <Button
+                      variant="tertiary"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => {
+                        panelRef.current?.focus();
+                        setListAttempt((attempt) => attempt + 1);
+                        void count.reload();
+                      }}
+                    >
+                      {t('notifications.retry')}
+                    </Button>
+                  </div>
+                ) : items.length === 0 ? (
                   <p className="px-4 py-8 text-center text-sm text-[#525252]">
-                    {t(list.error ? 'notifications.loadFailed' : list.data ? 'notifications.empty' : 'notifications.loading')}
+                    {t(list.data ? 'notifications.empty' : 'notifications.loading')}
                   </p>
                 ) : (
                   <ul>
@@ -479,7 +498,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                           data-unread={fresh}
                           className={`flex items-start gap-1 border-b border-[#e0e0e0] border-l-[3px] ${fresh ? 'border-l-[#0f62fe] bg-[#edf5ff]' : 'border-l-transparent'}`}
                         >
-                          <button type="button" onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
+                          <button type="button" disabled={list.status !== 'ready'} onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
                             {fresh && <span className="sr-only">{t('notifications.unread')} </span>}
                             {/* 화면이 모르는 분류는 서버의 한국어 문구를 그대로 보여 준다. */}
                             <span lang={categoryKey ? undefined : 'ko'} className={`block text-sm break-words ${fresh ? 'font-semibold' : ''}`}>
@@ -494,6 +513,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                             <button
                               type="button"
                               data-testid="notification-read"
+                              disabled={list.status !== 'ready'}
                               onClick={(e) => {
                                 e.currentTarget.closest('li')?.querySelector('button')?.focus();
                                 void readOne(n.id);
