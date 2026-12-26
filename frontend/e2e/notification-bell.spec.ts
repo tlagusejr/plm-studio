@@ -118,3 +118,139 @@ test('E2E 담당 알림은 375px 영어 화면에서도 넘치지 않고 지정�
   await expect(page.getByTestId(`wbs-tree-row-${task}`)).toBeVisible();
   tracker.assertClean();
 });
+
+const approvalStatus = async (request: APIRequestContext, id: string) => {
+  const res = await request.get(`/api/v1/approvals/${id}`, { headers: { 'X-Demo-User': 'pm' } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  const { status, steps } = (await res.json()) as { status: string; steps: { comment: string | null }[] };
+  return `${status}:${steps[0].comment ?? ''}`;
+};
+
+for (const { width, locale } of [
+  { width: 1440, locale: 'ko' },
+  { width: 375, locale: 'en' },
+] as const) {
+  test(`E2E 다른 결재를 고른 뒤 같은 알림을 다시 누르면 상세와 처리 대상이 알림의 결재다 (${width}px ${locale})`, async ({ page, request }) => {
+    const tracker = attachRuntimeErrorTracker(page);
+    const { users, gateId, post } = await createProject(request);
+    const titles: Record<string, string> = {};
+    const submit = async (name: string) => {
+      const title = `${uniqueProjectCode('T')} ${name}`;
+      const deliverable = await post('/deliverables', { gateId, title, ownerId: users.pm.id, required: true });
+      const revision = await post(`/deliverables/${deliverable}/revisions`, { fileName: 'notice.pdf', sizeBytes: 10, sha256: SAMPLE_SHA256_V1 });
+      const approval = await post(`/deliverables/${deliverable}/revisions/${revision}/submit`, { approverIds: [users.qa.id] });
+      titles[approval] = title;
+      return approval;
+    };
+    const [a, b, c] = [await submit('가'), await submit('나'), await submit('다')];
+    for (const id of [a, b, c]) await waitForNotice(request, 'qa', id);
+
+    const writes: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().includes('/approvals/')) writes.push(new URL(req.url()).pathname.replace('/api/v1/approvals/', ''));
+    });
+    const detail = page.getByTestId('approval-detail');
+    const shows = (id: string) => expect(detail.getByRole('heading', { level: 2 })).toContainText(titles[id]);
+    const actions = page.locator('[data-testid="approve-approval-btn"], [data-testid="reject-approval-btn"], [data-testid="withdraw-approval-btn"]');
+    const ring = async (login: string, id: string) => {
+      const index = (await noticesOf(request, login)).findIndex((n) => n.targetId === id);
+      await page.getByTestId('notification-bell').click();
+      const row = page.getByTestId('notification-item').nth(index);
+      await row.getByRole('button').first().click();
+      await expect(page.getByTestId('notification-drawer')).toHaveCount(0);
+    };
+    const pick = async (id: string) => {
+      const item = page.getByTestId(`approval-item-${id}`);
+      await expect(item).toBeAttached();
+      if (!(await item.isVisible())) await page.getByTestId('approval-list-toggle').click();
+      await item.click();
+      await shows(id);
+    };
+
+    await page.setViewportSize({ width, height: 900 });
+    await openAs(page, 'qa');
+    await page.getByTestId(`lang-toggle-${locale}`).click();
+    await ring('qa', a);
+    await shows(a);
+    const url = page.url();
+    await pick(b);
+    await page.getByTestId('approval-comment-input').fill('나 의견');
+
+    // 확인이 늦거나 실패하는 동안에는 직전에 고른 결재를 처리할 수 없다.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/v1/approvals?box=mine', async (route) => {
+      await held;
+      await route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: '잠시 후 다시 시도하세요.', violations: [], traceId: 'e2e' } });
+    });
+    await ring('qa', a);
+    await expect(actions).toHaveCount(0);
+    release();
+    await expect(page.getByText('잠시 후 다시 시도하세요.')).toBeVisible();
+    await expect(actions).toHaveCount(0);
+    await expect(page.getByText(titles[b]).and(detail.locator('*'))).toHaveCount(0);
+    await page.unroute('**/api/v1/approvals?box=mine');
+    // 일부러 만든 500만 지운다.
+    expect(tracker.serverErrors).toHaveLength(1);
+    expect(tracker.consoleErrors).toHaveLength(1);
+    tracker.serverErrors.length = 0;
+    tracker.consoleErrors.length = 0;
+    await page.getByRole('button', { name: '새로고침' }).click();
+    await shows(a);
+
+    await pick(b);
+    await ring('qa', a);
+    await shows(a);
+    expect(page.url()).toBe(url);
+    await expect(page.getByTestId('approval-comment-input')).toHaveValue('');
+    await page.getByTestId('approval-comment-input').fill('가 승인');
+    await page.getByTestId('approve-approval-btn').click();
+    await expect.poll(() => approvalStatus(request, a)).toBe('APPROVED:가 승인');
+    expect(await approvalStatus(request, b)).toBe('PENDING:');
+
+    await page.route(`**/api/v1/approvals/${c}`, (route) =>
+      route.fulfill({ status: 403, json: { code: 'FORBIDDEN', message: '이 결재를 볼 권한이 없습니다.', violations: [], traceId: 'e2e' } }));
+    await pick(b);
+    await ring('qa', c);
+    await expect(page.getByText('이 결재를 볼 권한이 없습니다.')).toBeVisible();
+    await expect(actions).toHaveCount(0);
+    await expect(detail.getByRole('heading', { level: 2 })).toHaveCount(0);
+    await page.unroute(`**/api/v1/approvals/${c}`);
+    await pick(b);
+    await ring('qa', c);
+    await shows(c);
+    await page.getByTestId('approval-comment-input').fill('다 반려');
+    await page.getByTestId('reject-approval-btn').click();
+    await expect.poll(() => approvalStatus(request, c)).toBe('REJECTED:다 반려');
+    expect(await approvalStatus(request, b)).toBe('PENDING:');
+    // 같은 주소로 두 번 옮겼으므로 기록도 두 개다. 뒤로 가도 그 기록의 결재가 열린다.
+    await pick(b);
+    await page.goBack();
+    await shows(c);
+    await page.goBack();
+    await shows(a);
+    await page.goForward();
+    await shows(c);
+
+    // 상신자의 알림은 결과가 난 결재를 가리킨다. 그 알림을 다시 눌러도 진행 중인 나를 회수할 수 없어야 한다.
+    await expect.poll(async () => (await noticesOf(request, 'pm')).filter((n) => n.targetId === a || n.targetId === c).length).toBe(2);
+    await openAs(page, 'pm');
+    await ring('pm', a);
+    await shows(a);
+    await pick(b);
+    await expect(page.getByTestId('withdraw-approval-btn')).toBeVisible();
+    await ring('pm', a);
+    await shows(a);
+    await expect(actions).toHaveCount(0);
+    await ring('pm', c);
+    await shows(c);
+    await pick(b);
+    await page.getByTestId('withdraw-approval-btn').click();
+    await expect.poll(() => approvalStatus(request, b)).toContain('WITHDRAWN');
+    expect(await approvalStatus(request, a)).toBe('APPROVED:가 승인');
+    expect(await approvalStatus(request, c)).toBe('REJECTED:다 반려');
+    expect(writes).toEqual([`${a}/approve`, `${c}/reject`, `${b}/withdraw`]);
+    await assertNoPageHorizontalOverflow(page);
+    tracker.assertClean();
+  });
+}
