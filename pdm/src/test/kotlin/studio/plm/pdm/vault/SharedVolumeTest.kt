@@ -17,6 +17,8 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
 class SharedVolumeTest {
+    private val emptyDatabase = VolumeReferences {}
+
     @TempDir lateinit var temp: Path
     private val privateDir = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
     private val root get() = temp.toRealPath().resolve("volume")
@@ -29,6 +31,33 @@ class SharedVolumeTest {
         val marker = Files.createFile(root.resolve(".plm-volume"), SharedVolume.stagingMode)
         Files.writeString(marker, "unit\n")
         return SharedVolume(settings)
+    }
+
+    @Test
+    fun `참조 조회 실패는 준비와 게시를 차단하고 임시본을 남기지 않는다`() {
+        val volume = prepare()
+        var unavailable = false
+        val storage = SharedDocumentStorage(volume, VolumeReferences { check(!unavailable) })
+        assertThat(storage.ready()).isTrue()
+        unavailable = true
+        assertThat(storage.ready()).isFalse()
+        assertThatThrownBy { storage.requireWritable() }.isInstanceOf(IllegalStateException::class.java)
+        assertThatThrownBy { storage.publish(MockMultipartFile("file", byteArrayOf(1))) {} }
+            .isInstanceOf(IllegalStateException::class.java).hasNoCause()
+        assertThat(volume.stage).isEmptyDirectory()
+        assertThat(volume.objects).isEmptyDirectory()
+        unavailable = false
+        assertThat(storage.ready()).isTrue()
+    }
+
+    @Test
+    fun `선언 길이와 실제 길이가 모두 0인 파일은 그대로 게시한다`() {
+        val volume = prepare()
+        val storage = SharedDocumentStorage(volume, emptyDatabase)
+        val published = storage.publish(MockMultipartFile("file", byteArrayOf())) {}
+        assertThat(published.size).isZero()
+        assertThat(Files.size(volume.objects.resolve(published.key))).isZero()
+        assertThat(volume.stage).isEmptyDirectory()
     }
 
     @Test
@@ -80,7 +109,7 @@ class SharedVolumeTest {
         assertThatThrownBy { SharedVolume(settings) }.isInstanceOf(IOException::class.java)
         assertThat(root).doesNotExist()
         val volume = prepare()
-        val storage = SharedDocumentStorage(volume)
+        val storage = SharedDocumentStorage(volume, emptyDatabase)
         assertThat(storage.ready()).isTrue()
         val alias = Files.createSymbolicLink(temp.resolve("alias"), root)
         listOf(alias.toString(), "/", "relative", root.resolve("../volume").toString()).forEach { path ->
@@ -107,7 +136,7 @@ class SharedVolumeTest {
     fun `임시본 또는 원본 이름이 겹치면 상대 파일과 디렉터리를 보존한다`() {
         val volume = prepare()
         val id = UUID.randomUUID()
-        val storage = SharedDocumentStorage(volume) { id }
+        val storage = SharedDocumentStorage(volume, emptyDatabase) { id }
         for (path in listOf(volume.stage.resolve("$id.tmp"), volume.objects.resolve("$id.bin"))) {
             Files.writeString(path, "existing")
             fun collide() {
@@ -129,7 +158,7 @@ class SharedVolumeTest {
     @Test
     fun `실제 길이가 제한을 넘거나 스트림이 끊기면 임시본도 정리한다`() {
         val volume = prepare()
-        val storage = SharedDocumentStorage(volume)
+        val storage = SharedDocumentStorage(volume, emptyDatabase)
         fun upload(fail: Boolean) = object : MockMultipartFile("file", byteArrayOf(0)) {
             override fun getBytes(): ByteArray = error("전체 읽기 금지")
             override fun getInputStream() = object : InputStream() {
@@ -155,7 +184,7 @@ class SharedVolumeTest {
     @Test
     fun `검증한 핸들을 다시 쓰며 롤백 시 교체된 파일은 건드리지 않는다`() {
         val volume = prepare()
-        val storage = SharedDocumentStorage(volume)
+        val storage = SharedDocumentStorage(volume, emptyDatabase)
         val file = storage.publish(MockMultipartFile("file", byteArrayOf(42))) {}
         val path = volume.objects.resolve(file.key)
         val body = storage.openVerified(file.key) { assertThat(it.head(1)).containsExactly(42) }

@@ -189,7 +189,70 @@ abstract class SharedVolumeContract : PdmFixture() {
             }
         }
         Files.delete(file)
-        for (url in urls) call("GET", url, scope.viewer).expect(404)
+        try {
+            for (url in urls) call("GET", url, scope.viewer).expect(404)
+        } finally {
+            // 같은 시험 DB의 다음 검사가 이전 개정의 원본까지 확인한다.
+            Files.write(file, first, java.nio.file.StandardOpenOption.CREATE_NEW)
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("r--------"))
+        }
+    }
+
+    @Test
+    fun `과거 원본만 사라져도 준비와 게시를 거절하고 복원하면 회복한다`() {
+        val before = files()
+        val revision = checkin(first)
+        val saved = (files() - before).single()
+        checkin(first + 1)
+        checkout()
+        val history = get(scope, "$path/revisions")
+        val hidden = Files.move(saved, root.resolve("older"))
+        try {
+            mvc.perform(get("/actuator/health/readiness")).andExpect(status().isServiceUnavailable)
+            send(first).expect(500)
+            assertThat(get(scope, "$path/revisions")).isEqualTo(history)
+            assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(scope.version)
+            assertThat(files() - before).hasSize(1)
+            assertThat(root.resolve("staging")).isEmptyDirectory()
+        } finally {
+            Files.move(hidden, saved)
+        }
+        mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk)
+        assertThat(call("GET", url(revision), scope.viewer).raw.contentAsByteArray).isEqualTo(first)
+        send(first).expect(200)
+    }
+
+    @Test
+    fun `멀티파트 길이와 EOF가 다르면 이전 개정과 첨부 및 체크아웃을 유지한다`() {
+        val revision = checkin(first)
+        val part = part()
+        val list = "/parts/${part.first}/revisions/${part.second}/attachments"
+        write(scope, "POST", list, PartAttachmentLink(document, revision), scope.editor, 201)
+        checkout()
+        val before = files()
+        val history = get(scope, "$path/revisions")
+        val links = get(scope, list)
+        val auditBefore = actions()
+        fun submit(count: Int) = upload(scope.path + "$path/checkin", scope.editor, scope.version,
+            object : MockMultipartFile("file", "part.pdf", "application/pdf", ByteArray(100)) {
+                override fun getInputStream() = first.copyOf(count).inputStream()
+            })
+        for (count in listOf(8, 101, 0, 20 * 1024 * 1024 + 1)) {
+            val reply = submit(count)
+            val json = reply.expect(400, "INVALID_INPUT")
+            assertThat(json["violations"].single()["code"].asText())
+                .isEqualTo(if (count > 20 * 1024 * 1024) "FILE_TOO_LARGE" else "INVALID_FORMAT")
+            assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(scope.version)
+            assertThat(get(scope, path)["item"]["checkout"]["userId"].asText()).isEqualTo(uid(scope.editor))
+            assertThat(get(scope, "$path/revisions")).isEqualTo(history)
+            assertThat(get(scope, list)).isEqualTo(links)
+            assertThat(actions()).isEqualTo(auditBefore)
+            assertThat(call("GET", url(revision), scope.viewer).raw.contentAsByteArray).isEqualTo(first)
+            assertThat(files()).isEqualTo(before)
+            assertThat(root.resolve("staging")).isEmptyDirectory()
+        }
+        submit(100).expect(200)
+        assertThat(files() - before).hasSize(1)
     }
 
     private fun part(): Pair<String, String> {

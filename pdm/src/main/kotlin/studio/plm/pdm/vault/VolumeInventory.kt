@@ -5,6 +5,7 @@ import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.core.env.Environment
+import org.springframework.data.domain.Limit
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.revision.RevisionService
@@ -15,6 +16,28 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
+
+data class VolumeReference(val id: String, val key: String?, val size: Long)
+
+fun interface VolumeReferences {
+    fun visit(check: (VolumeReference) -> Unit)
+}
+
+/** 이력이나 본문을 적재하지 않고 불변 메타데이터만 키 순서로 나눠 읽는다. */
+@Component
+@ConditionalOnProperty(prefix = SharedVolumeSettings.PREFIX, name = ["provider"], havingValue = "shared")
+class DocumentVolumeReferences(private val documents: PdmDocumentRepository) : VolumeReferences {
+    @Transactional(readOnly = true)
+    override fun visit(check: (VolumeReference) -> Unit) {
+        var after = ""
+        do {
+            val batch = documents.volumeReferences(after, Limit.of(256))
+            batch.forEach(check)
+            if (batch.size < 256) return
+            after = batch.last().id
+        } while (true)
+    }
+}
 
 /** 명시적으로 요청한 기동에서만 대조한다. 파일·키를 출력하거나 변경하지 않는다. */
 @Component
