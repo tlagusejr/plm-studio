@@ -99,7 +99,7 @@ describe('공통 화면 번역', () => {
     await screen.findByRole('navigation', { name: '관리자 화면' });
     await user.click(screen.getByText('EN'));
     const menu = within(screen.getByRole('navigation', { name: 'Main navigation' }));
-    const tabs = ['Users', 'Audit Log', 'Operations & Monitoring', 'Cache'];
+    const tabs = ['Users', 'Audit Log', 'Operations & Monitoring', 'Cache', 'Common Codes', 'System Settings'];
     expect(menu.getAllByRole('link').map((link) => link.textContent)).toEqual([
       'Dashboard', 'Projects', 'Approvals', 'Issues / Risks', 'Parts', 'BOM', 'Documents', 'ECR', 'ECO', 'ECN', ...tabs,
     ]);

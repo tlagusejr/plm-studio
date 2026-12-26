@@ -6,7 +6,9 @@ import { useSession } from '../../context/SessionContext';
 import { useI18n, type MessageKey } from '../../i18n/I18nContext';
 import { AdminAuditPage } from './AdminAuditPage';
 import { AdminCachePage } from './AdminCachePage';
+import { AdminCodesPage } from './AdminCodesPage';
 import { AdminMonitoringPage } from './AdminMonitoringPage';
+import { AdminSettingsPage } from './AdminSettingsPage';
 import { UsersPage } from './UsersPage';
 
 const TABS: Array<{ to: string; labelKey: MessageKey }> = [
@@ -14,13 +16,15 @@ const TABS: Array<{ to: string; labelKey: MessageKey }> = [
   { to: '/admin/audit', labelKey: 'nav.admin.audit' },
   { to: '/admin/monitoring', labelKey: 'nav.admin.monitoring' },
   { to: '/admin/cache', labelKey: 'nav.admin.cache' },
+  { to: '/admin/codes', labelKey: 'nav.admin.codes' },
+  { to: '/admin/settings', labelKey: 'nav.admin.settings' },
 ];
 
 /**
  * 관리자 화면의 접근 확인과 탭. 지금 로그인한 사용자가 ADMIN이라고 확인된 뒤에만 아래 화면을 그린다.
  * 관리자 API는 아래 화면만 부르므로, 확인 전이나 ADMIN이 아닐 때는 요청이 나가지 않는다.
  */
-export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cache' }> = ({ tab }) => {
+export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cache' | 'codes' | 'settings' }> = ({ tab }) => {
   const { currentUser, currentLogin, sessionEpoch, meError, refreshMe } = useSession();
   const { t } = useI18n();
   // 로그인 이름이 다르면 아직 이전 사용자의 /me다.
@@ -67,13 +71,13 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
   } else if (me) {
     content = (
       <>
-        <nav aria-label={t('admin.tabsAriaLabel')} className="flex border-b border-[#e0e0e0] overflow-x-auto">
+        <nav aria-label={t('admin.tabsAriaLabel')} className="flex flex-wrap border-b border-[#e0e0e0]">
           {TABS.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               className={({ isActive }) =>
-                `px-2 sm:px-4 py-2.5 text-sm border-b-2 whitespace-nowrap ${
+                `whitespace-nowrap px-3 sm:px-4 py-2.5 text-sm border-b-2 ${
                   isActive
                     ? 'border-[#0f62fe] text-[#161616] font-semibold'
                     : 'border-transparent text-[#525252] hover:text-[#161616] hover:bg-[#f4f4f4]'
@@ -90,6 +94,10 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
           <AdminAuditPage onForbidden={deny} />
         ) : tab === 'monitoring' ? (
           <AdminMonitoringPage onForbidden={deny} />
+        ) : tab === 'codes' ? (
+          <AdminCodesPage key={visit} onForbidden={deny} />
+        ) : tab === 'settings' ? (
+          <AdminSettingsPage key={visit} onForbidden={deny} />
         ) : (
           <AdminCachePage onForbidden={deny} />
         )}

@@ -41,6 +41,8 @@ export const koMessages = {
   'nav.admin.audit': '변경 기록',
   'nav.admin.monitoring': '운영·모니터링',
   'nav.admin.cache': '캐시 관리',
+  'nav.admin.codes': '공통 코드',
+  'nav.admin.settings': '시스템 설정',
 
   // Header & Account controls
   'header.selectProjectLabel': '현재 프로젝트 선택',

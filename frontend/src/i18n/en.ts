@@ -42,6 +42,8 @@ export const enMessages: Record<MessageKey, string> = {
   'nav.admin.audit': 'Audit Log',
   'nav.admin.monitoring': 'Operations & Monitoring',
   'nav.admin.cache': 'Cache',
+  'nav.admin.codes': 'Common Codes',
+  'nav.admin.settings': 'System Settings',
 
   // Header & Account controls
   'header.selectProjectLabel': 'Select current project',

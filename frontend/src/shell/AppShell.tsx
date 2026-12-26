@@ -14,8 +14,10 @@ import {
   Home,
   KeyRound,
   Layers,
+  ListTree,
   LogOut,
   Menu,
+  Settings,
   UserCheck,
   Users,
   X,
@@ -24,6 +26,7 @@ import { ApiError } from '../api/client';
 import type { GateStage } from '../api/types';
 import { Button, ErrorBanner, StatusBadge } from '../components/CarbonUI';
 import { LanguageToggle } from '../components/LanguageToggle';
+import { NoticeBanner } from '../components/NoticeBanner';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
 import { ChangePasswordModal } from '../features/auth/ChangePasswordModal';
@@ -43,6 +46,8 @@ const ADMIN_NAV = [
   { to: '/admin/audit', labelKey: 'nav.admin.audit', icon: History },
   { to: '/admin/monitoring', labelKey: 'nav.admin.monitoring', icon: Activity },
   { to: '/admin/cache', labelKey: 'nav.admin.cache', icon: Database },
+  { to: '/admin/codes', labelKey: 'nav.admin.codes', icon: ListTree },
+  { to: '/admin/settings', labelKey: 'nav.admin.settings', icon: Settings },
 ] as const;
 
 const STAGE_MESSAGE_KEYS: Record<GateStage, MessageKey> = {
@@ -478,7 +483,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </button>
               </div>
             )}
-            {children}
+            <NoticeBanner>{children}</NoticeBanner>
           </div>
         </main>
       </div>
