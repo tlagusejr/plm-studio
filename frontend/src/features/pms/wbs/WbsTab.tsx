@@ -175,15 +175,24 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const taskErrorNotice = useRef<HTMLDivElement>(null);
   const submittedInput = useRef<HTMLInputElement | null>(null);
-  const [childTriggerId, setChildTriggerId] = useState<string | null>(null);
-  const taskTrigger = useRef<HTMLButtonElement | null>(null);
+  const rowActions = useRef(new Map<string, HTMLButtonElement>());
+  const returnAction = useRef<string | null>(null);
   const overdueFilter = useRef<HTMLInputElement>(null);
   const wasTaskOpen = useRef(false);
   const restoreFocus = useRef<'pending' | 'filter' | null>(null);
-  const trackTrigger = useCallback((button: HTMLButtonElement | null) => {
-    // 닫은 직후 늦은 재조회가 초점을 돌려놓은 버튼까지 교체할 수 있다.
-    if (!button && taskTrigger.current === document.activeElement) restoreFocus.current = 'pending';
-    taskTrigger.current = button;
+  const trackRowAction = useCallback((button: HTMLButtonElement | null) => {
+    const key = button?.dataset.wbsAction;
+    if (!button || !key) return;
+    const actions = rowActions.current;
+    actions.set(key, button);
+    return () => {
+      // 재조회 직전에 Tab으로 다른 행이나 동작으로 옮겼다면 그 위치가 우선이다.
+      if (document.activeElement === button) {
+        returnAction.current = key;
+        restoreFocus.current = 'pending';
+      }
+      actions.delete(key);
+    };
   }, []);
   const closeTaskModal = () => {
     setTaskModalOpen(false);
@@ -227,7 +236,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     const active = document.activeElement;
     const waitingOnFilter = restoreFocus.current === 'filter' && active === filter;
     restoreFocus.current = null;
-    const trigger = taskTrigger.current;
+    const trigger = returnAction.current ? rowActions.current.get(returnAction.current) : null;
     // 공용 창이 원래 버튼으로 돌려놓은 경우에도 화면 가장자리에 여유를 둔다.
     if (active !== document.body && active !== trigger && !waitingOnFilter) return;
     if (loading) {
@@ -236,7 +245,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       filter?.focus();
       return;
     }
-    if (trigger && active !== trigger) trigger.focus();
+    if (trigger && !trigger.disabled && active !== trigger) trigger.focus();
     if (trigger && document.activeElement === trigger) {
       // 글꼴 로딩 후 상단이 한 줄 늘어나도 연필이 가려지지 않게 복귀할 때만 조정한다.
       const { top, bottom, height } = trigger.getBoundingClientRect();
@@ -244,7 +253,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         trigger.scrollIntoView?.({ block: 'center', inline: 'nearest' });
       }
     } else if (document.activeElement === document.body) filter?.focus();
-  }, [taskModalOpen, depModalOpen, loading, wbs]);
+  });
 
   const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;
 
@@ -343,7 +352,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const openCreateTask = (defaultParentId: string | null = null) => {
     setEditingTask(null);
-    setChildTriggerId(defaultParentId);
+    returnAction.current = defaultParentId ? `child-${defaultParentId}` : null;
     setTaskBaseVersion(snapshotVersion());
     setTitle('');
     setParentId(defaultParentId ?? '');
@@ -358,6 +367,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   };
 
   const openEditTask = (task: Task) => {
+    returnAction.current = `edit-${task.id}`;
     setEditingTask(task);
     setTaskBaseVersion(snapshotVersion());
     setTitle(task.title);
@@ -585,6 +595,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           <button
                             type="button"
                             aria-label={isCollapsed ? `${task.title} 펼치기` : `${task.title} 접기`}
+                            ref={trackRowAction}
+                            data-wbs-action={`toggle-${task.id}`}
                             data-testid={`wbs-toggle-${task.id}`}
                             onClick={() => toggleCollapse(task.id)}
                             className="p-0.5 text-[#161616] hover:bg-[#e0e0e0] shrink-0"
@@ -621,9 +633,10 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                       <div className={`${showEditColumn ? 'flex' : 'hidden'} sm:flex w-[44px] sm:w-20 items-center justify-end gap-0.5 shrink-0`}>
                         {canEditTask(task) && (
                           <button
-                            ref={editingTask?.id === task.id ? trackTrigger : undefined}
                             type="button"
                             aria-label={`${task.title} 수정`}
+                            ref={trackRowAction}
+                            data-wbs-action={`edit-${task.id}`}
                             data-testid={`wbs-edit-${task.id}`}
                             onClick={() => openEditTask(task)}
                             className="flex items-center justify-center w-[44px] h-[43px] sm:w-auto sm:h-auto p-1 text-[#0f62fe] hover:bg-[#e0e0e0] max-sm:focus-visible:outline-offset-[-3px]"
@@ -635,8 +648,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           <>
                             <button
                               type="button"
-                              ref={!editingTask && childTriggerId === task.id ? trackTrigger : undefined}
                               aria-label={`${task.title} 하위 작업 추가`}
+                              ref={trackRowAction}
+                              data-wbs-action={`child-${task.id}`}
                               data-testid={`wbs-add-child-${task.id}`}
                               onClick={() => openCreateTask(task.id)}
                               className="hidden sm:block p-1 text-[#161616] hover:bg-[#e0e0e0]"
@@ -646,6 +660,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                             <button
                               type="button"
                               aria-label={`${task.title} 삭제`}
+                              ref={trackRowAction}
+                              data-wbs-action={`delete-${task.id}`}
                               data-testid={`wbs-delete-${task.id}`}
                               disabled={rowAction.saving}
                               onClick={() => void handleDeleteTask(task)}
