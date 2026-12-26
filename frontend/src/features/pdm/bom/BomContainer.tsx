@@ -191,7 +191,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   }, [discardOpen]);
 
   // 쓰기 거절과 달리 읽기 거절 뒤에는 훅에 남은 마지막 성공 응답도 표시하지 않는다.
-  const readDenied = !!dataQuery.data && [dataQuery.error, revisionsQuery.error].some(
+  const readDenied = [dataQuery.error, revisionsQuery.error].some(
     error => error instanceof ApiError && (error.status === 401 || error.status === 403),
   );
   React.useLayoutEffect(() => {

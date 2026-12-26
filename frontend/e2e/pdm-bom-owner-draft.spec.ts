@@ -153,3 +153,62 @@ for (const mode of ['403', 'reload', 'list', 'revoked', 'scope', 'user'] as cons
     expect((await read<{ item: BomDetail }>(path)).item.lines).toMatchObject([{ quantity: '88', note: '미저장 메모', unit: 'kg' }]);
   });
 }
+
+for (const mode of ['ALL', 'MBOM', 'EBOM', 'detail'] as const) {
+  test(`필터 권한 제거 시 초안과 이전 범위 주소 폐기 (${mode})`, async ({ page, request }, info) => {
+    const { users, id, base, headers, write, bom } = await createScope(request);
+    await createScope(request);
+    const width = mode === 'ALL' || mode === 'EBOM' ? 375 : 1440;
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(lang => {
+      sessionStorage.setItem('plm_studio_demo_user', 'engineer');
+      localStorage.setItem('plm_studio_locale', lang);
+    }, width === 375 ? 'en' : 'ko');
+    await page.goto(`/pdm/bom?scope=${id}&bom=${bom.id}&bomRev=${bom.revision.revisionId}`);
+    await page.getByRole('treeitem').first().press('Enter');
+    await page.locator('[name="quantity"]').fill('89');
+    await page.locator('[name="note"]').fill('권한 확인 메모');
+    const filter = page.getByTestId('pdm-bom-usage-filter');
+    const reload = page.getByTestId('pdm-bom-reload-btn');
+    const copy = page.getByTestId('bom-past-draft');
+    const invalid: string[] = [];
+    page.on('request', r => {
+      const path = new URL(r.url()).pathname;
+      if (r.method() === 'PUT' || (path.includes('/boms/' + bom.id) && !path.startsWith(base + '/'))) invalid.push(path);
+    });
+    await write('put', '/owners/BOM/' + bom.id, { ownerId: users.pm.id }, 'pm');
+    if (mode !== 'MBOM') {
+      await reload.press('Enter');
+      await expect(copy).toHaveValue(/권한 확인 메모/);
+    }
+    if (mode === 'EBOM') {
+      const allowed = page.waitForResponse(r => r.url().includes(base + '/boms?usage=MBOM'));
+      await filter.selectOption('MBOM');
+      expect((await allowed).status()).toBe(200);
+      await expect(copy).toHaveValue(/권한 확인 메모/);
+    }
+    const removed = await request.delete(base + '/members/' + users.engineer.id, { headers: await headers('pm') });
+    expect(removed.ok(), await removed.text()).toBeTruthy();
+    const denied = page.waitForResponse(r => r.url().includes(base + '/boms' + (mode === 'detail' ? '/' + bom.id : '?usage=' + mode)));
+    if (mode === 'detail') await reload.press('Enter');
+    else await filter.selectOption(mode);
+    expect((await denied).status()).toBe(403);
+    await expect.soft(page.getByTestId('pdm-bom-container')).toHaveCount(0, { timeout: 3000 });
+    await page.screenshot({ path: info.outputPath('denied.png'), fullPage: true });
+    await expect(page.getByTestId('pdm-scope-select')).not.toHaveValue(id, { timeout: 3000 });
+    const fallback = await page.getByTestId('pdm-scope-select').inputValue();
+    await expect(page).toHaveURL(url => url.searchParams.get('scope') === fallback && !url.searchParams.has('bom') && !url.searchParams.has('bomRev'), { timeout: 3000 });
+    expect(invalid).toEqual([]);
+    await expect(copy).toHaveCount(0);
+    await expect(page.getByTestId('bom-save-btn')).toHaveCount(0);
+    await expect(page.locator('[name="quantity"]')).toHaveCount(0);
+    await assertNoPageHorizontalOverflow(page);
+    await write('put', '/members/' + users.engineer.id, { role: 'EDITOR' }, 'pm');
+    await page.getByTestId('pdm-scope-refresh-btn').press('Enter');
+    await page.getByTestId('pdm-scope-select').selectOption(id);
+    await page.getByTestId('pdm-bom-row-' + bom.id).press('Enter');
+    await expect(page.getByRole('treeitem').first()).toContainText('2 EA');
+    await expect(copy).toHaveCount(0);
+    expect(invalid).toEqual([]);
+  });
+}
