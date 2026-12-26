@@ -120,6 +120,61 @@ def recovery_report(host, state):
     return report
 
 
+def confirm_exit(job, service, cid):
+    permit(job)
+    confirm(f"{service} {cid} 종료 확인. 미완료 요청·쓰기·감사·업로드·로그를 대조하고 증거 보존", job["id"])
+    permit(job)
+
+
+def serving_previous(host, old, target):
+    try:
+        rt.probe(old, True)
+        return True
+    except (ValueError, KeyError, OSError, http.client.HTTPException):
+        host.expect_candidate(target)
+        return False
+
+
+def apply_route(host, state, live, restoring=False):
+    job = state["pending"]
+    old, target = state["active"], job["target"]
+    saved = rt.config(old)
+    destination = old if restoring else target
+    data = rt.config(destination)
+
+    def guard(signal):
+        if destination:
+            host.check(destination)
+            rt.probe(destination)
+            host.served_assets(destination)
+        send = True
+        if restoring:
+            if live == saved:
+                send = not serving_previous(host, old, target)
+            elif signal:
+                # A previous forward switch may have stopped after replacing the file.
+                try:
+                    rt.probe(old, True)
+                    send = False
+                except (ValueError, KeyError, OSError, http.client.HTTPException):
+                    pass
+        else:
+            if old:
+                host.check(old)
+            rt.probe(old, True, target)
+        require(json.loads(STATE.read_bytes()) == state
+                and Path("routes", job["id"] + ".saved").read_bytes() == saved
+                and LIVE.read_bytes() == (data if signal else live), "routing evidence changed")
+        permit(job)
+        return send
+
+    host.route_guard = guard
+    try:
+        return host.route(data)
+    finally:
+        del host.route_guard
+
+
 def recover(host, state):
     job = state["pending"]
     old = state["active"]
@@ -154,16 +209,18 @@ def recover(host, state):
     save(state)
     reload_needed = live != saved
     if not reload_needed:
-        try:
-            rt.probe(old, True)
-        except (ValueError, KeyError, OSError, http.client.HTTPException):
+        # Allow a previously acknowledged (or lost) signal to take effect.
+        for attempt in range(6):
+            if serving_previous(host, old, job["target"]):
+                break
+            if attempt < 5:
+                time.sleep(0.1)
+        else:
             event("previous-route-unconfirmed")
-            host.expect_candidate(job["target"])
             reload_needed = True
     permit(job)
     require(LIVE.read_bytes() == live, "route changed during recovery")
-    if reload_needed:
-        host.route(saved)
+    if reload_needed and apply_route(host, state, live, restoring=True):
         event("restore-reload-sent")
     require(LIVE.read_bytes() == saved, "restored route changed")
     stable(old)
@@ -173,6 +230,7 @@ def recover(host, state):
     event("restored-route")
     recovery_report(host, state)
     confirm("복귀 세션·저장·감사·양쪽 파일·로그·진행 요청 완료 확인", job["id"])
+    host.confirm_exit = lambda service, cid: confirm_exit(job, service, cid)
     host.drained(job["target"]["slot"])
     check(host, old)
     rt.probe(old, True)
@@ -205,6 +263,7 @@ def prepare(host, state, job, target):
     rt.probe(old, True)
     with readiness(host):
         if not host.reusable(target):
+            host.confirm_exit = lambda service, cid: confirm_exit(job, service, cid)
             host.start(target)
         wait_for(target, seconds=55)
         host.check(target)
@@ -284,7 +343,7 @@ def run(host, action, token, sha=None, build=None):
     event("preparing")
     try:
         prepare(host, state, job, target)
-        host.route(rt.config(target))
+        apply_route(host, state, rt.config(old))
         event("reloaded")
         stable(target, old)
         confirm("실제 기존 화면·지연 쓰기·첫 조회·감사·오류·연속성·요청 완료 확인", token)

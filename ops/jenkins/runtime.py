@@ -20,14 +20,19 @@ PORT = {"blue": 18139, "green": 18140, "proxy": 18138}
 SHA = r"[a-f0-9]{40}"
 
 
-def atomic(path, data, public=False):
+def atomic(path, data, public=False, before_replace=None):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         out.write(data)
         if public:
             os.fchmod(out.fileno(), 0o644)
         out.flush()
         os.fsync(out.fileno())
-    os.replace(out.name, path)
+    try:
+        if before_replace:
+            before_replace()
+        os.replace(out.name, path)
+    finally:
+        Path(out.name).unlink(missing_ok=True)
     fd = os.open(path.parent, os.O_DIRECTORY)
     try:
         os.fsync(fd)
@@ -76,7 +81,7 @@ def ingest(sha, build, slot):
     result = json.loads(release.read_artifact(source / "result.json"))
     row = dict(commit=sha, build=build, slot=slot, manifest=result["manifest"])
     require(result["result"] == "SUCCESS" and result["manual"] is True
-            and result["building"] is False and result["number"] == build
+            and result["building"] is False and release.positive(result["number"]) and result["number"] == build
             and result["artifacts"] == ["release.zip"] and result["main"] == sha,
             "no final manual success")
     data = release.read_artifact(source / "release.zip")
@@ -253,7 +258,7 @@ class Runtime:
         for kind, image in row["images"].items():
             require(self.image(image["tag"]) == image["digest"], "tag changed")
             self.env[slot.upper() + "_" + kind.upper()] = image["tag"]
-        self.drained(slot)
+        self.drained(slot, preparing=True)
         for kind in ("app", "web"):
             self.compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
                          "--force-recreate", kind + "-" + slot)
@@ -307,15 +312,43 @@ class Runtime:
                                      + str(len(self.env["VOLUME_ID"]) + 1) + "; cat /srv/plm/.plm-volume")
                 require(marker == self.env["VOLUME_ID"], "wrong marker")
 
-    def drained(self, slot):
-        # No old proxy worker may still dispatch to this slot. Fail closed on any TCP
-        # socket other than LISTEN/TIME_WAIT, including partially received requests.
+    def single_worker(self):
         self.execute("proxy", "sh", "-ec",
                      'set -- $(cat /proc/1/task/1/children); test "$#" = 1')
+
+    def exited(self, service, cid):
+        info, = json.loads(self.docker("inspect", cid))
+        labels = info["Config"]["Labels"]
+        state = info["State"]
+        require(info["Id"] == cid and labels["com.docker.compose.project"] == "plm-switch"
+                and labels["com.docker.compose.service"] == service and state["Restarting"] is False
+                and state["Paused"] is False and state["Dead"] is False, "uncertain container")
+        if state["Status"] == "running" and state["Running"] is True:
+            return False
+        require(state["Status"] == "exited" and state["Running"] is False and state["Pid"] == 0
+                and info["HostConfig"]["RestartPolicy"]["Name"] == "no", "unsafe exit")
+        return True
+
+    def drained(self, slot, preparing=False):
+        self.single_worker()
+        services = {}
         for kind in ("web", "app"):
             service = kind + "-" + slot
-            if self.compose("ps", "--all", "-q", service):
-                sockets = self.execute(service, "cat", "/proc/net/tcp", "/proc/net/tcp6")
+            cid = self.compose("ps", "--all", "-q", service)
+            if not cid:
+                require(preparing, "missing container after switch")
+                continue
+            require(re.fullmatch("[a-f0-9]{64}", cid), "ambiguous container")
+            stopped = self.exited(service, cid)
+            services[service] = (cid, stopped)
+            if stopped:
+                self.confirm_exit(service, cid)
+        self.single_worker()
+        for service, (cid, stopped) in services.items():
+            require(self.container(service) == cid and self.exited(service, cid) == stopped,
+                    "container changed during drain")
+            if not stopped:
+                sockets = self.docker("exec", cid, "cat", "/proc/net/tcp", "/proc/net/tcp6")
                 require("local_address" in sockets and all(
                     cols[3] in ("0A", "06") for line in sockets.splitlines()
                     if (cols := line.split()) and cols[1].endswith(":1F90")), "requests remain")
@@ -332,7 +365,14 @@ class Runtime:
         self.execute("proxy", "nginx", "-t", "-c", "/routes/test.conf")
 
     def route(self, data):
+        cid = self.container("proxy")
         self.proxy()
         self.validate(data)
-        atomic(Path("routes/live.conf"), data, public=True)
-        self.execute("proxy", "nginx", "-c", "/routes/live.conf", "-s", "reload")
+        require(self.container("proxy") == cid, "proxy changed during validation")
+        atomic(Path("routes/live.conf"), data, public=True,
+               before_replace=lambda: self.route_guard(False))
+        require(self.container("proxy") == cid, "proxy changed")
+        if self.route_guard(True):
+            self.docker("exec", cid, "nginx", "-c", "/routes/live.conf", "-s", "reload")
+            return True
+        return False
