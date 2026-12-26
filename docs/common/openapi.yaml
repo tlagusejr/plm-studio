@@ -6,6 +6,8 @@ info:
     개발자용 계약. 경로는 /api/v1 기준이며 시간은 UTC ISO 8601, ID는 소문자 UUID다.
     [시스템·PMS](../openapi.yaml)의 /demo/users, /me, /admin/users(생성·목록·역할·활성·업무),
     /admin/audit, 결재함과 [PDM](../pdm/openapi.yaml)의 범위별 API는 원래 명세를 따른다.
+    [브라우저 오류 계약](./client-errors.yaml)은 오류 접수와 관리자 조회를 별도로 정의한다.
+    이 문서의 23개 작업과 달리 해당 2개 작업은 경로에 /api/v1을 포함한다.
     기존 명세의 데모 전용 인증 설명은 실제 로그인 도입 전 기준이다.
     POST /admin/users의 AdminUserCreate에는 서버와 프런트가 지원하는 선택 입력 initialPassword가 빠져 있다.
     생략·null·빈 문자열이면 자격 증명을 만들지 않는다. 지정하면 NewPassword 정책을 적용하고
@@ -732,7 +734,10 @@ components:
           type: string
           nullable: true
           enum: [active-actor-by-login, user-view-by-login, user-list-active, common-code-by-group, system-settings-public, system-settings-all, null]
-    Provider: {type: string, enum: [caffeine, none]}
+    Provider:
+      type: string
+      enum: [caffeine, none, redis]
+      description: 기본 탑재 공급자는 caffeine(기본값)과 none(캐시 비활성)이다. redis는 외부 Redis PlmCacheProvider 또는 RedisCacheManager 빈을 등록한 경우에만 사용할 수 있다.
     Target:
       type: string
       enum: [ALL, active-actor-by-login, user-view-by-login, user-list-active, common-code-by-group, system-settings-public, system-settings-all]

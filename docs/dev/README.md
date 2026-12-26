@@ -27,7 +27,8 @@
 | 문서 | 역할 |
 |---|---|
 | [docs/openapi.yaml](../openapi.yaml) | PMS·공통 결재함·관리자 HTTP API OpenAPI 3.0.3 계약 |
-| [docs/common/openapi.yaml](../common/openapi.yaml) | 개발자용 공통 API 계약. 실로그인·비밀번호 초기화, 모니터링·캐시, 공통 코드·시스템 설정의 인증·권한과 요청·응답을 다룬다. 저장소에서 직접 열며 Swagger UI에는 포함되지 않는다. |
+| [docs/common/openapi.yaml](../common/openapi.yaml) | 개발자용 공통 API 계약. 실로그인·비밀번호 초기화, 모니터링·캐시, 공통 코드·시스템 설정의 23개 작업을 다룬다. [브라우저 오류](../common/client-errors.yaml)는 별도 계약이다. 저장소에서 직접 열며 Swagger UI에는 포함되지 않는다. |
+| [docs/common/client-errors.yaml](../common/client-errors.yaml) | 브라우저 오류 접수와 관리자 조회 2개 작업의 OpenAPI 3.1 계약. 사용자 알림과 구분하며 인증·캐시·설정은 [공통 API](../common/openapi.yaml)를 따른다. |
 | [docs/pdm/CONTRACT.md](../pdm/CONTRACT.md) | PDM 2차 공통 계약(파일 경계, HTTP 규칙, 오류 코드, 권한·소유자 변경 규칙, 데이터·잠금·게이트 검증 기준) |
 | [docs/pdm/openapi.yaml](../pdm/openapi.yaml) | PDM HTTP API OpenAPI 3.0.3 계약 |
 | [docs/pdm/ui-contract.md](../pdm/ui-contract.md) | 프론트엔드 공통 훅(`useScopedQuery`·`useScopedMutation`·`useVersionedDraft`)과 `BomView` 컴포넌트 계약 |

@@ -26,10 +26,12 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import studio.plm.app.auth.AuthCookieSupport
+import studio.plm.app.observability.ClientErrorController
 import studio.plm.app.web.ActorInterceptor
 import studio.plm.core.auth.AuthService
 import studio.plm.core.auth.CoreAuthSessionRepository
 import studio.plm.core.auth.PasswordHasher
+import studio.plm.core.cache.CacheProviderType
 import studio.plm.core.cache.PlmCacheNames
 import studio.plm.core.code.GroupInput
 import studio.plm.core.code.ItemInput
@@ -68,6 +70,7 @@ class CommonOpenApiContractTest @Autowired constructor(
         }
 
     private val spec = read("common/openapi.yaml")
+    private val browser = read("common/client-errors.yaml")
     private val system = read("openapi.yaml")
     private val schemas = spec.at("/components/schemas")
     private val base = "/api/v1"
@@ -85,10 +88,21 @@ class CommonOpenApiContractTest @Autowired constructor(
     private fun JsonNode.keys() = fieldNames().asSequence().toSet()
     private fun JsonNode.strings() = map { it.asText() }.toSet()
     private fun JsonNode.schema() = at("/content/application~1json/schema")
-    private fun JsonNode.resolve(doc: JsonNode = spec): JsonNode {
-        val ref = get("\$ref")?.asText() ?: return this
-        val root = if (ref.startsWith("../openapi.yaml#")) system else doc
-        return root.at(ref.substringAfter('#')).also { assertThat(it.isMissingNode).describedAs(ref).isFalse() }
+    private fun JsonNode.resolve(doc: JsonNode = spec) = resolveWithDocument(doc).second
+
+    // 외부 스키마 안의 로컬 참조는 해당 스키마가 정의된 문서에서 이어서 찾는다.
+    private fun JsonNode.resolveWithDocument(doc: JsonNode): Pair<JsonNode, JsonNode> {
+        val ref = get("\$ref")?.asText() ?: return doc to this
+        val root = when (ref.substringBefore('#')) {
+            "" -> doc
+            "../openapi.yaml" -> system
+            else -> throw AssertionError("지원하지 않는 참조 $ref")
+        }
+        val pointer = ref.substringAfter('#', "")
+        assertThat(pointer).describedAs(ref).startsWith("/")
+        val target = root.at(pointer)
+        assertThat(target.isMissingNode).describedAs(ref).isFalse()
+        return root to target
     }
 
     // 실제로 등록된 MVC 매핑에서 출발한다. 기존 명세와 겹치거나 새 매핑이 문서에 빠져도 실패한다.
@@ -98,12 +112,62 @@ class CommonOpenApiContractTest @Autowired constructor(
         info.patternValues.flatMap { path ->
             info.methodsCondition.methods.map { method -> "${method.name.lowercase()} $path" to handler }
         }
-    }.toMap()
+    }.let { entries -> entries.toMap().also { assertThat(it).hasSize(entries.size) } }
 
-    private fun verifyRoutes(doc: JsonNode) {
-        val server = doc.at("/servers/0/url").asText()
-        val routes = doc["paths"].properties().flatMap { (path, methods) -> methods.keys().map { "$it $server$path" } }
-        assertThat(routes).containsExactlyInAnyOrderElementsOf(handlers.keys)
+    private fun operations(doc: JsonNode): Map<String, JsonNode> {
+        assertThat(doc.path("servers").size()).isLessThanOrEqualTo(1)
+        val prefix = doc.at("/servers/0/url").asText("").trimEnd('/')
+        val entries = doc["paths"].properties().flatMap { (path, methods) ->
+            assertThat(path).startsWith("/")
+            methods.properties().map { (method, op) -> "${method.lowercase()} $prefix$path" to op }
+        }
+        return entries.toMap().also { assertThat(it).hasSize(entries.size) }
+    }
+
+    private fun verifyRoutes(doc: JsonNode, client: JsonNode = browser) {
+        val commonRoutes = operations(doc).keys
+        val browserRoutes = operations(client).keys
+        assertThat(commonRoutes.intersect(browserRoutes)).isEmpty()
+        assertThat(commonRoutes + browserRoutes).containsExactlyInAnyOrderElementsOf(handlers.keys)
+        val browserHandlers = handlers.filterValues { it.beanType == ClientErrorController::class.java }
+        assertThat(browserRoutes).containsExactlyInAnyOrderElementsOf(browserHandlers.keys)
+        assertThat(commonRoutes).hasSize(23)
+        assertThat(browserRoutes).hasSize(2)
+    }
+
+    @Test
+    fun `두 계약 각각의 누락과 중복과 메서드 변경 및 미등록 작업을 거부한다`() {
+        verifyRoutes(spec)
+        for (common in listOf(true, false)) {
+            val source = if (common) spec else browser
+            val path = if (common) "/auth/me" else "/api/v1/admin/monitoring/client-errors"
+            val other = if (common) "/client-errors" else "/api/v1/auth/login"
+            fun reject(change: (ObjectNode) -> Unit) {
+                val copy = source.deepCopy()
+                change(copy["paths"] as ObjectNode)
+                assertThrows<AssertionError> {
+                    if (common) verifyRoutes(copy, browser) else verifyRoutes(spec, copy)
+                }
+            }
+            reject { it.remove(path) }
+            reject { it.putObject(other).putObject("post") }
+            reject {
+                val methods = it[path] as ObjectNode
+                methods.set<JsonNode>("put", methods.remove("get"))
+            }
+            reject { it.putObject("/unregistered").putObject("get") }
+        }
+    }
+
+    @Test
+    fun `사용자 목록은 현재 문서에서 시스템 명세로 연결되어야 한다`() {
+        verifyHandlers(spec)
+        for (prefix in listOf("", "../missing.yaml")) {
+            val copy = spec.deepCopy()
+            val schema = copy["paths"]["/auth/users"]["get"]["responses"]["200"].schema() as ObjectNode
+            schema.put("\$ref", "$prefix#/components/schemas/UserList")
+            assertThrows<AssertionError> { verifyHandlers(copy) }
+        }
     }
 
     @Test
@@ -135,10 +199,10 @@ class CommonOpenApiContractTest @Autowired constructor(
     }
 
     private fun verifyHandlers(doc: JsonNode) {
-        handlers.forEach { (route, handler) ->
+        verifyRoutes(doc)
+        operations(doc).forEach { (route, op) ->
+            val handler = handlers.getValue(route)
             val path = route.substringAfter(" $base")
-            val method = route.substringBefore(' ')
-            val op = doc["paths"][path][method]
             val status = handler.getMethodAnnotation(ResponseStatus::class.java)?.code?.value() ?: 200
             val responses = op["responses"]
             assertThat(responses.keys().filter { it.startsWith("2") }).describedAs(route).containsExactly(status.toString())
@@ -152,8 +216,7 @@ class CommonOpenApiContractTest @Autowired constructor(
             if (status == 204) {
                 assertThat(response.has("content")).isFalse()
             } else {
-                val source = if (path == "/auth/users") system else doc
-                verifyType(source, response.schema(), function.returnType, route)
+                verifyType(doc, response.schema(), function.returnType, route)
             }
             val params = op.path("parameters").map { it.resolve(doc) }
             val expected = Regex("\\{(\\w+)}").findAll(path).map { it.groupValues[1] }.toMutableSet()
@@ -200,7 +263,7 @@ class CommonOpenApiContractTest @Autowired constructor(
     }
 
     private fun verifyType(doc: JsonNode, node: JsonNode, type: KType, field: String) {
-        val schema = node.resolve(doc)
+        val (owner, schema) = node.resolveWithDocument(doc)
         val klass = type.classifier as KClass<*>
         assertThat(schema.path("nullable").asBoolean()).describedAs(field).isEqualTo(type.isMarkedNullable)
         fun scalar(kind: String, format: String? = null) {
@@ -241,12 +304,12 @@ class CommonOpenApiContractTest @Autowired constructor(
                     schema["properties"]["items"]
                 }
                 assertThat(list["type"].asText()).isEqualTo("array")
-                verifyType(doc, list["items"], type.arguments.single().type!!, "$field[]")
+                verifyType(owner, list["items"], type.arguments.single().type!!, "$field[]")
             }
             else -> if (klass.java.isEnum) {
                 scalar("string")
                 assertThat(schema["enum"].strings()).isEqualTo(klass.java.enumConstants.map { it.toString() }.toSet())
-            } else verifyFields(doc, schema, klass, field)
+            } else verifyFields(owner, schema, klass, field)
         }
     }
 
@@ -287,10 +350,10 @@ class CommonOpenApiContractTest @Autowired constructor(
             "400" to "InvalidInput", "401" to "Unauthenticated", "403" to "Forbidden",
             "404" to "NotFound", "409" to "Conflict", "500" to "InternalError",
         )
-        handlers.keys.forEach { route ->
+        verifyRoutes(doc)
+        operations(doc).forEach { (route, op) ->
             val path = route.substringAfter(" $base")
             val method = route.substringBefore(' ')
-            val op = doc["paths"][path][method]
             val access = when {
                 path in setOf("/auth/mode", "/auth/login") -> "PUBLIC"
                 path == "/auth/logout" -> "SESSION_OPTIONAL"
@@ -371,6 +434,64 @@ class CommonOpenApiContractTest @Autowired constructor(
         val headers = spec.deepCopy()
         (headers.at("/paths/~1auth~1login/post/responses/200/headers") as ObjectNode).remove("Set-Cookie")
         assertThrows<AssertionError> { verifyHandlers(headers) }
+    }
+
+    @Test
+    fun `브라우저 오류 접수와 관리자 조회의 인증 및 응답을 전용 명세와 대조한다`() {
+        verifyRoutes(spec)
+        val schemes = browser.at("/components/securitySchemes")
+        for ((key, location, name) in listOf(
+            Triple("session", "cookie", AuthCookieSupport.SESSION_COOKIE),
+            Triple("csrf", "header", AuthCookieSupport.CSRF_HEADER),
+            Triple("demo", "header", ActorInterceptor.DEMO_USER_HEADER),
+        )) {
+            assertThat(schemes[key]["type"].asText()).isEqualTo("apiKey")
+            assertThat(schemes[key]["in"].asText()).isEqualTo(location)
+            assertThat(schemes[key]["name"].asText()).isEqualTo(name)
+        }
+        val ops = operations(browser)
+        val post = ClientErrorController.CLIENT_ERRORS_PATH.removePrefix(base)
+        val list = ClientErrorController.CLIENT_ERRORS_ADMIN_PATH.removePrefix(base)
+        val report = mapOf("kind" to "JS", "screen" to "WBS", "version" to "dev", "name" to "TypeError")
+        val errors = mapOf("400" to "Invalid", "401" to "Unauthenticated", "403" to "Forbidden", "409" to "SessionConflict")
+        for ((route, statuses) in mapOf(
+            "post $base$post" to setOf("202", "413", "429", "503"),
+            "get $base$list" to setOf("200"),
+        )) {
+            val op = ops.getValue(route)
+            val session = if (route.startsWith("post ")) setOf("session", "csrf") else setOf("session")
+            assertThat(op["security"].map { it.keys() }).containsExactlyInAnyOrder(session, setOf("demo"))
+            val responses = op["responses"]
+            assertThat(responses.keys()).isEqualTo(errors.keys + statuses)
+            errors.forEach { (status, type) ->
+                assertThat(responses[status]["\$ref"].asText()).isEqualTo("#/components/responses/$type")
+                val schema = responses[status].resolve(browser).schema()
+                assertThat(schema["\$ref"].asText()).isEqualTo("../openapi.yaml#/components/schemas/Error")
+                schema.resolve(browser)
+            }
+        }
+        val postOp = ops.getValue("post $base$post")
+        val request = postOp["requestBody"]
+        assertThat(postOp.at("/responses/202").has("content")).isFalse()
+        assertThat(request.schema()["\$ref"].asText()).isEqualTo("#/components/schemas/ClientErrorReport")
+        assertThat(request["required"].asBoolean()).isTrue()
+        assertThat(request.schema().resolve(browser)["required"].strings()).isEqualTo(report.keys)
+        send("POST", post, 401, report)
+        send("POST", post, 403, report, adminSession, csrf = false)
+        send("POST", post, 400, report - "kind", adminSession)
+        val accepted = send("POST", post, 202, report, adminSession)
+        assertThat(accepted.contentAsByteArray).isEmpty()
+        send("POST", post, 202, report, demo = user.login)
+        send("GET", list, 401)
+        send("GET", list, 403, demo = user.login)
+        send("GET", "$list?limit=0", 400, session = adminSession)
+        val result = send("GET", list, 200, session = adminSession).json()
+        val response = ops.getValue("get $base$list")["responses"]["200"].schema()
+        assertThat(response["\$ref"].asText()).isEqualTo("#/components/schemas/ClientErrorList")
+        val schema = response.resolve(browser)
+        assertThat(result.keys()).isEqualTo(schema["required"].strings())
+        val event = schema.at("/properties/items/items").resolve(browser)
+        assertThat(result["items"].first().keys()).isEqualTo(event["required"].strings())
     }
 
     private fun syntheticPassword() = UUID.randomUUID().toString() + "a1"
@@ -559,6 +680,7 @@ class CommonOpenApiContractTest @Autowired constructor(
                 send("GET", "$path?limit=$outside", 400, session = adminSession)
             }
         }
+        assertThat(schemas["Provider"]["enum"].strings()).isEqualTo(CacheProviderType.entries.map { it.name.lowercase() }.toSet())
         val names = PlmCacheNames.ALL_SET
         assertThat(schemas["CacheName"]["enum"].strings()).isEqualTo(names)
         assertThat(schemas["Target"]["enum"].strings()).isEqualTo(names + "ALL")
