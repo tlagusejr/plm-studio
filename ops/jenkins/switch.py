@@ -1,6 +1,7 @@
 """Operator-only, single-host release journal and route changes."""
 import argparse
 import contextlib
+import copy
 import fcntl
 import http.client
 import json
@@ -103,27 +104,40 @@ def verify_signal(host, job, direction, row):
         host.verify_epoch(row["slot"] if row else "empty", epoch)
 
 
-def finish(state, status, host=None):
+def final_check(host, snapshot, promoted):
+    job = snapshot["pending"]
+    old, target = snapshot["active"], job["target"]
+    row, adjacent = (target, old) if promoted else (old, target)
+    consistent(snapshot, rt.config(row))
+    permit(job)
+    host.proxy()
+    if row:
+        host.check(row)
+    verify_signal(host, job, "forward" if promoted else "restore", row)
+    rt.probe(row, True, adjacent)
+    # The initial 503 has no web manifest. Check the failed candidate's
+    # retained chunks through the proxy separately in this case.
+    if not row:
+        host.served_assets(target)
+    for item in (old, target):
+        if item:
+            rt.assets(item)
+            rt.verify(item)
+    consistent(snapshot, rt.config(row))
+    permit(job)
+
+
+def finish(snapshot, status, host=None):
+    # Build the proposed record on a private copy. Neither a failed check nor
+    # an uncertain directory fsync may turn the pending snapshot into history.
+    state = copy.deepcopy(snapshot)
     job = state["pending"]
     before = None
     if status in ("promoted", "restored"):
-        promoted = status == "promoted"
-        row = job["target"] if promoted else state["active"]
-        direction = "forward" if promoted else "restore"
-        snapshot = json.loads(json.dumps(state))
-
         def before():
-            consistent(snapshot, rt.config(row))
-            permit(job)
-
-        before()
-        host.proxy()
-        if row:
-            host.check(row)
-        verify_signal(host, job, direction, row)
-        rt.probe(row, True, state["active"] if promoted else job["target"])
-        if promoted:
-            state.update(active=row, previous=state["active"])
+            final_check(host, snapshot, status == "promoted")
+    if status == "promoted":
+        state.update(active=job["target"], previous=state["active"])
     if status == "restored":
         job["recovery"][-1]["postcheck"] = "verified"
     state.pop("pending")
@@ -136,26 +150,45 @@ def finish(state, status, host=None):
         state["jobs"][job["id"]]["recovery"] = job["recovery"]
     if status == "promoted":
         state["jobs"][job["id"]]["release"] = job["target"]
-    rt.atomic(STATE, json.dumps(state, sort_keys=True).encode(), before_replace=before)
-    event(status)
+    data = json.dumps(state, sort_keys=True).encode()
+    try:
+        rt.atomic(STATE, data, before_replace=before)
+        event(status)
+    except (Exception, KeyboardInterrupt):
+        if matches_journal(data):
+            event("completion-visible")
+        elif not matches_journal(json.dumps(snapshot, sort_keys=True).encode()):
+            event("journal-uncertain")
+        raise
+
+
+def matches_journal(expected):
+    try:
+        return release.read_artifact(STATE) == expected
+    except (OSError, ValueError):
+        return False
 
 
 def recovery_report(host, state):
     job = state["pending"]
     target = job["target"]
     report = dict(at=time.time_ns(), postcheck="pending")
-    job.setdefault("recovery", []).append(report)
     # A damaged archive and a broken open browser are different incidents.
     # Neither is a reason to leave new requests on a failed candidate.
-    for key, checks in (("candidateAssets", (rt.assets, host.served_assets)),
-                        ("candidateArchive", (rt.verify,))):
-        try:
-            for check_material in checks:
-                check_material(target)
-            report[key] = "verified"
-        except Exception:
-            report[key] = "failed"
-            event(key + "-failed")
+    for label, row in (("candidate", target), ("previous", state["active"])):
+        if row is None:
+            continue
+        for kind, checks in (("Assets", (rt.assets, host.served_assets)), ("Archive", (rt.verify,))):
+            key = label + kind
+            try:
+                for check_material in checks:
+                    check_material(row)
+                report[key] = "verified"
+            except Exception:
+                report[key] = "failed"
+                event(key + "-failed")
+    consistent(state, rt.config(state["active"]))
+    job.setdefault("recovery", []).append(report)
     save(state)
     require("failed" not in report.values(), "route restored, recovery checks incomplete")
     return report
@@ -200,6 +233,8 @@ def apply_route(host, state, live, restoring=False):
             host.check(destination)
             rt.probe(destination)
             host.served_assets(destination)
+            rt.assets(destination)
+            rt.verify(destination)
         send = True
         if restoring and job.get("signals", {}).get("forward"):
             # Even an apparently healthy original worker may be replaced by
@@ -318,7 +353,14 @@ def recover(host, state):
     consistent(state, saved)
     recovery_report(host, state)
     permit(job)
-    finish(state, "restored", host)
+    try:
+        finish(state, "restored", host)
+    except (Exception, KeyboardInterrupt):
+        if matches_journal(json.dumps(state, sort_keys=True).encode()):
+            consistent(state, saved)
+            permit(job)
+            recovery_report(host, state)
+        raise
 
 
 def prepare(host, state, job, target):
@@ -422,6 +464,7 @@ def run(host, action, token, sha=None, build=None):
     state["pending"] = job
     save(state)
     event("preparing")
+    checkpoint = None
     try:
         prepare(host, state, job, target)
         apply_route(host, state, rt.config(old))
@@ -430,6 +473,7 @@ def run(host, action, token, sha=None, build=None):
         stable(target, old)
         consistent(state, rt.config(target))
         job["confirming"] = True
+        checkpoint = json.dumps(state, sort_keys=True).encode()
         save(state)
         confirm("실제 기존 화면·지연 쓰기·첫 조회·감사·오류·연속성·요청 완료 확인", token)
         check(host, old)
@@ -438,13 +482,20 @@ def run(host, action, token, sha=None, build=None):
         if old:
             host.drained(old["slot"])
         permit(job)
+        finish(state, "promoted", host)
     except (Exception, KeyboardInterrupt):
         event("failure-detected")
-        if job.get("confirming"):
-            consistent(state, rt.config(target))
-        recover(host, json.loads(STATE.read_bytes()))
+        if checkpoint is not None:
+            # Only the exact pending record authorizes automatic recovery.
+            # A visible commit or an unreadable/foreign journal must not reload.
+            if not matches_journal(checkpoint):
+                raise
+            pending = json.loads(checkpoint)
+            consistent(pending, rt.config(pending["pending"]["target"]))
+        else:
+            pending = json.loads(release.read_artifact(STATE))
+        recover(host, pending)
         raise
-    finish(state, "promoted", host)
 
 
 def main():

@@ -269,6 +269,27 @@ postcheck가 pending인 동안에는 복구 완료로 판정하거나 다른 전
 재확인한다. 기존 화면·양쪽 파일·저장·감사·로그·요청 완료까지 확인해야 postcheck가 verified로 끝난다.
 앞선 실패 기록은 jobs에 남으며 후보는 승격되지 않는다.
 
+### 최종 기록 직전과 직후의 실패
+
+운영자 확인과 요청 배출 후에도 최종 프록시·이미지·적용 표식·첫 화면·API·보호 지표와 실제 청크를
+다시 검사한다. 두 버전의 디스크 청크와 보관 ZIP을 명세에 대조하고 작업 기록·설정·승인을 재확인한 뒤
+완료 기록을 원자 교체한다. 전환·수동 롤백 모두 이 검사에서 실패하거나 운영자가 중단하면
+디스크에 남은 작업이 사전 확인 시점의 미완료 기록과 정확히 일치하는지 확인한다.
+이전 정상본과 복귀 조건이 유효하면 자동 복귀한다. 원래 명령은 실패로 끝난다.
+복귀 최종 검사도 이전 버전과 후보를 모두 확인한다. previousAssets와 previousArchive는 이전 버전이
+있을 때만 기록한다. 자료가 손상됐으면 복귀한 경로를 유지하고 보완한 뒤 같은 ID로 재개한다.
+
+- completion-visible은 명령이 실패했어도 디스크에서 예정된 완료 기록을 읽었다는 뜻이다.
+  추가 신호를 보내지 않는다. 디렉터리 동기화 실패 시 정전 후 영속성까지 입증하지 못하므로
+  저장장치 상태와 journal.json, 실제 응답을 대조한 뒤 기록된 동일 작업을 확인한다.
+- journal-uncertain은 디스크가 미완료 기록과 완료 예정 기록 중 어느 쪽으로도 확인되지 않는 경우다.
+  변경된 자료를 보존하고 신호를 중단한다. 독립적으로 확인한 일치하는 미완료 기록과 설정이
+  확보된 경우에만 같은 ID로 --resume을 사용한다. 기록을 추측해 만들거나 새 전환을 시작하지 않는다.
+
+지연 시험의 전제는 하나의 전용 Nginx master가 설정을 순차 처리하는 환경이다. 서로 독립적인
+신호 처리자가 적용 순서를 뒤집거나 다른 프로세스가 최종 검사 직후 파일을 바꾸는 상황은
+실환경에서 검증하지 않았다. 호스트 외부 조작과 파일·프록시·DB를 묶는 원자성은 보장하지 않는다.
+
 Jenkins의 보관 기간과 별도로 releases의 ZIP, 두 이미지와 태그, routes의 정상 설정, journal.json,
 두 버전의 모든 해시 자산을 보존한다. 같은 이름의 다른 바이트는 거절한다. 도구는 청크·이미지·볼륨을
 자동 삭제하지 않는다. 오래 열린 화면과 복귀 가능 기간을 고려해 별도 승인과 백업 뒤에만 정리한다.
@@ -285,7 +306,7 @@ Jenkins의 보관 기간과 별도로 releases의 ZIP, 두 이미지와 태그, 
 | 준비 실패 | 전환 0회 기대 | 미측정 | 미검증 |
 | 사후 실패 | 정상 설정 복귀 기대 | 미측정 | 미검증 |
 
-`python3.13 -B -m unittest test_release test_switch test_recovery test_boundaries test_epochs`와 `sh -n deploy.sh && sh -n rollback.sh`를 실행한다.
+`python3.13 -B -m unittest test_release test_switch test_recovery test_boundaries test_epochs test_finalization`와 `sh -n deploy.sh && sh -n rollback.sh`를 실행한다.
 합성 경로로 채운 설정을 사용해 `docker compose -f docker-compose.prod.yml config --quiet`로 확인한다.
 실제 대상에서는 컨테이너 안의 nginx -t와 두 버전 실응답을 별도 확인한다. 모의 명령·임시 ZIP과
 루프백 시험에는 실제 컨테이너, Jenkins, MySQL, 브라우저 작업, 실제 전환이나 복구 시간 측정이 포함되지 않는다.
