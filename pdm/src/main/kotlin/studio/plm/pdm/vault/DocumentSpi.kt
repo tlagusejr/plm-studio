@@ -104,13 +104,13 @@ class DocumentMembershipGuard(
 
 /** 문서 소유자 변경. 다른 사람이 체크아웃한 상태여도 바꿀 수 있고 체크아웃은 그대로 둔다. */
 @Component
-class PdmDocumentOwnedTarget(private val documents: PdmDocumentRepository, private val vault: PdmVaultStorage) : PdmOwnedTarget {
+class PdmDocumentOwnedTarget(private val documents: PdmDocumentRepository, private val vault: DocumentStorage) : PdmOwnedTarget {
     override val entityType = PdmRefs.DOCUMENT
 
     override fun findOwner(scopeId: String, entityId: String): String? = documents.findByIdAndScopeId(entityId, scopeId)?.ownerId
 
     override fun changeOwner(scopeId: String, entityId: String, ownerId: String) {
-        vault.requireEnabled()
+        vault.requireWritable()
         val target = documents.findByIdAndScopeIdForUpdate(entityId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
         target.ownerId = ownerId
     }

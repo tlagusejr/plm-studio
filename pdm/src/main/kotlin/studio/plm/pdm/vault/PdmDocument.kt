@@ -50,6 +50,17 @@ class PdmDocumentCheckout(
 )
 
 interface PdmDocumentRepository : JpaRepository<PdmDocument, String> {
+    @Query(
+        """
+        select new studio.plm.pdm.vault.VolumeReference(f.id, f.storageKey, f.sizeBytes)
+        from CoreFileMeta f, CoreRevision r
+        where r.id = f.revisionId and r.ownerModule = 'PDM' and r.ownerType = 'DOCUMENT'
+          and f.id > :after
+        order by f.id
+        """,
+    )
+    fun volumeReferences(after: String, limit: Limit): List<VolumeReference>
+
     fun existsByScopeIdAndNumber(scopeId: String, number: String): Boolean
     fun findAllByScopeIdOrderByNumberAsc(scopeId: String): List<PdmDocument>
     fun findAllByScopeIdAndOwnerId(scopeId: String, ownerId: String): List<PdmDocument>
