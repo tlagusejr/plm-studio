@@ -103,6 +103,23 @@ class ReleaseTest(unittest.TestCase):
                                 r.REMOTE, SHA, OTHER + "\trefs/heads/main"]
         self.rejected()
 
+    def test_ci_changed_before_publication(self):
+        artifacts()
+        with patch.object(r, "ci", side_effect=[dict(id=12, run_number=5, run_attempt=n)
+                                                for n in (2, 3)]):
+            self.rejected()
+
+    def test_api_unavailable(self):
+        self.api.side_effect = TimeoutError()
+        self.rejected(TimeoutError)
+        self.run_command.assert_not_called()
+
+    def test_bad_input_before_git(self):
+        for sha in ("main", SHA.upper(), SHA[:7], SHA + "\n", "a" * 39 + ";"):
+            with self.assertRaises(ValueError):
+                r.release(sha, 42)
+        self.git.assert_not_called()
+
     def test_failed_server_or_web(self):
         for index in range(4):
             self.git.side_effect = [r.REMOTE, SHA, SHA + "\trefs/heads/main", "", ""]
@@ -122,6 +139,11 @@ class ReleaseTest(unittest.TestCase):
     def test_unexpected_files(self):
         artifacts()
         Path("frontend/dist/config.yml").write_text("demo")
+        self.rejected()
+
+    def test_missing_asset(self):
+        artifacts()
+        Path("frontend/dist/assets/demo.js").unlink()
         self.rejected()
 
     def test_symlink(self):
