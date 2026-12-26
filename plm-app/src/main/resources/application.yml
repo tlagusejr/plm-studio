@@ -88,6 +88,7 @@ plm:
     bootstrap-admin-password: ${PLM_BOOTSTRAP_ADMIN_PASSWORD:}
     demo-password: ${PLM_DEMO_PASSWORD:}
   observability:
+    client-error-log-dir: ${PLM_CLIENT_ERROR_LOG_DIR:}
     slow-request-threshold-ms: ${PLM_SLOW_REQUEST_THRESHOLD_MS:1000}
     ring-buffer-size: ${PLM_OBSERVABILITY_BUFFER_SIZE:100}
     metrics-token: ${PLM_METRICS_TOKEN:}

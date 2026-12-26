@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { adminApi } from '../../api/admin';
 import { SYSTEM_ROLE_LABELS } from '../../api/labels';
 import type { AdminUser, SystemRole, UserWork } from '../../api/types';
@@ -55,9 +55,15 @@ export const UserManageModal: React.FC<{
   // 안내는 창 맨 위에 있다. 남은 일이 길면 아래에서 누른 사람에게 보이지 않으므로 초점과 함께 스크롤을 옮긴다.
   const messageRef = useRef<HTMLDivElement | null>(null);
   const latestLoaded = latestAsked && !stale && !loadingLatest;
-  useEffect(() => {
-    if (error || latestError || latestLoaded) messageRef.current?.focus();
-  }, [error, latestError, latestLoaded]);
+  useLayoutEffect(() => {
+    const messages = messageRef.current;
+    if (!messages || loadingLatest || !(error || latestError || latestLoaded)) return;
+    // 다시 읽기 버튼이 사라지는 즉시 초점을 복구하되, 조회 중 다른 곳으로 옮긴 초점은 지킨다.
+    const active = document.activeElement;
+    const refreshResult = latestError || (latestLoaded && !error);
+    if (refreshResult && active !== document.body && !messages.contains(active)) return;
+    messages.focus();
+  }, [error, latestError, latestLoaded, loadingLatest]);
 
   const chooseRole = (next: SystemRole) => {
     setPickedRole(next === user.systemRole ? null : next);

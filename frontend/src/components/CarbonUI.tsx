@@ -153,7 +153,9 @@ export const ErrorBanner: React.FC<{
   onReload?: () => void;
   onDismiss?: () => void;
   onViolationClick?: (v: Violation) => void;
-}> = ({ error, onReload, onDismiss, onViolationClick }) => {
+  dismissLabel?: string;
+  messageLang?: (message: string) => string | undefined;
+}> = ({ error, onReload, onDismiss, onViolationClick, messageLang, dismissLabel = '오류 닫기' }) => {
   if (!error) return null;
 
   if (typeof error === 'string') {
@@ -169,7 +171,7 @@ export const ErrorBanner: React.FC<{
         {onDismiss && (
           <button
             type="button"
-            aria-label="오류 닫기"
+            aria-label={dismissLabel}
             onClick={onDismiss}
             className="text-[#525252] hover:text-[#161616] p-1"
           >
@@ -193,7 +195,7 @@ export const ErrorBanner: React.FC<{
               <AlertTriangle className="w-4 h-4 text-[#da1e28] shrink-0" aria-hidden="true" />
               <span className="font-semibold text-[#da1e28]">버전 충돌 (409 STALE_VERSION)</span>
             </div>
-            <p className="text-[#161616]">
+            <p lang={messageLang?.(error.message)} className="text-[#161616]">
               {error.message || '다른 사용자가 먼저 변경했습니다. 자동 재시도하지 않았습니다.'}
             </p>
             <p className="text-xs text-[#525252]">
@@ -245,7 +247,7 @@ export const ErrorBanner: React.FC<{
             {collapseSingleViolation && singleViolation.field && (
               <span className="font-mono-num text-xs text-[#525252]">[{singleViolation.field}]</span>
             )}
-            <span className="font-medium text-[#161616]">{error.message}</span>
+            <span lang={messageLang?.(error.message)} className="font-medium text-[#161616]">{error.message}</span>
           </div>
           {error.violations.length > 0 && !collapseSingleViolation && (
             <ul className="space-y-1 pl-6 list-disc text-xs text-[#161616]">
@@ -256,6 +258,7 @@ export const ErrorBanner: React.FC<{
                   {onViolationClick && isNavigableViolation(v) ? (
                     <button
                       type="button"
+                      lang={messageLang?.(v.message)}
                       data-testid={`banner-violation-link-${v.code}${v.entityId ? `-${v.entityId}` : ''}`}
                       onClick={() => onViolationClick(v)}
                       className="text-[#0f62fe] underline hover:text-[#0043ce] text-left"
@@ -263,7 +266,7 @@ export const ErrorBanner: React.FC<{
                       {v.message}
                     </button>
                   ) : (
-                    <span>{v.message}</span>
+                    <span lang={messageLang?.(v.message)}>{v.message}</span>
                   )}
                 </li>
               ))}
@@ -276,7 +279,7 @@ export const ErrorBanner: React.FC<{
         {onDismiss && (
           <button
             type="button"
-            aria-label="오류 닫기"
+            aria-label={dismissLabel}
             onClick={onDismiss}
             className="text-[#525252] hover:text-[#161616] p-1 shrink-0"
           >
@@ -352,7 +355,10 @@ export const Modal: React.FC<{
   children: React.ReactNode;
   maxWidthClass?: string;
   testId?: string;
-}> = ({ open, title, subtitle, onClose, children, maxWidthClass = 'max-w-xl', testId }) => {
+  closeLabel?: string;
+  /** 창 내용의 언어. body에 붙어 화면 본문의 lang을 물려받지 못하므로 따로 적는다. */
+  lang?: string;
+}> = ({ open, title, subtitle, onClose, children, maxWidthClass = 'max-w-xl', testId, closeLabel = '모달 닫기', lang = 'ko' }) => {
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -368,6 +374,8 @@ export const Modal: React.FC<{
     if (openModalOverlays.length === 0) {
       rootPreviousFocus = previousFocusRef.current;
     }
+    // 창이 열린 사이 화면 폭이 바뀌면 숨거나 사라지는 메뉴는 대신 초점을 받을 요소의 id를 적어 둔다.
+    const standInId = previousFocusRef.current?.closest<HTMLElement>('[data-focus-stand-in]')?.dataset.focusStandIn;
 
     // 2. Push this modal overlay onto the stack and sync inert / aria-hidden on background siblings
     const overlayEl = overlayRef.current;
@@ -442,6 +450,9 @@ export const Modal: React.FC<{
         } else if (fallback && fallback.isConnected) {
           fallback.focus();
         }
+        if (standInId && document.activeElement === document.body) {
+          document.getElementById(standInId)?.focus();
+        }
       } else {
         const topOverlay = openModalOverlays[openModalOverlays.length - 1];
         if (prev && prev.isConnected && topOverlay.contains(prev)) {
@@ -460,6 +471,7 @@ export const Modal: React.FC<{
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      lang={lang}
       data-testid={testId}
       onClick={(e) => {
         if (e.target === e.currentTarget) onCloseRef.current();
@@ -477,7 +489,7 @@ export const Modal: React.FC<{
           </div>
           <button
             type="button"
-            aria-label="모달 닫기"
+            aria-label={closeLabel}
             onClick={() => onCloseRef.current()}
             className="p-1 text-[#161616] hover:bg-[#e0e0e0]"
           >
