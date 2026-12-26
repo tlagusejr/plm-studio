@@ -21,6 +21,7 @@ import type {
   PdmWriteResponse,
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
+import { usePublicSettings } from '../../../context/PublicSettingsContext';
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges, useUnsavedGuard } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
@@ -392,6 +393,7 @@ const DocumentDetailPanel: React.FC<{
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
   const { hasUnsaved } = useUnsavedChanges();
   const targetId = `doc:${documentId}:${revisionParam ?? 'latest'}`;
+  const { uploadNotice } = usePublicSettings();
   const fileInputId = useId();
 
   const [checkinFile, setCheckinFile] = useState<File | null>(null);
@@ -817,10 +819,16 @@ const DocumentDetailPanel: React.FC<{
                         ref={fileInputRef}
                         id={fileInputId}
                         type="file"
+                        aria-describedby={uploadNotice ? `${fileInputId}-notice` : undefined}
                         data-testid="pdm-doc-checkin-file"
                         onChange={(e) => setCheckinFile(e.target.files?.[0] ?? null)}
                         className="block w-full text-xs text-[#161616]"
                       />
+                      {uploadNotice && (
+                        <p id={`${fileInputId}-notice`} className="mt-2 whitespace-pre-wrap text-xs leading-5 text-[#525252] [overflow-wrap:anywhere]">
+                          {uploadNotice}
+                        </p>
+                      )}
                       {checkinFile && (
                         <p className="text-[11px] text-[#525252] mt-1">
                           선택: {checkinFile.name} ({formatFileSize(checkinFile.size)})

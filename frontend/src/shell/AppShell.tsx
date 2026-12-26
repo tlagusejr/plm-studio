@@ -26,6 +26,7 @@ import { STAGE_LABELS } from '../api/labels';
 import { ApiError } from '../api/client';
 import { Button, ErrorBanner, StatusBadge } from '../components/CarbonUI';
 import { NoticeBanner } from '../components/NoticeBanner';
+import { usePublicSettings } from '../context/PublicSettingsContext';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
 import { ChangePasswordModal } from '../features/auth/ChangePasswordModal';
@@ -60,6 +61,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     switchUser,
     logout,
   } = useSession();
+  const { sessionNotice } = usePublicSettings();
   const { confirmLeave } = useUnsavedChanges();
 
   const location = useLocation();
@@ -415,7 +417,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </button>
               </div>
             )}
-            <NoticeBanner>{children}</NoticeBanner>
+            <NoticeBanner />
+            {!demoAvailable && currentUser && sessionNotice && (
+              <details className="border border-[#e0e0e0] bg-[#f4f4f4] text-sm text-[#161616]">
+                <summary className="cursor-pointer px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-[#0f62fe]">
+                  세션 만료 안내
+                </summary>
+                <p className="whitespace-pre-wrap px-4 pb-3 leading-6 [overflow-wrap:anywhere]">{sessionNotice}</p>
+              </details>
+            )}
+            {children}
           </div>
         </main>
       </div>

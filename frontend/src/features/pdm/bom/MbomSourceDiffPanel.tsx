@@ -12,10 +12,9 @@ import type {
   PdmRevisionView,
 } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../../components/CarbonUI';
+import { useVisibleRows } from '../../../context/PublicSettingsContext';
 import { useScopedQuery } from '../../../hooks';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
-
-const PAGE_SIZE = 20;
 
 const label = (view: MbomSourceView) => formatPdmRevisionLabel(view.revisionLabel, view.iteration);
 
@@ -39,7 +38,7 @@ export const MbomSourceDiffPanel: React.FC<{
 }> = ({ scopeId, bomId, mbomRevisionId, scopeVersion, reloadSeq = 0, lines }) => {
   /** 빈 값이면 최신 발행본이다. */
   const [target, setTarget] = useState('');
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const { visibleCount, showMore, reset } = useVisibleRows();
 
   const latestQuery = useScopedQuery<{ diff: MbomSourceDiff; revisions: PdmRevisionView[] }>({
     scopeId,
@@ -58,8 +57,8 @@ export const MbomSourceDiffPanel: React.FC<{
   });
 
   useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [scopeId, bomId, mbomRevisionId, scopeVersion, reloadSeq, target]);
+    reset();
+  }, [scopeId, bomId, mbomRevisionId, scopeVersion, reloadSeq, target, reset]);
 
   const prevReloadSeqRef = useRef(reloadSeq);
   useEffect(() => {
@@ -100,7 +99,7 @@ export const MbomSourceDiffPanel: React.FC<{
           size="sm"
           data-testid="pdm-mbom-source-diff-reload"
           onClick={() => {
-            setVisibleCount(PAGE_SIZE);
+            reset();
             void latestQuery.reload();
             void selectedQuery.reload();
           }}
@@ -121,7 +120,7 @@ export const MbomSourceDiffPanel: React.FC<{
             value={target}
             onChange={(e) => {
               setTarget(e.target.value);
-              setVisibleCount(PAGE_SIZE);
+              reset();
             }}
             className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
           >
@@ -174,7 +173,7 @@ export const MbomSourceDiffPanel: React.FC<{
                     variant="tertiary"
                     size="sm"
                     data-testid="pdm-mbom-source-diff-load-more"
-                    onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+                    onClick={showMore}
                   >
                     더 보기 ({remainingCount}건 남음)
                   </Button>
