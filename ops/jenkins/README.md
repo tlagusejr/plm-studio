@@ -271,6 +271,16 @@ postcheck가 pending인 동안에는 복구 완료로 판정하거나 다른 전
 
 ### 최종 기록 직전과 직후의 실패
 
+사후 확인 시작 표시(confirming)를 기록하는 도중 저장 오류나 Ctrl+C가 발생하면 교체 시점을 구분한다.
+해당 쓰기에서 원래 파일의 장치·inode·수정 및 상태 변경 시각과 직전 armed 기록 전체가 그대로이거나
+교체한 같은 작업의 새 기록 전체가 일치할 때만 자동 복귀를 검토한다. 승인·이전 정상본·설정과
+실제 경로 검사는 그대로 수행한다. 복귀에 성공해도 중단된 전환 명령은 실패로 종료한다.
+
+쓰기가 정상 종료된 뒤에는 직전 기록을 다시 허용하지 않는다. 완료 기록, 다른 작업의 기록, 판독 실패,
+예상하지 않은 교체나 내용 변경이 있으면 신호를 추가로 보내지 않는다. 증거와 실응답을 대조하고
+이력이 확인된 미완료 작업만 같은 ID로 --resume한다. 이미 복귀한 작업의 재개는 재전환하지 않는다.
+파일 식별 검사는 외부의 동시 쓰기까지 막지 못하므로 작업 중 별도 파일 조작은 계속 금지한다.
+
 운영자 확인과 요청 배출 후에도 최종 프록시·이미지·적용 표식·첫 화면·API·보호 지표와 실제 청크를
 다시 검사한다. 두 버전의 디스크 청크와 보관 ZIP을 명세에 대조하고 작업 기록·설정·승인을 재확인한 뒤
 완료 기록을 원자 교체한다. 전환·수동 롤백 모두 이 검사에서 실패하거나 운영자가 중단하면
@@ -306,7 +316,7 @@ Jenkins의 보관 기간과 별도로 releases의 ZIP, 두 이미지와 태그, 
 | 준비 실패 | 전환 0회 기대 | 미측정 | 미검증 |
 | 사후 실패 | 정상 설정 복귀 기대 | 미측정 | 미검증 |
 
-`python3.13 -B -m unittest test_release test_switch test_recovery test_boundaries test_epochs test_finalization`와 `sh -n deploy.sh && sh -n rollback.sh`를 실행한다.
+`python3.13 -B -m unittest test_release test_switch test_recovery test_boundaries test_epochs test_finalization test_checkpoint`와 `sh -n deploy.sh && sh -n rollback.sh`를 실행한다.
 합성 경로로 채운 설정을 사용해 `docker compose -f docker-compose.prod.yml config --quiet`로 확인한다.
 실제 대상에서는 컨테이너 안의 nginx -t와 두 버전 실응답을 별도 확인한다. 모의 명령·임시 ZIP과
 루프백 시험에는 실제 컨테이너, Jenkins, MySQL, 브라우저 작업, 실제 전환이나 복구 시간 측정이 포함되지 않는다.

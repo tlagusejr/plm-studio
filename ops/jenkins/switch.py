@@ -29,6 +29,40 @@ def save(state):
     rt.atomic(STATE, json.dumps(state, sort_keys=True).encode())
 
 
+class JournalConflict(ValueError):
+    """Disk evidence did not match before an attempted write."""
+
+
+def journal_identity():
+    info = STATE.lstat()
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+
+def advance_pending(state, **changes):
+    """Accept the prior journal only if this write failed without replacing it."""
+    prior = json.dumps(state, sort_keys=True).encode()
+    identity = journal_identity()
+    state["pending"].update(changes)
+
+    def unchanged():
+        return journal_identity() == identity and matches_journal(prior)
+
+    def guard():
+        if not unchanged():
+            raise JournalConflict("pending journal changed")
+
+    try:
+        rt.atomic(STATE, json.dumps(state, sort_keys=True).encode(), before_replace=guard)
+    except JournalConflict:
+        raise
+    except (Exception, KeyboardInterrupt):
+        if unchanged():
+            job = state["pending"]
+            job.clear()
+            job.update(json.loads(prior)["pending"])
+        raise
+
+
 def event(name):
     print(f"{time.time_ns()} {name}", flush=True)
 
@@ -188,8 +222,7 @@ def recovery_report(host, state):
                 report[key] = "failed"
                 event(key + "-failed")
     consistent(state, rt.config(state["active"]))
-    job.setdefault("recovery", []).append(report)
-    save(state)
+    advance_pending(state, recovery=[*job.get("recovery", []), report])
     require("failed" not in report.values(), "route restored, recovery checks incomplete")
     return report
 
@@ -225,8 +258,7 @@ def apply_route(host, state, live, restoring=False):
     def record_signal(epoch):
         final_guard()
         direction = "restore" if restoring else "forward"
-        job.setdefault("signals", {})[direction] = epoch
-        save(state)
+        advance_pending(state, signals={**job.get("signals", {}), direction: epoch})
 
     def guard(signal):
         if destination:
@@ -302,8 +334,7 @@ def recover(host, state):
 
     # The file can be replaced before the signal, and the reply can be lost after it.
     # Even a legacy "restored" journal needs fresh evidence from the proxy.
-    job["phase"] = "restoring"
-    save(state)
+    advance_pending(state, phase="restoring")
     signals = job.get("signals", {})
     reload_needed = live != saved or "forward" in signals
     if "restore" in signals:
@@ -320,8 +351,10 @@ def recover(host, state):
             host.single_worker()
             if host.observed_epoch() != epoch:
                 require(permit(job).get("failedReload") == epoch, "failure approval changed")
-                job.setdefault("failedSignals", []).append(signals.pop("restore"))
-                save(state)
+                remaining = signals.copy()
+                failed = remaining.pop("restore")
+                advance_pending(state, signals=remaining,
+                                failedSignals=[*job.get("failedSignals", []), failed])
                 reload_needed = True
     elif not reload_needed:
         # No dispatch intent (including pre-signal interruptions).
@@ -340,8 +373,7 @@ def recover(host, state):
     verify_signal(host, job, "restore", old)
     stable(old)
     require(LIVE.read_bytes() == saved, "route changed during verification")
-    job["phase"] = "restored"
-    save(state)
+    advance_pending(state, phase="restored")
     event("restored-route")
     recovery_report(host, state)
     confirm("복귀 세션·저장·감사·양쪽 파일·로그·진행 요청 완료 확인", job["id"])
@@ -402,8 +434,7 @@ def prepare(host, state, job, target):
     require(LIVE.read_bytes() == rt.config(old), "route changed during preparation")
     permit(job)
     rt.atomic(Path("routes", job["id"] + ".saved"), LIVE.read_bytes())
-    job.update(phase="armed", target=target)
-    save(state)
+    advance_pending(state, phase="armed", target=target)
 
 
 def run(host, action, token, sha=None, build=None):
@@ -465,6 +496,7 @@ def run(host, action, token, sha=None, build=None):
     save(state)
     event("preparing")
     checkpoint = None
+    confirming = False
     try:
         prepare(host, state, job, target)
         apply_route(host, state, rt.config(old))
@@ -472,9 +504,9 @@ def run(host, action, token, sha=None, build=None):
         verify_signal(host, job, "forward", target)
         stable(target, old)
         consistent(state, rt.config(target))
-        job["confirming"] = True
-        checkpoint = json.dumps(state, sort_keys=True).encode()
-        save(state)
+        confirming = True
+        advance_pending(state, confirming=True)
+        checkpoint = (json.dumps(state, sort_keys=True).encode(), journal_identity())
         confirm("실제 기존 화면·지연 쓰기·첫 조회·감사·오류·연속성·요청 완료 확인", token)
         check(host, old)
         check(host, target)
@@ -483,17 +515,23 @@ def run(host, action, token, sha=None, build=None):
             host.drained(old["slot"])
         permit(job)
         finish(state, "promoted", host)
+    except JournalConflict:
+        raise
     except (Exception, KeyboardInterrupt):
         event("failure-detected")
-        if checkpoint is not None:
-            # Only the exact pending record authorizes automatic recovery.
-            # A visible commit or an unreadable/foreign journal must not reload.
-            if not matches_journal(checkpoint):
-                raise
-            pending = json.loads(checkpoint)
-            consistent(pending, rt.config(pending["pending"]["target"]))
+        # After a successful checkpoint write even a byte-identical replacement
+        # is unexpected. A visible completion or an unknown record cannot authorize a reload.
+        if checkpoint is None:
+            expected = json.dumps(state, sort_keys=True).encode()
         else:
-            pending = json.loads(release.read_artifact(STATE))
+            expected, identity = checkpoint
+            if journal_identity() != identity:
+                raise
+        if not matches_journal(expected):
+            raise
+        pending = json.loads(expected)
+        if confirming:
+            consistent(pending, rt.config(pending["pending"]["target"]))
         recover(host, pending)
         raise
 
