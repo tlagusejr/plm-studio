@@ -16,6 +16,9 @@ import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
@@ -32,6 +35,7 @@ import studio.plm.core.code.ItemInput
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.ExpectedVersion
 import studio.plm.core.setting.SystemSettingKey
+import studio.plm.core.user.CoreUserRepository
 import studio.plm.core.user.SystemRole
 import studio.plm.core.user.UserService
 import studio.plm.it.core.CoreIntegrationTest
@@ -53,6 +57,8 @@ class CommonOpenApiContractTest @Autowired constructor(
     private val mapper: ObjectMapper,
     private val users: UserService,
     private val auth: AuthService,
+    private val userRows: CoreUserRepository,
+    private val transactions: PlatformTransactionManager,
 ) {
     private fun read(file: String): ObjectNode =
         File(System.getProperty("plm.repo.root"), "docs/$file").reader(Charsets.UTF_8).use {
@@ -69,6 +75,10 @@ class CommonOpenApiContractTest @Autowired constructor(
     private val item = "$items/{itemId}"
     private val setting = "/admin/settings/{key}"
     private val reset = "/admin/users/{userId}/password-reset"
+
+    private val authWrites = mapOf(
+        "/auth/login" to "post", "/auth/logout" to "post", "/auth/password" to "put", reset to "post",
+    )
 
     private fun JsonNode.keys() = fieldNames().asSequence().toSet()
     private fun JsonNode.strings() = map { it.asText() }.toSet()
@@ -131,6 +141,11 @@ class CommonOpenApiContractTest @Autowired constructor(
             val responses = op["responses"]
             assertThat(responses.keys().filter { it.startsWith("2") }).describedAs(route).containsExactly(status.toString())
             val response = responses[status.toString()]
+            if (path in setOf("/auth/login", "/auth/logout", "/auth/password")) {
+                val cookies = response.at("/headers/Set-Cookie")
+                assertThat(cookies.path("\$ref").asText()).describedAs(route).isEqualTo("#/components/headers/AuthCookies")
+                assertThat(cookies.resolve(doc).at("/schema/type").asText()).isEqualTo("string")
+            }
             val function = handler.method.kotlinFunction!!
             if (status == 204) {
                 assertThat(response.has("content")).isFalse()
@@ -148,6 +163,10 @@ class CommonOpenApiContractTest @Autowired constructor(
             }
             assertThat(params.map { it["name"].asText() }).describedAs(route).containsExactlyInAnyOrderElementsOf(expected)
             params.forEach {
+                if (it["name"].asText() in setOf("itemId", "userId")) {
+                    assertThat(it.at("/schema/type").asText()).describedAs(route).isEqualTo("string")
+                    assertThat(it.at("/schema/format").asText()).describedAs(route).isEqualTo("uuid")
+                }
                 val location = when (it["name"].asText()) {
                     "limit" -> "query"
                     "If-Match" -> "header"
@@ -193,6 +212,11 @@ class CommonOpenApiContractTest @Autowired constructor(
             Double::class -> scalar("number", "double")
             Instant::class -> scalar("string", "date-time")
             String::class -> when (field.substringAfterLast('.')) {
+                "authMode" -> {
+                    scalar("string")
+                    assertThat(schema.path("enum").strings()).describedAs(field)
+                        .containsExactlyInAnyOrder(ActorInterceptor.AUTH_MODE_SESSION, ActorInterceptor.AUTH_MODE_DEMO)
+                }
                 "id", "userId" -> scalar("string", "uuid")
                 "password", "currentPassword", "newPassword" -> {
                     scalar("string", "password")
@@ -247,12 +271,16 @@ class CommonOpenApiContractTest @Autowired constructor(
 
     @Test
     fun `인증 방식과 오류 참조는 경로별 접근 조건을 따른다`() {
-        val schemes = spec.at("/components/securitySchemes")
+        verifyAccessAndErrors(spec)
+    }
+
+    private fun verifyAccessAndErrors(doc: JsonNode) {
+        val schemes = doc.at("/components/securitySchemes")
         assertThat(schemes["session"]["name"].asText()).isEqualTo(AuthCookieSupport.SESSION_COOKIE)
         assertThat(schemes["session"]["in"].asText()).isEqualTo("cookie")
         assertThat(schemes["csrf"]["name"].asText()).isEqualTo(AuthCookieSupport.CSRF_HEADER)
         assertThat(schemes["csrf"]["in"].asText()).isEqualTo("header")
-        assertThat(schemes["demoUser"].resolve()["name"].asText()).isEqualTo(ActorInterceptor.DEMO_USER_HEADER)
+        assertThat(schemes["demoUser"].resolve(doc)["name"].asText()).isEqualTo(ActorInterceptor.DEMO_USER_HEADER)
         val errors = mapOf(
             "400" to "InvalidInput", "401" to "Unauthenticated", "403" to "Forbidden",
             "404" to "NotFound", "409" to "Conflict", "500" to "InternalError",
@@ -260,7 +288,7 @@ class CommonOpenApiContractTest @Autowired constructor(
         handlers.keys.forEach { route ->
             val path = route.substringAfter(" $base")
             val method = route.substringBefore(' ')
-            val op = spec["paths"][path][method]
+            val op = doc["paths"][path][method]
             val access = when {
                 path in setOf("/auth/mode", "/auth/login") -> "PUBLIC"
                 path == "/auth/logout" -> "SESSION_OPTIONAL"
@@ -274,22 +302,48 @@ class CommonOpenApiContractTest @Autowired constructor(
                 "SESSION_OPTIONAL" -> setOf(emptySet(), session)
                 else -> setOf(session, setOf("demoUser"))
             }
-            assertThat((op["security"] ?: spec["security"]).map { it.keys() }.toSet()).describedAs(route).isEqualTo(security)
+            assertThat((op["security"] ?: doc["security"]).map { it.keys() }.toSet()).describedAs(route).isEqualTo(security)
             val expected = buildSet {
                 add("500")
                 if (path != "/auth/mode") add("401")
                 if (access == "ADMIN" || path in setOf("/auth/password", "/auth/logout")) add("403")
                 if (op.has("requestBody") || path.endsWith("/errors") || path.endsWith("/slow-requests")) add("400")
                 if ('{' in path) add("404")
+                if (authWrites[path] == method) add("409")
                 if (method != "get" && (path.startsWith(groups) || path == setting)) add("409")
             }
             val responses = op["responses"]
             assertThat(responses.keys().filterNot { it.startsWith("2") }.toSet()).describedAs(route).isEqualTo(expected)
             expected.forEach {
                 assertThat(responses[it]["\$ref"].asText()).isEqualTo("../openapi.yaml#/components/responses/${errors[it]}")
-                assertThat(responses[it].resolve().schema()["\$ref"].asText()).isEqualTo("#/components/schemas/Error")
+                assertThat(responses[it].resolve(doc).schema()["\$ref"].asText()).isEqualTo("#/components/schemas/Error")
             }
         }
+    }
+
+    @Test
+    fun `인증 쓰기별 충돌 응답을 하나씩 제거한 사본을 거부한다`() {
+        verifyAccessAndErrors(spec)
+        for ((path, method) in authWrites) {
+            val copy = spec.deepCopy()
+            (copy["paths"][path][method]["responses"] as ObjectNode).remove("409")
+            assertThrows<AssertionError> { verifyAccessAndErrors(copy) }
+        }
+    }
+
+    @Test
+    fun `세션 방식과 항목 ID 형식과 로그인 쿠키 선언의 변경을 각각 검출한다`() {
+        verifyHandlers(spec)
+        val modes = spec.deepCopy()
+        val values = modes.at("/components/schemas/AuthMe/properties/authMode/enum") as ArrayNode
+        values.remove(values.indexOfFirst { it.asText() == ActorInterceptor.AUTH_MODE_SESSION })
+        assertThrows<AssertionError> { verifyHandlers(modes) }
+        val ids = spec.deepCopy()
+        (ids.at("/components/parameters/ItemId/schema") as ObjectNode).put("format", "date")
+        assertThrows<AssertionError> { verifyHandlers(ids) }
+        val headers = spec.deepCopy()
+        (headers.at("/paths/~1auth~1login/post/responses/200/headers") as ObjectNode).remove("Set-Cookie")
+        assertThrows<AssertionError> { verifyHandlers(headers) }
     }
 
     private fun syntheticPassword() = UUID.randomUUID().toString() + "a1"
@@ -315,11 +369,12 @@ class CommonOpenApiContractTest @Autowired constructor(
     private fun send(
         method: String, url: String, status: Int, body: Map<String, Any?>? = null,
         session: Session? = null, demo: String? = null, version: Long? = null, csrf: Boolean = true,
+        ifMatch: String? = version?.let { "\"$it\"" },
     ): MockHttpServletResponse {
         val req = request(HttpMethod.valueOf(method), base + url)
         if (body != null) req.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(body))
         if (demo != null) req.header("X-Demo-User", demo)
-        if (version != null) req.header("If-Match", "\"$version\"")
+        if (ifMatch != null) req.header("If-Match", ifMatch)
         if (session != null) {
             req.cookie(session.cookie)
             if (csrf && method != "GET") req.header("X-CSRF-Token", session.csrf)
@@ -366,6 +421,31 @@ class CommonOpenApiContractTest @Autowired constructor(
         send("POST", "/auth/logout", 204)
     }
 
+    @Test
+    fun `사용자 행 잠금 경합은 네 인증 쓰기에서 모두 409 LOCK_CONFLICT다`() {
+        auth.ensureCredentialIfAbsent(user.id, password)
+        val credentials = mapOf("login" to user.login, "password" to password)
+        val session = send("POST", "/auth/login", 200, credentials).session()
+        val change = mapOf("currentPassword" to password, "newPassword" to syntheticPassword())
+        val administrator = adminSession
+        // 잠금 트랜잭션을 일시 중단해 MockMvc 요청은 별도 연결에서 실행한다.
+        val independent = TransactionTemplate(transactions).apply {
+            propagationBehavior = TransactionDefinition.PROPAGATION_NOT_SUPPORTED
+        }
+        TransactionTemplate(transactions).executeWithoutResult {
+            checkNotNull(userRows.findByIdForUpdate(user.id))
+            independent.executeWithoutResult {
+                val results = listOf(
+                    send("POST", "/auth/login", 409, credentials),
+                    send("POST", "/auth/logout", 409, session = session),
+                    send("PUT", "/auth/password", 409, change, session),
+                    send("POST", reset.replace("{userId}", user.id), 409, change - "currentPassword", administrator),
+                )
+                results.forEach { assertThat(it.json()["code"].asText()).isEqualTo("LOCK_CONFLICT") }
+            }
+        }
+    }
+
     // 동일한 유효 입력을 익명, 일반 사용자, CSRF 없는 관리자, 정상 관리자 순서로 보낸다.
     private fun adminCall(
         method: String, path: String, url: String = path, body: Map<String, Any?>? = null,
@@ -377,7 +457,13 @@ class CommonOpenApiContractTest @Autowired constructor(
         send(method, url, 403, body, demo = user.login, version = version)
         if (method != "GET") {
             send(method, url, 403, body, adminSession, version = version, csrf = false)
-            if (version != null) send(method, url, 400, body, adminSession)
+            if (version != null) {
+                for ((header, violation) in listOf(null to "IF_MATCH_REQUIRED", "*" to "IF_MATCH_INVALID")) {
+                    val error = send(method, url, 400, body, adminSession, ifMatch = header).json()
+                    assertThat(error["code"].asText()).isEqualTo("INVALID_INPUT")
+                    assertThat(error.at("/violations/0/code").asText()).isEqualTo(violation)
+                }
+            }
             val schema = op["requestBody"].schema().resolve()
             schema.path("required").forEach {
                 send(method, url, 400, body!! - it.asText(), adminSession, version = version)

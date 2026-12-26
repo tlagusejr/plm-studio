@@ -27,10 +27,13 @@ info:
 
     ## 충돌과 오류
     코드 그룹·항목·설정 PUT은 해당 행의 version 하나를 큰따옴표로 감싸 If-Match에 보낸다.
-    누락은 400 IF_MATCH_REQUIRED, 형식 오류는 400 IF_MATCH_INVALID다. 409 STALE_VERSION이면
-    그룹 목록, 해당 그룹의 관리 항목 목록 또는 관리자 설정 목록을 다시 읽고 최신 version과 값을
+    If-Match가 없거나 형식이 잘못되면 HTTP 400과 최상위 code로 INVALID_INPUT을 반환한다.
+    violations[0].code는 누락 시 IF_MATCH_REQUIRED, 형식 오류 시 IF_MATCH_INVALID다.
+    409 STALE_VERSION이면 그룹 목록, 해당 그룹의 관리 항목 목록 또는 관리자 설정 목록을 다시 읽고 최신 version과 값을
     확인한 뒤 저장한다. 자동 재전송하지 않는다. 중복은 DUPLICATE, 잠금 경합은 LOCK_CONFLICT,
     금지된 상태 변경은 INVALID_TRANSITION으로 구분한다.
+    로그인·로그아웃·비밀번호 변경·관리자 비밀번호 초기화에서도 사용자 행 잠금이
+    시간 내에 풀리지 않으면 409 LOCK_CONFLICT를 반환한다.
     오류는 기존 Error 스키마의 code, message, traceId, violations 배열을 반환한다.
     위반에는 code와 message, 해당 시 field와 entityId가 있다. X-Trace-Id로 요청을 찾는다.
     지원하지 않는 메서드는 405 METHOD_NOT_ALLOWED와 Allow 헤더, 예기치 않은 오류는 500 INTERNAL_ERROR다.
@@ -64,7 +67,7 @@ paths:
     post:
       tags: [인증]
       summary: 비밀번호 로그인
-      description: login을 trim 후 소문자로 정규화한다. 빈 입력은 400이다. 로그인 실패는 계정 존재·활성·잠금과 관계없이 401이다. 기본 설정에서 비밀번호 오류 5회로 15분 잠긴다. 성공하면 두 쿠키를 발급하고 authMode는 SESSION이다.
+      description: login을 trim 후 소문자로 정규화한다. 빈 입력은 400이다. 자격 증명 검증 실패는 계정 존재·활성·계정 잠금과 관계없이 401이다. 기본 설정에서 비밀번호 오류 5회로 15분 잠긴다. 성공하면 두 쿠키를 발급하고 authMode는 SESSION이다.
       x-access: PUBLIC
       security: []
       requestBody:
@@ -82,6 +85,7 @@ paths:
               schema: {$ref: '#/components/schemas/AuthMe'}
         '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /auth/logout:
     post:
@@ -100,6 +104,7 @@ paths:
             Set-Cookie: {$ref: '#/components/headers/AuthCookies'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /auth/me:
     get:
@@ -155,6 +160,7 @@ paths:
         '400': {$ref: '../openapi.yaml#/components/responses/InvalidInput'}
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/users/{userId}/password-reset:
     post:
@@ -180,6 +186,7 @@ paths:
         '401': {$ref: '../openapi.yaml#/components/responses/Unauthenticated'}
         '403': {$ref: '../openapi.yaml#/components/responses/Forbidden'}
         '404': {$ref: '../openapi.yaml#/components/responses/NotFound'}
+        '409': {$ref: '../openapi.yaml#/components/responses/Conflict'}
         '500': {$ref: '../openapi.yaml#/components/responses/InternalError'}
   /admin/monitoring/summary:
     get:
