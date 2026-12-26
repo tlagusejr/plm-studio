@@ -2,7 +2,7 @@ import React, { startTransition, useCallback, useEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bell, X } from 'lucide-react';
-import { CSRF_COOKIE_NAME, readCookie, type RequestContext } from '../api/client';
+import { CSRF_COOKIE_NAME, InvalidNotificationResponse, readCookie, type RequestContext } from '../api/client';
 import { createLinkedAbortController } from '../api/dateUtils';
 import { formatUtcDateTime } from '../api/labels';
 import { notificationsApi, notificationUrl, type AppNotification } from '../api/notifications';
@@ -228,15 +228,18 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const markRead = async (ids: string[], send: (ctx: RequestContext) => Promise<void>, move?: AbortSignal): Promise<boolean> => {
     const sentBy = identityRef.current;
     const left = leftRef.current;
+    const mark = loginMark();
     setFailure(null);
     try {
       await send(getRequestContext());
       if (identityRef.current !== sentBy) return false;
       setReadIds((prev) => new Set([...prev, ...ids]));
       // 기다리는 동안 창을 떠났거나 로그인 상태가 바뀌었으면 돌아올 때나 목록을 열 때 다시 읽는다.
-      if (leftRef.current === left) void countRef.current.reload();
+      if (leftRef.current === left && loginMark() === mark) void countRef.current.reload();
       return true;
-    } catch {
+    } catch (error) {
+      // 잘못된 성공 응답은 읽음 실패 후 수를 확인해 이동하는 경로로 넘기지 않는다.
+      if (move && error instanceof InvalidNotificationResponse) throw error;
       if (!move?.aborted && identityRef.current === sentBy) setFailure('notifications.readFailed');
       return false;
     }
@@ -291,7 +294,12 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     const isLate = () => Date.now() - sentAt > SLOW_MS;
     try {
       // 취소해도 읽음은 그대로 끝나게 두고, 확인만 하는 조회는 함께 취소한다.
-      if (!(await Promise.race([readFirst(signal), aborted]))) await ask();
+      const confirmed = await Promise.race([readFirst(signal), aborted]);
+      if (loginMark() !== mark || accountChangesRef.current !== accountChanges) {
+        failure = 'notifications.moveCanceled';
+        return failure;
+      }
+      if (!confirmed) await ask();
       // 로그인이 그대로인지 이 탭에서 비교할 수 없으면 늦은 응답을 믿지 않고 한 번 더 묻는다. 그것도 늦으면 그만둔다.
       if (!ctx.demoUser && mark === null && isLate()) {
         await ask();

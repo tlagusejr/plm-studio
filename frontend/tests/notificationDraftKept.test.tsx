@@ -365,3 +365,42 @@ it('초점을 잃어 다시 열린 목록은 늦은 로그아웃 신호가 오�
   expect(await screen.findByTestId('auth-expired-notice')).toBeInTheDocument();
   expect(tab.calls.slice(before)).toEqual([COUNT, ME]);
 });
+
+it.each(['이동', '한 건', '모두'])('신호 없이 로그아웃한 뒤 늦은 204만으로 초안을 지우지 않는다 (%s)', async (kind) => {
+  const tab = openTab({ read: false });
+  await writeDraft(tab);
+  await openList(tab);
+  const late = tab.hold(kind === '모두' ? 'POST /notifications/read-all' : READ);
+  const button = kind === '이동' ? row() : kind === '모두' ? screen.getByTestId('notification-read-all') : screen.getAllByTestId('notification-read')[0];
+  await tab.user.click(button);
+  await late.arrived();
+  const before = tab.calls.length;
+  sign(tab, null);
+  await late.release();
+  await settle();
+  expect(tab.calls.slice(before)).toEqual([]);
+  kept();
+  expect(screen.getAllByTestId('notification-item')[0]).toHaveAttribute('data-unread', 'false');
+  await focus();
+  expect(await screen.findByTestId('auth-expired-notice')).toBeInTheDocument();
+  expect(tab.calls.slice(before)).toEqual([COUNT, ME]);
+});
+
+it('계정 신호 없이 같은 사용자가 다시 로그인하면 늦은 읽음 뒤 활성화 시점에 수를 확인한다', async () => {
+  const tab = openTab({ read: false });
+  await writeDraft(tab);
+  await openList(tab);
+  const late = tab.hold(READ);
+  await tab.user.click(row());
+  await late.arrived();
+  const before = tab.calls.length;
+  sign(tab, 'pm');
+  await late.release();
+  await settle();
+  kept();
+  expect(tab.calls.slice(before)).toEqual([]);
+  await focus();
+  await waitFor(() => expect(screen.getByTestId('notification-badge')).toHaveTextContent('1'));
+  expect(tab.calls.slice(before)).toEqual([COUNT]);
+  kept();
+});

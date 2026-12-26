@@ -291,10 +291,14 @@ function fetchNotifications(path: string, userId: string, ctx: RequestContext, m
   );
 }
 
+/** 알림 API가 성공 상태를 보냈지만 계약과 맞지 않아 확인에 쓸 수 없다. */
+export class InvalidNotificationResponse extends Error {}
+
 /** 목록과 읽음 처리. 401은 다른 보호 API처럼 바로 만료로 처리한다. */
 export async function requestNotifications<T>(path: string, userId: string, ctx: RequestContext, method: 'GET' | 'POST' = 'GET'): Promise<T> {
   const observe = observeApi(ctx.signal);
   const res = await fetchNotifications(path, userId, ctx, method, observe);
+  if (res.ok && res.status !== (method === 'POST' ? 204 : 200)) throw new InvalidNotificationResponse();
   return parseJsonOrThrow<T>(res, path, observe, () => !ctx.signal?.aborted);
 }
 
@@ -328,6 +332,7 @@ async function isSessionOf(userId: string, signal: AbortSignal | undefined): Pro
 export async function requestUnreadCount<T>(userId: string, ctx: RequestContext): Promise<T> {
   const observe = observeApi(ctx.signal);
   const res = await fetchNotifications(UNREAD_COUNT_PATH, userId, ctx, 'GET', observe);
+  if (res.ok && res.status !== 200) throw new InvalidNotificationResponse();
   // 데모 사용자에게는 끝낼 로그인 세션이 없다.
   const confirmed = res.status === 401 && !ctx.demoUser && !ctx.signal?.aborted && (await isSessionOf(userId, ctx.signal));
   return parseJsonOrThrow<T>(res, UNREAD_COUNT_PATH, observe, () => !confirmed && !ctx.signal?.aborted);

@@ -1,5 +1,5 @@
 import { bomUrl, documentUrl, ecnUrl, ecoUrl, ecrUrl, partUrl } from '../features/pdm/common/pdmLinks';
-import { requestNotifications, requestUnreadCount, type RequestContext } from './client';
+import { InvalidNotificationResponse, requestNotifications, requestUnreadCount, type RequestContext } from './client';
 
 /** 계약은 docs/common/notifications.yaml이다. */
 export interface AppNotification {
@@ -18,17 +18,27 @@ export interface AppNotification {
 
 const LIST_LIMIT = 50;
 
+function isNotification(item: unknown): item is AppNotification {
+  if (!item || typeof item !== 'object') return false;
+  const n = item as Record<string, unknown>;
+  return (n.readAt === null || typeof n.readAt === 'string') &&
+    ['id', 'category', 'title', 'message', 'targetModule', 'targetType', 'targetId', 'scopeId', 'createdAt'].every((key) => typeof n[key] === 'string');
+}
+
 /** [userId]는 화면에 보이는 사용자다. 로그인한 사용자가 다르면 서버가 거절한다. */
 export const notificationsApi = {
-  /** 최신순. 응답에 목록이 없으면 빈 목록으로 본다. */
+  /** 최신순. 화면에서 사용할 수 없는 항목이 있으면 목록 오류로 처리한다. */
   async list(userId: string, ctx: RequestContext): Promise<AppNotification[]> {
     const res = await requestNotifications<{ items?: AppNotification[] } | undefined>(`/notifications?limit=${LIST_LIMIT}`, userId, ctx);
-    return Array.isArray(res?.items) ? res.items : [];
+    if (!Array.isArray(res?.items) || !res.items.every(isNotification)) throw new InvalidNotificationResponse();
+    return res.items;
   },
-  /** 응답에 수가 없으면 0으로 본다. */
+  /** 수 조회 실패 시 화면에서만 0으로 표시한다. 이동 확인에는 실제 수가 필요하다. */
   async unreadCount(userId: string, ctx: RequestContext): Promise<number> {
     const res = await requestUnreadCount<{ count?: number } | undefined>(userId, ctx);
-    return typeof res?.count === 'number' && res.count > 0 ? res.count : 0;
+    const count = res?.count;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) throw new InvalidNotificationResponse();
+    return count;
   },
   markRead(id: string, userId: string, ctx: RequestContext): Promise<void> {
     return requestNotifications<void>(`/notifications/${encodeURIComponent(id)}/read`, userId, ctx, 'POST');

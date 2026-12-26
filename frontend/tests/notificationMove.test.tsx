@@ -791,3 +791,74 @@ describe('알림 확인과 다른 이동이 겹치는 순간', () => {
     expect(tab.calls).not.toContain(ME);
   });
 });
+
+describe('알림 성공 응답의 형식 확인', () => {
+  const invalid = {
+    HTML: () => new Response('<html>login</html>'),
+    빈본문: () => new Response(null),
+    빈객체: () => jsonResponse({}),
+    음수: () => jsonResponse({ count: -1 }),
+    소수: () => jsonResponse({ count: 0.5 }),
+    다른상태: () => jsonResponse({ count: 0 }, 201),
+  };
+  for (const stage of ['읽음', '첫 확인', '재확인', '다른 계정에서 재확인']) {
+    it.each(Object.entries(invalid))(`${stage} 중 %s 응답이면 읽음과 이동을 확정하지 않는다`, async (_, response) => {
+      discard.mockClear();
+      const tab = openTab({ draft: true, read: stage !== '읽음' });
+      await openList(tab);
+      const verify = stage.includes('재확인');
+      if (verify) {
+        await tab.user.click(row(0));
+        await screen.findByTestId('unsaved-changes-modal');
+        if (stage.startsWith('다른')) await switchAccount(tab, 'qa', { signal: false });
+      }
+      const before = tab.calls.length;
+      const expected = stage === '읽음' ? 'POST /notifications/x1/read' : COUNT;
+      tab.server.broken = (call) => call === expected ? response() : undefined;
+      await tab.user.click(verify ? screen.getByTestId('unsaved-leave-btn') : row(0));
+      await settle();
+      expect(tab.calls.slice(before)).toEqual([expected]);
+      expect(discard).not.toHaveBeenCalled();
+      stayed(tab);
+      expect(screen.queryByTestId('unsaved-changes-modal')).not.toBeInTheDocument();
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      if (stage === '읽음') expect(screen.getAllByTestId('notification-item')[0]).toHaveAttribute('data-unread', 'true');
+    });
+  }
+
+  it.each([0, 3])('정상 수 %i로 두 번 확인하면 한 번만 이동한다', async (count) => {
+    discard.mockClear();
+    const tab = openTab({ draft: true, read: true });
+    await openList(tab);
+    tab.server.broken = (call) => call === COUNT ? jsonResponse({ count }) : undefined;
+    await tab.user.click(row(0));
+    await tab.user.click(await screen.findByTestId('unsaved-leave-btn'));
+    await waitFor(() => expect(where()).toBe('/approvals?id=own'));
+    expect(discard).toHaveBeenCalledOnce();
+  });
+
+  it('목록의 null 항목은 오류 안내로 처리하고 화면은 유지한다', async () => {
+    const tab = openTab();
+    tab.server.broken = (call) => call === LIST ? jsonResponse({ items: [null] }) : undefined;
+    await waitFor(() => expect(screen.getByTestId('notification-bell')).toBeEnabled());
+    await tab.user.click(screen.getByTestId('notification-bell'));
+    expect(await screen.findByText(/알림을 불러오지 못했습니다/)).toBeInTheDocument();
+    stayed(tab);
+  });
+});
+
+it.each(['한 건', '모두'])('읽음 %s의 잘못된 200은 읽음으로 표시하지 않고 204로 재시도한다', async (kind) => {
+  const tab = openTab();
+  await openList(tab);
+  const button = () => kind === '모두' ? screen.getByTestId('notification-read-all') : screen.getAllByTestId('notification-read')[0];
+  tab.server.broken = (call) => call.startsWith('POST ') ? jsonResponse({ count: 0 }) : undefined;
+  const before = tab.calls.length;
+  await tab.user.click(button());
+  expect(await screen.findByRole('alert')).toHaveTextContent('읽음으로 바꾸지 못했습니다');
+  expect(tab.calls.slice(before)).toHaveLength(1);
+  expect(screen.getAllByTestId('notification-read')).toHaveLength(2);
+  tab.server.broken = null;
+  await tab.user.click(button());
+  await waitFor(() => expect(screen.queryAllByTestId('notification-read')).toHaveLength(kind === '모두' ? 0 : 1));
+  stayed(tab);
+});
