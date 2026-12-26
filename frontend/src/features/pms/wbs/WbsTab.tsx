@@ -226,16 +226,23 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     const active = document.activeElement;
     const waitingOnFilter = restoreFocus.current === 'filter' && active === filter;
     restoreFocus.current = null;
-    // 공용 창이 복귀시켰거나 사용자가 직접 이동한 초점은 유지한다.
-    if (active !== document.body && !waitingOnFilter) return;
+    const trigger = taskTrigger.current;
+    // 공용 창이 원래 버튼으로 돌려놓은 경우에도 화면 가장자리에 여유를 둔다.
+    if (active !== document.body && active !== trigger && !waitingOnFilter) return;
     if (loading) {
       // 행이 없는 동안에는 필터에서 Tab으로 계속 이동할 수 있다.
       restoreFocus.current = 'filter';
       filter?.focus();
       return;
     }
-    taskTrigger.current?.focus();
-    if (document.activeElement === document.body) filter?.focus();
+    if (trigger && active !== trigger) trigger.focus();
+    if (trigger && document.activeElement === trigger) {
+      // 글꼴 로딩 후 상단이 한 줄 늘어나도 연필이 가려지지 않게 복귀할 때만 조정한다.
+      const { top, bottom, height } = trigger.getBoundingClientRect();
+      if (top < height || bottom + height > window.innerHeight) {
+        trigger.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+      }
+    } else if (document.activeElement === document.body) filter?.focus();
   }, [taskModalOpen, depModalOpen, loading, wbs]);
 
   const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;
