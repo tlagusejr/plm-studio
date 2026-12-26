@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Lock, Plus } from 'lucide-react';
+import { ApiError } from '../../api/client';
 import { codesApi, type CodeGroup, type CodeItem, type GroupInput, type ItemInput } from '../../api/codes';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
 import { useScopedMutation, useScopedQuery } from '../../hooks';
@@ -92,6 +93,7 @@ const nameOf = ({ kind, value }: Written) => `코드 ${kind === 'group' ? '그�
 export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbidden }) => {
   const [picked, setPicked] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [saved, setSaved] = useState<Written | null>(null);
   const [latestWanted, setLatestWanted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -148,16 +150,18 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const close = () => {
     if (write.pending) return;
     setEditor(null);
+    setSaved(null);
     setLatestWanted(false);
     clearError();
   };
 
-  const save = async (input: Write, version: number, message: (written: Written) => string) => {
+  const save = async (input: Write, version: number, message: (written: Written) => string, review = false) => {
     if (write.pending) return;
     setNotice(null);
     const outcome = await write.run(input, version);
     if (outcome.kind !== 'applied') return;
-    setEditor(null);
+    if (review) setSaved(outcome.result);
+    else setEditor(null);
     setNotice(message(outcome.result));
     if (input.kind === 'group' && input.create) setPicked(outcome.result.value.code);
     reload();
@@ -376,6 +380,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
       {editor && (
         <CodeEditorModal
           editor={editor}
+          saved={saved}
           pending={write.pending}
           error={write.error}
           loadingLatest={latestWanted && editorQuery.status !== 'error'}
@@ -384,8 +389,8 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
             setLatestWanted(true);
             void editorQuery.reload();
           }}
-          onSave={(input) =>
-            void save(input, editor.base?.version ?? 0, (w) => `${nameOf(w)}을(를) ${editor.base ? '수정' : '추가'}했습니다.`)
+          onSave={(input, review) =>
+            void save(input, editor.base?.version ?? 0, (w) => `${nameOf(w)}을(를) ${editor.base ? '수정' : '추가'}했습니다.`, review)
           }
           onDismissError={clearError}
           onClose={close}
@@ -435,7 +440,22 @@ function movedElsewhere(messages: HTMLElement | null): boolean {
   return active instanceof HTMLElement && active.tabIndex >= 0 && !messages?.contains(active);
 }
 
+/** Enter로 보낸 이름은 복사할 수 있게 하되, 결과를 살펴보는 동안 폼 제출이나 목록 조작으로 이어지지 않는다. */
+function SubmittedNames({ value }: { value: GroupInput | ItemInput }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {(['nameKo', 'nameEn'] as const).map((field) => (
+        <label key={field} className="min-w-0 text-xs font-semibold">
+          {FIELD_LABELS[field]}
+          <input className="carbon-input mt-1 font-normal read-only:bg-white read-only:border read-only:border-[#c6c6c6]" readOnly value={value[field]} />
+        </label>
+      ))}
+    </div>
+  );
+}
+
 const CodeEditorModal: React.FC<{
+  saved: Written | null;
   editor: Editor;
   pending: boolean;
   error: unknown;
@@ -444,12 +464,13 @@ const CodeEditorModal: React.FC<{
   /** 최신 상태를 읽지 못한 오류. */
   latestError: unknown;
   onLoadLatest: () => void;
-  onSave: (input: Write) => void;
+  onSave: (input: Write, review: boolean) => void;
   onDismissError: () => void;
   onClose: () => void;
-}> = ({ editor, pending, error, loadingLatest, latestError, onLoadLatest, onSave, onDismissError, onClose }) => {
+}> = ({ editor, saved, pending, error, loadingLatest, latestError, onLoadLatest, onSave, onDismissError, onClose }) => {
   /** 직접 고친 칸만 담는다. 고치지 않은 칸은 최신 상태를 불러오면 그 값을 따라가 남의 변경을 되돌리지 않는다. */
   const [draft, setDraft] = useState<Partial<Values>>({});
+  const [submission, setSubmission] = useState<{ input: Write; review: boolean } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [previous, setPrevious] = useState<Values | null>(null);
   const base = baseValues(editor);
@@ -457,7 +478,10 @@ const CodeEditorModal: React.FC<{
   const creating = !editor.base;
   const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
   const stale = isStaleVersion(error);
-  const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError;
+  // 연결이 끊겨도 서버에서는 이미 저장했을 수 있다. 이때는 버튼으로 보낸 값도 확인할 수 있게 한다.
+  const unconfirmed = error instanceof ApiError && error.status === 0;
+  const submitted = submission?.review || unconfirmed ? submission?.input : null;
+  const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError && !unconfirmed;
   // 둘 다 고친 칸. 저장하면 다른 사람의 값을 덮으므로 그 값을 보여 준다.
   const overlapping = previous
     ? FIELDS[editor.kind].filter((f) => draft[f] !== undefined && base[f] !== previous[f] && base[f] !== draft[f])
@@ -470,20 +494,36 @@ const CodeEditorModal: React.FC<{
     const finishedReload = wasLoadingLatest.current && !loadingLatest;
     wasLoadingLatest.current = loadingLatest;
     // 재시도를 시작하며 이전 오류가 사라져도 누른 버튼의 초점을 유지한다.
-    if (loadingLatest || (!formError && !error && !latestError && !latestLoaded)) return;
+    if (loadingLatest || (!pending && !saved && !formError && !error && !latestError && !latestLoaded)) return;
     if (finishedReload && movedElsewhere(messageRef.current)) return;
+    // 처리 중 이미 확인 중인 이름은 응답이 와도 같은 칸과 선택을 유지한다.
+    if (document.activeElement instanceof HTMLInputElement && messageRef.current?.contains(document.activeElement)) return;
     messageRef.current?.focus();
-  }, [loadingLatest, formError, error, latestError, latestLoaded]);
+  }, [pending, saved, loadingLatest, formError, error, latestError, latestLoaded]);
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = (review: boolean) => {
     // 낡은 버전으로는 다시 보내지 않는다. 최신 상태를 본 뒤 사용자가 직접 다시 저장한다.
     if (pending || loadingLatest || stale) return;
     const problem = validate(editor.kind, values);
     setFormError(problem);
     if (problem) return;
-    onSave(toWrite(editor, values));
+    const input = toWrite(editor, values);
+    setSubmission({ input, review });
+    onSave(input, review);
   };
+
+  if (saved) {
+    return (
+      <Modal open title={`${noun} 저장 완료`} onClose={onClose} testId="code-save-result">
+        <div ref={messageRef} tabIndex={-1} role="status" className="space-y-4 text-sm [overflow-wrap:anywhere]">
+          <p>{nameOf(saved)}을(를) 저장했습니다. 아래 값은 읽기 전용입니다.</p>
+          <SubmittedNames key="names" value={saved.value} />
+          {saved.kind === 'item' && <p>정렬 순서 {saved.value.sortOrder}</p>}
+        </div>
+        <Button onClick={onClose}>목록으로 돌아가기</Button>
+      </Modal>
+    );
+  }
 
   return (
     <Modal
@@ -493,31 +533,48 @@ const CodeEditorModal: React.FC<{
       onClose={onClose}
       testId="code-editor-modal"
     >
-      <form onSubmit={submit} className="space-y-4" noValidate>
-        <div ref={messageRef} tabIndex={-1} className="space-y-4 empty:hidden focus:outline-none" data-testid="code-editor-messages">
-          <ErrorBanner error={formError} />
-          <ErrorBanner
-            error={toDisplayError(error)}
-            onReload={() => {
-              setPrevious((prev) => prev ?? base);
-              onLoadLatest();
-            }}
-            onDismiss={stale ? undefined : onDismissError}
-          />
-          {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
-          {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
-          {latestLoaded && (
-            <div role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1" data-testid="code-editor-latest">
-              <p>최신 상태를 불러왔습니다. 직접 고친 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.</p>
-              {overlapping.map((f) => (
-                <p key={f} className="[overflow-wrap:anywhere]">
-                  다른 사용자가 저장한 {FIELD_LABELS[f]}: <strong>{base[f] || '(비어 있음)'}</strong>
-                </p>
-              ))}
-            </div>
-          )}
-        </div>
+      <div ref={messageRef} tabIndex={-1} className="space-y-4 empty:hidden focus:outline-none" data-testid="code-editor-messages">
+        {pending && <p role="status">저장 중입니다. 완료될 때까지 입력할 수 없습니다.</p>}
+        {submitted && !pending && <p>제출한 이름입니다. 읽기 전용입니다.</p>}
+        {submitted && <SubmittedNames key="names" value={submitted.body} />}
+        <ErrorBanner error={formError} />
+        <ErrorBanner
+          error={unconfirmed
+            ? '저장 결과를 확인할 수 없습니다. 다시 저장하기 전에 목록에서 반영 여부를 확인하세요.'
+            : toDisplayError(error)}
+          onReload={() => {
+            setSubmission(null);
+            setPrevious((prev) => prev ?? base);
+            onLoadLatest();
+          }}
+          onDismiss={stale ? undefined : () => {
+            setSubmission(null);
+            onDismissError();
+            if (!previous) document.getElementById('code-editor-nameKo')?.focus();
+          }}
+        />
+        {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
+        {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
+        {latestLoaded && !pending && (
+          <div role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1" data-testid="code-editor-latest">
+            <p>최신 상태를 불러왔습니다. 직접 고친 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.</p>
+            {overlapping.map((f) => (
+              <p key={f} className="[overflow-wrap:anywhere]">
+                다른 사용자가 저장한 {FIELD_LABELS[f]}: <strong>{base[f] || '(비어 있음)'}</strong>
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
 
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit(false);
+        }}
+        className="space-y-4"
+        noValidate
+      >
         <KeepFullSelection>
           {FIELDS[editor.kind].map((field) => {
             const id = `code-editor-${field}`;
@@ -529,6 +586,7 @@ const CodeEditorModal: React.FC<{
               value: values[field],
               required,
               disabled: fixed,
+              readOnly: pending,
               maxLength: MAX_LENGTH[field],
               'aria-describedby': field === 'code' || field === 'sortOrder' ? `${id}-help` : undefined,
               onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -544,6 +602,12 @@ const CodeEditorModal: React.FC<{
                   <input
                     type="text"
                     autoComplete="off"
+                    onKeyDown={(event) => {
+                      // 버튼의 Enter·Space는 기본 동작을 유지하고, 조합 확정은 브라우저에 맡긴다.
+                      if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                      event.preventDefault();
+                      submit(true);
+                    }}
                     inputMode={field === 'sortOrder' ? 'numeric' : undefined}
                     className={`carbon-input ${field === 'code' || field === 'sortOrder' ? 'font-mono-num' : ''}`}
                     {...props}
