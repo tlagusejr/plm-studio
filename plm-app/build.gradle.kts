@@ -97,6 +97,9 @@ tasks.named<BootRun>("bootRun") {
 }
 
 tasks.withType<Test>().configureEach {
+    // 일반 테스트와 MySQL 테스트는 셸의 운영 보관 경로를 사용하지 않는다.
+    environment.remove("PLM_CLIENT_ERROR_LOG_DIR")
+    systemProperty("plm.observability.client-error-log-dir", "")
     // 계약 테스트가 docs/openapi.yaml을 읽는다.
     systemProperty("plm.repo.root", rootProject.projectDir.absolutePath)
     // 개발자 셸의 데모 스위치와 트리 깊이가 "기본값" 검증을 바꾸지 않게 한다.
