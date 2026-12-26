@@ -47,18 +47,11 @@ class AuditLogService(private val logs: CoreAuditLogRepository, private val cloc
         logs.findByScopeModuleAndScopeIdOrderByOccurredAtDescIdDesc(scope.module, scope.id, Limit.of(limit.coerceIn(1, MAX_LIMIT)))
             .map { it.toView() }
 
-    /** 동일 모듈의 여러 범위(예: CORE/USERS, CORE/CACHE)를 최신순으로 합쳐 조회한다. */
+    /** 업무 기록과 허용한 인증 행위만 합쳐 제한한다. 과거 초기화 기록의 내부 상태도 응답에 싣지 않는다. */
     @Transactional(readOnly = true)
-    fun listScopes(module: String, scopeIds: Collection<String>, limit: Int = DEFAULT_LIMIT): List<AuditView> =
-        if (scopeIds.isEmpty()) {
-            emptyList()
-        } else {
-            logs.findByScopeModuleAndScopeIdInOrderByOccurredAtDescIdDesc(
-                module,
-                scopeIds.toSet(),
-                Limit.of(limit.coerceIn(1, MAX_LIMIT)),
-            ).map { it.toView() }
-        }
+    fun listAdminChanges(scopeIds: Collection<String>, authScope: ScopeRef, authActions: Set<String>): List<AuditView> =
+        logs.findAdminChanges(authScope.module, scopeIds, authScope.id, authActions, Limit.of(DEFAULT_LIMIT))
+            .map { it.toView(includeState = it.action !in authActions) }
 
     /**
      * [hidden] 객체의 기록을 뺀 최신순 목록. 뺀 만큼 더 오래된 기록으로 [limit]까지 채우므로 행 수로 뺀 개수가 드러나지 않는다.
