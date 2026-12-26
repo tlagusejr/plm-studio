@@ -69,11 +69,9 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
 
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
 
-  // 사용자가 바뀌거나 다른 화면으로 옮기면 닫는다.
-  useEffect(() => {
-    setReadIds(new Set());
-    close();
-  }, [identity, location.pathname, close]);
+  useEffect(() => setReadIds(new Set()), [identity]);
+  // 사용자가 바뀌거나 다른 화면으로 옮기면 닫는다. 읽은 표시는 다시 열어 새 목록을 받을 때까지 남긴다.
+  useEffect(close, [identity, location.pathname, close]);
 
   const countRef = useRef(count);
   countRef.current = count;

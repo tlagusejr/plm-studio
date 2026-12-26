@@ -277,6 +277,22 @@ describe('읽음과 이동', () => {
     expect(document.querySelector('[inert]')).toBeNull();
   });
 
+  it('옮긴 뒤 다시 열면 새 목록을 받기 전에도 읽은 알림을 안 읽음으로 보이지 않는다', async () => {
+    const reopened = deferred<Response>();
+    let hold = false;
+    server({ pm: [item('a')] }, (req) => (hold && req.apiPath.includes('?limit=') ? reopened.promise : undefined));
+    const user = renderShell();
+    await badge('1');
+    await user.click(bell());
+    await user.click(await within(drawer()).findByRole('button', { name: /결재 요청/ }));
+    await waitFor(noBadge);
+    hold = true;
+    await user.click(bell());
+    expect(within(drawer()).getByTestId('notification-item')).toHaveAttribute('data-unread', 'false');
+    await act(async () => reopened.resolve(jsonResponse({ items: [item('b'), item('a', { readAt: '2026-12-26T02:00:00Z' })] })));
+    expect(within(drawer()).getAllByTestId('notification-read')).toHaveLength(1);
+  });
+
   it('이미 읽은 알림은 다시 읽음 처리하지 않고 옮긴다', async () => {
     const calls = server({ pm: [item('a', { readAt: '2026-12-26T01:30:00Z', category: 'APPROVAL_REJECTED' })] });
     const user = renderShell();
