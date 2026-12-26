@@ -1,7 +1,8 @@
+import { SessionProvider, useSession } from '../src/context/SessionContext';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { ApiError, requestBlob, requestForm, requestJson, setUnauthenticatedListener, startClientErrorReporting } from '../src/api/client';
-import { ClientErrorBoundary } from '../src/observability/ClientErrorBoundary';
+import { ClientErrorBoundary, ClientErrorSession } from '../src/observability/ClientErrorBoundary';
 import { listenForClientErrors, reportRenderError, validateClientErrors } from '../src/observability/clientErrors';
 
 const marker = 'SyntheticMarker';
@@ -155,4 +156,26 @@ it('번호가 없거나 형식이 다른 요청에는 접수 번호나 원문을
   expect(reports).toHaveLength(1);
   expect(JSON.parse(reports[0])).not.toHaveProperty('originalTraceId');
   expect(reports[0]).not.toContain(marker);
+});
+
+it('비밀번호 변경으로 세션과 CSRF가 교체되면 동일 사용자도 새 인증으로 보고한다', async () => {
+  const user = { id: crypto.randomUUID(), login: 'synthetic', displayName: '합성 사용자', systemRole: 'ADMIN' as const };
+  document.cookie = 'PLM_CSRF=' + crypto.randomUUID() + '; path=/';
+  const reports: RequestInit[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/demo/users')) return new Response(null, { status: 404 });
+    if (url.endsWith('/auth/me')) return Response.json(user);
+    if (url.endsWith('/client-errors')) reports.push(init);
+    return Response.json({ items: [] });
+  }));
+  const { result } = renderHook(useSession, {
+    wrapper: ({ children }) => <SessionProvider><ClientErrorSession />{children}</SessionProvider>,
+  });
+  await waitFor(() => expect(result.current.currentUser?.id).toBe(user.id));
+  const next = crypto.randomUUID();
+  document.cookie = 'PLM_CSRF=' + next + '; path=/';
+  act(() => result.current.markPasswordChanged({ ...user, mustChangePassword: false }));
+  reportRenderError(new Error(marker));
+  expect(reports).toHaveLength(1);
+  expect(new Headers(reports[0].headers).get('X-CSRF-Token')).toBe(next);
 });

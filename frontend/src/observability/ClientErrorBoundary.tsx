@@ -5,11 +5,11 @@ import { reportRenderError } from './clientErrors';
 
 export function ClientErrorSession() {
   const { currentUser, currentLogin, authModeReady, sessionEpoch, getRequestContext } = useSession();
-  const verified = currentUser?.login === currentLogin ? currentUser.id : null;
+  // 비밀번호를 바꾸면 같은 사용자와 epoch에서도 세션 쿠키가 교체되고 새 사용자 객체가 전달된다.
   useLayoutEffect(() => {
-    if (!authModeReady || !verified) return;
+    if (!authModeReady || !currentUser || currentUser.login !== currentLogin) return;
     return startClientErrorReporting(getRequestContext());
-  }, [authModeReady, verified, currentLogin, sessionEpoch, getRequestContext]);
+  }, [authModeReady, currentUser, currentLogin, sessionEpoch, getRequestContext]);
   return null;
 }
 
