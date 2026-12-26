@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Lock, Plus } from 'lucide-react';
 import { codesApi, type CodeGroup, type CodeItem, type GroupInput, type ItemInput } from '../../api/codes';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
@@ -465,16 +465,15 @@ const CodeEditorModal: React.FC<{
 
   const messageRef = useRef<HTMLDivElement | null>(null);
   const wasLoadingLatest = useRef(false);
-  useEffect(() => {
-    if (!formError && !error && !latestError && !latestLoaded) return;
-    // 최신 상태를 기다리는 동안 사용자가 옮겨 간 칸이나 버튼에서는 초점을 빼앗지 않는다. 이어 치던 글자가 다른 칸에 들어간다.
-    if (wasLoadingLatest.current && movedElsewhere(messageRef.current)) return;
-    messageRef.current?.focus();
-  }, [formError, error, latestError, latestLoaded]);
-  // 위 효과가 직전 값을 읽도록 뒤에 둔다.
-  useEffect(() => {
+  // 재조회 버튼이 사라지는 커밋에서 바로 복귀해야 다음 Tab이 모달 닫기로 가지 않는다.
+  useLayoutEffect(() => {
+    const finishedReload = wasLoadingLatest.current && !loadingLatest;
     wasLoadingLatest.current = loadingLatest;
-  }, [loadingLatest]);
+    // 재시도를 시작하며 이전 오류가 사라져도 누른 버튼의 초점을 유지한다.
+    if (loadingLatest || (!formError && !error && !latestError && !latestLoaded)) return;
+    if (finishedReload && movedElsewhere(messageRef.current)) return;
+    messageRef.current?.focus();
+  }, [loadingLatest, formError, error, latestError, latestLoaded]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

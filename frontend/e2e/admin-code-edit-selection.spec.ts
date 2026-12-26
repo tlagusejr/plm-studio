@@ -263,3 +263,65 @@ for (const locale of ['ko', 'en'] as const) {
     });
   }
 }
+
+/** 지정한 DOM이 생긴 커밋에서 멈춰 후속 효과보다 먼저 실제 키를 보낸다. */
+async function renderUntil(page: Page, testId: string, trigger: () => Promise<void>) {
+  await page.evaluate(() => window.reactGate.close());
+  await trigger();
+  await page.waitForFunction((id) => {
+    if (document.querySelector(`[data-testid="${id}"]`)) return true;
+    window.reactGate.step();
+    return false;
+  }, testId);
+}
+
+for (const phase of ['최신 화면 직후', '첫 안내 직후', '실패 후 재시도'] as const) {
+  test(`E2E ${phase} 첫 Tab부터 코드와 두 이름의 순서를 유지한다`, async ({ page, request }) => {
+    const puts = await setUp(page);
+    const group = await createGroup(request);
+    await openEditor(page, group);
+    await rivalSave(request, group, { sortOrder: 70 });
+    const reload = page.getByTestId('stale-reload-btn');
+    const messages = page.getByTestId('code-editor-messages');
+    const submit = () => field(page, 'nameEn').press('Enter');
+    if (phase === '첫 안내 직후') {
+      await renderUntil(page, 'stale-reload-btn', submit);
+    } else {
+      await submit();
+      await expect(messages).toBeFocused();
+    }
+
+    if (phase === '실패 후 재시도') {
+      await page.route(`**${itemsUrl(group)}`, (route) => route.abort(), { times: 1 });
+      await reload.click();
+      await expect(messages.getByTestId('api-error-banner')).toBeVisible();
+      await expect(messages).toBeFocused();
+    }
+    let capture!: (route: Route) => void;
+    const held = new Promise<Route>((resolve) => (capture = resolve));
+    await page.route(`**${itemsUrl(group)}`, (route) => capture(route), { times: 1 });
+    await reload.click();
+    const route = await held;
+    const completed = phase === '최신 화면 직후';
+    if (completed) {
+      await renderUntil(page, 'code-editor-latest', () => route.continue());
+    }
+    await page.keyboard.press('Tab');
+    const firstFocus = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
+    await page.evaluate(() => window.reactGate.open());
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('KoName');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('EnName');
+    if (!completed) await route.continue();
+    await expect(latest(page)).toBeVisible();
+    expect(firstFocus).toBe('code-editor-code');
+    await expect(field(page, 'code')).toHaveValue('RED');
+    await expect(field(page, 'nameKo')).toHaveValue('KoName');
+    await expect(field(page, 'nameEn')).toHaveValue('EnName');
+    expect(puts).toHaveLength(1);
+    const expected = { ...START, nameKo: 'KoName', nameEn: 'EnName', sortOrder: 70 };
+    expect(await saveAndRead(page, request, group, puts)).toMatchObject({ ...expected, version: 2 });
+    expect(puts[1]).toEqual({ version: '"1"', body: expected });
+  });
+}
