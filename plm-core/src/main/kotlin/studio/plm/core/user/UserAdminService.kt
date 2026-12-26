@@ -12,6 +12,7 @@ import studio.plm.core.auth.CoreUserCredentialRepository
 import studio.plm.core.auth.PasswordHasher
 import studio.plm.core.cache.AfterCommitCacheEvictor
 import studio.plm.core.cache.CacheAdminService
+import studio.plm.core.code.CommonCodeService
 import studio.plm.core.common.EntityIds
 import studio.plm.core.common.ExternalArtifactRef
 import studio.plm.core.common.ModuleCodes
@@ -173,7 +174,7 @@ class UserAdminService(
         const val INACTIVE = "INACTIVE"
         const val SELF_CHANGE = "자신의 관리자 권한은 내리거나 비활성화할 수 없습니다. 다른 관리자가 바꿔야 합니다."
         val SCOPE = ScopeRef(ModuleCodes.CORE, "USERS")
-        val ADMIN_AUDIT_SCOPES = listOf(SCOPE.id, CacheAdminService.SCOPE.id, SystemSettingService.SCOPE.id)
+        val ADMIN_AUDIT_SCOPES = listOf(SCOPE.id, CacheAdminService.SCOPE.id, CommonCodeService.SCOPE.id, SystemSettingService.SCOPE.id)
     }
 }
 

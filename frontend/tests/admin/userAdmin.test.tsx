@@ -50,7 +50,7 @@ describe('관리자 화면의 접근', () => {
 
     await me.release();
     expect(await screen.findByRole('region', { name: '사용자 표' })).toBeInTheDocument();
-    expect(within(screen.getByTestId('admin-nav')).getAllByRole('link').map((a) => a.textContent)).toEqual(['사용자', '변경 기록', '운영·모니터링', '캐시 관리', '시스템 설정']);
+    expect(within(screen.getByTestId('admin-nav')).getAllByRole('link').map((a) => a.textContent)).toEqual(['사용자', '변경 기록', '운영·모니터링', '캐시 관리', '공통 코드', '시스템 설정']);
   });
 
   it('ADMIN-02 /me가 실패하면 오류를 보이고 다시 시도할 수 있다', async () => {
