@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bell, X } from 'lucide-react';
@@ -100,7 +100,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   const [opening, setOpening] = useState<object | null>(null);
   const [slow, setSlow] = useState(false);
   const reopenedWithRef = useRef<Failure | null>(null);
-  const { confirmLeave, hasUnsaved } = useUnsavedChanges();
+  const { confirmLeave, hasUnsaved, untilNextNavigation } = useUnsavedChanges();
   const identity = `${sessionEpoch}:${currentLogin}`;
   const identityRef = useRef(identity);
   identityRef.current = identity;
@@ -196,7 +196,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   }, [open, close, cancelMove]);
 
   /** 읽음으로 바꿨으면 true. 사용자가 바뀐 뒤 늦게 끝난 요청은 새 사용자의 화면을 바꾸지 않는다. */
-  const markRead = async (ids: string[], send: (ctx: RequestContext) => Promise<void>): Promise<boolean> => {
+  const markRead = async (ids: string[], send: (ctx: RequestContext) => Promise<void>, move?: AbortSignal): Promise<boolean> => {
     const sentBy = identityRef.current;
     setFailure(null);
     try {
@@ -206,11 +206,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
       void countRef.current.reload();
       return true;
     } catch {
-      if (identityRef.current === sentBy) setFailure('notifications.readFailed');
+      if (!move?.aborted && identityRef.current === sentBy) setFailure('notifications.readFailed');
       return false;
     }
   };
-  const readOne = (id: string) => markRead([id], (ctx) => notificationsApi.markRead(id, userId, ctx));
+  const readOne = (id: string, move?: AbortSignal) => markRead([id], (ctx) => notificationsApi.markRead(id, userId, ctx), move);
 
   /** 로그인마다 달라지는 값. 그대로인지 비교하는 데만 쓰고 저장하거나 보내지 않는다. 읽을 수 없으면 null이다. */
   const loginMark = (): string | null => {
@@ -225,9 +225,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
    * 서버가 이 화면의 사용자라고 확인했고, 확인하는 동안 로그인이 바뀌지 않았으면 'ok'를 준다. 아니면 알릴 까닭이나 'stopped'를 준다.
    * 응답이 늦으면 그사이 다른 창에서 계정이 바뀔 수 있어, 서버의 답만으로도 창의 상태만으로도 정하지 않는다.
    *
+   * 'ok'이면 이동이 아직 기다리는 상태다. 부른 쪽이 cancelMove로 끝내면서 바로 옮겨, 그사이 이전 화면을 따로 그리지 않게 한다.
+   *
    * [readFirst]가 true를 주면 읽음 요청이 확인을 겸한 것으로 보고, 아니면 수를 물어 확인한다.
    */
-  const confirmUser = async (ctx: RequestContext, readFirst: () => Promise<boolean>, outer?: AbortSignal): Promise<Failure | 'ok' | 'stopped'> => {
+  const confirmUser = async (ctx: RequestContext, readFirst: (signal: AbortSignal) => Promise<boolean>, outer?: AbortSignal): Promise<Failure | 'ok' | 'stopped'> => {
     cancelMove();
     const mark = loginMark();
     const accountChanges = accountChangesRef.current;
@@ -258,7 +260,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     const isLate = () => Date.now() - sentAt > SLOW_MS;
     try {
       // 취소해도 읽음은 그대로 끝나게 두고, 확인만 하는 조회는 함께 취소한다.
-      if (!(await Promise.race([readFirst(), aborted]))) await ask();
+      if (!(await Promise.race([readFirst(signal), aborted]))) await ask();
       // 로그인이 그대로인지 이 탭에서 비교할 수 없으면 늦은 응답을 믿지 않고 한 번 더 묻는다. 그것도 늦으면 그만둔다.
       if (!ctx.demoUser && mark === null && isLate()) {
         await ask();
@@ -272,7 +274,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
       clearTimeout(timer);
       outer?.removeEventListener('abort', stop);
       cleanup();
-      if (moveRef.current === move) cancelMove(failure);
+      if (!ok && moveRef.current === move) cancelMove(failure);
     }
     return ok ? 'ok' : (failure ?? 'stopped');
   };
@@ -286,19 +288,27 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
       return;
     }
     const ctx = getRequestContext();
-    if ((await confirmUser(ctx, async () => isUnread(n) && (await readOne(n.id)))) !== 'ok') return;
-    close();
+    const navigation = untilNextNavigation();
+    const result = await confirmUser(ctx, async (signal) => isUnread(n) && (await readOne(n.id, signal)), navigation);
+    if (result !== 'ok' || navigation?.aborted) return;
+    cancelMove();
     if (!hasUnsaved() || isSamePage(url, location)) {
-      navigate(url);
+      // 라우터는 전환으로 옮긴다. 함께 묶지 않으면 목록만 먼저 닫혀 이전 화면이 잠깐 보인다.
+      startTransition(() => {
+        close();
+        navigate(url);
+      });
       return;
     }
+    close();
     // 저장하지 않은 초안이 있으면 묻는다. 묻는 동안 계정이 바뀔 수 있어 새로 확인하고, 실패하면 초안을 둔 채 목록에서 알린다.
     confirmLeave(() => navigate(url), async (signal) => {
       const result = await confirmUser(ctx, async () => false, signal);
-      if (result !== 'ok' && result !== 'stopped') {
+      if (!signal.aborted && result !== 'ok' && result !== 'stopped') {
         reopenedWithRef.current = result;
         onOpenChange(true);
       }
+      if (result === 'ok') cancelMove();
       return result === 'ok';
     });
   };

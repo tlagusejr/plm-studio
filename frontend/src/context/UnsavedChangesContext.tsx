@@ -28,12 +28,15 @@ export interface UnsavedChanges {
   confirmLeave: (action: () => void, verify?: VerifyLeave) => void;
   /** 응답을 받은 뒤 화면이 스스로 옮길 때 쓴다. 변경이 있으면 묻지 않고 그대로 머문다. */
   hasUnsaved: () => boolean;
+  /** 알림이 이동을 요청하기 전에 다른 이동이 시작되면 확인을 중단한다. */
+  untilNextNavigation: () => AbortSignal | undefined;
   register: (entry: UnsavedEntry) => () => void;
 }
 
 const UnsavedChangesContext = createContext<UnsavedChanges>({
   confirmLeave: (action) => action(),
   hasUnsaved: () => false,
+  untilNextNavigation: () => undefined,
   register: () => () => {},
 });
 
@@ -99,8 +102,20 @@ export const UnsavedChangesProvider: React.FC<{ children: React.ReactNode }> = (
 
   const hasUnsaved = useCallback(() => entriesRef.current.size > 0, []);
 
+  const navigationRef = useRef<AbortController | null>(null);
+  const untilNextNavigation = useCallback(() => {
+    navigationRef.current ??= new AbortController();
+    return navigationRef.current.signal;
+  }, []);
+  const supersede = useCallback(() => {
+    navigationRef.current?.abort();
+    navigationRef.current = null;
+    if (pendingRef.current?.verify) setPending(null);
+  }, [setPending]);
+
   const confirmLeave = useCallback(
     (action: () => void, verify?: VerifyLeave) => {
+      supersede();
       if (hasUnsaved()) {
         setPending({ action, verify });
         return;
@@ -109,7 +124,7 @@ export const UnsavedChangesProvider: React.FC<{ children: React.ReactNode }> = (
       if (pendingRef.current) setPending(null);
       action();
     },
-    [hasUnsaved, setPending],
+    [hasUnsaved, setPending, supersede],
   );
 
   /** 확인이 끝나면 [agreed]의 초안만 버리고 옮긴다. 그사이 취소됐거나 다른 이동으로 바뀌었으면 아무것도 하지 않는다. */
@@ -181,8 +196,10 @@ export const UnsavedChangesProvider: React.FC<{ children: React.ReactNode }> = (
   const guardedNavigation = useMemo(() => {
     const { navigator } = navigation;
     const guard = (to: To, move: () => void) => {
-      if (pageKey(navigator.createHref(to)) === homeRef.current.key) move();
-      else confirmLeave(move);
+      if (pageKey(navigator.createHref(to)) === homeRef.current.key) {
+        supersede();
+        move();
+      } else confirmLeave(move);
     };
     return {
       ...navigation,
@@ -193,13 +210,15 @@ export const UnsavedChangesProvider: React.FC<{ children: React.ReactNode }> = (
         go: (delta: number) => confirmLeave(() => navigator.go(delta)),
       },
     };
-  }, [navigation, confirmLeave]);
+  }, [navigation, confirmLeave, supersede]);
 
   useLayoutEffect(() => {
     /** 되돌리는 중인 뒤로 가기의 목적지. */
     let blocked: number | null = null;
     // 브라우저는 주소를 바꾼 뒤에 알린다. 라우터가 듣기 전에 멈추고, 원래 주소로 돌아온 뒤에 묻는다.
     const onPopState = (e: PopStateEvent) => {
+      // 원래 기록으로 돌아온 뒤까지 기다리면 그 사이에 앞선 확인이 끝날 수 있다.
+      supersede();
       const { key, index: home } = homeRef.current;
       const index = historyIndex();
       if (index === null || home === null) return;
@@ -216,9 +235,9 @@ export const UnsavedChangesProvider: React.FC<{ children: React.ReactNode }> = (
     };
     window.addEventListener('popstate', onPopState, { capture: true });
     return () => window.removeEventListener('popstate', onPopState, { capture: true });
-  }, [confirmLeave, hasUnsaved]);
+  }, [confirmLeave, hasUnsaved, supersede]);
 
-  const value = useMemo(() => ({ confirmLeave, hasUnsaved, register }), [confirmLeave, hasUnsaved, register]);
+  const value = useMemo(() => ({ confirmLeave, hasUnsaved, register, untilNextNavigation }), [confirmLeave, hasUnsaved, register, untilNextNavigation]);
 
   return (
     <UnsavedChangesContext.Provider value={value}>
