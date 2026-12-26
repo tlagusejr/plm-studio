@@ -1,6 +1,7 @@
 package studio.plm.pdm.vault
 
 import org.springframework.stereotype.Component
+import org.springframework.web.multipart.MultipartFile
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.StoredFileMismatchException
 import studio.plm.core.common.ViolationCode
@@ -33,14 +34,25 @@ import java.util.UUID
  * 파일은 서버가 발급한 UUID 이름으로만 저장하고, 사용자 파일명은 메타데이터로만 남긴다. 저장 중 실패하면 남긴 임시 파일을 지운다.
  */
 @Component
-class PdmVaultStorage(private val properties: PdmVaultProperties) {
+class PdmVaultStorage(private val properties: PdmVaultProperties) : DocumentStorage {
     private val root: Path
         get() = Paths.get(properties.root).toAbsolutePath().normalize()
 
-    val maxBytes: Long get() = properties.maxFileBytes
+    override val maxBytes: Long get() = properties.maxFileBytes
 
-    fun requireEnabled() {
+    override fun requireEnabled() {
         if (!properties.enabled) throw PlmException.notFound("문서 저장소를 사용할 수 없습니다.")
+    }
+
+    override fun publish(file: MultipartFile, validateMime: () -> Unit): PublishedFile {
+        val bytes = try {
+            file.bytes
+        } catch (_: IOException) {
+            throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "file", "파일을 읽을 수 없습니다.")
+        }
+        if (bytes.size <= maxBytes) validateMime()
+        val key = store(bytes)
+        return PublishedFile(key, bytes.size.toLong(), HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))) { delete(key) }
     }
 
     /** 바이트를 저장하고 서버 내부 키를 돌려준다. 크기 초과는 400 FILE_TOO_LARGE다. */
@@ -81,18 +93,7 @@ class PdmVaultStorage(private val properties: PdmVaultProperties) {
      * 확인한 뒤 같은 경로에 다른 파일이 놓여도 확인한 내용이 나간다. 확인에 실패하면 파일을 닫고 예외를 그대로 던진다.
      * 본문의 스트림은 받은 쪽이 닫는다. 보내는 사이 파일이 짧아지면 조용히 끝나지 않고 [IOException]을 던진다.
      */
-    fun openVerified(key: String, verify: (OpenedFile) -> Unit): PdmFileBody {
-        val file = open(key)
-        try {
-            verify(file)
-            val size = file.size
-            return PdmFileBody(size, WholeStream(file.stream(), size))
-        } catch (error: Throwable) {
-            runCatching { file.close() }.onFailure(error::addSuppressed)
-            // 원인 메시지에 경로가 있을 수 있어 넘기지 않는다.
-            throw if (error is IOException) PlmException.notFound("파일을 찾을 수 없습니다.") else error
-        }
-    }
+    override fun openVerified(key: String, verify: (OpenedFile) -> Unit): PdmFileBody = open(key).verified(verify)
 
     /** 저장 파일을 찾아 연다. 연 쪽이 닫는다. */
     fun open(key: String): OpenedFile {
@@ -115,11 +116,24 @@ class PdmVaultStorage(private val properties: PdmVaultProperties) {
 
         val isOpen: Boolean get() = channel.isOpen
 
+        internal fun verified(verify: (OpenedFile) -> Unit): PdmFileBody {
+            try {
+                verify(this)
+                val size = this.size
+                return PdmFileBody(size, WholeStream(stream(), size))
+            } catch (error: Throwable) {
+                runCatching { close() }.onFailure(error::addSuppressed)
+                // 원인 메시지에 경로가 있을 수 있어 넘기지 않는다.
+                throw if (error is IOException) PlmException.notFound("파일을 찾을 수 없습니다.") else error
+            }
+        }
+
         /** 앞부분 최대 [length]바이트. */
         fun head(length: Int): ByteArray = stream().readNBytes(length)
 
         /** 저장본이 체크인 때 기록한 해시와 다르면 거절한다. 통째로 올리지 않고 계산하며 메시지에 경로를 넣지 않는다. */
         fun requireRecorded(meta: FileMetaView) {
+            if (size != meta.sizeBytes) throw StoredFileMismatchException(meta.id)
             val digest = MessageDigest.getInstance("SHA-256")
             DigestInputStream(stream(), digest).transferTo(OutputStream.nullOutputStream())
             if (HexFormat.of().formatHex(digest.digest()) != meta.sha256) throw StoredFileMismatchException(meta.id)

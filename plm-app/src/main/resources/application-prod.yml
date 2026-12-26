@@ -1,5 +1,5 @@
 # mysql 프로파일이 함께 적용된다(application.yml의 profiles.group).
-# StartupSafetyGuard가 H2·데모·시드·콘솔이 켜진 기동을 거부한다. 운영 인증 연동 전까지 보호 API는 모두 401이다.
+# StartupSafetyGuard가 H2·데모·시드·콘솔이 켜진 기동을 거부한다. 미인증 보호 API는 401이며 로그인 뒤 쓰기에는 CSRF 검사가 적용된다.
 spring:
   h2:
     console:
