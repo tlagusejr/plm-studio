@@ -44,6 +44,12 @@ export function mergeEbom(base: BomDraftValue | null, draft: BomDraftValue, late
       draft.lines.some(line => !line.lineKey || (line.temp ? original.has(line.lineKey) : !original.has(line.lineKey)))) {
     return null;
   }
+  // 응답을 잃은 구조 변경은 새 행의 서버 키나 삭제·교체의 반영 여부를 확정할 수 없다.
+  if (uncertainSubmission && [uncertainSubmission, draft].some(candidate =>
+    candidate.lines.length !== original.size || candidate.lines.some(line => {
+      const prior = original.get(line.lineKey);
+      return !prior || line.temp || !sameTarget(prior, line);
+    }))) return null;
   if (structuralChange(original, draft) && structuralChange(original, latest)) return null;
 
   const overlaps: Overlap[] = [];
@@ -66,7 +72,9 @@ export function mergeEbom(base: BomDraftValue | null, draft: BomDraftValue, late
     const next = { ...server };
     for (const field of changes) {
       if (normalized(server, field) === normalized(edited, field)) continue;
-      if (normalized(server, field) !== normalized(before, field)) {
+      // 제출이 성공했다면 다른 창이 원본으로 복원한 값일 수도 있다.
+      // 결과가 불명확한 동안은 실제로 바뀔 모든 필드를 유지 전에 알린다.
+      if (uncertainSubmission || normalized(server, field) !== normalized(before, field)) {
         overlaps.push({ line: server, field, latest: server[field], mine: edited[field] });
       }
       next[field] = edited[field];

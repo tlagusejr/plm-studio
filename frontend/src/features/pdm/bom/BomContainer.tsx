@@ -574,12 +574,30 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     return numbers.length > 0 ? Math.max(...numbers) + 10 : 10;
   })();
 
+  const retryFocus = useRef<string | null>(null);
   const reloadAll = () => {
+    retryFocus.current = editingEbom && conflict && document.activeElement?.getAttribute('data-testid') === 'bom-refresh-retry-btn'
+      ? current?.key ?? null : null;
     setReloadSeq((seq) => seq + 1);
     void dataQuery.reload();
     void revisionsQuery.reload();
     if (detail?.usage === 'EBOM') onListChanged();
   };
+
+  // 재시도 버튼이 사라진 경우에만 같은 방문의 다음 작업으로 초점을 옮긴다.
+  useEffect(() => {
+    if (!retryFocus.current || dataQuery.status === 'refreshing') return;
+    const sameVisit = retryFocus.current === current?.key;
+    retryFocus.current = null;
+    if (!sameVisit || readDenied || document.activeElement !== document.body) return;
+    const container = document.querySelector<HTMLElement>('[data-testid="pdm-bom-container"]');
+    const target = container?.querySelector<HTMLElement>('[data-testid="bom-conflict-rebase-btn"]:not(:disabled)') ??
+      container?.querySelector<HTMLElement>('[data-testid="bom-past-draft"]') ??
+      container?.querySelector<HTMLElement>('[data-testid="bom-refresh-retry-btn"]') ??
+      container?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
+      container?.querySelector<HTMLElement>('[data-testid="bom-reload-btn"]:not(:disabled)');
+    target?.focus();
+  }, [current?.key, dataQuery.status, readDenied]);
 
   const kept = useRef(false);
   useEffect(() => {

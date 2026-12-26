@@ -52,3 +52,24 @@ describe('EBOM의 기준·초안·최신본 비교', () => {
     expect(mergeEbom(base, local, mine)?.value.lines[0]).toEqual({ ...mine.lines[0], note: '작성' });
   });
 });
+
+describe('응답이 유실된 EBOM 제출과 원본을 모두 비교한다', () => {
+  it('서버가 원래 값으로 돌아간 모든 필드를 알리고 이미 같은 값은 제외한다', () => {
+    const sent = value({ ...bolt, quantity: '10', unit: 'kg', note: '임시', sortNo: '15' }, nut);
+    const draft = value({ ...sent.lines[0], quantity: '3' }, nut);
+    const remote = value({ ...bolt, quantity: '2', unit: 'EA', note: '검증 완료', sortNo: '10' }, nut);
+    expect(mergeEbom(remote, draft, remote, sent)?.overlaps.map(row => row.field))
+      .toEqual(['quantity', 'unit', 'note', 'sortNo']);
+    // 양쪽 순번 변경은 구조 충돌이다. 순번이 그대로인 동일 필드만 비교에서 빠진다.
+    expect(mergeEbom(remote, draft, draft, sent)).toBeNull();
+    const same = value({ ...draft.lines[0], sortNo: '10' }, nut);
+    expect(mergeEbom(remote, same, same, sent)?.overlaps).toEqual([]);
+  });
+
+  it('응답이 없는 추가·삭제·교체의 반영 여부가 불확실하면 병합하지 않는다', () => {
+    for (const sent of [value(bolt, nut, { ...extra, temp: true }), value(bolt), value({ ...bolt, childPartId: 'new' }, nut)]) {
+      expect(mergeEbom(base, sent, base, sent)).toBeNull();
+      expect(mergeEbom(base, base, base, sent)).toBeNull();
+    }
+  });
+});
