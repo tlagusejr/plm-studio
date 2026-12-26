@@ -66,6 +66,8 @@ import {
   type BomLoadData,
   type BomSaveInput,
 } from './bomDraft';
+import { readStoredLocale } from '../../../i18n/I18nContext';
+import { mergeEbom } from './mergeEbom';
 import { BomDiffPanel } from './BomDiffPanel';
 import { BomPartPickerModal } from './BomPartPickerModal';
 import { useBomRevisionRefresh } from './useBomRevisionRefresh';
@@ -203,6 +205,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const snapshot = data ? { value: toDraftValue(data.detail), version: data.detailScopeVersion } : null;
   const draft = useVersionedDraft<BomDraftValue>({ scopeId: scoped.id, targetId, snapshot });
+  // 공통 초안 훅이 채택한 원본만 기억한다. 편집 중 재조회한 값은 비교 기준이 아니다.
+  const [base, setBase] = useState<{ version: number; value: BomDraftValue } | null>(null);
+  if (!draft.dirty && (base?.value ?? null) !== draft.value) {
+    setBase(draft.value && draft.baseVersion !== null ? { value: draft.value, version: draft.baseVersion } : null);
+  }
+  const en = readStoredLocale() === 'en';
   const onLateScopeChange = () => {
     void dataQuery.reload();
     void revisionsQuery.reload();
@@ -275,6 +283,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stale, draft.baseVersion]);
   const conflict = draftConflict(stale, draft.remote);
+  const comparing = permission.mode === 'edit' && detail?.usage === 'EBOM' && !!draft.remote;
+  const merged = comparing && draft.remote && draft.value && base?.version === draft.baseVersion
+    ? mergeEbom(base.value, draft.value, draft.remote.value)
+    : null;
+  const blocked = comparing && !merged;
   const saveError = conflict
     ? null
     : clientSaveError
@@ -317,7 +330,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       : { kind: 'loading' };
 
   const draftState: BomDraftState | null =
-    permission.mode === 'edit' && draft.baseVersion !== null
+    permission.mode === 'edit' && !blocked && draft.baseVersion !== null
       ? {
           dirty: draft.dirty,
           baseVersion: draft.baseVersion,
@@ -338,7 +351,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const onSave = async () => {
     setClientSaveError(null);
-    if (!draft.value) return;
+    if (!draft.value || permission.mode !== 'edit' || conflict || save.pending) return;
     const errors = validateDraft(draft.value);
     if (hasFieldErrors(errors)) {
       setClientSaveError('입력 오류를 수정한 뒤 다시 저장하세요.');
@@ -366,10 +379,13 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         const nextKey = prev?.lineKey ? map.get(prev.lineKey) : undefined;
         return prev && nextKey ? { ...prev, lineKey: nextKey } : prev;
       });
-      draft.markSaved(submitted, {
+      const saved = {
         value: toDraftValue(resultDetail),
         version: outcome.result.scopeVersion,
-      });
+      };
+      draft.markSaved(submitted, saved);
+      // 응답을 기다리며 더 입력한 경우에도 다음 비교 기준은 저장에 성공한 값이다.
+      setBase(saved);
       const currentAfterSave = draft.submission();
       if (
         currentAfterSave &&
@@ -387,7 +403,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       const apiError = asApiError(outcome.error);
       setServerFieldErrors(mapViolationsToFieldErrors(locateMappingViolations(apiError?.violations, submitted.value), submitted.value.lines));
       if (apiError?.isStaleVersion) {
-        await dataQuery.reload();
+        onLateScopeChange();
       }
     }
   };
@@ -488,9 +504,18 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const reloadAll = () => {
     setReloadSeq((seq) => seq + 1);
-    void dataQuery.reload();
-    void revisionsQuery.reload();
+    onLateScopeChange();
   };
+
+  const kept = useRef(false);
+  useEffect(() => {
+    if (!kept.current || conflict) return;
+    kept.current = false;
+    const container = document.querySelector<HTMLElement>('[data-testid="pdm-bom-container"]');
+    const target = container?.querySelector<HTMLElement>('[data-testid="bom-detail-pane"] input:not(:disabled)') ??
+      container?.querySelector<HTMLElement>('[data-testid="bom-save-btn"]:not(:disabled)');
+    target?.focus();
+  }, [conflict]);
 
   const callbacks: BomViewCallbacks = {
     onSelect: (pathKey) => setSelection({ contextKey, key: pathKey }),
@@ -507,9 +532,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     onRebase: () => {
       // 행 편집은 루트를 변경하지 않는다. 사용자가 유지하기로 한 시점에만 새 기준의 루트를 따른다.
       const remote = draft.remote;
-      if (!remote) return;
+      if (!remote || permission.mode !== 'edit' || save.pending || blocked) return;
+      kept.current = !!merged;
       draft.rebase();
-      draft.edit((value) => ({ ...value, rootPartRevisionId: remote.value.rootPartRevisionId }));
+      setBase(remote);
+      draft.edit((value) => merged?.value ?? { ...value, rootPartRevisionId: remote.value.rootPartRevisionId });
       save.clearError();
       setServerFieldErrors({});
       setClientSaveError(null);
@@ -717,16 +744,39 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </p>
       )}
 
-      {pastDraft && draft.value && (
+      {merged && merged.overlaps.length > 0 && (
+        <section role="alert" className="space-y-1 border-l-4 border-amber-500 p-3 text-sm [overflow-wrap:anywhere]" data-testid="bom-overlaps">
+          <p>{en ? 'Keep my changes will replace these server values when you save.' : '내 변경 유지를 선택한 뒤 저장하면 다음 서버 값이 바뀝니다.'}</p>
+          <ul>
+            {merged.overlaps.map(({ line, field, latest, mine }) => (
+              <li key={line.lineKey + field} className="whitespace-pre-wrap">
+                {line.childPartNumber} · {line.childPartName} · #{line.sortNo} · {en
+                  ? { quantity: 'Quantity', unit: 'Unit', note: 'Note', sortNo: 'Order' }[field]
+                  : { quantity: '수량', unit: '단위', note: '비고', sortNo: '순서' }[field]}
+                {' · '}{en ? 'Server' : '서버'} “{latest}” → {en ? 'Mine' : '내 값'} “{mine}”
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {(pastDraft || blocked) && draft.value && (
         <section className="space-y-2 border-l-4 border-amber-500 p-3 text-sm">
-          <p role="alert">이 개정은 과거판이 되어 서버 값만 표시됩니다. 저장하지 않은 초안(기준 v{draft.baseVersion})은 아래에서 복사할 수 있습니다.</p>
+          {blocked ? (
+            <p role="alert" data-testid="bom-merge-blocked">
+              {en
+                ? 'Unable to match the draft safely. Copy it before discarding, then re-enter your changes on the latest BOM.'
+                : '행이나 고정 개정의 변경을 안전하게 합칠 수 없습니다. 초안을 복사한 뒤 버리고 최신 BOM에 다시 입력하세요.'}
+              {' '}v{draft.baseVersion} → v{draft.remote?.version}
+            </p>
+          ) : <p role="alert">이 개정은 과거판이 되어 서버 값만 표시됩니다. 저장하지 않은 초안(기준 v{draft.baseVersion})은 아래에서 복사할 수 있습니다.</p>}
           <ul className="break-words">
             {draft.value.lines.map((line) => (
               <li key={line.lineKey}>{line.childPartNumber} · {line.childPartName} · 수량 {line.quantity} {line.unit}</li>
             ))}
           </ul>
           <textarea
-            aria-label="저장하지 않은 BOM 초안"
+            aria-label={en ? 'Unsaved BOM draft' : '저장하지 않은 BOM 초안'}
             data-testid="bom-past-draft"
             className="carbon-input w-full"
             rows={6}
@@ -734,8 +784,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             onFocus={(event) => event.currentTarget.select()}
             value={JSON.stringify(draft.value, null, 2)}
           />
-          <Button variant="tertiary" size="sm" data-testid="bom-past-discard" onClick={() => setDiscardOpen(true)}>
-            초안 버리기
+          <Button variant="tertiary" size="sm" data-testid="bom-past-discard" disabled={save.pending} onClick={() => setDiscardOpen(true)}>
+            {en ? 'Discard draft' : '초안 버리기'}
           </Button>
         </section>
       )}
