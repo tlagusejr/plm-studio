@@ -63,27 +63,45 @@ const searchButton = () => screen.findByRole('button', { name: '검색' });
 const csvButton = () => screen.findByRole('button', { name: 'CSV 내보내기' });
 const resultRows = () => screen.getAllByTestId(/^admin-audit-search-row-/);
 
-it('검색을 누르기 전에는 기존 목록만 부르고, 누르면 조건을 UTC 그대로 보낸다', async () => {
-  const { user, lists, searches } = open();
-  // 이미 끝난 응답이 일으킨 렌더를 먼저 비운다. 아직 오지 않은 응답은 기다리지 않는다.
+it('검색을 누르기 전에는 기존 목록만 부르고, 누르면 조건을 UTC 그대로 보낸다', async ({ signal }) => {
+  const { user: pageUser, lists, searches } = open();
+  // 입력 사이의 기본 대기 중에 제한 시간이 끝나면 남은 입력을 다음 검사의 화면에 보내지 않고 멈춘다.
+  const user = pageUser.setup({
+    advanceTimers: async (ms) => {
+      await new Promise((resolve) => { setTimeout(resolve, ms); });
+      signal.throwIfAborted();
+    },
+  });
+  // 첫 조회 전에 React 작업을 처리한다.
   await act(async () => { await Promise.resolve(); });
+  signal.throwIfAborted();
   await screen.findByRole('option', { name: '김사용 (kim)' });
+  signal.throwIfAborted();
   await screen.findByText('변경 기록이 없습니다.');
+  signal.throwIfAborted();
   expect(lists()).toEqual(['/admin/audit']);
   expect(searches()).toEqual([]);
   expect(screen.queryByRole('button', { name: 'CSV 내보내기' })).not.toBeInTheDocument();
 
   await user.selectOptions(screen.getByLabelText('한 사람'), 'u-kim');
+  signal.throwIfAborted();
   await user.selectOptions(screen.getByLabelText('모듈'), 'PMS');
+  signal.throwIfAborted();
   await user.type(screen.getByLabelText('행위 코드'), ' PROJECT_UPDATED ');
+  signal.throwIfAborted();
   await user.type(screen.getByLabelText('추적 ID'), 't&1');
+  signal.throwIfAborted();
   fireEvent.change(screen.getByLabelText('시작 (UTC, 포함)'), { target: { value: '2026-12-25T00:00' } });
   fireEvent.change(screen.getByLabelText('종료 (UTC, 제외)'), { target: { value: '2026-12-26T00:00' } });
   fireEvent.change(screen.getByLabelText('최대 건수 (1~1000)'), { target: { value: '50' } });
   expect(searches()).toEqual([]);
-  await user.click(await searchButton());
+  const search = await searchButton();
+  signal.throwIfAborted();
+  await user.click(search);
+  signal.throwIfAborted();
 
   await waitFor(() => expect(searches()).toHaveLength(1));
+  signal.throwIfAborted();
   expect(Object.fromEntries(new URLSearchParams(searches()[0].split('?')[1]))).toEqual({
     actorId: 'u-kim',
     module: 'PMS',
