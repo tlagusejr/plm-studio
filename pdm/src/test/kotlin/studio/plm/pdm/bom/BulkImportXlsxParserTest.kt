@@ -260,4 +260,50 @@ class BulkImportXlsxParserTest {
         ))
         assertThat(parser.parse(ImportWorkbook(replace = filled).bytes()).rows.single().values).isEqualTo(mapOf(ImportColumn.NUMBER to "001"))
     }
+
+    /** 서식마다 수량 46024인 BOM 행을 하나씩 만들어 읽는다. */
+    private fun parseQuantities(formats: List<String>): ParsedImport {
+        fun attribute(code: String) = code.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+        val styles = """<styleSheet xmlns="${ImportWorkbook.MAIN}"><numFmts>""" +
+            formats.withIndex().joinToString("") { (i, code) -> """<numFmt numFmtId="${164 + i}" formatCode="${attribute(code)}"/>""" } +
+            "</numFmts><cellXfs>" + formats.indices.joinToString("") { """<xf numFmtId="${164 + it}"/>""" } + "</cellXfs></styleSheet>"
+        return parser.parse(ImportWorkbook(bom = formats.indices.map { listOf("A", "B-$it", number("46024", style = it), "EA") }, styles = styles).bytes())
+    }
+
+    @Test
+    fun `짧은 연도 서식의 숫자도 그 셀의 날짜 오류다`() {
+        val dates = listOf(
+            "[$-411]ge\"年\"", "ge", "GE", "e", "E", "ee", "[$-411]e\"年\"", "[$-411]ee\"年\"", "[$-411]\"令和\"e\"年\"", "[Red][$-411]ge", "ge\\.",
+            // 구역마다 따로 본다. 따옴표와 이스케이프 안의 숫자 자리와 구역 구분은 세지 않는다.
+            "ge;@", "0;ge", "ge;0", "\"0;\"e", "\\0e", "_0e", "e\"0",
+        )
+
+        val parsed = parseQuantities(dates)
+
+        assertThat(parsed.errors.map { listOf(it.sheet, it.row, it.column, it.code) }).containsExactlyElementsOf(dates.indices.map { listOf("BOM", it + 2, "수량", "INVALID_FORMAT") })
+        assertThat(parsed.errors).allSatisfy { assertThat(it.message).contains("날짜나 시간") }
+    }
+
+    @Test
+    fun `지수와 글자로 쓴 e는 짧은 연도로 보지 않는다`() {
+        val numbers = listOf(
+            "General", "GENERAL", "0.0E+00", "0.00E-00", "##0.0e+0", "0.0E+00;[Red]\\-0.0E+00", "0.00", "#,##0 kg", "0 EA", "EA 0", "#,##0 pce", "?? EA", "General EA", "@ EA",
+            "0\"e\"", "\"ge\"0", "\"e\"", "\\e0", "\\g\\e", "_e0", "*e0", "[Green]0", "[$-411]0", "[\$EUR]0", "[e]0", "0\"e", "0[e",
+        )
+
+        val parsed = parseQuantities(numbers)
+
+        assertThat(parsed.errors).isEmpty()
+        assertThat(parsed.rowsOf(ImportSheet.BOM).map { it.values[ImportColumn.QUANTITY] }).hasSize(numbers.size).containsOnly("46024")
+    }
+
+    @Test
+    fun `e로 채운 긴 서식도 곧바로 읽고 숫자 자리가 있는지로 나눈다`() {
+        val long = "e".repeat(1_000_000)
+
+        val parsed = assertTimeoutPreemptively(Duration.ofSeconds(10), ThrowingSupplier { parseQuantities(listOf(long, long + "0", "0;".repeat(500_000))) })
+
+        assertThat(parsed.errors.map { it.row }).containsExactly(2)
+        assertThat(parsed.rows.map { it.number }).containsExactly(2, 3, 4)
+    }
 }
