@@ -136,7 +136,13 @@ const edit = (input: HTMLElement, value: string) => fireEvent.change(input, { ta
 async function open(testCase: GuardCase) {
   // BOM 화면은 지연 로드된다. 모듈을 처음 읽는 시간이 ready()의 첫 행 조회 제한에 들어가지 않도록 먼저 읽는다.
   // 화면은 그대로 AppRoutes의 React.lazy로 열고, 데이터 조회는 아래 렌더 뒤에 시작한다.
-  if (!testCase.field) await import('../../src/features/pdm/bom/PdmBomPage');
+  // 검사 제한 5초의 절반을 넘기면 렌더 전에 멈춘다. 나머지 절반은 조회와 편집 확인에 남기고, 늦게 끝난 준비가 다음 검사의 서버와 화면을 바꾸지 않게 한다.
+  if (!testCase.field) {
+    const startedAt = performance.now();
+    await import('../../src/features/pdm/bom/PdmBomPage');
+    const elapsed = performance.now() - startedAt;
+    if (elapsed > 2500) throw new Error(`BOM 화면 모듈 준비가 2500ms를 넘었습니다: ${elapsed.toFixed(0)}ms`);
+  }
   const server = setupServer(testCase);
   renderWithProviders(<><AppRoutes /><Where /></>, { entries: [urlOf(testCase)], login: 'pm' });
   const input = await ready(testCase);
