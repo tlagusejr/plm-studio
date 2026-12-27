@@ -69,14 +69,18 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
         }
         val workbookPath = relationships(entries, "").values.singleOrNull { it.type.endsWith("/officeDocument") }?.path ?: throw unreadable()
         val sheets = sheetPaths(entries, workbookPath)
-        val strings = relationships(entries, workbookPath).values.firstOrNull { it.type.endsWith("/sharedStrings") }
+        val parts = relationships(entries, workbookPath).values
+        val strings = parts.firstOrNull { it.type.endsWith("/sharedStrings") }
             ?.let { SharedStrings().also { handler -> read(entries, it.path, handler) }.values }
+            .orEmpty()
+        val dateStyles = parts.firstOrNull { it.type.endsWith("/styles") }
+            ?.let { DateStyles().also { handler -> read(entries, it.path, handler) }.indexes }
             .orEmpty()
 
         val rows = mutableListOf<ImportRow>()
         val errors = mutableListOf<ImportError>()
         ImportSheet.entries.forEach { sheet ->
-            val handler = SheetHandler(sheet, strings, rows.size, limits.rows)
+            val handler = SheetHandler(sheet, strings, dateStyles, rows.size, limits.rows)
             read(entries, sheets.getValue(sheet), handler)
             handler.requireHeader()
             rows += handler.rows
@@ -235,9 +239,37 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
         }
     }
 
+    /** 숫자를 날짜나 시간으로 보여 주는 셀 서식의 순번. 셀의 `s`가 가리키는 `cellXfs`만 센다. */
+    private class DateStyles : DefaultHandler() {
+        val indexes = mutableSetOf<Int>()
+        private val customDates = mutableMapOf<Int, Boolean>()
+        private var list = ""
+        private var next = 0
+
+        override fun startElement(uri: String?, localName: String, qName: String?, attributes: Attributes) {
+            when (localName) {
+                // 조건부 서식(`dxfs`)에도 `numFmt`가 있으므로 어느 목록 안인지 본다.
+                "numFmts", "cellStyleXfs", "cellXfs", "dxfs" -> list = localName
+                "numFmt" -> if (list == "numFmts") {
+                    attributes.getValue("numFmtId")?.toIntOrNull()?.let { customDates[it] = isDate(attributes.getValue("formatCode").orEmpty()) }
+                }
+                "xf" -> if (list == "cellXfs") {
+                    val format = attributes.getValue("numFmtId")?.toIntOrNull() ?: 0
+                    if (customDates[format] ?: (format in BUILT_IN_DATES)) indexes += next
+                    next++
+                }
+            }
+        }
+
+        /** 따옴표·이스케이프·색·로캘처럼 그대로 보이거나 꾸미는 부분을 빼고 연·월·일·시·분·초 자리가 남는지 본다. */
+        private fun isDate(code: String) =
+            ELAPSED_TIME.containsMatchIn(code) || FORMAT_LITERAL.replace(code, "").any { it.lowercaseChar() in "ymdhs" }
+    }
+
     private class SheetHandler(
         private val sheet: ImportSheet,
         private val strings: List<String>,
+        private val dateStyles: Set<Int>,
         private val rowsBefore: Int,
         private val maxRows: Int,
     ) : TextHandler() {
@@ -251,6 +283,7 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
         private var inCell = false
         private var type = ""
         private var formula = false
+        private var style = 0
         private val header = mutableMapOf<Int, String>()
         private val values = mutableMapOf<ImportColumn, String>()
         private val unreadable = mutableSetOf<ImportColumn>()
@@ -260,7 +293,7 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
             if (uri !in MAIN_NAMESPACES) return
             when {
                 localName == "row" && !inRow -> startRow(attributes.getValue("r"))
-                localName == "c" && inRow && !inCell -> startCell(attributes.getValue("r"), attributes.getValue("t"))
+                localName == "c" && inRow && !inCell -> startCell(attributes.getValue("r"), attributes.getValue("t"), attributes.getValue("s"))
                 localName == "f" && inCell -> formula = true
             }
             open(localName, inCell && (localName == "v" || localName == "t"))
@@ -286,12 +319,13 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
             unreadable.clear()
         }
 
-        private fun startCell(reference: String?, cellType: String?) {
+        private fun startCell(reference: String?, cellType: String?, cellStyle: String?) {
             val next = if (reference == null) column + 1 else columnOf(reference)
             if (next <= column || next > MAX_EXCEL_COLUMN) throw unreadable()
             column = next
             inCell = true
             type = cellType ?: "n"
+            style = cellStyle?.toIntOrNull() ?: 0
             formula = false
             text.setLength(0)
         }
@@ -334,6 +368,11 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
         private fun numeric(target: ImportColumn) {
             if (target.identifier) {
                 fail(target, ViolationCode.INVALID_FORMAT, "숫자로 입력돼 앞자리 0이 사라졌을 수 있습니다. 텍스트로 입력하세요.")
+                return
+            }
+            if (style in dateStyles) {
+                // 1/2을 입력하면 엑셀이 날짜로 바꿔 일련번호 46024로 저장한다. 원래 입력한 값은 파일에 남지 않는다.
+                fail(target, ViolationCode.INVALID_FORMAT, "날짜나 시간으로 바뀐 값입니다. 셀 서식을 텍스트로 바꾸고 다시 입력하세요.")
                 return
             }
             val number = numberOf()
@@ -401,6 +440,11 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
 
         /** 한 글자가 `_xHHHH_`의 일곱 글자로 저장될 수 있다. */
         const val MAX_RAW_CELL_LENGTH = BomXlsxWriter.MAX_CELL_LENGTH * 7
+
+        /** 서식 문자열 없이 쓰는 날짜·시간 서식의 번호. 27~36과 50~58은 한국어·중국어·일본어 엑셀의 날짜다. */
+        val BUILT_IN_DATES = (14..22) + (27..36) + (45..47) + (50..58)
+        val ELAPSED_TIME = Regex("\\[(h+|m+|s+)]", RegexOption.IGNORE_CASE)
+        val FORMAT_LITERAL = Regex("\"[^\"]*\"|\\\\.|_.|\\*.|\\[[^\\]]*]|General", RegexOption.IGNORE_CASE)
         val ESCAPE = Regex("_x([0-9A-Fa-f]{4})_")
         val CELL_REFERENCE = Regex("^([A-Z]{1,3})([1-9][0-9]{0,6})$")
         val MAIN_NAMESPACES = setOf("http://schemas.openxmlformats.org/spreadsheetml/2006/main", "http://purl.oclc.org/ooxml/spreadsheetml/main")

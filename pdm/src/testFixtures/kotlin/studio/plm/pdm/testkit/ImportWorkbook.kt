@@ -16,9 +16,11 @@ class ImportWorkbook(
     /** 항목 이름 → 내용. 같은 이름이면 바꾸고 없으면 더한다. */
     private val replace: Map<String, String> = emptyMap(),
     private val stored: Boolean = false,
+    /** `xl/styles.xml`의 내용. 없으면 서식 파일을 만들지 않는다. */
+    private val styles: String? = null,
 ) {
-    /** `<c>` 안쪽 XML과 형식. 예: `Raw("n", "<v>1.5</v>")`. */
-    data class Raw(val type: String?, val xml: String)
+    /** `<c>` 안쪽 XML과 형식, 셀 서식의 순번. 예: `Raw("n", "<v>1.5</v>")`. */
+    data class Raw(val type: String?, val xml: String, val style: Int? = null)
 
     fun bytes(): ByteArray {
         val strings = mutableListOf<String>()
@@ -29,10 +31,12 @@ class ImportWorkbook(
                 sheetNames.mapIndexed { i, name -> """<sheet name="$name" sheetId="${i + 1}" r:id="s${i + 1}"/>""" }.joinToString("") + "</sheets></workbook>",
             "xl/_rels/workbook.xml.rels" to """<Relationships xmlns="$PACKAGE_REL">""" +
                 sheetNames.indices.joinToString("") { """<Relationship Id="s${it + 1}" Type="$REL/worksheet" Target="/xl/worksheets/sheet${it + 1}.xml"/>""" } +
-                (if (sharedStrings) """<Relationship Id="st" Type="$REL/sharedStrings" Target="sharedStrings.xml"/>""" else "") + "</Relationships>",
+                (if (sharedStrings) """<Relationship Id="st" Type="$REL/sharedStrings" Target="sharedStrings.xml"/>""" else "") +
+                (if (styles != null) """<Relationship Id="sy" Type="$REL/styles" Target="styles.xml"/>""" else "") + "</Relationships>",
         )
         sheets.forEachIndexed { i, xml -> entries["xl/worksheets/sheet${i + 1}.xml"] = xml }
         if (sharedStrings) entries["xl/sharedStrings.xml"] = """<sst xmlns="$MAIN">${strings.joinToString("") { "<si><t>${escape(it)}</t></si>" }}</sst>"""
+        styles?.let { entries["xl/styles.xml"] = it }
         entries += replace
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
@@ -60,7 +64,7 @@ class ImportWorkbook(
                 val ref = "${'A' + c}${r + 1}"
                 when {
                     value == null -> Unit
-                    value is Raw -> append("""<c r="$ref"${value.type?.let { " t=\"$it\"" }.orEmpty()}>${value.xml}</c>""")
+                    value is Raw -> append("""<c r="$ref"${value.style?.let { " s=\"$it\"" }.orEmpty()}${value.type?.let { " t=\"$it\"" }.orEmpty()}>${value.xml}</c>""")
                     sharedStrings -> {
                         strings += value.toString()
                         append("""<c r="$ref" t="s"><v>${strings.lastIndex}</v></c>""")
@@ -80,7 +84,7 @@ class ImportWorkbook(
         private const val REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         private const val PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 
-        fun number(value: String) = Raw(null, "<v>$value</v>")
+        fun number(value: String, style: Int? = null) = Raw(null, "<v>$value</v>", style)
 
         private fun escape(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }

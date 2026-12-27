@@ -61,6 +61,7 @@ paths:
       description: |-
         편집 역할이 필요하다. DB를 바꾸지 않는다. 읽을 수 없는 파일, 다른 양식, 상한 초과는 400이고, 행의 문제는 200에 valid=false와 errors로 모두 알린다.
         오류가 있는 행은 errors에만 있고 rows와 summary에서 빠진다. 순환과 소유자가 아닌 대상도 행 오류다.
+        날짜나 시간 서식의 숫자 셀은 일련번호로 읽지 않고 행 오류(INVALID_FORMAT)다.
       requestBody:
         required: true
         content:

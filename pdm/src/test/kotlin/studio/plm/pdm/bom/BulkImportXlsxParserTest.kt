@@ -99,6 +99,41 @@ class BulkImportXlsxParserTest {
     }
 
     @Test
+    fun `날짜나 시간 서식의 숫자는 일련번호로 읽지 않고 그 셀의 오류다`() {
+        // 서식 번호 → 사용자 지정 서식. 1/2을 입력하면 엑셀이 날짜 서식과 일련번호 46024로 저장한다.
+        val dates = mapOf(14 to null, 22 to null, 31 to null, 46 to null, 164 to "yyyy\\-mm\\-dd", 165 to "[h]", 166 to "[$-412]AM/PM h:mm", 167 to "m&quot;월&quot; d&quot;일&quot;")
+        val numbers = mapOf(
+            0 to null, 2 to null, 9 to null, 11 to null, 49 to null, 170 to "0.00&quot; days&quot;", 171 to "[Red]#,##0.00_);\\(#,##0\\)", 172 to "0.0E+00", 173 to "General\\d",
+        )
+        val formats = (dates + numbers).toList()
+        val styles = """<styleSheet xmlns="${ImportWorkbook.MAIN}"><numFmts>""" +
+            formats.joinToString("") { (id, code) -> code?.let { """<numFmt numFmtId="$id" formatCode="$it"/>""" }.orEmpty() } +
+            // 셀이 쓰지 않는 서식 목록이 셀 서식의 순번을 밀거나 뜻을 바꾸지 않는다.
+            """</numFmts><cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs>""" + formats.joinToString("") { (id) -> """<xf numFmtId="$id"/>""" } +
+            """</cellXfs><dxfs><dxf><numFmt numFmtId="2" formatCode="yyyy"/></dxf></dxfs></styleSheet>"""
+        val lines = formats.indices.map { listOf("A", "B-$it", number("46024", style = it), "EA") }
+
+        val parsed = parser.parse(ImportWorkbook(parts = listOf(listOf("P-1", number("46024", style = 0), null, "EA")), bom = lines, styles = styles).bytes())
+
+        assertThat(parsed.errors.map { listOf(it.sheet, it.row, it.column, it.code) })
+            .containsExactlyElementsOf(listOf(listOf("품목", 2, "이름", "INVALID_FORMAT")) + dates.keys.indices.map { listOf("BOM", it + 2, "수량", "INVALID_FORMAT") })
+        assertThat(parsed.errors).allSatisfy { assertThat(it.message).contains("날짜나 시간") }
+        assertThat(parsed.rowsOf(ImportSheet.BOM).drop(dates.size).map { it.values[ImportColumn.QUANTITY] }).hasSize(numbers.size).containsOnly("46024")
+    }
+
+    @Test
+    fun `서식 파일이 없거나 서식 순번이 목록 밖이면 숫자로 읽는다`() {
+        val line = listOf("A", "B", number("2", style = 7), "EA")
+        val styles = """<styleSheet xmlns="${ImportWorkbook.MAIN}"><cellXfs><xf numFmtId="14"/></cellXfs></styleSheet>"""
+
+        listOf(null, styles).forEach {
+            val parsed = parser.parse(ImportWorkbook(bom = listOf(line), styles = it).bytes())
+            assertThat(parsed.errors).isEmpty()
+            assertThat(parsed.rows.single().values[ImportColumn.QUANTITY]).isEqualTo("2")
+        }
+    }
+
+    @Test
     fun `시트 이름과 머리글이 다르거나 두 시트가 모두 비면 거절한다`() {
         rejected(ImportWorkbook(parts = listOf(part), sheetNames = listOf("Sheet1", "BOM")).bytes(), ViolationCode.INVALID_FORMAT)
         rejected(ImportWorkbook(parts = listOf(part), partHeader = listOf("이름*", "품번*", "설명", "단위*")).bytes(), ViolationCode.INVALID_FORMAT)
