@@ -63,11 +63,20 @@ const unreadItems = (page: Page) => page.getByTestId('notification-drawer').loca
 test('E2E 상신하면 결재자의 벨에 보이고 누르면 그 결재가 열린다', async ({ page, request }) => {
   const tracker = attachRuntimeErrorTracker(page);
   const { users, gateId, post } = await createProject(request);
+  // 작업자는 오래된 순으로 옮기므로, 뒤에 적은 담당 알림이 도착한 다음 앞선 테스트의 알림까지 모두 읽는다. 전달에 실패해 재시도 중인 알림의 도착은 보장하지 않는다.
+  const marker = await post('/tickets', { kind: 'ISSUE', title: '앞선 알림 도착 확인', ownerId: users.qa.id, severity: 'LOW', blocking: false, dueDate: '2027-02-01' });
+  const markerNotice = await waitForNotice(request, 'qa', marker);
   await readAll(request, 'qa');
   const deliverable = await post('/deliverables', { gateId, title: '알림 확인 산출물', ownerId: users.pm.id, required: true });
   const revision = await post(`/deliverables/${deliverable}/revisions`, { fileName: 'notice.pdf', sizeBytes: 10, sha256: SAMPLE_SHA256_V1 });
   const approval = await post(`/deliverables/${deliverable}/revisions/${revision}/submit`, { approverIds: [users.qa.id] });
   const notice = await waitForNotice(request, 'qa', approval);
+  const received = await noticesOf(request, 'qa');
+  expect(received.filter((n) => n.readAt === null).map((n) => [n.id, n.targetId])).toEqual([[notice.id, approval]]);
+  expect(received.find((n) => n.id === markerNotice.id)?.readAt).toBeTruthy();
+  // 목록은 최근 100건까지이므로 전체 미읽음 수도 확인한다.
+  const unread = await request.get('/api/v1/notifications/unread-count', { headers: { 'X-Demo-User': 'qa' } });
+  expect(await unread.json()).toEqual({ count: 1 });
 
   await openAs(page, 'qa');
   const bell = page.getByTestId('notification-bell');
