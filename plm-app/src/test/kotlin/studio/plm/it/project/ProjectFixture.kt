@@ -192,6 +192,23 @@ abstract class ProjectFixture {
         assertThat(events.events.filter { it.gateId == gate }).isEmpty()
     }
 
+    fun gates(): List<JsonNode> = get("$path/gates")["items"].toList()
+
+    /** 종료일은 출시 게이트의 예정일에 걸린다. PM이 그 예정일을 먼저 옮기면 종료일을 앞당길 수 있다. */
+    fun moveGateThenShrink() {
+        val launch = gates().last()
+        assertThat(launch["dueDate"].asText()).isEqualTo("2027-12-31")
+        val earlier = mapOf("endDate" to "2027-11-30")
+        val blocked = call("PATCH", path, body = earlier).expect(409)
+        assertThat(blocked["code"].asText()).isEqualTo("PERIOD_CONFLICT")
+        assertThat(blocked["violations"].map { it["code"].asText() to it["entityId"] }).containsExactly("GATE_DUE_OUT_OF_RANGE" to launch["id"])
+
+        val moved = write("$path/gates/${launch["id"].asText()}", mapOf("dueDate" to "2027-11-30"), 200, "PATCH")
+        assertThat(moved["dueDate"].asText()).isEqualTo("2027-11-30")
+        assertThat(write(path, earlier, 200, "PATCH")["endDate"].asText()).isEqualTo("2027-11-30")
+        assertThat(gates().last()).isEqualTo(moved)
+    }
+
     fun doubleApproval() {
         submit()
         val before = audit.list(PmsRefs.scope(id)).size
