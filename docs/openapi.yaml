@@ -237,7 +237,8 @@ paths:
       summary: 멤버 추가 또는 역할 변경
       description: |
         PM만 가능하다. 소유자는 항상 PM이다(`OWNER_ROLE_FIXED`). 대기 결재자·담당자·소유자의 역할을 바꾸려면 참조를 먼저
-        정리해야 하며, 남아 있으면 409 REFERENCE_IN_USE다. 활성 사용자가 아니면 400이다.
+        정리해야 하며, 남아 있으면 409 REFERENCE_IN_USE다. 통과한 게이트의 산출물은 담당자를 바꿀 수 없으므로 세지 않고,
+        산출물에는 담당자가 기록으로 남는다. 활성 사용자가 아니면 400이다.
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -260,7 +261,9 @@ paths:
       tags: [projects]
       operationId: deleteMember
       summary: 멤버 해제
-      description: PM만 가능하다. result.id는 userId다. 참조가 남아 있으면 409 REFERENCE_IN_USE다.
+      description: |
+        PM만 가능하다. result.id는 userId다. 참조가 남아 있으면 409 REFERENCE_IN_USE다. 통과한 게이트의 산출물은 역할을 바꿀
+        때처럼 세지 않으며, 해제한 뒤에도 산출물의 ownerId는 그대로다.
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       responses:

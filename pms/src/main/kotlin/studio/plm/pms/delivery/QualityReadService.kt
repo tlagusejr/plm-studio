@@ -77,6 +77,6 @@ class QualityReadService(
 
     @Transactional(readOnly = true)
     override fun hasAssignments(projectId: String, userId: String): Boolean =
-        deliverables.existsByProjectIdAndOwnerId(projectId, userId) ||
+        deliverables.countOpenOwnedInProject(projectId, userId) > 0 ||
             tickets.existsByProjectIdAndOwnerIdAndStatusIn(projectId, userId, TicketStatus.UNRESOLVED)
 }
