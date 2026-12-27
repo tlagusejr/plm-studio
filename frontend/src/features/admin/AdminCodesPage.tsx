@@ -1,11 +1,12 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Lock, Plus } from 'lucide-react';
 import { ApiError } from '../../api/client';
 import { codesApi, type CodeGroup, type CodeItem, type GroupInput, type ItemInput } from '../../api/codes';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
 import { useScopedMutation, useScopedQuery } from '../../hooks';
-import { isStaleVersion, toDisplayError } from '../pdm/common/pdmHelpers';
+import { toDisplayError } from '../pdm/common/pdmHelpers';
 import { ActiveBadge } from './UserManageModal';
+import { submissionState, useConflictRecovery, type LatestProps } from './useConflictRecovery';
 import { useForbidden } from './useForbidden';
 
 /** 서버의 코드 규칙과 같다. 서버는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. */
@@ -98,7 +99,6 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const [picked, setPicked] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saved, setSaved] = useState<Written | null>(null);
-  const [latestWanted, setLatestWanted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const groupsQuery = useScopedQuery({ scopeId: null, targetId: 'admin-code-groups', load: codesApi.groups });
@@ -133,30 +133,25 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
 
   // 최신 상태를 부른 조회가 끝나면 창의 바탕값과 버전만 바꾼다. 고친 값은 창이 들고 있다.
   const editorQuery = editor?.kind === 'item' ? itemsQuery : groupsQuery;
-  useEffect(() => {
-    if (!latestWanted || editorQuery.status !== 'ready') return;
-    setLatestWanted(false);
+  const { latestProps, reset } = useConflictRecovery(editorQuery, clearError, () => {
     setEditor((prev) => {
       if (prev?.kind === 'group') return { ...prev, base: groups.find((g) => g.code === prev.base?.code) ?? prev.base };
       if (prev?.kind === 'item') return { ...prev, base: items?.find((i) => i.id === prev.base?.id) ?? prev.base };
       return prev;
     });
-    clearError();
-  }, [latestWanted, editorQuery.status, groups, items, clearError]);
+  });
 
   const open = (next: Editor) => {
     if (write.pending) return;
     setNotice(null);
-    setLatestWanted(false);
-    clearError();
+    reset();
     setEditor(next);
   };
   const close = () => {
     if (write.pending) return;
     setEditor(null);
     setSaved(null);
-    setLatestWanted(false);
-    clearError();
+    reset();
   };
 
   const save = async (input: Write, version: number, message: (written: Written) => string, review = false) => {
@@ -390,12 +385,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
           saved={saved}
           pending={write.pending}
           error={write.error}
-          loadingLatest={latestWanted && editorQuery.status !== 'error'}
-          latestError={latestWanted ? editorQuery.error : null}
-          onLoadLatest={() => {
-            setLatestWanted(true);
-            void editorQuery.reload();
-          }}
+          {...latestProps}
           onSave={(input, review) =>
             void save(input, editor.base?.version ?? 0, (w) => `${nameOf(w)}을(를) ${editor.base ? '수정' : '추가'}했습니다.`, review)
           }
@@ -461,16 +451,11 @@ function SubmittedNames({ value }: { value: GroupInput | ItemInput }) {
   );
 }
 
-const CodeEditorModal: React.FC<{
+const CodeEditorModal: React.FC<LatestProps & {
   saved: Written | null;
   editor: Editor;
   pending: boolean;
   error: unknown;
-  /** 충돌 뒤 최신 상태를 읽는 중이다. */
-  loadingLatest: boolean;
-  /** 최신 상태를 읽지 못한 오류. */
-  latestError: unknown;
-  onLoadLatest: () => void;
   onSave: (input: Write, review: boolean) => void;
   onDismissError: () => void;
   onClose: () => void;
@@ -484,7 +469,7 @@ const CodeEditorModal: React.FC<{
   const values = { ...base, ...draft };
   const creating = !editor.base;
   const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
-  const stale = isStaleVersion(error);
+  const { stale, submitBlocked } = submissionState(pending, loadingLatest, error);
   // 연결이 끊겨도 서버에서는 이미 저장했을 수 있다. 이때는 버튼으로 보낸 값도 확인할 수 있게 한다.
   const unconfirmed = error instanceof ApiError && error.status === 0;
   const submitted = submission?.review || unconfirmed ? submission?.input : null;
@@ -511,7 +496,7 @@ const CodeEditorModal: React.FC<{
 
   const submit = (review: boolean) => {
     // 낡은 버전으로는 다시 보내지 않는다. 최신 상태를 본 뒤 사용자가 직접 다시 저장한다.
-    if (pending || loadingLatest || stale) return;
+    if (submitBlocked) return;
     const problem = validate(editor.kind, values);
     setFormError(problem);
     if (problem) return;
@@ -640,7 +625,7 @@ const CodeEditorModal: React.FC<{
           <Button variant="tertiary" onClick={onClose} disabled={pending}>
             닫기
           </Button>
-          <Button type="submit" data-testid="code-editor-submit" disabled={pending || loadingLatest || stale}>
+          <Button type="submit" data-testid="code-editor-submit" disabled={submitBlocked}>
             {pending ? '저장 중...' : creating ? '추가' : '저장'}
           </Button>
         </div>

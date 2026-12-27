@@ -16,7 +16,7 @@ import { pdmApi } from '../../api/pdm';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
 import { useScopedMutation, useScopedQuery } from '../../hooks';
 import { useI18n, type I18nContextValue, type MessageKey } from '../../i18n/I18nContext';
-import { isStaleVersion } from '../pdm/common/pdmHelpers';
+import { submissionState, useConflictRecovery, type LatestProps } from './useConflictRecovery';
 import { useForbidden } from './useForbidden';
 
 type Translate = I18nContextValue['t'];
@@ -98,7 +98,6 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   const { locale, t } = useI18n();
   /** `base`가 null이면 추가다. 최신 상태를 부를 때만 `base`를 바꾼다. */
   const [editor, setEditor] = useState<{ base: NumberingRule | null } | null>(null);
-  const [latestWanted, setLatestWanted] = useState(false);
   const [notice, setNotice] = useState<MessageKey | null>(null);
 
   const rulesQuery = useScopedQuery({ scopeId: null, targetId: 'admin-numbering-rules', load: numberingApi.rules });
@@ -125,25 +124,20 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
     t('numbering.ruleName', { target: t(`numbering.target.${rule.targetType}`), scope: scopeName(rule.scopeId) });
 
   // 최신 상태를 부른 조회가 끝나면 창의 바탕값과 버전만 바꾼다. 고친 값은 창이 들고 있다.
-  useEffect(() => {
-    if (!latestWanted || rulesQuery.status !== 'ready') return;
-    setLatestWanted(false);
+  const { latestProps, reset } = useConflictRecovery(rulesQuery, clearError, () => {
     setEditor((prev) => prev && { base: rules?.find((r) => r.id === prev.base?.id) ?? prev.base });
-    clearError();
-  }, [latestWanted, rulesQuery.status, rules, clearError]);
+  });
 
   const open = (base: NumberingRule | null) => {
     if (write.pending) return;
     setNotice(null);
-    setLatestWanted(false);
-    clearError();
+    reset();
     setEditor({ base });
   };
   const close = () => {
     if (write.pending) return;
     setEditor(null);
-    setLatestWanted(false);
-    clearError();
+    reset();
   };
   const save = async (input: Write, version: number, done: MessageKey) => {
     if (write.pending) return;
@@ -268,12 +262,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
           scopeName={scopeName}
           pending={write.pending}
           error={write.error}
-          loadingLatest={latestWanted && rulesQuery.status !== 'error'}
-          latestError={latestWanted ? rulesQuery.error : null}
-          onLoadLatest={() => {
-            setLatestWanted(true);
-            void rulesQuery.reload();
-          }}
+          {...latestProps}
           onSave={(input) => void save(input, editor.base?.version ?? 0, editor.base ? 'numbering.updated' : 'numbering.created')}
           onClose={close}
         />
@@ -282,16 +271,13 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   );
 };
 
-const RuleEditorModal: React.FC<{
+const RuleEditorModal: React.FC<LatestProps & {
   base: NumberingRule | null;
   businessDate: string;
   scopes: Array<{ id: string; label: string }>;
   scopeName: (id: string | null) => string;
   pending: boolean;
   error: unknown;
-  loadingLatest: boolean;
-  latestError: unknown;
-  onLoadLatest: () => void;
   onSave: (input: Write) => void;
   onClose: () => void;
 }> = ({ base, businessDate, scopes, scopeName, pending, error, loadingLatest, latestError, onLoadLatest, onSave, onClose }) => {
@@ -306,7 +292,7 @@ const RuleEditorModal: React.FC<{
   const values: Values = { ...current, ...draft };
   const parsed = parse(values, t);
   const preview = typeof parsed === 'string' ? null : previewNumber(parsed, businessDate, base?.nextValues ?? {});
-  const stale = isStaleVersion(error);
+  const { stale, submitBlocked } = submissionState(pending, loadingLatest, error);
   const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError && !error;
   const overlapping = previous ? FIELDS.filter((f) => previous[f] !== current[f] && draft[f] !== undefined && draft[f] !== current[f]) : [];
 
@@ -324,7 +310,7 @@ const RuleEditorModal: React.FC<{
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     // 낡은 버전으로는 다시 보내지 않는다.
-    if (pending || loadingLatest || stale) return;
+    if (submitBlocked) return;
     setFormError(typeof parsed === 'string' ? parsed : null);
     if (typeof parsed === 'string') return;
     onSave(base ? { kind: 'update', id: base.id, body: parsed } : { kind: 'create', targetType, scopeId: scopeId || null, body: parsed });
@@ -503,7 +489,7 @@ const RuleEditorModal: React.FC<{
           <Button variant="tertiary" onClick={onClose} disabled={pending}>
             {t('numbering.close')}
           </Button>
-          <Button type="submit" data-testid="numbering-submit" aria-disabled={pending || loadingLatest || stale}>
+          <Button type="submit" data-testid="numbering-submit" aria-disabled={submitBlocked}>
             {t(pending ? 'numbering.saving' : 'numbering.save')}
           </Button>
         </div>
