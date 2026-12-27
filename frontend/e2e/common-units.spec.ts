@@ -137,3 +137,40 @@ test('추천이 비었거나 조회에 실패해도 직접 입력한 소문자 �
     await page.unroute('**/api/v1/codes/UNIT_OF_MEASURE');
   }
 });
+
+for (const width of [1440, 375]) {
+  test(`다른 탭의 언어가 달라도 현재 탭 언어로 단위를 선택하고 저장한다 (${width}px)`, async ({ page, context, request }, info) => {
+    const code = uniqueProjectCode('LANG');
+    const created = await request.post('/api/v1/admin/code-groups/UNIT_OF_MEASURE/items', {
+      headers: { 'X-Demo-User': 'admin' },
+      data: { code, nameKo: '묶음', nameEn: 'Bundle', active: true, sortOrder: 1, extraJson: null },
+    });
+    expect(created.ok()).toBeTruthy();
+    await page.setViewportSize({ width, height: 900 });
+    await openParts(page);
+    const other = await context.newPage();
+    await other.addInitScript(() => sessionStorage.setItem('plm_studio_demo_user', 'pm'));
+    await other.goto('/pdm/parts');
+    const switchTo = async (tab: Page, lang: string) => {
+      await tab.getByTestId(`lang-toggle-${lang}`).click();
+      await expect(tab.locator('html')).toHaveAttribute('lang', lang);
+    };
+    for (const [lang, alternate, name] of [['en', 'ko', 'Bundle'], ['ko', 'en', '묶음']]) {
+      await switchTo(page, lang);
+      await switchTo(other, lang);
+      await switchTo(other, alternate);
+      await expect(page.getByTestId(`lang-toggle-${lang}`)).toHaveAttribute('aria-pressed', 'true');
+      await page.getByTestId('pdm-open-create-part-btn').press('Enter');
+      const number = uniqueProjectCode('P');
+      await page.getByTestId('pdm-part-number-input').fill(number);
+      await page.getByTestId('pdm-part-name-input').fill('검증 품목');
+      const select = page.getByRole('combobox', { name: '추천 단위' });
+      await expect(select.locator(`option[value="${code}"]`)).toHaveText(`${code} · ${name}`);
+      await select.selectOption(code);
+      await expect(page.getByTestId('pdm-part-unit-input')).toHaveValue(code);
+      await assertNoPageHorizontalOverflow(page);
+      await page.screenshot({ path: info.outputPath(`unit-${lang}.png`) });
+      await createPart(page, number, code);
+    }
+  });
+}
