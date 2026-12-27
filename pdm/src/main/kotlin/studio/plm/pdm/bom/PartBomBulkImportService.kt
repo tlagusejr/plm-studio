@@ -89,7 +89,7 @@ class PartBomBulkImportService(
         if (scope.role?.canEdit != true) throw PlmException.forbidden()
         val plan = plan(scopeId, actor, parsed)
         val errors = (plan.errors + cycles(scopeId, plan)).sortedWith(ROW_ORDER)
-        return ImportPreview(scope.version, fileSha256, errors.isEmpty(), plan.summary(), plan.views(), errors)
+        return ImportPreview(scope.version, fileSha256, errors.isEmpty(), plan.summary(errors), plan.views(errors), errors)
     }
 
     /**
@@ -178,7 +178,6 @@ class PartBomBulkImportService(
         /** 품목 ID → 범위에 있는 그 품목의 EBOM. 파일이 바꾸지 않는 하위 BOM을 고정할 때 쓴다. */
         val existingBoms: Map<String, ExistingBom>,
     ) {
-        private val failedRows = errors.map { it.sheet to it.row }.toSet()
         private val bomsByParent = boms.associateBy { it.parent }
 
         /** 새 라인의 자품목이 최신 개정을 루트로 쓰는 EBOM을 가지면 그 BOM이다. */
@@ -190,7 +189,11 @@ class PartBomBulkImportService(
             return planned ?: PlannedBom(child, existing)
         }
 
-        fun views(): List<ImportRowView> {
+        /**
+         * [failures]가 가리키는 행은 뺀다. 순환은 계획을 세운 뒤에 찾으므로 미리보기는 순환까지 더한 최종 오류를 넘긴다.
+         */
+        fun views(failures: List<ImportError> = errors): List<ImportRowView> {
+            val failedRows = rowsOf(failures)
             val partViews = partRows.map { planned ->
                 val fields = planned.fields
                 view(
@@ -226,14 +229,23 @@ class PartBomBulkImportService(
             return ImportRowView(row.sheet.title, row.number, kind, named(before.filterKeys { it in changed }), named(after.filterKeys { it in changed }))
         }
 
-        /** 오류가 있는 행은 세지 않는다. */
-        fun summary(): ImportSummary {
-            val (partViews, lineViews) = views().partition { it.sheet == ImportSheet.PARTS.title }
-            val bomKinds = boms.filter { bom -> bom.lines.any { (it.row.sheet.title to it.row.number) !in failedRows } }.map {
-                if (it.isNew) ImportRowKind.NEW else if (it.changed) ImportRowKind.UPDATE else ImportRowKind.UNCHANGED
+        /** 오류가 있는 행은 세지 않는다. BOM도 남은 행만 보고 나눈다. */
+        fun summary(failures: List<ImportError> = errors): ImportSummary {
+            val failedRows = rowsOf(failures)
+            val (partViews, lineViews) = views(failures).partition { it.sheet == ImportSheet.PARTS.title }
+            val bomKinds = boms.mapNotNull { bom ->
+                val left = bom.lines.filter { (it.row.sheet.title to it.row.number) !in failedRows }
+                when {
+                    left.isEmpty() -> null
+                    bom.isNew -> ImportRowKind.NEW
+                    left.any { it.kind != ImportRowKind.UNCHANGED } -> ImportRowKind.UPDATE
+                    else -> ImportRowKind.UNCHANGED
+                }
             }
             return ImportSummary(count(partViews.map { it.kind }), count(bomKinds), count(lineViews.map { it.kind }))
         }
+
+        private fun rowsOf(failures: List<ImportError>) = failures.map { it.sheet to it.row }.toSet()
 
         private fun count(kinds: List<ImportRowKind>) = ImportCounts(
             kinds.count { it == ImportRowKind.NEW }, kinds.count { it == ImportRowKind.UPDATE }, kinds.count { it == ImportRowKind.UNCHANGED },

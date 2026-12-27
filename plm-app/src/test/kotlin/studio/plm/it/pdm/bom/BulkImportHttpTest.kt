@@ -420,4 +420,127 @@ class BulkImportHttpTest : PdmFixture() {
 
         assertThat(selects(30)).describedAs("미리보기, 반영").isEqualTo(selects(3))
     }
+
+    private fun positions(node: JsonNode) = node["rows"].map { "${it["sheet"].asText()}!${it["row"].asInt()}=${it["kind"].asText()}" }
+
+    @Test
+    fun `IMPORT-13 순환인 행은 오류에만 있고 신규 행과 요약에서 빠진다`() {
+        val root = part("ROOT")
+        bom(root, line(part("N"), 1))
+        val none = listOf(0, 0, 0)
+
+        val single = ImportWorkbook(bom = listOf(listOf("N", "ROOT", "2", "EA"))).bytes()
+        assertUnchanged {
+            val preview = preview(single).expect(200)
+            assertThat(preview["valid"].asBoolean()).isFalse()
+            assertThat(errors(preview)).containsExactly("BOM!2:자품번=COMPONENT_CYCLE")
+            assertThat(positions(preview)).isEmpty()
+            assertThat(summary(preview["summary"])).containsExactly(none, none, none)
+            assertThat(violations(commit(single).expect(409, "BOM_CYCLE"))).containsExactly("BOM!2:자품번=COMPONENT_CYCLE")
+        }
+
+        // 파일 안에서만 도는 새 품목은 품목 행만 남는다.
+        val inFile = ImportWorkbook(
+            parts = listOf(listOf("X", "새 품목", null, "EA"), listOf("Y", "새 품목", null, "EA")),
+            bom = listOf(listOf("X", "Y", "1", "EA"), listOf("Y", "X", "1", "EA")),
+        ).bytes()
+        assertUnchanged {
+            val preview = preview(inFile).expect(200)
+            assertThat(errors(preview)).containsExactly("BOM!2:자품번=COMPONENT_CYCLE", "BOM!3:자품번=COMPONENT_CYCLE")
+            assertThat(positions(preview)).containsExactly("품목!2=NEW", "품목!3=NEW")
+            assertThat(summary(preview["summary"])).containsExactly(listOf(2, 0, 0), none, none)
+            commit(inFile).expect(409, "BOM_CYCLE")
+        }
+    }
+
+    @Test
+    fun `IMPORT-14 순환과 섞인 정상 행만 세고 고친 파일은 같은 건수로 반영한다`() {
+        val (a, b, p) = listOf("A", "B", "P").map(::part)
+        val (q, r, u) = listOf("Q", "R", "U").map(::part)
+        val (v, y, z) = listOf("V", "Y", "Z").map(::part)
+        val pinned = bom(b)
+        val saved = bom(a, line(b, 3, pinned, "고정"))
+        revise("boms", pinned, mapOf("rootPartRevisionId" to b.rev))
+        revise("parts", b)
+        bom(p, line(q, 1))
+        bom(r, line(p, 1))
+        bom(u, line(q, 1))
+        bom(v, line(u, 1))
+        bom(y, line(z, 1))
+
+        val parts = listOf(listOf("N", "신규", null, "EA"), listOf("Q", "새 이름", null, "EA"), listOf("A", "이름 A", null, "EA"))
+        val bad = ImportWorkbook(
+            parts,
+            listOf(
+                listOf("B", "A", "1", "EA"), listOf("A", "B", "1.5", "EA"), listOf("A", "N", "1", "EA"), // 순환, 순환이 된 기존 라인, 신규
+                listOf("P", "Q", "1.5", "EA"), listOf("P", "R", "1", "EA"), // 불변, 순환
+                listOf("U", "V", "1", "EA"), listOf("U", "Q", "3", "EA"), // 순환, 변경
+                listOf("Z", "Y", "1", "EA"), listOf("Z", "N", "1", "EA"), // 새 BOM의 순환과 신규
+            ),
+        ).bytes()
+        val cycles = listOf(2, 3, 6, 7, 9).map { "BOM!$it:자품번=COMPONENT_CYCLE" }
+        // A와 U는 변경, P는 남은 행이 그대로라 불변, Z는 신규, 순환 행뿐인 B는 세지 않는다.
+        val counted = listOf(listOf(1, 1, 1), listOf(1, 2, 1), listOf(2, 1, 1))
+        assertUnchanged {
+            val preview = preview(bad).expect(200)
+            assertThat(preview["valid"].asBoolean()).isFalse()
+            assertThat(errors(preview)).isEqualTo(cycles)
+            assertThat(positions(preview))
+                .containsExactly("품목!2=NEW", "품목!3=UPDATE", "품목!4=UNCHANGED", "BOM!4=NEW", "BOM!5=UNCHANGED", "BOM!8=UPDATE", "BOM!10=NEW")
+            assertThat(summary(preview["summary"])).isEqualTo(counted)
+            val update = preview["rows"].single { it["sheet"].asText() == "BOM" && it["kind"].asText() == "UPDATE" }
+            assertThat(listOf(update["before"]["quantity"].asText(), update["after"]["quantity"].asText())).containsExactly("1.5", "3")
+            assertThat(violations(commit(bad).expect(400, "INVALID_INPUT"))).containsExactly("confirmUpdates=REQUIRED")
+            assertThat(violations(commit(bad, confirm = true).expect(409, "BOM_CYCLE"))).isEqualTo(cycles)
+        }
+
+        val fixed = ImportWorkbook(
+            parts, listOf(listOf("A", "N", "1", "EA"), listOf("P", "Q", "1.5", "EA"), listOf("U", "Q", "3", "EA"), listOf("Z", "N", "1", "EA")),
+        ).bytes()
+        val preview = preview(fixed).expect(200)
+        assertThat(preview["valid"].asBoolean()).isTrue()
+        assertThat(summary(preview["summary"])).isEqualTo(counted)
+        assertThat(summary(apply(fixed, confirm = true))).isEqualTo(counted)
+        val lines = detail("A")["lines"]
+        assertThat(lines[0]).isEqualTo(saved["lines"].single())
+        assertThat(lines[0]["childBomRevisionId"].asText()).isEqualTo(pinned.rev)
+        assertThat(lines.map { it["childPartNumber"].asText() }).containsExactly("B", "N")
+        assertThat(detail("U")["lines"].single()["quantity"].asText()).isEqualTo("3")
+    }
+
+    @Test
+    fun `IMPORT-15 다른 행 오류와 순환이 함께 있어도 남은 행으로 BOM을 나눈다`() {
+        val foreign = part("F", scope.editor2)
+        val child = part("C")
+        listOf("D", "E").forEach { part(it) }
+        val created = write(scope, "POST", "/boms", mapOf("rootPartId" to foreign.id, "rootPartRevisionId" to foreign.rev), scope.editor2, 201)
+        write(scope, "PUT", "/boms/${created.id}", mapOf("rootPartRevisionId" to foreign.rev, "lines" to listOf(line(child, 1))), scope.editor2)
+        val bytes = ImportWorkbook(
+            bom = listOf(listOf("F", "C", "1.5", "EA"), listOf("F", "E", "1", "EA"), listOf("D", "D", "1", "EA"), listOf("D", "NONE", "1", "EA"), listOf("D", "C", "1", "EA")),
+        ).bytes()
+
+        assertUnchanged {
+            val preview = preview(bytes).expect(200)
+            assertThat(errors(preview)).containsExactly("BOM!3:모품번=FORBIDDEN", "BOM!4:자품번=COMPONENT_CYCLE", "BOM!5:자품번=REFERENCE_NOT_FOUND")
+            assertThat(positions(preview)).containsExactly("BOM!2=UNCHANGED", "BOM!6=NEW")
+            assertThat(summary(preview["summary"])).containsExactly(listOf(0, 0, 0), listOf(1, 0, 1), listOf(1, 0, 1))
+            commit(bytes).expect(403, "FORBIDDEN")
+        }
+    }
+
+    @Test
+    fun `IMPORT-16 파일에 없는 기존 라인의 순환을 대신 알린 행도 빠진다`() {
+        val (a, b) = listOf("A", "B").map(::part)
+        listOf("N", "M").forEach { part(it) }
+        bom(a, line(b, 1))
+        val bytes = ImportWorkbook(bom = listOf(listOf("B", "A", "1", "EA"), listOf("A", "N", "1", "EA"), listOf("A", "M", "1", "EA"))).bytes()
+
+        assertUnchanged {
+            val preview = preview(bytes).expect(200)
+            assertThat(errors(preview)).containsExactly("BOM!2:자품번=COMPONENT_CYCLE", "BOM!3:자품번=COMPONENT_CYCLE")
+            assertThat(positions(preview)).containsExactly("BOM!4=NEW")
+            assertThat(summary(preview["summary"])).containsExactly(listOf(0, 0, 0), listOf(0, 1, 0), listOf(1, 0, 0))
+            commit(bytes).expect(409, "BOM_CYCLE")
+        }
+    }
 }

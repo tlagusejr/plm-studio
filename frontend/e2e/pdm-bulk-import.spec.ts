@@ -443,3 +443,64 @@ for (const width of [375, 1440]) {
     expect(await lines()).toEqual([['NUT-LATE', '3.5', '새 비고'], ['BOLT-LATE', '55', null], ['WASHER', '1', null]]);
   });
 }
+
+for (const width of [375, 1440]) {
+  test(`순환 행은 오류에만 보이고 고친 파일을 다시 고르면 같은 건수로 반영한다 ${width}`, async ({ page, request }) => {
+    const tracker = attachRuntimeErrorTracker(page);
+    const { id, read, part, bom, template } = await seed(request);
+    const root = await part('CYC-ROOT', '조립품');
+    const child = await part('CYC-N', '하위');
+    const target = await bom(root, [[child, '1', 3]]);
+    const before = await read<PdmScope>();
+    await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
+    await open(page, `/pdm/bom?scope=${id}&bom=${target.id}`);
+    await page.getByTestId('pdm-open-import-btn').click();
+    const input = page.getByTestId('pdm-import-file-input');
+    const summary = page.getByTestId('pdm-import-preview').getByRole('row');
+    const errors = page.getByTestId('pdm-import-errors');
+    const counts = async () => (await summary.allInnerTexts()).map((text) => text.trim().split(/\s+/).join(' '));
+    const shows = async (expected: string[]) => {
+      const shown = await counts();
+      expected.forEach((line) => expect(shown).toContain(line));
+    };
+
+    // 순환뿐인 파일은 신규도 변경도 없다.
+    await input.setInputFiles(fill(template, [], [['CYC-N', 'CYC-ROOT', 2, 'EA']]));
+    await page.getByTestId('pdm-import-preview-btn').click();
+    await expect(errors).toContainText('BOM 2행');
+    await shows(['품목 0 0 0', 'BOM 0 0 0', 'BOM 라인 0 0 0']);
+    await expect(page.getByTestId('pdm-import-additions')).toHaveCount(0);
+    await expect(page.getByTestId('pdm-import-commit-btn')).toBeDisabled();
+
+    // 정상 신규·변경이 섞이면 그 행만 남는다.
+    const parts = [['CYC-NEW', '새 부품', '', 'EA'], ['CYC-N', '새 하위', '', 'EA']];
+    await input.setInputFiles(fill(template, parts, [['CYC-N', 'CYC-ROOT', 2, 'EA'], ['CYC-N', 'CYC-NEW', 4, 'EA']]));
+    await page.getByTestId('pdm-import-preview-btn').click();
+    await expect(errors).toContainText('BOM 2행');
+    await shows(['품목 1 1 0', 'BOM 1 0 0', 'BOM 라인 1 0 0']);
+    await expect(page.getByTestId('pdm-import-additions')).toContainText('BOM 3행');
+    await expect(page.getByTestId('pdm-import-additions')).not.toContainText('BOM 2행');
+    await expect(page.getByTestId('pdm-import-updates')).toContainText('새 하위');
+    await expect(page.getByTestId('pdm-import-confirm')).toHaveCount(0);
+    await expect(page.getByTestId('pdm-import-commit-btn')).toBeDisabled();
+    await assertNoPageHorizontalOverflow(page);
+    expect((await read<PdmScope>()).scopeVersion).toBe(before.scopeVersion);
+
+    await input.setInputFiles(fill(template, parts, [['CYC-N', 'CYC-NEW', 4, 'EA']]));
+    await expect(page.getByTestId('pdm-import-preview')).toHaveCount(0);
+    await page.getByTestId('pdm-import-preview-btn').click();
+    await expect(page.getByTestId('pdm-import-additions')).toContainText('BOM 2행');
+    await expect(errors).toHaveCount(0);
+    await shows(['품목 1 1 0', 'BOM 1 0 0', 'BOM 라인 1 0 0']);
+    await page.getByTestId('pdm-import-confirm').check();
+    await page.getByTestId('pdm-import-commit-btn').click();
+    await expect(page.getByTestId('pdm-import-result')).toBeVisible();
+
+    expect((await read<PdmScope>()).scopeVersion).toBe(before.scopeVersion + 1);
+    expect((await read<{ item: BomDetail }>(`/boms/${target.id}`)).item.lines).toEqual(target.lines.map((line) => ({ ...line, childPartName: '새 하위' })));
+    const boms = (await read<PdmItemsResponse<{ id: string; rootPartNumber: string }>>('/boms')).items;
+    const created = boms.find((item) => item.rootPartNumber === 'CYC-N')!;
+    expect((await read<{ item: BomDetail }>(`/boms/${created.id}`)).item.lines.map((line) => [line.childPartNumber, line.quantity])).toEqual([['CYC-NEW', '4']]);
+    tracker.assertClean();
+  });
+}

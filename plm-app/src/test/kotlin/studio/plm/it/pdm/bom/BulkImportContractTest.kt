@@ -138,4 +138,26 @@ class BulkImportContractTest : PdmFixture() {
         preview(ImportWorkbook(row, partHeader = headers("품목").map { it.removeSuffix("*") }).bytes()).expect(200)
         assertThat(violation(ImportWorkbook(row, partHeader = headers("품목").reversed()).bytes())).isEqualTo("file" to "INVALID_FORMAT")
     }
+
+    @Test
+    fun `CONTRACT-04 순환을 포함한 오류 행은 문서대로 rows와 summary에서 빠진다`() {
+        listOf("ROOT", "N").forEach { write(scope, "POST", "/parts", mapOf("number" to it, "name" to it, "unit" to "EA"), status = 201) }
+        commit(workbook(bom = listOf(listOf("ROOT", "N", "1", "EA")))).expect(200)
+        scope.version++
+
+        assertThat(spec["paths"]["/pdm/scopes/{scopeId}/import/preview"]["post"]["description"].asText())
+            .contains("오류가 있는 행은 errors에만 있고 rows와 summary에서 빠진다. 순환과 소유자가 아닌 대상도 행 오류다.")
+        val body = preview(
+            workbook(
+                listOf(listOf("NEW", "신규", null, "EA"), listOf("BAD", "단위 없음", null, null)),
+                listOf(listOf("N", "ROOT", "2", "EA"), listOf("ROOT", "N", "1", "EA"), listOf("ROOT", "NEW", "1", "EA")),
+            ),
+        ).expect(200)
+        fun at(items: JsonNode) = items.map { it["sheet"].asText() to it["row"].asInt() }
+        assertThat(body["valid"].asBoolean()).isFalse()
+        assertThat(at(body["errors"])).containsExactly("품목" to 3, "BOM" to 2, "BOM" to 3)
+        assertThat(at(body["rows"])).containsExactly("품목" to 2, "BOM" to 4).doesNotContainAnyElementsOf(at(body["errors"]))
+        fun counts(created: Int, updated: Int) = mapOf("created" to created, "updated" to updated, "unchanged" to 0)
+        assertThat(body["summary"]).isEqualTo(mapper.valueToTree<JsonNode>(mapOf("parts" to counts(1, 0), "boms" to counts(0, 1), "lines" to counts(1, 0))))
+    }
 }
