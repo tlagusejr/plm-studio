@@ -116,7 +116,10 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
         return entries
     }
 
-    private class Relationship(val type: String, val path: String)
+    /** 폴더가 길고 연결이 많은 파일에서 연결마다 경로를 만들지 않도록, 쓰는 연결의 [path]만 푼다. */
+    private class Relationship(val type: String, private val folder: String, private val target: String) {
+        val path get() = resolve(folder, target)
+    }
 
     /** [source] 항목의 내부 연결. 외부 연결은 버린다. 빈 문자열은 패키지 자신이다. */
     private fun relationships(entries: Map<String, ByteArray>, source: String): Map<String, Relationship> {
@@ -130,23 +133,11 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
                     if (localName != "Relationship" || attributes.getValue("TargetMode") == "External") return
                     val id = attributes.getValue("Id") ?: throw unreadable()
                     val target = attributes.getValue("Target") ?: throw unreadable()
-                    found[id] = Relationship(attributes.getValue("Type").orEmpty(), resolve(folder, target))
+                    found[id] = Relationship(attributes.getValue("Type").orEmpty(), folder, target)
                 }
             },
         )
         return found
-    }
-
-    private fun resolve(folder: String, target: String): String {
-        val parts = ArrayDeque(if (target.startsWith("/") || folder.isEmpty()) emptyList() else folder.split('/'))
-        target.split('/').forEach { part ->
-            when (part) {
-                "", "." -> Unit
-                ".." -> parts.removeLastOrNull() ?: throw unreadable()
-                else -> parts.addLast(part)
-            }
-        }
-        return parts.joinToString("/")
     }
 
     private fun sheetPaths(entries: Map<String, ByteArray>, workbookPath: String): Map<ImportSheet, String> {
@@ -475,6 +466,18 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
         val REL_NAMESPACES = listOf(
             "http://schemas.openxmlformats.org/officeDocument/2006/relationships", "http://purl.oclc.org/ooxml/officeDocument/relationships",
         )
+
+        fun resolve(folder: String, target: String): String {
+            val parts = ArrayDeque(if (target.startsWith("/") || folder.isEmpty()) emptyList() else folder.split('/'))
+            target.split('/').forEach { part ->
+                when (part) {
+                    "", "." -> Unit
+                    ".." -> parts.removeLastOrNull() ?: throw unreadable()
+                    else -> parts.addLast(part)
+                }
+            }
+            return parts.joinToString("/")
+        }
 
         fun unreadable() = invalidFormat("엑셀(.xlsx) 파일을 읽을 수 없습니다. 암호나 손상이 없는지 확인하고 다시 저장해 올리세요.")
         fun invalidFormat(message: String) = PlmException.invalidInput(ViolationCode.INVALID_FORMAT, FIELD, message)

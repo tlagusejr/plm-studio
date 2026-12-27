@@ -139,6 +139,28 @@ class BulkImportXlsxParserTest {
     }
 
     @Test
+    fun `긴 폴더 아래의 많은 연결도 쓰는 것만 풀어 곧바로 읽는다`() {
+        val folder = "a/".repeat(30_000)
+        val relType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val packageRel = "http://schemas.openxmlformats.org/package/2006/relationships"
+        val sheets = listOf("품목", "BOM").withIndex().joinToString("") { (i, name) -> """<sheet name="$name" sheetId="${i + 1}" r:id="s${i + 1}"/>""" }
+        val used = (1..2).joinToString("") { """<Relationship Id="s$it" Type="$relType/worksheet" Target="/xl/worksheets/sheet$it.xml"/>""" }
+        val bytes = ImportWorkbook(
+            parts = listOf(part),
+            replace = mapOf(
+                "_rels/.rels" to """<Relationships xmlns="$packageRel"><Relationship Id="r1" Type="$relType/officeDocument" Target="${folder}w.xml"/></Relationships>""",
+                "${folder}w.xml" to """<workbook xmlns="${ImportWorkbook.MAIN}" xmlns:r="$relType"><sheets>$sheets</sheets></workbook>""",
+                "${folder}_rels/w.xml.rels" to
+                    """<Relationships xmlns="$packageRel">$used${(1..20_000).joinToString("") { """<Relationship Id="x$it" Target="b"/>""" }}</Relationships>""",
+            ),
+        ).bytes()
+
+        val parsed = assertTimeoutPreemptively(Duration.ofSeconds(10), ThrowingSupplier { parser.parse(bytes) })
+
+        assertThat(parsed.rows).hasSize(1)
+    }
+
+    @Test
     fun `서식 파일이 없거나 서식 순번이 목록 밖이면 숫자로 읽는다`() {
         val line = listOf("A", "B", number("2", style = 7), "EA")
         val styles = """<styleSheet xmlns="${ImportWorkbook.MAIN}"><cellXfs><xf numFmtId="14"/></cellXfs></styleSheet>"""
