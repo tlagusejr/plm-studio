@@ -92,9 +92,13 @@ export const GatesTab: React.FC<GatesTabProps> = ({
   const form = useProjectSave({ setError, reload: onReloadAll });
   const pendingCheck = useRef<{ showError: boolean } | null>(null);
 
-  const startForm = () => {
-    // 점검 결과는 보드에 반영하되 새 창의 오류는 해당 폼만 바꾼다.
+  // 직접 열거나 자동 복구한 창의 오류는 해당 폼만 바꾼다. 점검 결과는 보드에 그대로 반영한다.
+  const silencePendingCheckError = () => {
     if (pendingCheck.current) pendingCheck.current.showError = false;
+  };
+
+  const startForm = () => {
+    silencePendingCheckError();
     onDateDraftChange(null);
     form.startForm();
   };
@@ -122,6 +126,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     if (!gate || dueDateRestriction(gate)) {
       onDateDraftChange(null);
     } else if (!dueDateForm && !dateDraft.pending) {
+      silencePendingCheckError();
       setDueDateForm({ gate, baseVersion: dateDraft.baseVersion });
       setDueDate(dateDraft.dueDate);
       setError(dateDraft.conflict ?? null);
