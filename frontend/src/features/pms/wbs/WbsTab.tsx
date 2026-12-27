@@ -39,7 +39,8 @@ interface WbsTabProps {
   onRemoteVersionDetected: (version: number) => void;
   refreshingDetail?: boolean;
   visit?: ReturnType<typeof useWbsVisit>;
-  onReloadProject: () => Promise<void>;
+  /** afterWbsEdit: 편집 창을 닫으며 시작하는 조회. 실패해 이 탭이 사라지면 상위 페이지가 초점을 옮긴다. */
+  onReloadProject: (options?: { afterWbsEdit?: boolean }) => Promise<void>;
 }
 
 function parseIsoDay(iso: string): number {
@@ -196,20 +197,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     if (!visit.editing && (!scope || scope.isActive())) void visit.flush();
   }, [visit, scope]);
 
-  const saveOptions = {
-    setError,
-    reload: async () => {
-      // 직접 다시 저장하면 이전 보류분도 이번 상세 조회로 합친다.
-      visit.clear();
-      await (visit.reloadWbs ?? loadWbs)();
-      if (scope && !scope.isActive()) return;
-      if (visit.editing) visit.defer(onReloadProject);
-      else await onReloadProject();
-    },
+  const reloadAfterSave = async (afterWbsEdit: boolean) => {
+    // 직접 다시 저장하면 이전 보류분도 이번 상세 조회로 합친다.
+    visit.clear();
+    await (visit.reloadWbs ?? loadWbs)();
+    if (scope && !scope.isActive()) return;
+    if (visit.editing) visit.defer(() => onReloadProject({ afterWbsEdit: true }));
+    else await onReloadProject({ afterWbsEdit });
   };
   // 작업 창과 의존선 창은 함께 열리지 않으므로 하나를 같이 쓴다.
   const form = useProjectSave({
-    ...saveOptions,
+    reload: () => reloadAfterSave(true),
     setError: (next) => {
       // 앞선 저장의 재조회와 현재 작업의 오류를 분리한다.
       // 새 폼을 열지 않고 닫은 뒤 도착한 실패는 기존대로 탭에서 알린다.
@@ -217,7 +215,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       else setError(next);
     },
   });
-  const rowAction = useProjectSave(saveOptions);
+  const rowAction = useProjectSave({ setError, reload: () => reloadAfterSave(false) });
 
   const taskErrorNotice = useRef<HTMLDivElement>(null);
   const submittedInput = useRef<HTMLInputElement | null>(null);

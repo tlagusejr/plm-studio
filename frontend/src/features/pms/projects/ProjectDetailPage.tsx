@@ -38,6 +38,11 @@ const TAB_LABELS: Record<ProjectTabKey, string> = {
   tickets: '이슈 / 리스크',
 };
 
+interface ReloadOptions {
+  explicit?: boolean;
+  afterWbsEdit?: boolean;
+}
+
 export const ProjectDetailPage: React.FC = () => {
   const { id: projectId = '', tab: pathTab } = useParams<{ id: string; tab?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -71,6 +76,10 @@ export const ProjectDetailPage: React.FC = () => {
   const loadSeqRef = useRef(0);
   const activeAbortRef = useRef<(() => void) | null>(null);
   const pendingExplicitReloadRef = useRef(false);
+  // WBS 편집을 마치며 시작한 조회인지. 다른 조회가 대신 이어받아도 끝날 때까지 유지한다.
+  const afterWbsEditRef = useRef(false);
+  const focusLostRef = useRef(false);
+  const listLinkRef = useRef<HTMLAnchorElement>(null);
   const mountedVisitRef = useRef<number | null>(null);
   const loadedVersionRef = useRef<number | null>(null);
 
@@ -107,7 +116,7 @@ export const ProjectDetailPage: React.FC = () => {
   epochRef.current = sessionEpoch;
   projectIdRef.current = projectId;
 
-  const loadAll = useCallback(async (options?: { explicit?: boolean }) => {
+  const loadAll = useCallback(async (options?: ReloadOptions) => {
     if (!projectId) return;
     // Tabs also call this when a write completes; by then the user may have left this route, project, or session
     if (
@@ -122,7 +131,7 @@ export const ProjectDetailPage: React.FC = () => {
     // GatePdmTargets 등은 같은 프로젝트로 돌아온 뒤에도 이전 콜백을 직접 호출한다.
     const currentWbs = activeWbsRef.current;
     if (!options?.explicit && currentWbs.editing) {
-      currentWbs.defer(() => loadAll());
+      currentWbs.defer(() => loadAll({ afterWbsEdit: true }));
       await currentWbs.reloadWbs?.();
       return;
     }
@@ -130,6 +139,7 @@ export const ProjectDetailPage: React.FC = () => {
     if (options?.explicit) {
       pendingExplicitReloadRef.current = true;
     }
+    if (options?.afterWbsEdit) afterWbsEditRef.current = true;
 
     // Cancel any previous in-flight project detail load
     activeAbortRef.current?.();
@@ -161,6 +171,7 @@ export const ProjectDetailPage: React.FC = () => {
         plmApi.listGates(reqProjectId, ctx),
       ]);
       if (!isCurrent()) return;
+      afterWbsEditRef.current = false;
       loadedVersionRef.current = Math.min(proj.projectVersion, memRes.projectVersion, gateRes.projectVersion);
       setWbsWriteVersion(prev => prev !== null && prev > proj.projectVersion ? prev : null);
       // 늦게 끝난 선행 조회의 버전까지 기록한다. 거절 후 더 새 상세를 읽어야 잠금을 푼다.
@@ -188,6 +199,8 @@ export const ProjectDetailPage: React.FC = () => {
       if (isAbortError(err) || !isCurrent()) return;
       loadedVersionRef.current = null;
       pendingExplicitReloadRef.current = false;
+      focusLostRef.current = afterWbsEditRef.current && document.activeElement !== document.body;
+      afterWbsEditRef.current = false;
       setProject(null);
       setMembers([]);
       setMembersVersion(null);
@@ -204,7 +217,7 @@ export const ProjectDetailPage: React.FC = () => {
 
   // Every tab reports a completed write here so all snapshots move to the new version together
   const reloadAll = useCallback(
-    async (options?: { explicit?: boolean }) => {
+    async (options?: ReloadOptions) => {
       await loadAll(options);
       await refreshProjects();
     },
@@ -217,6 +230,8 @@ export const ProjectDetailPage: React.FC = () => {
     setDateAccess({ version: -1 });
     loadedVersionRef.current = null;
     pendingExplicitReloadRef.current = false;
+    afterWbsEditRef.current = false;
+    focusLostRef.current = false;
     setProject(null);
     setMembers([]);
     setMembersVersion(null);
@@ -257,6 +272,14 @@ export const ProjectDetailPage: React.FC = () => {
       activeAbortRef.current = null;
     };
   }, [loadAll, reloadAll, sessionEpoch, projectId, activeVisitId, wbsVisit]);
+
+  // 오류 화면으로 바뀌며 초점을 둔 요소가 사라졌을 때만 옮긴다. 열려 있던 창이 배경 잠금을 푼 뒤여야 하므로 layout 효과로 바꾸지 않는다.
+  useEffect(() => {
+    if (!error || project) return;
+    const lost = focusLostRef.current;
+    focusLostRef.current = false;
+    if (lost && activeTab === 'wbs' && document.activeElement === document.body) listLinkRef.current?.focus();
+  }, [error, project, activeTab]);
 
   const writeSyncScope = useMemo<ProjectWriteSyncScope>(
     () => ({
@@ -303,7 +326,7 @@ export const ProjectDetailPage: React.FC = () => {
   if (error && !project) {
     return (
       <div className="space-y-4" data-testid="project-detail-error">
-        <Link to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
+        <Link ref={listLinkRef} to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           프로젝트 목록으로 돌아가기
         </Link>
