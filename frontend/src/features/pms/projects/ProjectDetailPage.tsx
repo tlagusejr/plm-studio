@@ -22,7 +22,7 @@ import {
 import { DeliverablesTab } from '../deliverables/DeliverablesTab';
 import { GatesTab, type GateDateDraft } from '../gates/GatesTab';
 import { TicketsPanel } from '../tickets/TicketsPanel';
-import { useWbsVisit } from '../wbs/useWbsVisit';
+import { useVanishedFocus, useWbsVisit } from '../wbs/useWbsVisit';
 import { WbsTab } from '../wbs/WbsTab';
 import { OverviewTab } from './OverviewTab';
 
@@ -290,6 +290,11 @@ export const ProjectDetailPage: React.FC = () => {
     if (lost && activeTab === 'wbs' && document.activeElement === document.body) listLinkRef.current?.focus();
   }, [error, project, activeTab]);
 
+  // 저장 직후의 새 버전 안내는 상세를 읽으면 저절로 사라진다.
+  const headerFocusWatch = useVanishedFocus(() => {
+    if (activeTab === 'wbs') wbsTabRef.current?.focus();
+  });
+
   const writeSyncScope = useMemo<ProjectWriteSyncScope>(
     () => ({
       projectId,
@@ -365,7 +370,7 @@ export const ProjectDetailPage: React.FC = () => {
     <ProjectWriteSyncContext.Provider value={writeSyncScope}>
       <div className="space-y-5" data-testid="project-detail-page">
       {/* Header */}
-      <div className="border-b border-[#e0e0e0] pb-4 space-y-3">
+      <div className="border-b border-[#e0e0e0] pb-4 space-y-3" {...headerFocusWatch}>
         <Link to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           프로젝트 목록

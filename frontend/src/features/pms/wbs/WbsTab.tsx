@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -18,9 +18,12 @@ import { useMemberChoices, useScopedQuery } from '../../../hooks';
 import { useProjectWriteSyncScope } from '../common/projectWriteSync';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
-import { useWbsVisit } from './useWbsVisit';
+import { useVanishedFocus, useWbsVisit } from './useWbsVisit';
 
 const ROW_HEIGHT = 44;
+// 조회 중에는 disabled 대신 aria-disabled로 막아 초점을 지킨다. 모양은 공용 버튼의 disabled와 같다.
+const BLOCKED_STYLE =
+  'aria-disabled:bg-[#e0e0e0] aria-disabled:text-[#525252] aria-disabled:border-[#c6c6c6] aria-disabled:cursor-not-allowed';
 
 interface VisibleWbsRow {
   task: Task;
@@ -227,25 +230,16 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const taskErrorNotice = useRef<HTMLDivElement>(null);
   const submittedInput = useRef<HTMLInputElement | null>(null);
-  const rowActions = useRef(new Map<string, HTMLButtonElement>());
+  const tabRef = useRef<HTMLDivElement>(null);
   const returnAction = useRef<string | null>(null);
   const overdueFilter = useRef<HTMLInputElement>(null);
   const wasTaskOpen = useRef(false);
   const restoreFocus = useRef<'pending' | 'filter' | null>(null);
-  const trackRowAction = useCallback((button: HTMLButtonElement | null) => {
-    const key = button?.dataset.wbsAction;
-    if (!button || !key) return;
-    const actions = rowActions.current;
-    actions.set(key, button);
-    return () => {
-      // 재조회 직전에 Tab으로 다른 행이나 동작으로 옮겼다면 그 위치가 우선이다.
-      if (document.activeElement === button) {
-        returnAction.current = key;
-        restoreFocus.current = 'pending';
-      }
-      actions.delete(key);
-    };
-  }, []);
+  const focusWatch = useVanishedFocus((element) => {
+    // 행의 동작은 재조회 뒤 같은 동작으로 돌아가고, 오류 안내나 도구 모음의 버튼은 필터가 대신한다.
+    returnAction.current = element.dataset.wbsAction ?? null;
+    restoreFocus.current = 'pending';
+  });
   const closeTaskModal = () => {
     setWaitingTaskId(null);
     setTaskModalOpen(false);
@@ -302,7 +296,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     const active = document.activeElement;
     const waitingOnFilter = restoreFocus.current === 'filter' && active === filter;
     restoreFocus.current = null;
-    const trigger = returnAction.current ? rowActions.current.get(returnAction.current) : null;
+    const trigger = returnAction.current
+      ? tabRef.current?.querySelector<HTMLButtonElement>(`[data-wbs-action="${returnAction.current}"]`)
+      : null;
     // 공용 창이 원래 버튼으로 돌려놓은 경우에도 화면 가장자리에 여유를 둔다.
     if (active !== document.body && active !== trigger && !waitingOnFilter) return;
     if (loading) {
@@ -595,7 +591,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const isMemberOnlyEdit = Boolean(editingTask && !isPm && isMember);
 
   return (
-    <div className="space-y-4" data-testid="wbs-tab">
+    <div ref={tabRef} className="space-y-4" data-testid="wbs-tab" {...focusWatch}>
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-[#f4f4f4] border border-[#e0e0e0] px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -630,9 +626,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={refreshingDetail}
+                aria-disabled={refreshingDetail}
+                className={BLOCKED_STYLE}
                 data-testid="open-add-dependency-btn"
                 onClick={() => {
+                  if (refreshingDetail) return;
                   setDepBaseVersion(snapshotVersion());
                   form.startForm();
                   setDepModalOpen(true);
@@ -722,7 +720,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           <button
                             type="button"
                             aria-label={isCollapsed ? `${task.title} 펼치기` : `${task.title} 접기`}
-                            ref={trackRowAction}
                             data-wbs-action={`toggle-${task.id}`}
                             data-testid={`wbs-toggle-${task.id}`}
                             onClick={() => toggleCollapse(task.id)}
@@ -762,7 +759,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           <button
                             type="button"
                             aria-label={`${task.title} 수정`}
-                            ref={trackRowAction}
                             data-wbs-action={`edit-${task.id}`}
                             data-testid={`wbs-edit-${task.id}`}
                             onClick={() => openEditTask(task)}
@@ -776,7 +772,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                             <button
                               type="button"
                               aria-label={`${task.title} 하위 작업 추가`}
-                              ref={trackRowAction}
                               data-wbs-action={`child-${task.id}`}
                               data-testid={`wbs-add-child-${task.id}`}
                               aria-disabled={refreshingDetail}
@@ -788,7 +783,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                             <button
                               type="button"
                               aria-label={`${task.title} 삭제`}
-                              ref={trackRowAction}
                               data-wbs-action={`delete-${task.id}`}
                               data-testid={`wbs-delete-${task.id}`}
                               aria-disabled={refreshingDetail || rowAction.saving}
@@ -958,10 +952,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={refreshingDetail || rowAction.saving}
+                          aria-disabled={refreshingDetail || rowAction.saving}
+                          disabled={rowAction.saving}
+                          data-wbs-action={`dep-${dep.id}`}
                           data-testid={`wbs-delete-dep-${dep.id}`}
-                          onClick={() => void handleDeleteDependency(dep)}
-                          className="text-[#da1e28]"
+                          onClick={() => !refreshingDetail && void handleDeleteDependency(dep)}
+                          className={`text-[#da1e28] ${BLOCKED_STYLE}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           연결 삭제
