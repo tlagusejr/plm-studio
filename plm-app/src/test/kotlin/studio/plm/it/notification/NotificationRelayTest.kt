@@ -23,8 +23,11 @@ import studio.plm.core.notification.NotificationDelivery
 import studio.plm.core.user.UserService
 import studio.plm.it.pdm.PdmIntegrationTest
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -258,6 +261,30 @@ class NotificationRelayTest : NotificationFixture() {
     @Test
     fun `다음 회차가 전달한 뒤 앞 회차가 돌아와도 한 건이다`() = late().earlierAttemptAfterTakeover()
 
+    @Test
+    fun `복구한 뒤 같은 첫 번째 선점에 이전 작업자의 오류를 적지 않는다`() = late().lateResultAfterRecovery(attempt = 1, stored = false, failing = true)
+
+    @Test
+    fun `복구한 뒤 같은 다섯 번째 선점을 이전 작업자의 오류로 멈추지 않는다`() = late().lateResultAfterRecovery(attempt = 5, stored = false, failing = true)
+
+    @Test
+    fun `알림을 추가하기 전에 멈춘 이전 작업자가 복구 뒤 같은 다섯 번째 선점을 지우지 않는다`() = late().lateResultAfterRecovery(attempt = 5, stored = false, failing = false)
+
+    @Test
+    fun `알림을 추가한 뒤 멈춘 이전 작업자가 복구 뒤 같은 다섯 번째 선점을 지우지 않는다`() = late().lateResultAfterRecovery(attempt = 5, stored = true, failing = false)
+
+    @Test
+    fun `복구 전에 읽은 네 번째 행으로 새 네 번째 선점을 만기 전에 가져가지 않는다`() = late().staleRetryRowAfterRecovery()
+
+    @Test
+    fun `복구 전에 읽은 만기 행으로 새 다섯 번째 선점을 중단 처리하지 않는다`() = late().staleExpiredRowAfterRecovery()
+
+    @Test
+    fun `복구한 알림을 실제 작업자가 전달하고 읽은 뒤 이전 작업자가 돌아와도 읽은 시각을 유지한다`() = late().lateResultAfterRecoveredRead()
+
+    @Test
+    fun `시계가 나노초까지 재도 자기 선점을 알아보고 오류를 남기고 전달한다`() = late().nanosecondClock()
+
     private fun late() = LateRelayCheck(this, dataSource, channel)
 
     private fun time(value: Any?): LocalDateTime = if (value is LocalDateTime) value else (value as java.sql.Timestamp).toLocalDateTime()
@@ -272,7 +299,10 @@ class NotificationRelayTest : NotificationFixture() {
 internal class LateRelayCheck(private val t: NotificationFixture, private val source: DataSource, private val channel: NotificationChannel) {
     private val later get() = t.now().plusSeconds(3600)
 
-    private fun session(channel: NotificationChannel = this.channel) = RelaySession(source, channel, t.clock)
+    /** 새로 만드는 작업자의 시계. 앱의 시험 시계는 멈춰 있으므로 [dueInTime]에서만 앞으로 보낸다. */
+    private var clock: Clock = t.clock
+
+    private fun session(channel: NotificationChannel = this.channel) = RelaySession(source, channel, clock)
 
     fun fifthAttemptInTime() {
         val me = t.login()
@@ -329,13 +359,182 @@ internal class LateRelayCheck(private val t: NotificationFixture, private val so
         assertDeliveredOnce(me, n)
     }
 
-    private fun due(n: NotificationDelivery): RelaySession.DueRow = requireNotNull(
-        t.tx.execute {
-            it.setRollbackOnly()
-            t.pullForward(n.scopeId)
-            session().findDue().single { row -> row.id == n.id }
-        },
-    )
+    /**
+     * 이전 회차의 A가 멈춘 사이 실패로 끝난 행을 되돌리고, 새 작업자 B가 같은 [attempt]회를 선점한 뒤 A가 돌아온다.
+     * A의 결과는 B의 선점을 바꾸지 않고 B가 한 번 전달한다.
+     */
+    fun lateResultAfterRecovery(attempt: Int, stored: Boolean, failing: Boolean) {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later, attempts = attempt - 1) }
+        holding(dueInTime(n), stored, failing) { returnA ->
+            val old = nextAttemptAt(n)
+            exhaustAndRestore(n)
+            failTimes(n, attempt - 1)
+            holding(dueInTime(n)) { returnB ->
+                val current = t.outboxRow(n.scopeId)
+                assertThat(current).containsEntry("status", "PENDING").containsEntry("attempts", attempt)
+                assertThat(nextAttemptAt(n)).isAfter(old)
+                returnA()
+                assertUndelivered(me, n, current)
+                returnB()
+                assertDeliveredOnce(me, n)
+            }
+        }
+        assertDeliveredOnce(me, n)
+    }
+
+    /** 네 번을 쓴 만기 행을 읽고 멈춘 작업자가 복구 뒤의 새 네 번째 선점을 빼앗아 30분 간격을 없애지 않는다. */
+    fun staleRetryRowAfterRecovery() {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later, attempts = 3) }
+        failTimes(n, 1)
+        staleRowAfterRecovery(me, n, attempt = 4)
+    }
+
+    /** 다섯 번을 쓴 만기 행을 읽고 멈춘 작업자가 복구 뒤의 새 다섯 번째 시도를 중단된 것으로 판정하지 않는다. */
+    fun staleExpiredRowAfterRecovery() {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later, attempts = 4) }
+        // 읽으면서 시계를 보낸 뒤에 작업자를 만든다.
+        val row = dueInTime(n)
+        assertThat(session().claim(row)).isEqualTo(5)
+        staleRowAfterRecovery(me, n, attempt = 5)
+    }
+
+    private fun staleRowAfterRecovery(me: String, n: NotificationDelivery, attempt: Int) {
+        val stale = dueInTime(n)
+        assertThat(stale.attempts).isEqualTo(attempt)
+        exhaustAndRestore(n)
+        failTimes(n, attempt - 1)
+        holding(dueInTime(n)) { returnB ->
+            val current = t.outboxRow(n.scopeId)
+            assertThat(current).containsEntry("status", "PENDING").containsEntry("attempts", attempt)
+            assertThat(nextAttemptAt(n)).isAfter(stale.nextAttemptAt)
+            session().process(stale)
+            assertUndelivered(me, n, current)
+            returnB()
+        }
+        assertDeliveredOnce(me, n)
+    }
+
+    /** DB는 마이크로초까지만 저장한다. 더 잘게 재는 시계에서도 저장한 값과 비교한 값이 같아야 한다. */
+    fun nanosecondClock() {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later) }
+        clock = Clock.fixed(t.now().plusNanos(999), ZoneOffset.UTC)
+        failTimes(n, 1) { due(it) }
+        assertThat(t.outboxRow(n.scopeId)).containsEntry("status", "PENDING").containsEntry("attempts", 1).containsEntry("last_error", "IllegalStateException")
+        session().process(due(n))
+        assertDeliveredOnce(me, n)
+    }
+
+    /** 배경의 실제 작업자가 복구한 행을 전달한 경우. */
+    fun lateResultAfterRecoveredRead() {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later, attempts = 4) }
+        fun readAt() = t.jdbc.queryForObject("select read_at from core_notification where id = ?", LocalDateTime::class.java, n.id)
+        holding(dueInTime(n)) { returnA ->
+            exhaust(n)
+            restore(n, t.now())
+            assertThat(t.sent(n.scopeId)).hasSize(1)
+            assertDeliveredOnce(me, n)
+            t.call("POST", "/notifications/${n.id}/read", me).expect(204)
+            val first = readAt()
+            assertThat(first).isNotNull()
+            returnA()
+            assertThat(t.waiting(n.scopeId)).isZero()
+            assertThat(t.delivered(n.scopeId)).isEqualTo(1)
+            assertThat(readAt()).isEqualTo(first)
+            assertThat(t.call("GET", "/notifications/unread-count", me).expect(200)["count"].asInt()).isZero()
+        }
+    }
+
+    private fun failTimes(n: NotificationDelivery, times: Int, read: (NotificationDelivery) -> RelaySession.DueRow = ::dueInTime) {
+        val broken = object : NotificationChannel {
+            override fun deliver(notification: NotificationDelivery, jdbc: JdbcOperations) = throw IllegalStateException("합성 실패")
+        }
+        repeat(times) {
+            val row = read(n)
+            session(broken).process(row)
+        }
+    }
+
+    /** 남은 횟수를 모두 실패로 쓴다. 이미 다섯 번을 쓴 행은 중단으로 끝난다. */
+    private fun exhaust(n: NotificationDelivery) {
+        failTimes(n, maxOf(1, 5 - t.outboxRow(n.scopeId)["attempts"] as Int))
+        assertThat(t.outboxRow(n.scopeId)).containsEntry("status", "FAILED").containsEntry("attempts", 5)
+    }
+
+    /** 새 작업자의 시각으로 되돌린다. 멈춰 있는 앱 시계로는 아직 때가 되지 않아 배경 작업자가 끼어들지 않는다. */
+    private fun exhaustAndRestore(n: NotificationDelivery) {
+        exhaust(n)
+        restore(n, clock.instant())
+    }
+
+    /** 운영 안내의 복구 SQL과 같다. 시각만 `UTC_TIMESTAMP(6)` 대신 시험 시계로 넣는다. */
+    private fun restore(n: NotificationDelivery, at: Instant) = assertThat(
+        t.jdbc.update("update core_notification_outbox set status = 'PENDING', attempts = 0, next_attempt_at = ? where status = 'FAILED' and id = ?", t.utc(at), n.id),
+    ).isEqualTo(1)
+
+    private fun nextAttemptAt(n: NotificationDelivery): LocalDateTime =
+        requireNotNull(t.jdbc.queryForObject("select next_attempt_at from core_notification_outbox where id = ?", LocalDateTime::class.java, n.id))
+
+    /**
+     * 때가 된 행을 읽은 결과. 시각을 앞당겨 읽는 트랜잭션은 되돌리므로 다음 시각은 실제로 저장된 값으로 채운다.
+     * 실제로 때가 됐을 때 작업자가 읽는 값과 같다.
+     */
+    private fun due(n: NotificationDelivery): RelaySession.DueRow {
+        val stored = nextAttemptAt(n)
+        return requireNotNull(
+            t.tx.execute {
+                it.setRollbackOnly()
+                t.pullForward(n.scopeId)
+                session().findDue().single { row -> row.id == n.id }
+            },
+        ).copy(nextAttemptAt = stored)
+    }
+
+    /** 저장된 다음 시각이 될 때까지 실제 재시도 간격만큼 시계를 보낸 뒤 읽는다. */
+    private fun dueInTime(n: NotificationDelivery): RelaySession.DueRow {
+        clock = Clock.fixed(maxOf(clock.instant(), nextAttemptAt(n).toInstant(ZoneOffset.UTC)), ZoneOffset.UTC)
+        return due(n)
+    }
+
+    /**
+     * 작업자가 [row]를 선점하고 채널에서 멈춘 동안 [block]을 실행한다. 넘겨받은 함수를 부르면 작업자를 돌려보내고 끝날 때까지 기다린다.
+     * [failing]이면 돌아온 작업자가 전달에 실패한다.
+     */
+    private fun holding(row: RelaySession.DueRow, stored: Boolean = false, failing: Boolean = false, block: (finish: () -> Unit) -> Unit) {
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val stalled = object : NotificationChannel {
+            override fun deliver(notification: NotificationDelivery, jdbc: JdbcOperations) {
+                if (stored) channel.deliver(notification, jdbc)
+                entered.countDown()
+                check(resume.await(60, TimeUnit.SECONDS)) { "돌아올 신호를 받지 못했습니다." }
+                if (failing) throw UnsupportedOperationException("늦은 합성 실패")
+                if (!stored) channel.deliver(notification, jdbc)
+            }
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val session = session(stalled)
+            val worker = pool.submit { session.process(row) }
+            fun finish() {
+                resume.countDown()
+                worker.get(20, TimeUnit.SECONDS)
+            }
+            try {
+                check(entered.await(20, TimeUnit.SECONDS)) { "전달을 시작하지 않았습니다." }
+                block(::finish)
+            } finally {
+                resume.countDown()
+            }
+            finish()
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 
     /** A가 [row]를 선점하고 멈춘 동안 [block]을 실행한 뒤, A를 돌려보내 끝날 때까지 기다린다. */
     private fun <T> whileStalled(row: RelaySession.DueRow, stored: Boolean, block: () -> T): T {

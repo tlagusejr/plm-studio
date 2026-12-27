@@ -191,6 +191,30 @@ class MysqlNotificationTest : NotificationFixture() {
     @Test
     fun mysqlEarlierWorkerReturningAfterTakeoverDeliversOnce() = late().earlierAttemptAfterTakeover()
 
+    @Test
+    fun mysqlOldErrorDoesNotOverwriteRecoveredFirstClaim() = late().lateResultAfterRecovery(attempt = 1, stored = false, failing = true)
+
+    @Test
+    fun mysqlOldErrorDoesNotFailRecoveredFifthClaim() = late().lateResultAfterRecovery(attempt = 5, stored = false, failing = true)
+
+    @Test
+    fun mysqlOldWorkerStalledBeforeInsertDoesNotDeleteRecoveredFifthClaim() = late().lateResultAfterRecovery(attempt = 5, stored = false, failing = false)
+
+    @Test
+    fun mysqlOldWorkerStalledAfterInsertDoesNotDeleteRecoveredFifthClaim() = late().lateResultAfterRecovery(attempt = 5, stored = true, failing = false)
+
+    @Test
+    fun mysqlStaleRetryRowDoesNotTakeRecoveredFourthClaimEarly() = late().staleRetryRowAfterRecovery()
+
+    @Test
+    fun mysqlStaleExpiredRowDoesNotInterruptRecoveredFifthClaim() = late().staleExpiredRowAfterRecovery()
+
+    @Test
+    fun mysqlOldWorkerReturningAfterRecoveredReadKeepsReadTime() = late().lateResultAfterRecoveredRead()
+
+    @Test
+    fun mysqlNanosecondClockStillMatchesStoredClaim() = late().nanosecondClock()
+
     private fun late() = LateRelayCheck(this, dataSource, channel)
 
     private fun session(channel: NotificationChannel = this.channel) = RelaySession(dataSource, channel, clock)

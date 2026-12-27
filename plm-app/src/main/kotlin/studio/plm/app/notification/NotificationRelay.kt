@@ -30,6 +30,7 @@ import kotlin.concurrent.thread
  * 대기 행을 알림으로 옮기는 작업자. 서버마다 스레드 하나와 전용 DB 연결 하나를 쓴다.
  *
  * 업무용 풀을 쓰지 않으므로 풀이 가득 차도 서로 기다리지 않는다. 여러 서버가 같은 행을 읽어도 횟수를 먼저 올린 쪽만 처리한다.
+ * 운영자가 횟수를 0으로 되돌리면 같은 횟수가 다시 나오므로, 선점은 횟수와 그때 저장한 다음 시각을 함께 대조해 구분한다.
  * 로그와 `last_error`에는 오류 종류와 대기 행 ID만 남긴다.
  */
 @Component
@@ -102,7 +103,8 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
     private val jdbc = JdbcTemplate(source)
     private val tx = TransactionTemplate(DataSourceTransactionManager(source))
 
-    data class DueRow(val notification: NotificationDelivery, val attempts: Int) {
+    /** 읽은 대기 행. [nextAttemptAt]은 저장된 UTC 값 그대로다. 없으면 선점하거나 종결하기 직전에 저장된 값을 읽는다. */
+    data class DueRow(val notification: NotificationDelivery, val attempts: Int, val nextAttemptAt: LocalDateTime? = null) {
         val id get() = notification.id
     }
 
@@ -120,7 +122,7 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
 
     fun findDue(): List<DueRow> = jdbc.query(
         """
-        select id, recipient_id, event_key, category, title, message, target_module, target_type, target_id, scope_id, created_at, attempts
+        select id, recipient_id, event_key, category, title, message, target_module, target_type, target_id, scope_id, created_at, attempts, next_attempt_at
         from core_notification_outbox where status = ? and next_attempt_at <= ? order by next_attempt_at, id limit $BATCH_SIZE
         """.trimIndent(),
         { rs, _ -> rs.toRow() },
@@ -130,14 +132,15 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
     fun process(row: DueRow) {
         if (row.attempts >= MAX_ATTEMPTS) {
             // 마지막 시도 중에 서버가 멈췄다.
-            fail(row.id, row.attempts, INTERRUPTED)
+            fail(row.id, row.attempts, storedNextAttempt(row) ?: return, INTERRUPTED)
             return
         }
-        val attempt = claim(row) ?: return
+        val until = nextAttemptAfter(row.attempts + 1)
+        val attempt = claim(row, until) ?: return
         try {
             tx.executeWithoutResult {
                 channel.deliver(row.notification, jdbc)
-                if (!remove(row.id, attempt)) {
+                if (!remove(row.id, attempt, until)) {
                     it.setRollbackOnly()
                     log.info("다른 작업자가 넘겨받아 전달을 취소했습니다. outboxId={} attempt={}", row.id, attempt)
                 }
@@ -145,10 +148,10 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
         } catch (e: Exception) {
             val error = e.javaClass.simpleName.take(MAX_ERROR)
             if (attempt >= MAX_ATTEMPTS) {
-                fail(row.id, attempt, error)
+                fail(row.id, attempt, until, error)
             } else {
                 log.warn("알림을 전달하지 못해 다시 시도합니다. outboxId={} attempt={} error={}", row.id, attempt, error)
-                jdbc.update("update core_notification_outbox set last_error = ? where id = ? and status = ? and attempts = ?", error, row.id, PENDING, attempt)
+                jdbc.update("update core_notification_outbox set last_error = ? where $SAME_CLAIM", error, row.id, PENDING, attempt, until)
             }
         }
     }
@@ -157,29 +160,41 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
      * 횟수와 다음 시각을 먼저 저장해 선점한다. 다른 서버가 먼저 가져갔으면 null이다.
      *
      * 처리하다 서버가 꺼져도 횟수가 남고, 다음 시각이 지나면 어느 서버든 다시 처리한다.
+     * 읽은 뒤 행이 바뀌었으면 횟수가 같아도 가져가지 않는다. [until]은 이 선점을 구분하는 값이기도 하다.
      */
-    fun claim(row: DueRow): Int? {
+    fun claim(row: DueRow, until: LocalDateTime = nextAttemptAfter(row.attempts + 1)): Int? {
         val attempt = row.attempts + 1
+        val seen = storedNextAttempt(row) ?: return null
         val claimed = jdbc.update(
-            "update core_notification_outbox set attempts = ?, next_attempt_at = ? where id = ? and status = ? and attempts = ?",
-            attempt, utc(clock.nowUtc() + RETRY_DELAYS[minOf(attempt, RETRY_DELAYS.size) - 1]), row.id, PENDING, row.attempts,
+            "update core_notification_outbox set attempts = ?, next_attempt_at = ? where $SAME_CLAIM",
+            attempt, until, row.id, PENDING, row.attempts, seen,
         )
         return attempt.takeIf { claimed == 1 }
     }
+
+    /** 읽을 때 본 다음 시각. 함께 읽지 않은 행이면 지금 저장된 값을 읽고, 그 횟수의 대기 행이 없으면 null이다. */
+    private fun storedNextAttempt(row: DueRow): LocalDateTime? = row.nextAttemptAt ?: jdbc.query(
+        "select next_attempt_at from core_notification_outbox where id = ? and status = ? and attempts = ?",
+        { rs, _ -> rs.getObject("next_attempt_at", LocalDateTime::class.java) },
+        row.id, PENDING, row.attempts,
+    ).singleOrNull()
+
+    /** [attempt]번째 시도가 끝나지 않았을 때 다시 처리할 시각. DATETIME(6)에 그대로 들어가도록 마이크로초까지만 쓴다. */
+    private fun nextAttemptAfter(attempt: Int): LocalDateTime = utc(clock.nowUtc() + RETRY_DELAYS[minOf(attempt, RETRY_DELAYS.size) - 1])
 
     /**
      * 아직 내 선점일 때만 대기 행을 지운다. 늦게 돌아온 사이 다른 작업자가 다시 선점했거나 실패로 남겼으면 false다.
      *
      * 행이 이미 없으면 다른 작업자가 전달까지 커밋한 것이다. 이때 내 알림 추가는 중복으로 걸러져 되돌릴 것이 없다.
      */
-    private fun remove(id: String, attempt: Int): Boolean =
-        jdbc.update("delete from core_notification_outbox where id = ? and status = ? and attempts = ?", id, PENDING, attempt) == 1 ||
+    private fun remove(id: String, attempt: Int, until: LocalDateTime): Boolean =
+        jdbc.update("delete from core_notification_outbox where $SAME_CLAIM", id, PENDING, attempt, until) == 1 ||
             jdbc.queryForObject("select count(*) from core_notification_outbox where id = ?", Int::class.java, id) == 0
 
-    private fun fail(id: String, attempts: Int, error: String) {
+    private fun fail(id: String, attempts: Int, nextAttemptAt: LocalDateTime, error: String) {
         val failed = jdbc.update(
-            "update core_notification_outbox set status = ?, last_error = ? where id = ? and status = ? and attempts = ?",
-            FAILED, error, id, PENDING, attempts,
+            "update core_notification_outbox set status = ?, last_error = ? where $SAME_CLAIM",
+            FAILED, error, id, PENDING, attempts, nextAttemptAt,
         )
         if (failed == 1) log.error("알림 전달을 {}회 실패해 멈췄습니다. outboxId={} error={}", attempts, id, error)
     }
@@ -199,6 +214,7 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
             createdAt = getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC),
         ),
         getInt("attempts"),
+        getObject("next_attempt_at", LocalDateTime::class.java),
     )
 
     private fun utc(at: Instant) = LocalDateTime.ofInstant(at, ZoneOffset.UTC)
@@ -208,6 +224,9 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
         const val MAX_ATTEMPTS = 5
         const val INTERRUPTED = "INTERRUPTED"
         private const val MAX_ERROR = 64
+
+        /** 읽었거나 선점한 그 행인지 확인하는 조건. 값은 id, PENDING, 횟수, 다음 시각 순이다. */
+        private const val SAME_CLAIM = "id = ? and status = ? and attempts = ? and next_attempt_at = ?"
 
         /** 1~4번째 시도가 실패한 뒤의 간격. 마지막 시도는 중단됐는지 판정할 때까지 가장 긴 간격을 둔다. */
         val RETRY_DELAYS: List<Duration> = listOf(Duration.ofSeconds(10), Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(30))
