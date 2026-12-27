@@ -543,4 +543,84 @@ class BulkImportHttpTest : PdmFixture() {
             commit(bytes).expect(409, "BOM_CYCLE")
         }
     }
+
+    /** 기존 A→B를 그대로 두고 새 라인 A→C를 더하는 파일. C의 수량 셀만 [format]으로 적는다. */
+    private fun quantityFile(format: String, quantity: String) = ImportWorkbook(
+        parts = listOf(listOf("C", "새 품목", null, "EA")),
+        bom = listOf(listOf("A", "B", "1.5", "EA"), listOf("A", "C", number(quantity, style = 1), "EA"), listOf("B", "C", "3", "EA")),
+        styles = """<styleSheet xmlns="${ImportWorkbook.MAIN}"><numFmts><numFmt numFmtId="164" formatCode="${format.replace("\"", "&quot;")}"/></numFmts>""" +
+            """<cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>""",
+    ).bytes()
+
+    @Test
+    fun `IMPORT-17 짧은 연도 서식의 수량은 미리보기에서 행 오류이고 반영은 정상 행까지 모두 막는다`() {
+        val (a, b) = listOf("A", "B").map(::part)
+        bom(a, line(b, 1))
+        val expected = "BOM!3:수량=INVALID_FORMAT"
+
+        listOf("[$-411]ge\"年\"", "e", "ee").forEach { format ->
+            val bytes = quantityFile(format, "46024")
+            assertUnchanged {
+                val preview = preview(bytes).expect(200)
+                assertThat(preview["valid"].asBoolean()).describedAs(format).isFalse()
+                assertThat(errors(preview)).containsExactly(expected)
+                assertThat(positions(preview)).containsExactly("품목!2=NEW", "BOM!2=UNCHANGED", "BOM!4=NEW")
+                assertThat(violations(commit(bytes, confirm = true).expect(400, "INVALID_INPUT"))).containsExactly(expected)
+            }
+            assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(scope.version)
+            assertThat(detail("A")["lines"].map { it["childPartNumber"].asText() }).containsExactly("B")
+        }
+    }
+
+    @Test
+    fun `IMPORT-18 일반·소수·지수·단위 서식의 수량은 그대로 저장한다`() {
+        listOf(
+            Triple("General", "46024", "46024"), Triple("0.00", "2.5", "2.5"), Triple("0.0E+00", "4.6024E4", "46024"), Triple("0 EA", "46024", "46024"), Triple("0\"e\"", "46024", "46024"),
+        ).forEach { (format, written, stored) ->
+            scope = newScope()
+            val (a, b) = listOf("A", "B").map(::part)
+            bom(a, line(b, 1))
+            val bytes = quantityFile(format, written)
+
+            assertThat(preview(bytes).expect(200)["valid"].asBoolean()).describedAs(format).isTrue()
+            apply(bytes)
+            assertThat(detail("A")["lines"].map { it["childPartNumber"].asText() to it["quantity"].asText() }).describedAs(format).containsExactly("B" to "1.5", "C" to stored)
+        }
+    }
+
+    @Test
+    fun `IMPORT-19 연호 기호 g만 있는 서식의 수량은 미리보기에서 행 오류이고 반영은 정상 행까지 모두 막는다`() {
+        val (a, b) = listOf("A", "B").map(::part)
+        bom(a, line(b, 1))
+        val expected = "BOM!3:수량=INVALID_FORMAT"
+
+        listOf("[$-411]g\"期\"", "g").forEach { format ->
+            val bytes = quantityFile(format, "46024")
+            assertUnchanged {
+                val preview = preview(bytes).expect(200)
+                assertThat(preview["valid"].asBoolean()).describedAs(format).isFalse()
+                assertThat(errors(preview)).containsExactly(expected)
+                assertThat(positions(preview)).containsExactly("품목!2=NEW", "BOM!2=UNCHANGED", "BOM!4=NEW")
+                assertThat(violations(commit(bytes, confirm = true).expect(400, "INVALID_INPUT"))).containsExactly(expected)
+            }
+            assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(scope.version)
+            assertThat(detail("A")["lines"].map { it["childPartNumber"].asText() }).containsExactly("B")
+        }
+    }
+
+    @Test
+    fun `IMPORT-20 단위와 따옴표로 쓴 g 서식의 수량은 그대로 저장한다`() {
+        listOf(
+            Triple("0.0 g", "2.5", "2.5"), Triple("#,##0 kg", "46024", "46024"), Triple("[$-411]\"g期\"0", "46024", "46024"), Triple("General g", "46024", "46024"),
+        ).forEach { (format, written, stored) ->
+            scope = newScope()
+            val (a, b) = listOf("A", "B").map(::part)
+            bom(a, line(b, 1))
+            val bytes = quantityFile(format, written)
+
+            assertThat(preview(bytes).expect(200)["valid"].asBoolean()).describedAs(format).isTrue()
+            apply(bytes)
+            assertThat(detail("A")["lines"].map { it["childPartNumber"].asText() to it["quantity"].asText() }).describedAs(format).containsExactly("B" to "1.5", "C" to stored)
+        }
+    }
 }
