@@ -210,6 +210,30 @@ abstract class ProjectFixture {
         assertThat(audit.list(PmsRefs.scope(id))).hasSize(before + 1)
     }
 
+    /** 산출물 담당자는 게이트가 통과하기 전에는 뺄 수 없고, 통과한 뒤에는 역할 변경과 해제가 되며 기록은 그대로다. */
+    fun releaseOwnerOfPassedGate() {
+        val member = "$path/members/${uid(engineer)}"
+        fun refused() = listOf(call("PUT", member, body = mapOf("role" to "VIEWER")), call("DELETE", member)).forEach {
+            assertThat(it.expect(409)["code"].asText()).isEqualTo("REFERENCE_IN_USE")
+        }
+        prepareEvidence()
+        refused()
+        approval = write("$path/gates/$gate/submit", line(), 200)["id"].asText()
+        refused()
+        write("/approvals/$approval/approve", emptyMap<String, String>(), 200, login = qa)
+        val baseline = get("$path/gates/$gate/baseline")["items"]
+        val deliverable = get("$path/deliverables")["items"].single()
+        assertThat(deliverable["ownerId"].asText()).isEqualTo(uid(engineer))
+
+        assertThat(write(member, mapOf("role" to "VIEWER"), 200, "PUT")["role"].asText()).isEqualTo("VIEWER")
+        assertThat(write(member, emptyMap<String, String>(), 200, "DELETE")["id"].asText()).isEqualTo(uid(engineer))
+
+        call("GET", path, engineer, null).expect(403)
+        assertThat(get("$path/deliverables")["items"].single()).isEqualTo(deliverable)
+        assertThat(get("$path/gates/$gate/baseline")["items"]).isEqualTo(baseline)
+        assertThat(get("$path/audit")["items"].map { it["action"].asText() }).contains("MEMBER_SAVED", "MEMBER_REMOVED")
+    }
+
     fun inboxVsTicket() {
         for (offset in 0L..1L) {
             if (offset != 0L) newProject()
