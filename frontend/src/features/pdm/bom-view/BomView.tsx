@@ -290,7 +290,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
                 )}
                 {activeDraft && (
                   <span className="bom-view__mono" data-testid="bom-base-version">
-                    기준 v{activeDraft.baseVersion}
+                    {activeDraft.pendingVersionLabel ?? `기준 v${activeDraft.baseVersion}`}
                   </span>
                 )}
                 {activeDraft?.dirty && (
@@ -324,7 +324,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
               )}
               {activeDraft && (
                 <span className="bom-view__mono" data-testid="bom-base-version">
-                  기준 v{activeDraft.baseVersion}
+                  {activeDraft.pendingVersionLabel ?? `기준 v${activeDraft.baseVersion}`}
                 </span>
               )}
               {activeDraft?.dirty && (
@@ -489,7 +489,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
               <AlertTriangle className="w-4 h-4 shrink-0 text-[#da1e28]" aria-hidden="true" />
               <div className="bom-view__banner-content">
                 <p className="bom-view__banner-title bom-view__banner-title--error">
-                  {conflict.kind === 'save-rejected'
+                  {conflict.kind === 'unconfirmed' ? '서버의 저장 결과를 확인하지 못했습니다' : conflict.kind === 'save-rejected'
                     ? '버전 충돌로 저장이 거절되었습니다 (409 STALE_VERSION)'
                     : '편집 중 서버에서 새 버전이 감지되었습니다'}
                 </p>
