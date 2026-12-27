@@ -73,6 +73,7 @@ export const enMessages: Record<MessageKey, string> = {
   'nav.admin.cache': 'Cache',
   'nav.admin.codes': 'Common Codes',
   'nav.admin.settings': 'System Settings',
+  'nav.admin.permissions': 'Permission Matrix',
   'nav.admin.numbering': 'Numbering Rules',
 
   // Header & Account controls

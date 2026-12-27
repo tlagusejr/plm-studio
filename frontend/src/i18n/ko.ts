@@ -72,6 +72,7 @@ export const koMessages = {
   'nav.admin.cache': '캐시 관리',
   'nav.admin.codes': '공통 코드',
   'nav.admin.settings': '시스템 설정',
+  'nav.admin.permissions': '권한 매트릭스',
   'nav.admin.numbering': '채번 규칙',
 
   // Header & Account controls

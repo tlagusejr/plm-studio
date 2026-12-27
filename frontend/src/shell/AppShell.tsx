@@ -19,6 +19,7 @@ import {
   LogOut,
   Menu,
   Settings,
+  ShieldCheck,
   UserCheck,
   Users,
   X,
@@ -50,6 +51,7 @@ const ADMIN_NAV = [
   { to: '/admin/cache', labelKey: 'nav.admin.cache', icon: Database },
   { to: '/admin/codes', labelKey: 'nav.admin.codes', icon: ListTree },
   { to: '/admin/settings', labelKey: 'nav.admin.settings', icon: Settings },
+  { to: '/admin/permissions', labelKey: 'nav.admin.permissions', icon: ShieldCheck },
   { to: '/admin/numbering', labelKey: 'nav.admin.numbering', icon: Hash },
 ] as const;
 

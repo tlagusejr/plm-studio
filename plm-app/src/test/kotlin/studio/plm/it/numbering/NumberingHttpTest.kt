@@ -103,6 +103,58 @@ class NumberingHttpTest(
     }
 
     @Test
+    fun `감사 검색과 CSV에는 규칙 변경만 나오고 번호 발급과 입력한 값은 나오지 않는다`() {
+        val rule = create(over = arrayOf("prefix" to "SECRET"))
+        val edited = put(rule, 0, "prefix" to "HIDDEN").expect(200)
+        val off = put(edited, 1, "active" to false).expect(200)
+        put(off, 2, "active" to true).expect(200)
+        val audits = count("select count(*) from core_audit_log")
+        val issued = List(2) { number() }
+        assertThat(issued).containsExactly("HIDDEN-0001", "HIDDEN-0002")
+        assertThat(count("select count(*) from core_audit_log")).isEqualTo(audits)
+
+        fun search(query: String) = call("GET", "/admin/audit/search?$query", admin).expect(200)["items"].toList()
+        fun csv(query: String): String {
+            val reply = call("GET", "/admin/audit/export.csv?$query", admin)
+            assertThat(reply.status).isEqualTo(200)
+            return String(reply.raw.contentAsByteArray, Charsets.UTF_8)
+        }
+        val header = "\uFEFFoccurredAt,actorId,action,scopeModule,scopeId,subjectModule,subjectType,subjectId,subjectRevisionId,beforeState,afterState,traceId,id\r\n"
+
+        val changes = "actorId=${uid(admin)}&module=CORE"
+        val items = search(changes)
+        // 고정 시계라 기록 시각이 모두 같다. 이때 순서는 ID 역순이므로 행위는 순서 없이 비교한다.
+        assertThat(items.map { it["action"].asText() }).containsExactlyInAnyOrder(
+            "NUMBERING_RULE_CREATED", "NUMBERING_RULE_UPDATED", "NUMBERING_RULE_DEACTIVATED", "NUMBERING_RULE_REACTIVATED",
+        )
+        assertThat(items).allSatisfy {
+            assertThat(it["scopeModule"].asText()).isEqualTo("CORE")
+            assertThat(it["scopeId"].asText()).isEqualTo("NUMBERING")
+            assertThat(it["subjectRef"]["entityType"].asText()).isEqualTo("NUMBERING_RULE")
+            assertThat(it["subjectRef"]["entityId"].asText()).isEqualTo(rule.id)
+            assertThat(it["beforeState"].isNull).isTrue()
+            assertThat(it["afterState"].isNull).isTrue()
+        }
+        val file = csv(changes)
+        assertThat(file).startsWith(header)
+        val rows = file.removePrefix(header).removeSuffix("\r\n").split("\r\n").map { it.split(",") }
+        assertThat(rows).isEqualTo(
+            items.map {
+                listOf(
+                    it["occurredAt"].asText(), uid(admin), it["action"].asText(), "CORE", "NUMBERING", "CORE", "NUMBERING_RULE", rule.id,
+                    "", "", "", it["traceId"].textValue().orEmpty(), it["id"].asText(),
+                )
+            },
+        )
+        assertThat(items.toString() + file).doesNotContain("SECRET", "HIDDEN")
+
+        // 발급한 편집자로 찾아도 어느 모듈에도 기록이 없다.
+        val issuer = "actorId=${uid(scope.editor)}"
+        assertThat(search(issuer)).isEmpty()
+        assertThat(csv(issuer)).isEqualTo(header)
+    }
+
+    @Test
     fun `규칙 관리는 ADMIN만 하고 인증과 권한을 본문보다 먼저 확인한다`() {
         val rule = create()
         for ((login, status) in listOf(null to 401, scope.manager to 403)) {
