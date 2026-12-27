@@ -20,7 +20,7 @@ import {
   type ProjectWriteSyncScope,
 } from '../common/projectWriteSync';
 import { DeliverablesTab } from '../deliverables/DeliverablesTab';
-import { GatesTab } from '../gates/GatesTab';
+import { GatesTab, type GateDateDraft } from '../gates/GatesTab';
 import { TicketsPanel } from '../tickets/TicketsPanel';
 import { useWbsVisit } from '../wbs/useWbsVisit';
 import { WbsTab } from '../wbs/WbsTab';
@@ -83,6 +83,26 @@ export const ProjectDetailPage: React.FC = () => {
   const wbsVisit = useWbsVisit(activeVisitId);
   const activeWbsRef = useRef(wbsVisit);
   activeWbsRef.current = wbsVisit;
+  const [gateDateDraft, setGateDateDraft] = useState<(GateDateDraft & { visitId: number }) | null>(null);
+  const [dateAccess, setDateAccess] = useState<{ version: number; deniedAt?: number }>({ version: -1 });
+  const settleDate = (pending: symbol, failure?: ApiError) => {
+    if (mountedVisitRef.current !== activeVisitId) return;
+    if (failure?.status === 401 || failure?.status === 403) {
+      // 거절 전에 시작한 조회로 권한을 다시 열지 않는다.
+      const deniedAt = loadSeqRef.current;
+      setDateAccess((access) => ({ ...access, deniedAt }));
+      setGateDateDraft(null);
+      return;
+    }
+    setGateDateDraft((draft) => {
+      if (draft?.pending !== pending) return draft;
+      return failure?.isStaleVersion ? { ...draft, pending: undefined, conflict: failure } : null;
+    });
+  };
+  const currentDraft = gateDateDraft?.visitId === activeVisitId ? gateDateDraft : null;
+  useEffect(() => {
+    setGateDateDraft(null);
+  }, [activeVisitId, activeTab]);
 
   epochRef.current = sessionEpoch;
   projectIdRef.current = projectId;
@@ -143,6 +163,14 @@ export const ProjectDetailPage: React.FC = () => {
       if (!isCurrent()) return;
       loadedVersionRef.current = Math.min(proj.projectVersion, memRes.projectVersion, gateRes.projectVersion);
       setWbsWriteVersion(prev => prev !== null && prev > proj.projectVersion ? prev : null);
+      // 늦게 끝난 선행 조회의 버전까지 기록한다. 거절 후 더 새 상세를 읽어야 잠금을 푼다.
+      setDateAccess((previous) => {
+        const version = Math.max(previous.version, proj.projectVersion, memRes.projectVersion, gateRes.projectVersion);
+        if (previous.deniedAt !== undefined && (seq <= previous.deniedAt || proj.projectVersion <= previous.version)) {
+          return { version, deniedAt: previous.deniedAt };
+        }
+        return { version };
+      });
       setProject(proj);
       setMembers(memRes.items);
       setMembersVersion(memRes.projectVersion);
@@ -165,7 +193,9 @@ export const ProjectDetailPage: React.FC = () => {
       setMembersVersion(null);
       setGates([]);
       setGatesVersion(null);
-      setError(toApiError(err));
+      const failure = toApiError(err);
+      if (failure.status !== 0 && failure.status < 500) setGateDateDraft(null);
+      setError(failure);
     } finally {
       cleanup();
       if (isCurrent()) setLoading(false);
@@ -184,6 +214,7 @@ export const ProjectDetailPage: React.FC = () => {
   // Immediately clear stale project data and permissions whenever user or projectId changes
   useEffect(() => {
     mountedVisitRef.current = activeVisitId;
+    setDateAccess({ version: -1 });
     loadedVersionRef.current = null;
     pendingExplicitReloadRef.current = false;
     setProject(null);
@@ -277,6 +308,11 @@ export const ProjectDetailPage: React.FC = () => {
           프로젝트 목록으로 돌아가기
         </Link>
         <ErrorBanner error={error} onReload={() => void loadAll({ explicit: true })} />
+        {currentDraft && activeTab === 'gates' && (
+          <button type="button" className="text-sm text-[#0f62fe] underline" onClick={() => void loadAll()}>
+            프로젝트 다시 불러오기
+          </button>
+        )}
       </div>
     );
   }
@@ -284,6 +320,10 @@ export const ProjectDetailPage: React.FC = () => {
   if (!project || project.id !== projectId) return null;
 
   const isPm = project.myRole === 'PM';
+  // 같은 버전은 세션별 상세 myRole을 따른다. 더 새 명단은 권한 상실 확인에만 쓴다.
+  const self = members.filter((m) => m.userId === currentUser?.id);
+  const canEditDate = isPm && dateAccess.deniedAt === undefined && !!currentUser && membersVersion !== null &&
+    (membersVersion <= project.projectVersion || (self.length === 1 && self[0].role === 'PM'));
   const isMember = project.myRole === 'MEMBER';
   const canCancelProject = isPm && currentUser?.id === (project.cancelOwnerId ?? project.ownerId);
   const isReadOnly = project.status !== 'ACTIVE';
@@ -411,6 +451,10 @@ export const ProjectDetailPage: React.FC = () => {
 
         {activeTab === 'gates' && (
           <GatesTab
+            canEditDate={canEditDate}
+            onDateSettled={settleDate}
+            dateDraft={currentDraft}
+            onDateDraftChange={(draft) => setGateDateDraft(draft && { ...draft, visitId: activeVisitId })}
             key={scopeKey}
             project={project}
             gates={gates}

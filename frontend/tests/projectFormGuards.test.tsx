@@ -160,6 +160,15 @@ const FORMS: Form[] = [
     open: (id, n) => click(`edit-ticket-btn-${id}-k${n}`),
   },
   {
+    name: '게이트 예정일 변경',
+    tab: 'gates',
+    modal: 'gate-due-date-modal',
+    save: 'save-gate-due-btn',
+    method: 'PATCH',
+    path: (id) => `/gates/${id}-g`,
+    open: () => click('edit-gate-due-btn-PLAN'),
+  },
+  {
     name: '게이트 상신',
     tab: 'gates',
     modal: 'submit-gate-modal',
