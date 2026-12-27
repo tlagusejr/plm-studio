@@ -486,7 +486,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const rechooseAssignee = rechooseMessage([assigneeId], editingTask?.assigneeId);
   const followUpNotice = hasFollowUp
-    ? '제출한 내용만 저장했습니다. 이후 변경은 저장되지 않았습니다. 작업 저장을 다시 눌러 주세요.'
+    ? '앞서 제출한 내용만 저장했습니다. 이후 변경은 저장되지 않았습니다.'
     : '';
   const isMemberOnlyEdit = Boolean(editingTask && !isPm && isMember);
 
