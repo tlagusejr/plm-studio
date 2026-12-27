@@ -56,6 +56,8 @@ class CoreAuditLog(
 
     override fun getId(): String = id
 
+    val scopeRef: ScopeRef get() = ScopeRef(scopeModule, scopeId)
+
     fun toView(includeState: Boolean = true) = AuditView(
         id = id,
         actorId = actorId,
