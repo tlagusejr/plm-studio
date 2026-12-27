@@ -99,6 +99,8 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   /** `base`가 null이면 추가다. 규칙과 업무일은 같은 응답의 값이며, 이 창에서 최신 상태를 부를 때만 함께 바꾼다. */
   const [editor, setEditor] = useState<{ base: NumberingRule | null; businessDate: string } | null>(null);
   const [latestWanted, setLatestWanted] = useState(false);
+  /** 조회는 됐지만 응답에 이 창의 규칙이나 업무일이 없을 때의 안내. */
+  const [latestFault, setLatestFault] = useState<MessageKey | null>(null);
   const [notice, setNotice] = useState<MessageKey | null>(null);
 
   const rulesQuery = useScopedQuery({ scopeId: null, targetId: 'admin-numbering-rules', load: numberingApi.rules });
@@ -129,17 +131,21 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   useEffect(() => {
     if (!latestWanted || rulesQuery.status !== 'ready') return;
     setLatestWanted(false);
-    setEditor((prev) => {
-      const base = rules?.find((r) => r.id === prev?.base?.id);
-      return base && businessDate ? { base, businessDate } : prev;
-    });
+    const base = rules?.find((r) => r.id === editor?.base?.id);
+    // 기준으로 쓸 수 없는 응답이면 충돌을 풀지 않고 다시 읽게 한다.
+    if (!base || !businessDate) {
+      setLatestFault(base ? 'numbering.error.failed' : 'numbering.error.notFound');
+      return;
+    }
+    setEditor({ base, businessDate });
     clearError();
-  }, [latestWanted, rulesQuery.status, rules, businessDate, clearError]);
+  }, [latestWanted, rulesQuery.status, rules, businessDate, editor, clearError]);
 
   const open = (base: NumberingRule | null) => {
     if (write.pending || !businessDate) return;
     setNotice(null);
     setLatestWanted(false);
+    setLatestFault(null);
     clearError();
     setEditor({ base, businessDate });
   };
@@ -147,6 +153,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
     if (write.pending) return;
     setEditor(null);
     setLatestWanted(false);
+    setLatestFault(null);
     clearError();
   };
   const save = async (input: Write, version: number, done: MessageKey) => {
@@ -273,8 +280,9 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
           pending={write.pending}
           error={write.error}
           loadingLatest={latestWanted && rulesQuery.status !== 'error'}
-          latestError={latestWanted ? rulesQuery.error : null}
+          latestError={latestWanted ? errorText(rulesQuery.error, t) : latestFault && t(latestFault, { status: '-', trace: '-' })}
           onLoadLatest={() => {
+            setLatestFault(null);
             setLatestWanted(true);
             void rulesQuery.reload();
           }}
@@ -286,6 +294,34 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   );
 };
 
+type Selected = { field: HTMLInputElement; value: string; start: number; end: number; direction: HTMLInputElement['selectionDirection'] } | null;
+
+/**
+ * 최신 값이 들어와 초점이 있는 칸의 값이 바뀌면 브라우저가 선택을 푼다. 그때 바뀌기 직전의 선택이나 커서를 되살린다.
+ * 전체 선택은 새 값 전체로, 나머지는 새 길이 안의 같은 구간으로 둔다. 초점은 옮기지 않는다.
+ * 훅에는 바뀌기 직전 시점이 없어 클래스로 둔다.
+ */
+class KeepSelection extends React.Component<{ children: React.ReactNode }> {
+  getSnapshotBeforeUpdate(): Selected {
+    const field = document.activeElement;
+    // 체크박스처럼 글자 선택이 없는 칸은 null이다.
+    if (!(field instanceof HTMLInputElement) || field.selectionStart === null || field.selectionEnd === null) return null;
+    return { field, value: field.value, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
+  }
+
+  componentDidUpdate(_props: unknown, _state: unknown, selected: Selected) {
+    if (!selected || selected.field !== document.activeElement || selected.field.value === selected.value) return;
+    const { field, value, start, end, direction } = selected;
+    const length = field.value.length;
+    const whole = value !== '' && start === 0 && end === value.length;
+    field.setSelectionRange(Math.min(start, length), whole ? length : Math.min(end, length), direction ?? undefined);
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
+
 const RuleEditorModal: React.FC<{
   base: NumberingRule | null;
   businessDate: string;
@@ -294,7 +330,7 @@ const RuleEditorModal: React.FC<{
   pending: boolean;
   error: unknown;
   loadingLatest: boolean;
-  latestError: unknown;
+  latestError: string | null;
   onLoadLatest: () => void;
   onSave: (input: Write) => void;
   onClose: () => void;
@@ -369,7 +405,7 @@ const RuleEditorModal: React.FC<{
       <div ref={messageRef} tabIndex={-1} className="space-y-3 empty:hidden focus:outline-none" data-testid="numbering-editor-messages">
         <ErrorBanner error={formError} />
         <ErrorBanner error={errorText(error, t, true)} />
-        <ErrorBanner error={errorText(latestError, t)} />
+        <ErrorBanner error={latestError} />
         {stale && !loadingLatest && (
           <Button
             size="sm"
@@ -395,129 +431,131 @@ const RuleEditorModal: React.FC<{
         )}
       </div>
 
-      <form onSubmit={submit} className="space-y-4" noValidate>
-        <fieldset disabled={pending} className="space-y-4 min-w-0">
-          {base ? (
-            <div className="text-sm text-[#161616] [overflow-wrap:anywhere]" data-testid="numbering-identity">
-              <p>
-                {t(`numbering.target.${base.targetType}`)} · {scopeName(base.scopeId)}
-              </p>
-              <p className="text-xs text-[#525252]">{t('numbering.fixed')}</p>
+      <KeepSelection>
+        <form onSubmit={submit} className="space-y-4" noValidate>
+          <fieldset disabled={pending} className="space-y-4 min-w-0">
+            {base ? (
+              <div className="text-sm text-[#161616] [overflow-wrap:anywhere]" data-testid="numbering-identity">
+                <p>
+                  {t(`numbering.target.${base.targetType}`)} · {scopeName(base.scopeId)}
+                </p>
+                <p className="text-xs text-[#525252]">{t('numbering.fixed')}</p>
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="min-w-0">
+                  {label('target', 'numbering.target')}
+                  <select {...control('target')} value={targetType} onChange={(e) => setTargetType(e.target.value as NumberingTarget)}>
+                    {NUMBERING_TARGETS.map((target) => (
+                      <option key={target} value={target}>
+                        {t(`numbering.target.${target}`)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="min-w-0">
+                  {label('scope', 'numbering.scope')}
+                  <select {...control('scope')} value={scopeId} onChange={(e) => setScopeId(e.target.value)}>
+                    <option value="">{t('numbering.global')}</option>
+                    {scopes.map((scope) => (
+                      <option key={scope.id} value={scope.id}>
+                        {scope.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+            <div>
+              {label('prefix', 'numbering.prefix')}
+              <input
+                {...control('prefix', true)}
+                className="carbon-input font-mono-num"
+                autoComplete="off"
+                maxLength={20}
+                value={values.prefix}
+                onChange={(e) => change('prefix', e.target.value)}
+              />
+              {help('prefix', 'numbering.prefixHelp')}
             </div>
-          ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="min-w-0">
-                {label('target', 'numbering.target')}
-                <select {...control('target')} value={targetType} onChange={(e) => setTargetType(e.target.value as NumberingTarget)}>
-                  {NUMBERING_TARGETS.map((target) => (
-                    <option key={target} value={target}>
-                      {t(`numbering.target.${target}`)}
+                {label('date', 'numbering.date')}
+                <select {...control('date', true)} value={values.datePattern} onChange={(e) => change('datePattern', e.target.value as DatePattern)}>
+                  {DATE_PATTERNS.map((pattern) => (
+                    <option key={pattern} value={pattern}>
+                      {t(`numbering.date.${pattern}`)}
+                    </option>
+                  ))}
+                </select>
+                {help('date', 'numbering.dateHelp')}
+              </div>
+              <div className="min-w-0">
+                {label('separator', 'numbering.separator')}
+                <select {...control('separator')} value={values.separator} onChange={(e) => change('separator', e.target.value)}>
+                  {SEPARATORS.map((separator) => (
+                    <option key={separator} value={separator}>
+                      {separator || t('numbering.separator.none')}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="min-w-0">
-                {label('scope', 'numbering.scope')}
-                <select {...control('scope')} value={scopeId} onChange={(e) => setScopeId(e.target.value)}>
-                  <option value="">{t('numbering.global')}</option>
-                  {scopes.map((scope) => (
-                    <option key={scope.id} value={scope.id}>
-                      {scope.label}
-                    </option>
-                  ))}
-                </select>
+                {label('digits', 'numbering.digits')}
+                <input
+                  {...control('digits', true)}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={values.seqDigits}
+                  onChange={(e) => change('seqDigits', e.target.value)}
+                />
+                {help('digits', 'numbering.digitsHelp')}
+              </div>
+              <div className="min-w-0">
+                {label('start', 'numbering.start')}
+                <input
+                  {...control('start', true)}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={values.startValue}
+                  onChange={(e) => change('startValue', e.target.value)}
+                />
+                {help('start', 'numbering.startHelp')}
               </div>
             </div>
-          )}
-          <div>
-            {label('prefix', 'numbering.prefix')}
-            <input
-              {...control('prefix', true)}
-              className="carbon-input font-mono-num"
-              autoComplete="off"
-              maxLength={20}
-              value={values.prefix}
-              onChange={(e) => change('prefix', e.target.value)}
-            />
-            {help('prefix', 'numbering.prefixHelp')}
+            <div>
+              <label className="inline-flex items-center gap-2 text-sm text-[#161616]">
+                <input
+                  type="checkbox"
+                  data-testid="numbering-active"
+                  aria-describedby="numbering-active-help"
+                  checked={values.active}
+                  onChange={(e) => change('active', e.target.checked)}
+                />
+                {t('numbering.active')}
+              </label>
+              {help('active', 'numbering.activeHelp')}
+            </div>
+          </fieldset>
+          <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-1">
+            <p className="text-xs font-semibold text-[#161616]">{t('numbering.preview')}</p>
+            <p className="font-mono-num text-sm text-[#161616] [overflow-wrap:anywhere]" data-testid="numbering-preview">
+              {preview ?? t(typeof parsed === 'string' ? 'numbering.previewInvalid' : 'numbering.exhausted')}
+            </p>
+            <p className="text-xs text-[#525252]">
+              {t('numbering.today', { date: businessDate })} · {t('numbering.previewHelp')}
+            </p>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="min-w-0">
-              {label('date', 'numbering.date')}
-              <select {...control('date', true)} value={values.datePattern} onChange={(e) => change('datePattern', e.target.value as DatePattern)}>
-                {DATE_PATTERNS.map((pattern) => (
-                  <option key={pattern} value={pattern}>
-                    {t(`numbering.date.${pattern}`)}
-                  </option>
-                ))}
-              </select>
-              {help('date', 'numbering.dateHelp')}
-            </div>
-            <div className="min-w-0">
-              {label('separator', 'numbering.separator')}
-              <select {...control('separator')} value={values.separator} onChange={(e) => change('separator', e.target.value)}>
-                {SEPARATORS.map((separator) => (
-                  <option key={separator} value={separator}>
-                    {separator || t('numbering.separator.none')}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="min-w-0">
-              {label('digits', 'numbering.digits')}
-              <input
-                {...control('digits', true)}
-                inputMode="numeric"
-                autoComplete="off"
-                value={values.seqDigits}
-                onChange={(e) => change('seqDigits', e.target.value)}
-              />
-              {help('digits', 'numbering.digitsHelp')}
-            </div>
-            <div className="min-w-0">
-              {label('start', 'numbering.start')}
-              <input
-                {...control('start', true)}
-                inputMode="numeric"
-                autoComplete="off"
-                value={values.startValue}
-                onChange={(e) => change('startValue', e.target.value)}
-              />
-              {help('start', 'numbering.startHelp')}
-            </div>
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+            <Button variant="tertiary" onClick={onClose} disabled={pending}>
+              {t('numbering.close')}
+            </Button>
+            <Button type="submit" data-testid="numbering-submit" aria-disabled={pending || loadingLatest || stale}>
+              {t(pending ? 'numbering.saving' : 'numbering.save')}
+            </Button>
           </div>
-          <div>
-            <label className="inline-flex items-center gap-2 text-sm text-[#161616]">
-              <input
-                type="checkbox"
-                data-testid="numbering-active"
-                aria-describedby="numbering-active-help"
-                checked={values.active}
-                onChange={(e) => change('active', e.target.checked)}
-              />
-              {t('numbering.active')}
-            </label>
-            {help('active', 'numbering.activeHelp')}
-          </div>
-        </fieldset>
-        <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-1">
-          <p className="text-xs font-semibold text-[#161616]">{t('numbering.preview')}</p>
-          <p className="font-mono-num text-sm text-[#161616] [overflow-wrap:anywhere]" data-testid="numbering-preview">
-            {preview ?? t(typeof parsed === 'string' ? 'numbering.previewInvalid' : 'numbering.exhausted')}
-          </p>
-          <p className="text-xs text-[#525252]">
-            {t('numbering.today', { date: businessDate })} · {t('numbering.previewHelp')}
-          </p>
-        </div>
-        <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-          <Button variant="tertiary" onClick={onClose} disabled={pending}>
-            {t('numbering.close')}
-          </Button>
-          <Button type="submit" data-testid="numbering-submit" aria-disabled={pending || loadingLatest || stale}>
-            {t(pending ? 'numbering.saving' : 'numbering.save')}
-          </Button>
-        </div>
-      </form>
+        </form>
+      </KeepSelection>
     </Modal>
   );
 };

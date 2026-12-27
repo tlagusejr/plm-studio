@@ -285,3 +285,345 @@ describe('편집 창의 미리보기 기준', () => {
     expect(server.issued()).toHaveLength(0);
   });
 });
+
+const input = (name: string) => field(name) as HTMLInputElement;
+const selection = (el: HTMLInputElement) => [el.selectionStart, el.selectionEnd, el.selectionDirection];
+/** 구분자만 고친 창을 연다. 접두사와 시작값은 아직 고치지 않은 칸이다. */
+async function openEdited(over: Partial<NumberingRule> = {}) {
+  const page = await openPage(list('2026-12-30', over));
+  await page.user.click(field('edit-r1'));
+  await page.user.selectOptions(field('separator'), '_');
+  return page;
+}
+
+describe('직접 고치지 않은 칸의 선택 영역', () => {
+  it.each<[string, string, [number, number, 'forward' | 'backward'], [number, number], string]>([
+    ['일부, 앞에서 뒤로', 'WXYZ', [1, 3, 'forward'], [1, 3], 'WQZ'],
+    ['일부, 뒤에서 앞으로', 'WXYZ', [1, 3, 'backward'], [1, 3], 'WQZ'],
+    ['일부, 새 값이 더 짧음', 'WX', [1, 3, 'backward'], [1, 2], 'WQ'],
+    ['전체, 새 값이 더 긺', 'VWXYZ', [0, 4, 'backward'], [0, 5], 'Q'],
+    ['전체, 새 값이 더 짧음', 'WX', [0, 4, 'forward'], [0, 2], 'Q'],
+  ])('최신 값으로 바뀌어도 선택 구간과 방향을 지키고 친 글자가 그 자리를 대신한다 (%s)', async (_name, latestPrefix, [start, end, direction], expected, typed) => {
+    const { server, user } = await openEdited({ prefix: 'ABCD' });
+    const latest = await requestLatest(server, user);
+    input('prefix').focus();
+    input('prefix').setSelectionRange(start, end, direction);
+    await latest.ok(list('2026-12-31', { prefix: latestPrefix, version: 2 }));
+    expect(input('prefix')).toHaveValue(latestPrefix);
+    expect(input('prefix')).toHaveFocus();
+    expect(selection(input('prefix'))).toEqual([...expected, direction]);
+    await user.keyboard('Q');
+    expect(input('prefix')).toHaveValue(typed);
+    expect(field('separator')).toHaveValue('_');
+  });
+
+  it('커서만 둔 칸은 같은 위치에 커서를 둔다', async () => {
+    const { server, user } = await openEdited({ prefix: 'ABCD' });
+    const latest = await requestLatest(server, user);
+    input('prefix').focus();
+    input('prefix').setSelectionRange(1, 1);
+    await latest.ok(list('2026-12-31', { prefix: 'WXYZ', version: 2 }));
+    expect(selection(input('prefix')).slice(0, 2)).toEqual([1, 1]);
+    await user.keyboard('Q');
+    expect(input('prefix')).toHaveValue('WQXYZ');
+  });
+
+  it('시작값 전체를 선택하고 기다린 뒤 20을 치면 최신 값에 이어 붙지 않는다', async () => {
+    const { server, user } = await openEdited();
+    const latest = await requestLatest(server, user);
+    input('start').focus();
+    input('start').select();
+    await latest.ok(NEXT);
+    expect(input('start')).toHaveValue('12');
+    expect(selection(input('start')).slice(0, 2)).toEqual([0, 2]);
+    await user.keyboard('20');
+    expect(input('start')).toHaveValue('20');
+    expect(field('preview')).toHaveTextContent('NEW_20261231_0020');
+    expect(server.writes()).toHaveLength(1);
+    expect(server.issued()).toHaveLength(0);
+  });
+
+  it('기다리는 동안 다른 칸으로 옮기면 마지막 칸의 선택만 따른다', async () => {
+    const { server, user } = await openEdited({ prefix: 'ABCD' });
+    const latest = await requestLatest(server, user);
+    input('prefix').focus();
+    input('prefix').setSelectionRange(1, 3);
+    input('start').focus();
+    input('start').select();
+    await latest.ok(list('2026-12-31', { prefix: 'WXYZ', startValue: 12, version: 2 }));
+    expect(input('start')).toHaveFocus();
+    expect(selection(input('start')).slice(0, 2)).toEqual([0, 2]);
+    await user.keyboard('20');
+    expect(input('start')).toHaveValue('20');
+    expect(input('prefix')).toHaveValue('WXYZ');
+  });
+
+  it('조회가 실패하면 선택을 그대로 두고 재시도가 성공하면 새로 고른 선택을 따른다', async () => {
+    const { server, user } = await openEdited({ prefix: 'ABCD' });
+    const latest = await requestLatest(server, user);
+    input('prefix').focus();
+    input('prefix').setSelectionRange(0, 2, 'backward');
+    await latest.fail();
+    expect(input('prefix')).toHaveFocus();
+    expect(selection(input('prefix'))).toEqual([0, 2, 'backward']);
+    const retry = server.hold();
+    await user.click(field('load-latest'));
+    input('prefix').focus();
+    input('prefix').setSelectionRange(1, 3, 'backward');
+    await retry.ok(list('2026-12-31', { prefix: 'WXYZ', version: 2 }));
+    expect(selection(input('prefix'))).toEqual([1, 3, 'backward']);
+  });
+
+  it('비운 칸은 빈 값과 커서를 유지하고 기다리는 동안 친 글자도 지킨다', async () => {
+    const { server, user } = await openEdited({ prefix: 'ABCD' });
+    await user.clear(input('prefix'));
+    // 빈 접두사로는 저장할 수 없으므로 충돌 뒤에 비운다.
+    await user.type(input('prefix'), 'M');
+    const latest = await requestLatest(server, user);
+    await user.clear(input('prefix'));
+    await latest.ok(list('2026-12-31', { prefix: 'WXYZ', version: 2 }));
+    expect(input('prefix')).toHaveValue('');
+    expect(selection(input('prefix')).slice(0, 2)).toEqual([0, 0]);
+    await user.keyboard('MINE');
+    expect(input('prefix')).toHaveValue('MINE');
+  });
+
+  it.each(['active', 'date'])('글자 선택이 없는 %s 칸에서도 초점을 지키고 최신 값을 보여 준다', async (name) => {
+    const { server, user } = await openEdited();
+    const latest = await requestLatest(server, user);
+    field(name).focus();
+    await latest.ok(list('2026-12-31', { active: false, datePattern: 'NONE', version: 2, nextValues: {} }));
+    expect(field(name)).toHaveFocus();
+    expect(input('active')).not.toBeChecked();
+    expect(field('date')).toHaveValue('NONE');
+  });
+
+  it('다시 연 창에서 고른 선택은 이전 창의 늦은 응답이 건드리지 않는다', async () => {
+    const { server, user } = await openEdited({ prefix: 'ABCD' });
+    const late = await requestLatest(server, user);
+    await user.keyboard('{Escape}');
+    await user.click(field('edit-r1'));
+    input('prefix').focus();
+    input('prefix').setSelectionRange(1, 3, 'backward');
+    await late.ok(list('2026-12-31', { prefix: 'WXYZ', version: 2 }));
+    expect(input('prefix')).toHaveValue('ABCD');
+    expect(selection(input('prefix'))).toEqual([1, 3, 'backward']);
+  });
+});
+
+describe('기준으로 쓸 수 없는 최신 응답', () => {
+  // 서버에는 규칙 삭제가 없고 업무일은 필수라 정상 계약에서는 오지 않는다. 방어 동작만 확인하는 합성 응답이다.
+  const broken: Array<[string, NumberingRuleList]> = [
+    ['규칙 없음', { businessDate: '2026-12-31', items: [rule({ id: 'r2', targetType: 'ECO', version: 5 })] }],
+    ['업무일 없음', { items: NEXT.items } as unknown as NumberingRuleList],
+  ];
+  it.each(broken)('성공으로 알리지 않고 충돌과 기준을 유지한 채 다시 읽을 수 있다 (%s)', async (_name, body) => {
+    const { server, user } = await openEdited();
+    const latest = await requestLatest(server, user);
+    await latest.ok(body);
+    expect(screen.queryByTestId('numbering-latest')).not.toBeInTheDocument();
+    expect(field('load-latest')).toBeInTheDocument();
+    expect(within(modal()).getAllByRole('alert')).toHaveLength(2);
+    expect(field('editor-messages')).toHaveFocus();
+    expect(field('preview')).toHaveTextContent('NEW_20261230_0007');
+    expect(modal()).toHaveTextContent('업무 기준일 2026-12-30');
+    await user.click(field('submit'));
+    expect(server.writes()).toHaveLength(1);
+
+    const retry = server.hold();
+    await user.click(field('load-latest'));
+    await retry.ok(NEXT);
+    expect(field('latest')).toBeInTheDocument();
+    expect(within(modal()).queryByRole('alert')).not.toBeInTheDocument();
+    expect(field('preview')).toHaveTextContent('NEW_20261231_0012');
+    expect(server.writes()).toHaveLength(1);
+    await user.click(field('submit'));
+    await waitFor(() => expect(server.writes()).toHaveLength(2));
+    expect(server.writes()[1].ifMatch).toBe('"2"');
+    expect(server.writes()[1].body).toMatchObject({ separator: '_', startValue: 12 });
+    expect(server.issued()).toHaveLength(0);
+  });
+});
+
+describe('서버 계약에 맞는 기간과 순번', () => {
+  /** 지난 기간의 순번은 응답에서 빠지고, 이어지는 기간의 순번은 줄지 않는다. [이름, 처음, 최신, 처음 미리보기, 최신 미리보기] */
+  const cases: Array<[string, NumberingRuleList, NumberingRuleList, string, string]> = [
+    ['같은 버전·업무일에 순번만 증가', OLD, list('2026-12-30', { nextValues: { yyyyMMdd: 9 } }), 'NEW-20261230-0007', 'NEW-20261230-0009'],
+    ['같은 달은 순번을 이어 감', list('2026-12-30', { datePattern: 'yyyyMM', nextValues: { yyyyMM: 7 } }), list('2026-12-31', { datePattern: 'yyyyMM', nextValues: { yyyyMM: 9 } }), 'NEW-202612-0007', 'NEW-202612-0009'],
+    ['같은 해의 달 변경은 연 순번을 이어 감', list('2026-11-30', { datePattern: 'yyyy', nextValues: { yyyy: 7 } }), list('2026-12-01', { datePattern: 'yyyy', nextValues: { yyyy: 9 } }), 'NEW-2026-0007', 'NEW-2026-0009'],
+    ['날짜 없는 규칙은 해가 바뀌어도 이어 감', list('2026-12-31', { datePattern: 'NONE', nextValues: { NONE: 7 } }), list('2027-01-01', { datePattern: 'NONE', nextValues: { NONE: 9 } }), 'NEW-0007', 'NEW-0009'],
+    ['해가 바뀐 월 규칙은 시작값부터', list('2026-12-31', { datePattern: 'yyyyMM', nextValues: { yyyyMM: 7 } }), list('2027-01-01', { datePattern: 'yyyyMM', nextValues: {} }), 'NEW-202612-0007', 'NEW-202701-0001'],
+    ['이미 발급한 순번보다 낮은 시작값', OLD, list('2026-12-30', { version: 2, startValue: 5, nextValues: { yyyyMMdd: 9 } }), 'NEW-20261230-0007', 'NEW-20261230-0009'],
+    ['이미 발급한 순번보다 높은 시작값', OLD, list('2026-12-30', { version: 2, startValue: 12, nextValues: { yyyyMMdd: 9 } }), 'NEW-20261230-0007', 'NEW-20261230-0012'],
+    ['자릿수를 넘은 순번이 새 기간에 다시 시작', list('2026-12-30', { seqDigits: 1, nextNumber: null, nextValues: { yyyyMMdd: 10 } }), list('2026-12-31', { seqDigits: 1, nextValues: {} }), '발급할 수 없습니다', 'NEW-20261231-1'],
+    ['마지막 순번까지 발급', list('2026-12-30', { seqDigits: 1, nextValues: { yyyyMMdd: 9 } }), list('2026-12-30', { seqDigits: 1, nextNumber: null, nextValues: { yyyyMMdd: 10 } }), 'NEW-20261230-9', '발급할 수 없습니다'],
+  ];
+  it.each(cases)('직접 읽은 한 응답의 값으로 바꾸고 이전 창의 응답은 섞지 않는다 (%s)', async (_name, old, next, before, after) => {
+    const { server, user } = await openPage(old);
+    await user.click(field('edit-r1'));
+    const late = await requestLatest(server, user);
+    await user.keyboard('{Escape}');
+    await user.click(field('edit-r1'));
+    await late.ok(next);
+    expect(field('preview')).toHaveTextContent(before);
+    expect(modal()).toHaveTextContent(`업무 기준일 ${old.businessDate}`);
+    const latest = await requestLatest(server, user);
+    await latest.ok(next);
+    expect(field('preview')).toHaveTextContent(after);
+    expect(modal()).toHaveTextContent(`업무 기준일 ${next.businessDate}`);
+    expect(server.writes()).toHaveLength(2);
+    expect(server.issued()).toHaveLength(0);
+  });
+
+  it('달이 바뀐 응답의 형식별 순번을 모두 함께 쓴다', async () => {
+    const { server, user } = await openPage(list('2026-11-30', { datePattern: 'yyyyMM', nextValues: { NONE: 3, yyyy: 40, yyyyMM: 7, yyyyMMdd: 5 } }));
+    await user.click(field('edit-r1'));
+    const latest = await requestLatest(server, user);
+    await latest.ok(list('2026-12-01', { datePattern: 'yyyyMM', nextValues: { NONE: 3, yyyy: 41 } }));
+    for (const [pattern, expected] of [['yyyyMM', 'NEW-202612-0001'], ['yyyyMMdd', 'NEW-20261201-0001'], ['yyyy', 'NEW-2026-0041'], ['NONE', 'NEW-0003']]) {
+      await user.selectOptions(field('date'), pattern);
+      expect(field('preview')).toHaveTextContent(expected);
+    }
+    expect(server.issued()).toHaveLength(0);
+  });
+});
+
+describe('추가 창과 상태 안내', () => {
+  it('추가 창은 열 때의 업무일과 자체 시작값을 지키고 다음에 열 때 최신 업무일을 쓴다', async () => {
+    const { server, user } = await openPage();
+    await user.click(field('edit-r1'));
+    const late = await requestLatest(server, user);
+    await user.keyboard('{Escape}');
+    await user.click(field('create-btn'));
+    await user.type(field('prefix'), 'ADD');
+    await user.selectOptions(field('date'), 'yyyyMMdd');
+    input('prefix').setSelectionRange(1, 2);
+    input('prefix').focus();
+    await late.ok(NEXT);
+    expect(field('row-r1')).toHaveTextContent('NEW-20261231-0012');
+    expect(field('preview')).toHaveTextContent('ADD-20261230-0001');
+    expect(modal()).toHaveTextContent('업무 기준일 2026-12-30');
+    expect(field('start')).toHaveValue('1');
+    expect(input('prefix')).toHaveFocus();
+    expect(selection(input('prefix')).slice(0, 2)).toEqual([1, 2]);
+    expect(field('editor-messages')).toBeEmptyDOMElement();
+    await user.keyboard('{Escape}');
+    await user.click(field('create-btn'));
+    await user.type(field('prefix'), 'ADD');
+    await user.selectOptions(field('date'), 'yyyyMMdd');
+    expect(field('preview')).toHaveTextContent('ADD-20261231-0001');
+    expect(server.writes()).toHaveLength(1);
+    expect(server.issued()).toHaveLength(0);
+  });
+
+  it.each(['실패', '성공'])('창의 빈 곳을 눌러 대화상자에 있는 초점은 옮기지 않고 상태를 알린다 (%s)', async (result) => {
+    const { server, user } = await openPage();
+    await user.click(field('edit-r1'));
+    const latest = await requestLatest(server, user);
+    await user.click(within(modal()).getByRole('heading'));
+    const dialog = document.activeElement as HTMLElement;
+    expect(dialog).toHaveAttribute('tabindex', '-1');
+    expect(modal()).toContainElement(dialog);
+    expect(dialog).toContainElement(field('editor-messages'));
+    await (result === '성공' ? latest.ok(NEXT) : latest.fail());
+    expect(dialog).toHaveFocus();
+    if (result === '성공') expect(within(modal()).getByRole('status')).toHaveTextContent('최신 상태를 불러왔습니다');
+    else expect(within(modal()).getAllByRole('alert').at(-1)).toHaveTextContent('HTTP 500');
+    await user.tab();
+    expect(dialog).not.toHaveFocus();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('재시도 버튼이 사라져 초점을 잃으면 안내로 옮기고 키보드로 이어 간다', async () => {
+    const { server, user } = await openPage();
+    await user.click(field('edit-r1'));
+    const latest = await requestLatest(server, user);
+    await latest.fail();
+    const retry = server.hold();
+    await user.tab();
+    expect(field('load-latest')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(field('editor-messages')).toHaveFocus();
+    expect(within(modal()).getByRole('status')).toHaveTextContent('최신 상태를 불러오는 중입니다');
+    await retry.ok(NEXT);
+    expect(field('editor-messages')).toHaveFocus();
+    await user.tab();
+    expect(field('prefix')).toHaveFocus();
+  });
+});
+
+describe('다른 행으로 옮겨 저장', () => {
+  const doc = (over: Partial<NumberingRule> = {}) =>
+    rule({ id: 'r2', targetType: 'DOCUMENT', prefix: 'DOC', version: 4, nextNumber: 'DOC-20261230-0003', nextValues: { yyyyMMdd: 3 }, ...over });
+  const before: NumberingRuleList = { businessDate: '2026-12-30', items: [rule(), doc()] };
+  // 두 행이 모두 바뀐 다음 날의 목록. 값과 버전이 달라 행이 섞이면 드러난다.
+  const after: NumberingRuleList = {
+    businessDate: '2026-12-31',
+    items: [NEXT.items[0], doc({ prefix: 'DOCX', version: 5, startValue: 30, nextNumber: 'DOCX-20261231-0030', nextValues: {} })],
+  };
+  const path = (id: string) => `/admin/numbering-rules/${id}`;
+  const sent = (server: FakeServer) => server.writes().map((c) => [c.method, c.apiPath, c.ifMatch]);
+
+  it('충돌 뒤 자동으로 다시 읽은 목록에서 다른 행을 바로 열면 그 행의 최신 값과 버전으로 한 번만 저장한다', async () => {
+    const { server, user } = await openPage(before);
+    await user.click(field('edit-r1'));
+    await user.selectOptions(field('separator'), '.');
+    server.nextWrite = () => apiErrorResponse(409, 'STALE_VERSION');
+    const reload = server.hold();
+    await user.click(field('submit'));
+    await screen.findByTestId('numbering-load-latest');
+    await user.keyboard('{Escape}');
+    await reload.ok(after);
+    await user.click(field('edit-r2'));
+    expect(field('identity')).toHaveTextContent('문서');
+    expect(field('prefix')).toHaveValue('DOCX');
+    expect(field('separator')).toHaveValue('-');
+    expect(field('start')).toHaveValue('30');
+    expect(field('preview')).toHaveTextContent('DOCX-20261231-0030');
+    expect(modal()).toHaveTextContent('업무 기준일 2026-12-31');
+    expect(field('editor-messages')).toBeEmptyDOMElement();
+    expect(server.writes()).toHaveLength(1);
+
+    await user.selectOptions(field('separator'), '_');
+    server.nextWrite = () => jsonResponse(doc({ ...after.items[1], separator: '_', version: 6 }));
+    await user.click(field('submit'));
+    await waitFor(() => expect(screen.queryByTestId('numbering-editor-modal')).not.toBeInTheDocument());
+    await settle();
+    expect(sent(server)).toEqual([['PUT', path('r1'), '"1"'], ['PUT', path('r2'), '"5"']]);
+    expect(server.writes()[1].body).toEqual({ prefix: 'DOCX', datePattern: 'yyyyMMdd', separator: '_', seqDigits: 4, startValue: 30, active: true });
+    expect(server.issued()).toHaveLength(0);
+  });
+
+  it.each(['자동 목록 조회', '직접 최신 조회'])('이전 행의 응답이 늦게 와도 먼저 연 다른 행은 열 때의 값과 버전으로 한 번만 저장한다 (%s)', async (kind) => {
+    const { server, user } = await openPage(before);
+    await user.click(field('edit-r1'));
+    let late: ReturnType<FakeServer['hold']>;
+    if (kind === '직접 최신 조회') late = await requestLatest(server, user);
+    else {
+      server.nextWrite = () => apiErrorResponse(409, 'STALE_VERSION');
+      late = server.hold();
+      await user.click(field('submit'));
+      await screen.findByTestId('numbering-load-latest');
+    }
+    await user.keyboard('{Escape}');
+    await user.click(field('edit-r2'));
+    await user.selectOptions(field('separator'), '_');
+    await late.ok(after);
+    expect(field('row-r2')).toHaveTextContent('DOCX-20261231-0030');
+    expect(field('identity')).toHaveTextContent('문서');
+    expect(field('prefix')).toHaveValue('DOC');
+    expect(field('start')).toHaveValue('1');
+    expect(field('preview')).toHaveTextContent('DOC_20261230_0003');
+    expect(modal()).toHaveTextContent('업무 기준일 2026-12-30');
+    expect(server.writes()).toHaveLength(1);
+
+    // 열어 둔 사이 바뀐 행이므로 서버가 막는다. 새 버전으로 몰래 바꿔 보내거나 다시 보내지 않는다.
+    server.nextWrite = () => apiErrorResponse(409, 'STALE_VERSION');
+    await user.click(field('submit'));
+    await screen.findByTestId('numbering-load-latest');
+    await settle();
+    expect(sent(server)).toEqual([['PUT', path('r1'), '"1"'], ['PUT', path('r2'), '"4"']]);
+    expect(server.writes()[1].body).toEqual({ prefix: 'DOC', datePattern: 'yyyyMMdd', separator: '_', seqDigits: 4, startValue: 1, active: true });
+    expect(server.issued()).toHaveLength(0);
+  });
+});
