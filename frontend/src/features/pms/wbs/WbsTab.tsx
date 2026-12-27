@@ -14,7 +14,7 @@ import { formatPercent } from '../../../api/labels';
 import type { Dependency, Member, Project, Task, Wbs } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
-import { useMemberChoices } from '../../../hooks';
+import { useMemberChoices, useScopedQuery } from '../../../hooks';
 import { useProjectWriteSyncScope } from '../common/projectWriteSync';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
@@ -310,13 +310,25 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;
 
-  const memberName = useCallback(
-    (uid: string | null) => {
-      if (!uid) return '미배정';
-      return members.find((m) => m.userId === uid)?.displayName ?? uid.slice(0, 8);
+  // WBS가 상세의 멤버 목록보다 최신일 수 있다. 이름만 보충하고 초안과 저장 버전은 그대로 둔다.
+  const missingAssignee = taskModalOpen && !waitingTaskId
+    ? [editingTask?.assigneeId, assigneeId].find(id => id && !members.some(m => m.userId === id))
+    : null;
+  const lookup = useScopedQuery({
+    scopeId: project.id,
+    targetId: JSON.stringify([editingTask?.id, taskBaseVersion, missingAssignee]),
+    enabled: Boolean(missingAssignee),
+    load: async ctx => {
+      const list = await plmApi.listMembers(project.id, ctx);
+      return list.items.find(m => m.userId === missingAssignee && m.displayName.trim()) ?? null;
     },
-    [members],
-  );
+  });
+  const taskMembers = lookup.data ? [...members, lookup.data] : members;
+  const unknownName = lookup.status === 'loading' ? '담당자 이름 확인 중' : '담당자 이름 확인 불가';
+  const memberName = (uid: string | null) => {
+    if (!uid) return '미배정';
+    return taskMembers.find(m => m.userId === uid)?.displayName || (uid === missingAssignee ? unknownName : '담당자 이름 확인 불가');
+  };
 
   // Recompute business-timezone (Asia/Seoul) today on each render/filter/reload — never freeze UTC at mount
   const todayIso = getBusinessTodayIso();
@@ -1038,7 +1050,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 className="carbon-input"
               >
                 <option value="">미배정</option>
-                {selectable(members, assigneeId, editingTask?.assigneeId).map((m) => (
+                {missingAssignee && !lookup.data && (
+                  <option value={missingAssignee}>
+                    {memberLabel({ userId: missingAssignee, displayName: unknownName })}
+                  </option>
+                )}
+                {selectable(taskMembers, assigneeId, editingTask?.assigneeId).map((m) => (
                   <option key={m.userId} value={m.userId}>
                     {memberLabel(m)} ({m.role})
                   </option>
