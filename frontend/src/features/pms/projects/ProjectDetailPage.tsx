@@ -58,6 +58,8 @@ export const ProjectDetailPage: React.FC = () => {
   const [gates, setGates] = useState<Gate[]>([]);
   const [gatesVersion, setGatesVersion] = useState<number | null>(null);
   const [remoteDetectedVersion, setRemoteDetectedVersion] = useState<number | null>(null);
+  // 교체된 WBS 폼의 성공은 헤더에만 즉시 반영한다. 상세 스냅샷과 폼의 If-Match는 그대로 둔다.
+  const [wbsWriteVersion, setWbsWriteVersion] = useState<number | null>(null);
   const [reloadToken, setReloadToken] = useState<number>(0);
   const [explicitReloadToken, setExplicitReloadToken] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -127,6 +129,7 @@ export const ProjectDetailPage: React.FC = () => {
       ]);
       if (!isCurrent()) return;
       loadedVersionRef.current = Math.min(proj.projectVersion, memRes.projectVersion, gateRes.projectVersion);
+      setWbsWriteVersion(prev => prev !== null && prev > proj.projectVersion ? prev : null);
       setProject(proj);
       setMembers(memRes.items);
       setMembersVersion(memRes.projectVersion);
@@ -176,6 +179,7 @@ export const ProjectDetailPage: React.FC = () => {
     setGates([]);
     setGatesVersion(null);
     setRemoteDetectedVersion(null);
+    setWbsWriteVersion(null);
     setError(null);
     setLoading(true);
 
@@ -315,7 +319,7 @@ export const ProjectDetailPage: React.FC = () => {
             <div className="border-l border-[#e0e0e0] pl-4">
               <span className="text-[#525252] block">버전</span>
               <span className="font-mono-num font-semibold text-[#161616]" data-testid="project-header-version">
-                v{project.projectVersion}
+                v{Math.max(project.projectVersion, wbsWriteVersion ?? 0)}
               </span>
             </div>
           </div>
@@ -413,7 +417,15 @@ export const ProjectDetailPage: React.FC = () => {
             isReadOnly={isReadOnly}
             highlightTaskId={highlightId}
             overdueOnly={filterParam === 'overdue'}
-            onRemoteVersionDetected={handleRemoteVersionDetected}
+            onRemoteVersionDetected={(version) => {
+              handleRemoteVersionDetected(version);
+              setWbsWriteVersion(prev => prev === null ? null : Math.max(prev, version));
+            }}
+            refreshingDetail={loading}
+            onReplacedFormSaved={(version) => {
+              if (mountedVisitRef.current !== activeVisitId) return;
+              setWbsWriteVersion(prev => Math.max(prev ?? 0, version));
+            }}
             onReloadProject={reloadAll}
           />
         )}

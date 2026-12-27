@@ -36,6 +36,8 @@ interface WbsTabProps {
   highlightTaskId?: string | null;
   overdueOnly?: boolean;
   onRemoteVersionDetected: (version: number) => void;
+  refreshingDetail?: boolean;
+  onReplacedFormSaved?: (version: number) => void;
   onReloadProject: () => Promise<void>;
 }
 
@@ -94,6 +96,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   highlightTaskId,
   overdueOnly = false,
   onRemoteVersionDetected,
+  refreshingDetail = false,
+  onReplacedFormSaved,
   onReloadProject,
 }) => {
   const { currentUser, sessionEpoch } = useSession();
@@ -145,18 +149,13 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const scope = useProjectWriteSyncScope();
   const modalOpen = useRef(false);
   const pendingDetail = useRef<(() => Promise<void>) | null>(null);
-  // 동기화 도중 다른 행을 열면 최신 권한과 행을 확인한 뒤에만 입력을 받는다.
+  // 상세 조회는 탭보다 오래 살아남는다. 페이지의 최신 조회가 끝날 때까지 행 ID만 보관한다.
   const [waitingTaskId, setWaitingTaskId] = useState<string | null>(null);
-  const [refreshingDetail, setRefreshingDetail] = useState(false);
+
   const reloadDetail = async () => {
     pendingDetail.current = null;
     if (scope && !scope.isActive()) return;
-    setRefreshingDetail(true);
-    try {
-      await onReloadProject();
-    } finally {
-      setRefreshingDetail(false);
-    }
+    await onReloadProject();
   };
 
   useLayoutEffect(() => {
@@ -174,6 +173,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const {
     data: wbs,
     loading,
+    error: wbsError,
     reload: loadWbs,
   } = useProjectQuery<Wbs>({
     projectId: project.id,
@@ -446,8 +446,20 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const showEditColumn = visibleRows.some(({ task }) => canEditTask(task));
 
   useLayoutEffect(() => {
-    if (!waitingTaskId || refreshingDetail || loading) return;
-    const task = wbs?.tasks.find(row => row.id === waitingTaskId);
+    if (depModalOpen && (!isPm || isReadOnly)) setDepModalOpen(false);
+    if (!taskModalOpen) return;
+    if (!waitingTaskId) {
+      // 쓰기 실패만으로 초안을 버리지 않는다. 새로 받은 권한이나 행이 편집을 거부하면 닫는다.
+      const current = editingTask && wbs && wbs.projectVersion >= taskBaseVersion
+        ? wbs.tasks.find(row => row.id === editingTask.id)
+        : editingTask;
+      if (editingTask ? !current || !canEditTask(current) : !isPm || isReadOnly) closeTaskModal();
+      return;
+    }
+    if (refreshingDetail || loading) return;
+    // 상세 버전이 바뀐 렌더에서는 WBS 재조회 효과가 아직 시작되지 않았을 수 있다.
+    if (!wbsError && wbs && wbs.projectVersion < project.projectVersion) return;
+    const task = !wbsError && wbs?.tasks.find(row => row.id === waitingTaskId);
     setWaitingTaskId(null);
     if (task && canEditTask(task)) openEditTask(task);
     else closeTaskModal();
@@ -498,7 +510,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     const submittedSequence = editSequence.current;
     void form.save(sendTask, {
       onSaved: ({ result, projectVersion }, isSameForm) => {
-        if (!isSameForm || taskFormRef.current !== submittedForm) return;
+        if (!isSameForm) {
+          onReplacedFormSaved?.(projectVersion);
+          return;
+        }
+        if (taskFormRef.current !== submittedForm) return;
         if (editSequence.current !== submittedSequence) {
           // 생성도 다음부터는 방금 저장한 작업만 수정한다. 재조회 버전으로 초안을 덮지 않는다.
           setEditingTask(result);
@@ -526,8 +542,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     void form.save(
       (ctx) => plmApi.createDependency(project.id, { predecessorId: predId, successorId: succId }, depBaseVersion, ctx),
       {
-        onSaved: (_, isSameForm) => {
-          if (!isSameForm) return;
+        onSaved: ({ projectVersion }, isSameForm) => {
+          if (!isSameForm) {
+            onReplacedFormSaved?.(projectVersion);
+            return;
+          }
           setDepModalOpen(false);
           setPredId('');
           setSuccId('');
