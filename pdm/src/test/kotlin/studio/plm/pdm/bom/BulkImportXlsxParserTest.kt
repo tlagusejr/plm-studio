@@ -139,6 +139,49 @@ class BulkImportXlsxParserTest {
     }
 
     @Test
+    fun `긴 폴더 아래의 많은 연결도 쓰는 것만 풀어 곧바로 읽는다`() {
+        val folder = "a/".repeat(30_000)
+        val relType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        val packageRel = "http://schemas.openxmlformats.org/package/2006/relationships"
+        val sheets = listOf("품목", "BOM").withIndex().joinToString("") { (i, name) -> """<sheet name="$name" sheetId="${i + 1}" r:id="s${i + 1}"/>""" }
+        val used = (1..2).joinToString("") { """<Relationship Id="s$it" Type="$relType/worksheet" Target="/xl/worksheets/sheet$it.xml"/>""" }
+        val bytes = ImportWorkbook(
+            parts = listOf(part),
+            replace = mapOf(
+                "_rels/.rels" to """<Relationships xmlns="$packageRel"><Relationship Id="r1" Type="$relType/officeDocument" Target="${folder}w.xml"/></Relationships>""",
+                "${folder}w.xml" to """<workbook xmlns="${ImportWorkbook.MAIN}" xmlns:r="$relType"><sheets>$sheets</sheets></workbook>""",
+                "${folder}_rels/w.xml.rels" to
+                    """<Relationships xmlns="$packageRel">$used${(1..20_000).joinToString("") { """<Relationship Id="x$it" Target="b"/>""" }}</Relationships>""",
+            ),
+        ).bytes()
+
+        val parsed = assertTimeoutPreemptively(Duration.ofSeconds(10), ThrowingSupplier { parser.parse(bytes) })
+
+        assertThat(parsed.rows).hasSize(1)
+    }
+
+    @Test
+    fun `공유 문자열이 겹쳐 있으면 거절하고 긴 공백을 가리키는 빈 행은 곧바로 건너뛴다`() {
+        fun shared(items: String, rows: String) = ImportWorkbook(
+            parts = listOf(part), sharedStrings = true,
+            replace = mapOf(
+                "xl/sharedStrings.xml" to """<sst xmlns="${ImportWorkbook.MAIN}">$items</sst>""",
+                "xl/worksheets/sheet1.xml" to """<worksheet xmlns="${ImportWorkbook.MAIN}"><sheetData><row r="1">""" +
+                    ImportWorkbook.PART_HEADER.joinToString("") { """<c t="inlineStr"><is><t>$it</t></is></c>""" } + "</row>$rows</sheetData></worksheet>",
+                "xl/worksheets/sheet2.xml" to """<worksheet xmlns="${ImportWorkbook.MAIN}"><sheetData><row r="1">""" +
+                    ImportWorkbook.BOM_HEADER.joinToString("") { """<c t="inlineStr"><is><t>$it</t></is></c>""" } + "</row></sheetData></worksheet>",
+            ),
+        ).bytes()
+        val cell = """<c t="s"><v>0</v></c>"""
+
+        // 겹친 만큼 같은 글자를 되풀이해 담으면 몇 KB로도 메모리를 다 쓴다.
+        rejected(shared("<si>".repeat(3) + "<t>가</t>" + "</si>".repeat(3), "<row>$cell</row>"), ViolationCode.INVALID_FORMAT)
+
+        val blank = shared("<si><t xml:space=\"preserve\">${" ".repeat(32_767)}</t></si>", "<row>${cell.repeat(4)}</row>".repeat(100_000))
+        assertTimeoutPreemptively(Duration.ofSeconds(10)) { rejected(blank, ViolationCode.REQUIRED) }
+    }
+
+    @Test
     fun `서식 파일이 없거나 서식 순번이 목록 밖이면 숫자로 읽는다`() {
         val line = listOf("A", "B", number("2", style = 7), "EA")
         val styles = """<styleSheet xmlns="${ImportWorkbook.MAIN}"><cellXfs><xf numFmtId="14"/></cellXfs></styleSheet>"""
