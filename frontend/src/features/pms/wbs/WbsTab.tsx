@@ -15,6 +15,7 @@ import type { Dependency, Member, Project, Task, Wbs } from '../../../api/types'
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { useProjectWriteSyncScope } from '../common/projectWriteSync';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
 
@@ -139,6 +140,37 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setError(null);
   }, [sessionEpoch]);
 
+  // 상세·멤버·게이트 조회가 실패하면 상위 페이지가 WBS 전체를 제거한다.
+  // 쓰기마다 WBS는 즉시 읽되, 현재 창을 닫을 때까지 상세 동기화만 합쳐 둔다.
+  const scope = useProjectWriteSyncScope();
+  const modalOpen = useRef(false);
+  const pendingDetail = useRef<(() => Promise<void>) | null>(null);
+  // 동기화 도중 다른 행을 열면 최신 권한과 행을 확인한 뒤에만 입력을 받는다.
+  const [waitingTaskId, setWaitingTaskId] = useState<string | null>(null);
+  const [refreshingDetail, setRefreshingDetail] = useState(false);
+  const reloadDetail = async () => {
+    pendingDetail.current = null;
+    if (scope && !scope.isActive()) return;
+    setRefreshingDetail(true);
+    try {
+      await onReloadProject();
+    } finally {
+      setRefreshingDetail(false);
+    }
+  };
+
+  useLayoutEffect(() => {
+    modalOpen.current = taskModalOpen || depModalOpen;
+    if (!modalOpen.current) void pendingDetail.current?.();
+  }, [taskModalOpen, depModalOpen]);
+
+  useEffect(() => () => {
+    // 같은 상세 화면에서 다른 탭으로 옮긴 경우에도 저장된 버전을 반영한다.
+    modalOpen.current = false;
+    void pendingDetail.current?.();
+  }, []);
+
+  const [accessError, setAccessError] = useState<ApiError | null>(null);
   const {
     data: wbs,
     loading,
@@ -152,16 +184,27 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       return plmApi.getWbs(project.id, ctx);
     },
     onLoaded: (res) => {
+      setAccessError(null);
       if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
     },
-    onFailed: setError,
+    onFailed: (failure) => {
+      setError(failure);
+      if (typeof failure !== 'string' && [401, 403, 404].includes(failure.status)) {
+        setAccessError(failure);
+        closeTaskModal();
+        setDepModalOpen(false);
+      }
+    },
   });
 
   const saveOptions = {
     setError,
     reload: async () => {
+      // 후속 저장 성공으로 닫힐 때 이전 보류분도 이 재조회 한 번으로 처리한다.
+      pendingDetail.current = null;
       await loadWbs();
-      await onReloadProject();
+      if (modalOpen.current) pendingDetail.current = reloadDetail;
+      else await reloadDetail();
     },
   };
   // 작업 창과 의존선 창은 함께 열리지 않으므로 하나를 같이 쓴다.
@@ -198,6 +241,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     };
   }, []);
   const closeTaskModal = () => {
+    setWaitingTaskId(null);
     setTaskModalOpen(false);
     setHasFollowUp(false);
     setTaskError(null);
@@ -377,6 +421,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const openEditTask = (task: Task) => {
     returnAction.current = `edit-${task.id}`;
+    if (refreshingDetail) {
+      setWaitingTaskId(task.id);
+      setTaskModalOpen(true);
+      return;
+    }
     setEditingTask(task);
     setTaskBaseVersion(snapshotVersion());
     setTitle(task.title);
@@ -395,6 +444,14 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     !isReadOnly && isMember && !isPm && task.isLeaf && task.assigneeId === currentUser?.id;
   const canEditTask = (task: Task) => (!isReadOnly && isPm) || canMemberEditProgress(task);
   const showEditColumn = visibleRows.some(({ task }) => canEditTask(task));
+
+  useLayoutEffect(() => {
+    if (!waitingTaskId || refreshingDetail || loading) return;
+    const task = wbs?.tasks.find(row => row.id === waitingTaskId);
+    setWaitingTaskId(null);
+    if (task && canEditTask(task)) openEditTask(task);
+    else closeTaskModal();
+  });
 
   const sendTask = (ctx: RequestContext) => {
     if (!editingTask) {
@@ -488,6 +545,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const followUpNotice = hasFollowUp
     ? '앞서 제출한 내용만 저장했습니다. 이후 변경은 저장되지 않았습니다.'
     : '';
+  if (accessError) return <ErrorBanner error={accessError} />;
   const isMemberOnlyEdit = Boolean(editingTask && !isPm && isMember);
 
   return (
@@ -526,6 +584,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               <Button
                 variant="secondary"
                 size="sm"
+                disabled={refreshingDetail}
                 data-testid="open-add-dependency-btn"
                 onClick={() => {
                   setDepBaseVersion(snapshotVersion());
@@ -539,8 +598,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               <Button
                 variant="primary"
                 size="sm"
+                aria-disabled={refreshingDetail}
                 data-testid="open-add-task-btn"
-                onClick={() => openCreateTask(null)}
+                onClick={() => !refreshingDetail && openCreateTask(null)}
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 작업 추가
@@ -673,7 +733,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                               ref={trackRowAction}
                               data-wbs-action={`child-${task.id}`}
                               data-testid={`wbs-add-child-${task.id}`}
-                              onClick={() => openCreateTask(task.id)}
+                              aria-disabled={refreshingDetail}
+                              onClick={() => !refreshingDetail && openCreateTask(task.id)}
                               className="hidden sm:block p-1 text-[#161616] hover:bg-[#e0e0e0]"
                             >
                               <Plus className="w-3.5 h-3.5" />
@@ -684,8 +745,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                               ref={trackRowAction}
                               data-wbs-action={`delete-${task.id}`}
                               data-testid={`wbs-delete-${task.id}`}
+                              aria-disabled={refreshingDetail || rowAction.saving}
                               disabled={rowAction.saving}
-                              onClick={() => void handleDeleteTask(task)}
+                              onClick={() => !refreshingDetail && void handleDeleteTask(task)}
                               className="hidden sm:block p-1 text-[#da1e28] hover:bg-[#e0e0e0] disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -850,7 +912,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={rowAction.saving}
+                          disabled={refreshingDetail || rowAction.saving}
                           data-testid={`wbs-delete-dep-${dep.id}`}
                           onClick={() => void handleDeleteDependency(dep)}
                           className="text-[#da1e28]"
@@ -871,8 +933,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       {/* Create / Edit Task Modal */}
       <Modal
         open={taskModalOpen}
-        title={editingTask ? `작업 수정 — ${editingTask.title}` : '새 WBS 작업 추가'}
-        subtitle={followUpNotice || (
+        title={waitingTaskId ? '작업 수정' : editingTask ? `작업 수정 — ${editingTask.title}` : '새 WBS 작업 추가'}
+        subtitle={waitingTaskId ? undefined : followUpNotice || (
           isMemberOnlyEdit
             ? '담당자(MEMBER)는 본인이 담당한 리프 작업의 진척률만 수정할 수 있습니다.'
             : editingTask && !editingTask.isLeaf
@@ -883,6 +945,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         testId="task-modal"
         maxWidthClass="max-w-xl [&_h2]:line-clamp-2 [&_h2]:break-all"
       >
+        {waitingTaskId ? <LoadingState label="작업 정보를 확인하고 있습니다..." /> : (
         <form
           ref={taskFormRef}
           onSubmit={handleSaveTask}
@@ -1065,6 +1128,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           </div>
           <span role="status" className="sr-only">{followUpNotice}</span>
         </form>
+        )}
       </Modal>
 
       {/* Add FS Dependency Modal */}
