@@ -266,28 +266,28 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
         /**
          * 따옴표·이스케이프·색·로캘처럼 그대로 보이거나 꾸미는 부분을 건너뛰고 날짜나 시간 자리가 있는지 본다.
          *
-         * `e`는 `ge`, `ee`처럼 연도이지만 `0.0E+00`의 지수나 `0 EA`의 글자이기도 하다. 한 구역에 숫자 자리와 연도를 함께 쓸 수 없으므로
-         * 숫자 자리가 없는 구역의 `e`만 연도로 본다.
+         * `e`는 `ge`, `ee`처럼 연도이고 `g`는 하나만 써도 연호이지만, `0.0E+00`의 지수나 `0 EA`, `0.0 g`의 글자이기도 하다.
+         * 한 구역에 숫자 자리와 날짜를 함께 쓸 수 없으므로 숫자 자리가 없는 구역의 `e`와 `g`만 날짜로 본다.
          *
          * 서식의 길이를 믿을 수 없으므로 앞에서부터 한 번만 훑는다. 닫히지 않은 따옴표와 괄호 뒤는 보지 않는다.
          */
         private fun isDate(code: String): Boolean {
             var at = 0
-            var hasE = false
+            var hasEra = false
             var hasValue = false
             while (at < code.length) {
                 when (val char = code[at].lowercaseChar()) {
-                    '"' -> at = code.indexOf('"', at + 1).also { if (it < 0) return hasE && !hasValue }
+                    '"' -> at = code.indexOf('"', at + 1).also { if (it < 0) return hasEra && !hasValue }
                     '\\', '_', '*' -> at++
                     ';' -> {
-                        if (hasE && !hasValue) return true
-                        hasE = false
+                        if (hasEra && !hasValue) return true
+                        hasEra = false
                         hasValue = false
                     }
                     '0', '#', '?', '@' -> hasValue = true
-                    'e' -> hasE = true
+                    'e' -> hasEra = true
                     '[' -> {
-                        val end = code.indexOf(']', at).also { if (it < 0) return hasE && !hasValue }
+                        val end = code.indexOf(']', at).also { if (it < 0) return hasEra && !hasValue }
                         // `[h]`처럼 한 글자만 되풀이한 괄호는 경과 시간이다.
                         val unit = code[at + 1].lowercaseChar()
                         if (unit in "hms" && (at + 1 until end).all { code[it].lowercaseChar() == unit }) return true
@@ -296,7 +296,7 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
                     'g' -> if (code.startsWith("General", at, ignoreCase = true)) {
                         at += "General".length - 1
                         hasValue = true
-                    } else if (code.startsWith("gg", at, ignoreCase = true)) return true
+                    } else if (code.startsWith("gg", at, ignoreCase = true)) return true else hasEra = true
                     // `aaa`는 요일, `bb`는 불기 연도다.
                     'a' -> if (code.startsWith("aaa", at, ignoreCase = true)) return true
                     'b' -> if (code.startsWith("bb", at, ignoreCase = true)) return true
@@ -304,7 +304,7 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
                 }
                 at++
             }
-            return hasE && !hasValue
+            return hasEra && !hasValue
         }
     }
 
