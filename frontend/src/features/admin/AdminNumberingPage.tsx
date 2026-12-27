@@ -1,0 +1,513 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { ApiError } from '../../api/client';
+import {
+  DATE_PATTERNS,
+  NUMBERING_TARGETS,
+  numberingApi,
+  previewNumber,
+  SEPARATORS,
+  type DatePattern,
+  type NumberingRule,
+  type NumberingRuleInput,
+  type NumberingTarget,
+} from '../../api/numbering';
+import { pdmApi } from '../../api/pdm';
+import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } from '../../components/CarbonUI';
+import { useScopedMutation, useScopedQuery } from '../../hooks';
+import { useI18n, type I18nContextValue, type MessageKey } from '../../i18n/I18nContext';
+import { isStaleVersion } from '../pdm/common/pdmHelpers';
+import { useForbidden } from './useForbidden';
+
+type Translate = I18nContextValue['t'];
+
+/** 입력칸의 값. 숫자도 사용자가 친 그대로 둔다. */
+interface Values {
+  prefix: string;
+  datePattern: DatePattern;
+  separator: string;
+  seqDigits: string;
+  startValue: string;
+  active: boolean;
+}
+type Field = keyof Values;
+const FIELDS: Field[] = ['prefix', 'datePattern', 'separator', 'seqDigits', 'startValue', 'active'];
+const FIELD_KEYS: Record<Field, MessageKey> = {
+  prefix: 'numbering.prefix',
+  datePattern: 'numbering.date',
+  separator: 'numbering.separator',
+  seqDigits: 'numbering.digits',
+  startValue: 'numbering.start',
+  active: 'numbering.status',
+};
+const NEW_RULE: Values = { prefix: '', datePattern: 'NONE', separator: '-', seqDigits: '4', startValue: '1', active: true };
+
+type Write =
+  | { kind: 'create'; targetType: NumberingTarget; scopeId: string | null; body: NumberingRuleInput }
+  | { kind: 'update'; id: string; body: NumberingRuleInput };
+
+const valuesOf = (rule: NumberingRule): Values => ({
+  prefix: rule.prefix,
+  datePattern: rule.datePattern,
+  separator: rule.separator,
+  seqDigits: String(rule.seqDigits),
+  startValue: String(rule.startValue),
+  active: rule.active,
+});
+
+/** 서버의 저장 규칙과 같다. 통과하면 보낼 값을, 아니면 안내 문구를 돌려준다. */
+function parse(values: Values, t: Translate): NumberingRuleInput | string {
+  const prefix = values.prefix.trim();
+  if (!/^[A-Z0-9][A-Z0-9._-]{0,19}$/.test(prefix)) return t('numbering.error.prefix');
+  if (!/^[1-9]$/.test(values.seqDigits.trim())) return t('numbering.error.digits');
+  const seqDigits = Number(values.seqDigits);
+  const max = 10 ** seqDigits - 1;
+  const startValue = Number(values.startValue);
+  if (!/^\d{1,15}$/.test(values.startValue.trim()) || startValue < 1 || startValue > max) return t('numbering.error.start', { max });
+  return { prefix, datePattern: values.datePattern, separator: values.separator, seqDigits, startValue, active: values.active };
+}
+
+function errorText(error: unknown, t: Translate, write = false): string | null {
+  if (!error) return null;
+  if (!(error instanceof ApiError)) return t('numbering.error.failed', { status: '-', trace: '-' });
+  if (error.status === 0) return t(write ? 'numbering.error.unknown' : 'numbering.error.network');
+  switch (error.code) {
+    case 'STALE_VERSION':
+      return t('numbering.error.stale');
+    case 'DUPLICATE':
+      return t('numbering.error.duplicate');
+    case 'LOCK_CONFLICT':
+      return t('numbering.error.busy');
+    case 'NOT_FOUND':
+      return t('numbering.error.notFound');
+    case 'INVALID_INPUT':
+      return t('numbering.error.invalid');
+    default:
+      return t('numbering.error.failed', { status: error.status, trace: error.traceId || '-' });
+  }
+}
+
+function display(field: Field, values: Values, t: Translate): string {
+  if (field === 'datePattern') return t(`numbering.date.${values.datePattern}`);
+  if (field === 'separator') return values.separator || t('numbering.separator.none');
+  if (field === 'active') return t(values.active ? 'numbering.active' : 'numbering.inactive');
+  return values[field];
+}
+
+export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onForbidden }) => {
+  const { locale, t } = useI18n();
+  /** `base`가 null이면 추가다. 최신 상태를 부를 때만 `base`를 바꾼다. */
+  const [editor, setEditor] = useState<{ base: NumberingRule | null } | null>(null);
+  const [latestWanted, setLatestWanted] = useState(false);
+  const [notice, setNotice] = useState<MessageKey | null>(null);
+
+  const rulesQuery = useScopedQuery({ scopeId: null, targetId: 'admin-numbering-rules', load: numberingApi.rules });
+  const scopesQuery = useScopedQuery({ scopeId: null, targetId: 'admin-numbering-scopes', load: (ctx) => pdmApi.listScopes(ctx) });
+  const write = useScopedMutation<Write, NumberingRule>({
+    scopeId: null,
+    targetId: 'admin-numbering-write',
+    send: (input, version, ctx) =>
+      input.kind === 'create'
+        ? numberingApi.create(input.targetType, input.scopeId, input.body, ctx)
+        : numberingApi.update(input.id, input.body, version, ctx),
+  });
+  useForbidden(onForbidden, rulesQuery.error, write.error);
+  const { clearError } = write;
+
+  const rules = rulesQuery.data?.items;
+  const scopes = scopesQuery.data?.items ?? [];
+  const scopeName = (id: string | null) => {
+    if (id === null) return t('numbering.global');
+    const scope = scopes.find((s) => s.id === id);
+    return scope ? `${scope.name} (${scope.code})` : t('numbering.unknownScope', { id });
+  };
+  const nameOf = (rule: NumberingRule) =>
+    t('numbering.ruleName', { target: t(`numbering.target.${rule.targetType}`), scope: scopeName(rule.scopeId) });
+
+  // 최신 상태를 부른 조회가 끝나면 창의 바탕값과 버전만 바꾼다. 고친 값은 창이 들고 있다.
+  useEffect(() => {
+    if (!latestWanted || rulesQuery.status !== 'ready') return;
+    setLatestWanted(false);
+    setEditor((prev) => prev && { base: rules?.find((r) => r.id === prev.base?.id) ?? prev.base });
+    clearError();
+  }, [latestWanted, rulesQuery.status, rules, clearError]);
+
+  const open = (base: NumberingRule | null) => {
+    if (write.pending) return;
+    setNotice(null);
+    setLatestWanted(false);
+    clearError();
+    setEditor({ base });
+  };
+  const close = () => {
+    if (write.pending) return;
+    setEditor(null);
+    setLatestWanted(false);
+    clearError();
+  };
+  const save = async (input: Write, version: number, done: MessageKey) => {
+    if (write.pending) return;
+    setNotice(null);
+    const outcome = await write.run(input, version);
+    if (outcome.kind === 'applied') {
+      setEditor(null);
+      setNotice(done);
+    }
+    // 충돌이나 결과를 모르는 실패도 목록에서 바로 확인할 수 있게 한다.
+    if (outcome.kind === 'applied' || outcome.kind === 'failed') void rulesQuery.reload();
+  };
+  const toggle = (rule: NumberingRule) => {
+    const { prefix, datePattern, separator, seqDigits, startValue } = rule;
+    const body = { prefix, datePattern, separator, seqDigits, startValue, active: !rule.active };
+    void save({ kind: 'update', id: rule.id, body }, rule.version, rule.active ? 'numbering.deactivated' : 'numbering.activated');
+  };
+
+  return (
+    <div lang={locale} className="space-y-4" data-testid="admin-numbering-page">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1.5 min-w-0 max-w-3xl">
+          <h2 className="text-base font-semibold text-[#161616]">{t('numbering.title')}</h2>
+          <p className="text-xs text-[#525252]">{t('numbering.intro')}</p>
+          {rulesQuery.data && (
+            <p className="text-xs text-[#525252]">{t('numbering.today', { date: rulesQuery.data.businessDate })}</p>
+          )}
+        </div>
+        <Button size="sm" data-testid="numbering-create-btn" disabled={!rules} onClick={() => open(null)}>
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+          {t('numbering.add')}
+        </Button>
+      </div>
+
+      <div role="status" data-testid="numbering-notice">
+        {notice && <p className="border border-[#198038] border-l-4 bg-white p-3 text-sm text-[#161616]">{t(notice)}</p>}
+      </div>
+      {!editor && <ErrorBanner error={errorText(write.error, t, true)} onDismiss={clearError} dismissLabel={t('numbering.dismiss')} />}
+      {rulesQuery.error !== null && (
+        <div className="space-y-2">
+          <ErrorBanner error={errorText(rulesQuery.error, t)} />
+          <Button variant="tertiary" size="sm" data-testid="numbering-retry" onClick={() => void rulesQuery.reload()}>
+            {t('numbering.reload')}
+          </Button>
+        </div>
+      )}
+      {scopesQuery.error !== null && (
+        <div className="space-y-2">
+          <p className="text-xs text-[#161616]">{t('numbering.scopesFailed')}</p>
+          <Button variant="tertiary" size="sm" data-testid="numbering-scopes-retry" onClick={() => void scopesQuery.reload()}>
+            {t('numbering.scopesReload')}
+          </Button>
+        </div>
+      )}
+
+      {!rules ? (
+        rulesQuery.status === 'loading' && <LoadingState label={t('numbering.loading')} />
+      ) : rules.length === 0 ? (
+        <EmptyState title={t('numbering.empty')} description={t('numbering.emptyHelp')} />
+      ) : (
+        <TableScroll label={t('numbering.table')} className="border border-[#e0e0e0] bg-white">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252] whitespace-nowrap">
+                <th className="py-2.5 px-4 font-semibold">{t('numbering.target')}</th>
+                <th className="py-2.5 px-4 font-semibold">{t('numbering.scope')}</th>
+                <th className="py-2.5 px-4 font-semibold">{t('numbering.next')}</th>
+                <th className="py-2.5 px-4 font-semibold">{t('numbering.start')}</th>
+                <th className="py-2.5 px-4 font-semibold">{t('numbering.status')}</th>
+                <th className="py-2.5 px-4 font-semibold text-right">{t('numbering.manage')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rules.map((rule) => {
+                const toggleLabel = t(rule.active ? 'numbering.deactivate' : 'numbering.activate');
+                return (
+                  <tr key={rule.id} className="border-b border-[#e0e0e0]" data-testid={`numbering-row-${rule.id}`}>
+                    <td className="py-3 px-4 whitespace-nowrap">{t(`numbering.target.${rule.targetType}`)}</td>
+                    <td className="cell-name py-3 px-4">{scopeName(rule.scopeId)}</td>
+                    <td className="cell-number py-3 px-4 font-mono-num text-xs">
+                      {rule.nextNumber ?? <span className="font-sans text-[#da1e28]">{t('numbering.exhausted')}</span>}
+                    </td>
+                    <td className="py-3 px-4 font-mono-num text-xs">{rule.startValue}</td>
+                    <td className="py-3 px-4 whitespace-nowrap">{t(rule.active ? 'numbering.active' : 'numbering.inactive')}</td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          variant="tertiary"
+                          size="sm"
+                          aria-label={t('numbering.action', { rule: nameOf(rule), action: t('numbering.edit') })}
+                          data-testid={`numbering-edit-${rule.id}`}
+                          onClick={() => open(rule)}
+                        >
+                          {t('numbering.edit')}
+                        </Button>
+                        <Button
+                          variant="tertiary"
+                          size="sm"
+                          // disabled로 막으면 저장하는 동안 키보드 초점을 잃는다.
+                          aria-disabled={write.pending}
+                          aria-label={t('numbering.action', { rule: nameOf(rule), action: toggleLabel })}
+                          data-testid={`numbering-toggle-${rule.id}`}
+                          onClick={() => toggle(rule)}
+                        >
+                          {toggleLabel}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </TableScroll>
+      )}
+
+      {editor && rulesQuery.data && (
+        <RuleEditorModal
+          base={editor.base}
+          businessDate={rulesQuery.data.businessDate}
+          scopes={scopes.map((s) => ({ id: s.id, label: scopeName(s.id) }))}
+          scopeName={scopeName}
+          pending={write.pending}
+          error={write.error}
+          loadingLatest={latestWanted && rulesQuery.status !== 'error'}
+          latestError={latestWanted ? rulesQuery.error : null}
+          onLoadLatest={() => {
+            setLatestWanted(true);
+            void rulesQuery.reload();
+          }}
+          onSave={(input) => void save(input, editor.base?.version ?? 0, editor.base ? 'numbering.updated' : 'numbering.created')}
+          onClose={close}
+        />
+      )}
+    </div>
+  );
+};
+
+const RuleEditorModal: React.FC<{
+  base: NumberingRule | null;
+  businessDate: string;
+  scopes: Array<{ id: string; label: string }>;
+  scopeName: (id: string | null) => string;
+  pending: boolean;
+  error: unknown;
+  loadingLatest: boolean;
+  latestError: unknown;
+  onLoadLatest: () => void;
+  onSave: (input: Write) => void;
+  onClose: () => void;
+}> = ({ base, businessDate, scopes, scopeName, pending, error, loadingLatest, latestError, onLoadLatest, onSave, onClose }) => {
+  const { locale, t } = useI18n();
+  const [targetType, setTargetType] = useState<NumberingTarget>('PART');
+  const [scopeId, setScopeId] = useState('');
+  /** 직접 고친 칸만 담는다. 나머지는 최신 상태를 불러오면 그 값을 따라가 남의 변경을 되돌리지 않는다. */
+  const [draft, setDraft] = useState<Partial<Values>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [previous, setPrevious] = useState<Values | null>(null);
+  const current = base ? valuesOf(base) : NEW_RULE;
+  const values: Values = { ...current, ...draft };
+  const parsed = parse(values, t);
+  const preview = typeof parsed === 'string' ? null : previewNumber(parsed, businessDate, base?.nextValues ?? {});
+  const stale = isStaleVersion(error);
+  const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError && !error;
+  const overlapping = previous ? FIELDS.filter((f) => previous[f] !== current[f] && draft[f] !== undefined && draft[f] !== current[f]) : [];
+
+  // 누른 버튼이 사라지거나 결과가 나오면 안내로 초점을 옮긴다. 사용자가 고치는 칸의 초점은 빼앗지 않는다.
+  const messageRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!formError && !error && !latestError && !latestLoaded) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) return;
+    messageRef.current?.focus();
+  }, [formError, error, latestError, latestLoaded]);
+
+  const change = <F extends Field>(field: F, value: Values[F]) => setDraft((prev) => ({ ...prev, [field]: value }));
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    // 낡은 버전으로는 다시 보내지 않는다.
+    if (pending || loadingLatest || stale) return;
+    setFormError(typeof parsed === 'string' ? parsed : null);
+    if (typeof parsed === 'string') return;
+    onSave(base ? { kind: 'update', id: base.id, body: parsed } : { kind: 'create', targetType, scopeId: scopeId || null, body: parsed });
+  };
+
+  const label = (field: string, key: MessageKey) => (
+    <label htmlFor={`numbering-${field}`} className="block text-xs font-semibold text-[#161616] mb-1">
+      {t(key)}
+    </label>
+  );
+  const help = (field: string, key: MessageKey) => (
+    <p id={`numbering-${field}-help`} className="mt-1 text-xs text-[#525252]">
+      {t(key)}
+    </p>
+  );
+  const control = (field: string, helped = false) => ({
+    id: `numbering-${field}`,
+    'data-testid': `numbering-${field}`,
+    className: 'carbon-input',
+    'aria-describedby': helped ? `numbering-${field}-help` : undefined,
+  });
+
+  return (
+    <Modal
+      open
+      lang={locale}
+      title={t(base ? 'numbering.editTitle' : 'numbering.addTitle')}
+      closeLabel={t('common.closeDialog')}
+      onClose={onClose}
+      testId="numbering-editor-modal"
+    >
+      <div ref={messageRef} tabIndex={-1} className="space-y-3 empty:hidden focus:outline-none" data-testid="numbering-editor-messages">
+        <ErrorBanner error={formError} />
+        <ErrorBanner error={errorText(error, t, true)} />
+        <ErrorBanner error={errorText(latestError, t)} />
+        {stale && !loadingLatest && (
+          <Button
+            size="sm"
+            data-testid="numbering-load-latest"
+            onClick={() => {
+              setPrevious(current);
+              onLoadLatest();
+            }}
+          >
+            {t('numbering.loadLatest')}
+          </Button>
+        )}
+        {loadingLatest && <LoadingState label={t('numbering.loadingLatest')} />}
+        {latestLoaded && (
+          <div role="status" data-testid="numbering-latest" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1">
+            <p>{t('numbering.latest')}</p>
+            {overlapping.map((f) => (
+              <p key={f} className="[overflow-wrap:anywhere]">
+                {t('numbering.latestValue', { field: t(FIELD_KEYS[f]), value: display(f, current, t) })}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <form onSubmit={submit} className="space-y-4" noValidate>
+        <fieldset disabled={pending} className="space-y-4 min-w-0">
+          {base ? (
+            <div className="text-sm text-[#161616] [overflow-wrap:anywhere]" data-testid="numbering-identity">
+              <p>
+                {t(`numbering.target.${base.targetType}`)} · {scopeName(base.scopeId)}
+              </p>
+              <p className="text-xs text-[#525252]">{t('numbering.fixed')}</p>
+            </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="min-w-0">
+                {label('target', 'numbering.target')}
+                <select {...control('target')} value={targetType} onChange={(e) => setTargetType(e.target.value as NumberingTarget)}>
+                  {NUMBERING_TARGETS.map((target) => (
+                    <option key={target} value={target}>
+                      {t(`numbering.target.${target}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="min-w-0">
+                {label('scope', 'numbering.scope')}
+                <select {...control('scope')} value={scopeId} onChange={(e) => setScopeId(e.target.value)}>
+                  <option value="">{t('numbering.global')}</option>
+                  {scopes.map((scope) => (
+                    <option key={scope.id} value={scope.id}>
+                      {scope.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+          <div>
+            {label('prefix', 'numbering.prefix')}
+            <input
+              {...control('prefix', true)}
+              className="carbon-input font-mono-num"
+              autoComplete="off"
+              maxLength={20}
+              value={values.prefix}
+              onChange={(e) => change('prefix', e.target.value)}
+            />
+            {help('prefix', 'numbering.prefixHelp')}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="min-w-0">
+              {label('date', 'numbering.date')}
+              <select {...control('date', true)} value={values.datePattern} onChange={(e) => change('datePattern', e.target.value as DatePattern)}>
+                {DATE_PATTERNS.map((pattern) => (
+                  <option key={pattern} value={pattern}>
+                    {t(`numbering.date.${pattern}`)}
+                  </option>
+                ))}
+              </select>
+              {help('date', 'numbering.dateHelp')}
+            </div>
+            <div className="min-w-0">
+              {label('separator', 'numbering.separator')}
+              <select {...control('separator')} value={values.separator} onChange={(e) => change('separator', e.target.value)}>
+                {SEPARATORS.map((separator) => (
+                  <option key={separator} value={separator}>
+                    {separator || t('numbering.separator.none')}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="min-w-0">
+              {label('digits', 'numbering.digits')}
+              <input
+                {...control('digits', true)}
+                inputMode="numeric"
+                autoComplete="off"
+                value={values.seqDigits}
+                onChange={(e) => change('seqDigits', e.target.value)}
+              />
+              {help('digits', 'numbering.digitsHelp')}
+            </div>
+            <div className="min-w-0">
+              {label('start', 'numbering.start')}
+              <input
+                {...control('start', true)}
+                inputMode="numeric"
+                autoComplete="off"
+                value={values.startValue}
+                onChange={(e) => change('startValue', e.target.value)}
+              />
+              {help('start', 'numbering.startHelp')}
+            </div>
+          </div>
+          <div>
+            <label className="inline-flex items-center gap-2 text-sm text-[#161616]">
+              <input
+                type="checkbox"
+                data-testid="numbering-active"
+                aria-describedby="numbering-active-help"
+                checked={values.active}
+                onChange={(e) => change('active', e.target.checked)}
+              />
+              {t('numbering.active')}
+            </label>
+            {help('active', 'numbering.activeHelp')}
+          </div>
+        </fieldset>
+        <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-1">
+          <p className="text-xs font-semibold text-[#161616]">{t('numbering.preview')}</p>
+          <p className="font-mono-num text-sm text-[#161616] [overflow-wrap:anywhere]" data-testid="numbering-preview">
+            {preview ?? t(typeof parsed === 'string' ? 'numbering.previewInvalid' : 'numbering.exhausted')}
+          </p>
+          <p className="text-xs text-[#525252]">
+            {t('numbering.today', { date: businessDate })} · {t('numbering.previewHelp')}
+          </p>
+        </div>
+        <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+          <Button variant="tertiary" onClick={onClose} disabled={pending}>
+            {t('numbering.close')}
+          </Button>
+          <Button type="submit" data-testid="numbering-submit" aria-disabled={pending || loadingLatest || stale}>
+            {t(pending ? 'numbering.saving' : 'numbering.save')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+};

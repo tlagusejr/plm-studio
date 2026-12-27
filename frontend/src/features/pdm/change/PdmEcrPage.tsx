@@ -24,6 +24,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, Tabl
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
@@ -265,6 +266,13 @@ const CreateEcrModal: React.FC<{
             className="carbon-input font-mono-num"
             placeholder="예: ECR-1001"
             autoComplete="off"
+          />
+          <AutoNumberButton
+            target="ECR"
+            scopeId={scope.id}
+            value={number}
+            onNumber={setNumber}
+            testId="pdm-ecr-auto-number"
           />
         </div>
         <div>
@@ -910,6 +918,14 @@ const EcoFromEcrModal: React.FC<{
             className="carbon-input font-mono-num"
             placeholder="예: ECO-1001"
             autoComplete="off"
+          />
+          <AutoNumberButton
+            target="ECO"
+            scopeId={scoped.id}
+            sourceId={ecrId}
+            value={number}
+            onNumber={setNumber}
+            testId="pdm-ecr-eco-auto-number"
           />
         </div>
         <p className="text-[11px] text-[#525252]">

@@ -25,6 +25,7 @@ import { usePublicSettings } from '../../../context/PublicSettingsContext';
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges, useUnsavedGuard } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { revisionLockedReason } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -346,6 +347,13 @@ const CreateDocumentModal: React.FC<{
             className="carbon-input font-mono-num"
             placeholder="예: DOC-1001"
             autoComplete="off"
+          />
+          <AutoNumberButton
+            target="DOCUMENT"
+            scopeId={scope.id}
+            value={number}
+            onNumber={setNumber}
+            testId="pdm-doc-auto-number"
           />
         </div>
         <div>

@@ -224,6 +224,23 @@ class NumberingHttpTest(
     }
 
     @Test
+    fun `처음 NONE을 쓰면 시작값에서 발급하고 다시 돌아오면 ALL의 다음 순번을 쓴다`() {
+        clock.set(Instant.parse("2026-12-01T00:00:00Z"))
+        val monthly = create(over = arrayOf("datePattern" to "yyyyMM", "startValue" to 7))
+        assertThat(number()).isEqualTo("P-202612-0007")
+        val first = put(monthly, 0, "datePattern" to "NONE", "prefix" to "P-202612").expect(200)
+        assertThat(first["nextValues"].has("NONE")).isFalse()
+        assertThat(first["nextNumber"].asText()).isEqualTo("P-202612-0007")
+        assertThat(number()).isEqualTo("P-202612-0007")
+        put(monthly, 1, "startValue" to 1).expect(200)
+        assertThat(number()).isEqualTo("P-202612-0008")
+        val resumed = put(first, 2, "startValue" to 1).expect(200)
+        assertThat(resumed["nextValues"]["NONE"].asLong()).isEqualTo(8)
+        assertThat(resumed["nextNumber"].asText()).isEqualTo("P-202612-0008")
+        assertThat(number()).isEqualTo("P-202612-0008")
+    }
+
+    @Test
     fun `시작값은 하한만 올리고 이미 발급한 번호를 다시 주지 않는다`() {
         val rule = create(over = arrayOf("startValue" to 5))
         assertThat(listOf(number(), number())).containsExactly("P-0005", "P-0006")
