@@ -60,7 +60,7 @@ internal fun validatePeriod(start: LocalDate, end: LocalDate, tasks: List<Task>,
             add(Violation(TASK_OUT_OF_RANGE, "프로젝트 기간을 벗어난 작업입니다.", entityId = it.id))
         }
         gates.filter { it.status != GateStatus.PASSED && it.dueDate !in start..end }.forEach {
-            add(Violation(GATE_DUE_OUT_OF_RANGE, "게이트 기한이 프로젝트 기간을 벗어납니다.", entityId = it.id))
+            add(Violation(GATE_DUE_OUT_OF_RANGE, "${it.stage.name} 게이트 예정일이 프로젝트 기간을 벗어납니다.", entityId = it.id))
         }
     }
     if (issues.isNotEmpty()) throw PlmException(ErrorCode.PERIOD_CONFLICT, "프로젝트 기간을 변경할 수 없습니다.", issues)

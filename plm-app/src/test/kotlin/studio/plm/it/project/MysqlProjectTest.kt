@@ -33,6 +33,11 @@ class MysqlProjectTest : ProjectFixture() {
         assertThat(it.transactionIsolation).isEqualTo(java.sql.Connection.TRANSACTION_REPEATABLE_READ)
     }
 
+    @Test fun mysqlMoveGateThenShrink() {
+        verifyDatabase()
+        moveGateThenShrink()
+    }
+
     @Test fun mysqlGatePassRace() {
         verifyDatabase()
         doubleApproval()
