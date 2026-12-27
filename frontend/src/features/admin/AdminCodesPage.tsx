@@ -11,6 +11,7 @@ import { useForbidden } from './useForbidden';
 /** 서버의 코드 규칙과 같다. 서버는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. */
 const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LOCKED_REASON = '시스템 그룹은 비활성화할 수 없습니다.';
+const LATEST_UNCONFIRMED = '최신 상태를 확인하지 못했습니다. 최신 데이터를 다시 불러오세요.';
 const MIN_INT = -2_147_483_648;
 const MAX_INT = 2_147_483_647;
 
@@ -99,6 +100,8 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saved, setSaved] = useState<Written | null>(null);
   const [latestWanted, setLatestWanted] = useState(false);
+  const [latestAttempt, setLatestAttempt] = useState(0);
+  const [latestFailure, setLatestFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const groupsQuery = useScopedQuery({ scopeId: null, targetId: 'admin-code-groups', load: codesApi.groups });
@@ -113,6 +116,15 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     load: (ctx) => codesApi.items(groupCode!, ctx),
   });
   const items = itemsQuery.data?.items ?? null;
+  // 편집 중에도 기본 그룹은 바뀔 수 있어, 충돌한 항목은 화면의 그룹이 아니라 편집을 시작한 그룹에서 읽는다.
+  // 시도마다 대상이 달라 닫은 창이나 앞선 시도의 늦은 응답은 버려진다.
+  const editedGroup = editor?.kind === 'item' ? editor.groupCode : null;
+  const latestItemsQuery = useScopedQuery({
+    scopeId: null,
+    targetId: `admin-code-latest-items:${latestAttempt}:${editedGroup}`,
+    enabled: latestWanted && editedGroup !== null,
+    load: (ctx) => codesApi.items(editedGroup!, ctx),
+  });
 
   // 한 번에 하나만 저장한다. 저장 중에는 창을 닫지 않으므로 늦은 실패가 조용히 사라지지 않는다.
   const write = useScopedMutation<Write, Written>({
@@ -123,7 +135,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
         ? { kind: 'group', value: await codesApi.saveGroup(input.body, input.create ? undefined : version, ctx) }
         : { kind: 'item', value: await codesApi.saveItem(input.groupCode, input.body, input.id, version, ctx) },
   });
-  useForbidden(onForbidden, groupsQuery.error, itemsQuery.error, write.error);
+  useForbidden(onForbidden, groupsQuery.error, itemsQuery.error, latestItemsQuery.error, write.error);
 
   const { clearError } = write;
   const reload = () => {
@@ -132,30 +144,43 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   };
 
   // 최신 상태를 부른 조회가 끝나면 창의 바탕값과 버전만 바꾼다. 고친 값은 창이 들고 있다.
-  const editorQuery = editor?.kind === 'item' ? itemsQuery : groupsQuery;
+  const editorQuery = editor?.kind === 'item' ? latestItemsQuery : groupsQuery;
+  const latestItems = latestItemsQuery.data?.items;
+  const reloadItems = itemsQuery.reload;
   useEffect(() => {
-    if (!latestWanted || editorQuery.status !== 'ready') return;
+    if (!editor || !latestWanted || editorQuery.status !== 'ready') return;
     setLatestWanted(false);
-    setEditor((prev) => {
-      if (prev?.kind === 'group') return { ...prev, base: groups.find((g) => g.code === prev.base?.code) ?? prev.base };
-      if (prev?.kind === 'item') return { ...prev, base: items?.find((i) => i.id === prev.base?.id) ?? prev.base };
-      return prev;
-    });
+    const next: Editor =
+      editor.kind === 'group'
+        ? { ...editor, base: groups.find((g) => g.code === editor.base?.code) ?? null }
+        : { ...editor, base: latestItems?.find((i) => i.id === editor.base?.id && i.groupCode === editor.groupCode) ?? null };
+    // 충돌한 버전보다 새 값을 찾지 못했으면 충돌을 풀지 않는다. 추가하던 창에는 견줄 버전이 없다.
+    if (editor.base && (!next.base || next.base.version <= editor.base.version)) {
+      setLatestFailure(LATEST_UNCONFIRMED);
+      return;
+    }
+    setEditor(next);
     clearError();
-  }, [latestWanted, editorQuery.status, groups, items, clearError]);
+    // 뒤에 보이는 목록도 같은 그룹이면 맞춘다. 창을 닫고 다시 열 때 이전 버전으로 시작하지 않는다.
+    if (editor.kind === 'item' && editor.groupCode === groupCode) void reloadItems();
+  }, [editor, latestWanted, editorQuery.status, groups, latestItems, groupCode, reloadItems, clearError]);
 
   const open = (next: Editor) => {
     if (write.pending) return;
     setNotice(null);
     setLatestWanted(false);
+    setLatestFailure(null);
     clearError();
     setEditor(next);
   };
   const close = () => {
     if (write.pending) return;
+    // 다 읽기 전에 닫아도 보고 있는 목록은 최신으로 맞춘다.
+    if (latestWanted && editedGroup === groupCode) void reloadItems();
     setEditor(null);
     setSaved(null);
     setLatestWanted(false);
+    setLatestFailure(null);
     clearError();
   };
 
@@ -391,10 +416,12 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
           pending={write.pending}
           error={write.error}
           loadingLatest={latestWanted && editorQuery.status !== 'error'}
-          latestError={latestWanted ? editorQuery.error : null}
+          latestError={latestWanted ? editorQuery.error : latestFailure}
           onLoadLatest={() => {
+            setLatestFailure(null);
             setLatestWanted(true);
-            void editorQuery.reload();
+            if (editor.kind === 'group') void groupsQuery.reload();
+            else setLatestAttempt((n) => n + 1);
           }}
           onSave={(input, review) =>
             void save(input, editor.base?.version ?? 0, (w) => `${nameOf(w)}을(를) ${editor.base ? '수정' : '추가'}했습니다.`, review)
@@ -561,7 +588,7 @@ const CodeEditorModal: React.FC<{
             if (!previous) document.getElementById('code-editor-nameKo')?.focus();
           }}
         />
-        {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
+        {latestError !== null && <ErrorBanner error={typeof latestError === 'string' ? latestError : toDisplayError(latestError)} />}
         {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
         {latestLoaded && !pending && (
           <div role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1" data-testid="code-editor-latest">
