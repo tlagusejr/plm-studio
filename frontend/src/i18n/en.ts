@@ -127,6 +127,7 @@ export const enMessages: Record<MessageKey, string> = {
 
   // Notice banner & unsaved changes dialog
   'notice.label': 'Notice',
+  'notice.session': 'Session expiration notice',
   'unsaved.title': 'You have unsaved changes',
   'unsaved.body': 'If you leave now, your unsaved changes will be lost.',
   'unsaved.stay': 'Keep editing',

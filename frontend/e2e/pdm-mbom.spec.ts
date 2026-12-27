@@ -403,3 +403,67 @@ test.describe('MBOM 만들기와 행 대응', () => {
     tracker.assertClean();
   });
 });
+
+test('E2E 공개 설정에 따라 제조 BOM 원본 비교 45건을 10건씩 펼친다', async ({ page, request }) => {
+  const scope = await createScope(request);
+  const { root, ebom, z } = await seedReleasedEbom(scope);
+  const mbom = await scope.write<BomDetail>('post', '/boms/mbom', { sourceBomId: ebom.id, sourceRevisionId: ebom.revision.revisionId });
+  const next = await scope.write<BomDetail>('post', `/boms/${ebom.id}/revisions`, {
+    change: 'NEW_REVISION', rootPartRevisionId: root.revision.revisionId,
+  });
+  // 원본 세 행을 제거하고 42행을 더한다.
+  await scope.write('put', `/boms/${ebom.id}`, {
+    rootPartRevisionId: root.revision.revisionId,
+    lines: Array.from({ length: 42 }, (_, i) => line(z, (i + 1) * 10, String(i + 1))),
+  });
+  await scope.release([
+    { entityType: 'BOM', entityId: ebom.id, fromRevisionId: ebom.revision.revisionId, toRevisionId: next.revision.revisionId },
+  ]);
+  const diff = (await scope.read<PdmItemResponse<MbomSourceDiff>>(`/boms/${mbom.id}/source-diff`)).item;
+  expect(diff.entries).toHaveLength(45);
+
+  const headers = { 'X-Demo-User': 'admin' };
+  const settings = await request.get('/api/v1/admin/settings', { headers });
+  expect(settings.ok()).toBe(true);
+  const { items } = await settings.json();
+  const original = items.find((s: { key: string }) => s.key === 'UI_DEFAULT_PAGE_SIZE');
+  const setSize = async (value: number, version: number) => {
+    const res = await request.put('/api/v1/admin/settings/UI_DEFAULT_PAGE_SIZE', {
+      headers: { ...headers, 'If-Match': `"${version}"` }, data: { value },
+    });
+    expect(res.ok()).toBe(true);
+    return (await res.json()).version;
+  };
+  const version = await setSize(10, original.version);
+  try {
+    const tracker = attachRuntimeErrorTracker(page);
+    let queries = 0;
+    page.on('request', (req) => {
+      if (new URL(req.url()).pathname.endsWith('/source-diff')) queries++;
+    });
+    await loginAt(page, 'engineer', `/pdm/bom?scope=${scope.id}&bom=${mbom.id}`);
+    const initialQueries = queries;
+    const entries = page.getByTestId(/^pdm-mbom-source-diff-entry-/);
+    const more = page.getByTestId('pdm-mbom-source-diff-load-more');
+    await expect(entries).toHaveCount(10);
+    await expect(more).toHaveText('더 보기 (35건 남음)');
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await more.scrollIntoViewIfNeeded();
+      await assertNoPageHorizontalOverflow(page);
+      await page.screenshot({ path: `test-results/visual/mbom-rows-${width}.png` });
+    }
+    for (const count of [20, 30, 40, 45]) {
+      await more.press('Enter');
+      await expect(entries).toHaveCount(count);
+    }
+    await expect(more).toHaveCount(0);
+    expect(await entries.evaluateAll((list) => list.map((row) => row.dataset.testid))).toEqual(
+      diff.entries.map((entry) => `pdm-mbom-source-diff-entry-${entry.sourceLineKey}`),
+    );
+    expect(queries).toBe(initialQueries);
+    tracker.assertClean();
+  } finally {
+    await setSize(original.value, version);
+  }
+});

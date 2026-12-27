@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { LoadingState } from './components/CarbonUI';
+import { PublicSettingsProvider } from './context/PublicSettingsContext';
 import { SessionProvider, useSession } from './context/SessionContext';
 import { UnsavedChangesProvider } from './context/UnsavedChangesContext';
 import { AdminPage } from './features/admin/AdminPage';
@@ -91,7 +92,9 @@ const LocalizedRoutes: React.FC = () => {
   return (
     <ClientErrorBoundary locale={locale}>
       <UnsavedChangesProvider>
-        <AppContent />
+        <PublicSettingsProvider>
+          <AppContent />
+        </PublicSettingsProvider>
       </UnsavedChangesProvider>
     </ClientErrorBoundary>
   );
