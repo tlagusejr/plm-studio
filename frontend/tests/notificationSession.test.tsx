@@ -8,6 +8,7 @@ import { apiErrorResponse, jsonResponse, stubFetch, type MockRequest } from './h
 
 const COUNT = 'GET /notifications/unread-count';
 const ME = 'GET /auth/me';
+const SETTINGS = 'GET /settings/public';
 const account = (login: string) => ({ id: `u-${login}`, login, displayName: login, systemRole: 'USER', mustChangePassword: false, authMode: 'SESSION' });
 const unauthenticated = () => apiErrorResponse(401, 'UNAUTHENTICATED');
 
@@ -54,6 +55,15 @@ function start() {
 }
 
 const badge = (text: string) => waitFor(() => expect(screen.getByTestId('notification-badge')).toHaveTextContent(text));
+/**
+ * 화면을 열 때 나가는 요청 전부. 기본 로그인명과 다른 사용자(qa)라 세션과 그 뒤의 조회는 두 번이다.
+ * 공개 설정 조회는 배지보다 늦을 수 있어, 모두 나간 뒤를 기준으로 삼는다.
+ */
+const OPENING = [
+  'GET /demo/users', ME, 'GET /projects', 'GET /auth/users', COUNT, 'GET /projects',
+  ME, 'GET /projects', 'GET /auth/users', SETTINGS,
+].sort();
+const opened = (calls: string[]) => waitFor(() => expect([...calls].sort()).toEqual(OPENING));
 const inApp = () => expect(screen.getByTestId('notification-bell')).toBeInTheDocument();
 const expired = async () => {
   expect(await screen.findByTestId('auth-expired-notice')).toBeInTheDocument();
@@ -72,6 +82,7 @@ describe('로그인 세션의 안 읽은 수 401', () => {
   it('정상 세션에서는 세션을 따로 확인하지 않는다', async () => {
     const { calls } = start();
     await badge('3');
+    await opened(calls);
     const after = await refocus(calls);
     await badge('3');
     expect(after()).toEqual([COUNT]);
@@ -80,6 +91,7 @@ describe('로그인 세션의 안 읽은 수 401', () => {
   it('같은 사용자로 확인되면 한 번만 확인하고 벨만 0으로 둔다', async () => {
     const { calls, server } = start();
     await badge('3');
+    await opened(calls);
     server.count = unauthenticated;
     const after = await refocus(calls);
     await waitFor(() => expect(screen.queryByTestId('notification-badge')).not.toBeInTheDocument());
