@@ -77,3 +77,16 @@ it('늦은 조건 점검 실패가 새 창의 예정일 저장 오류를 덮지 
   expect(screen.getByRole('dialog')).toHaveTextContent('날짜 저장 실패');
   expect(screen.queryByText(/이전 점검 실패/)).toBeNull();
 });
+
+it('점검 중 상신 창을 열면 이전 오류가 보이지 않고 새 점검 실패는 보드에 표시한다', async () => {
+  const check = backend.hold('GET', /\/gates\/pa-g\/check$/);
+  await user.click(screen.getByTestId('check-gate-btn-PLAN'));
+  await user.click(screen.getByTestId('open-submit-gate-btn-PLAN'));
+  await check.fail(500, 'INTERNAL_ERROR', '이전 점검 실패');
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('이전 점검 실패');
+  await user.click(within(screen.getByRole('dialog')).getByText('취소'));
+  const next = backend.hold('GET', /\/gates\/pa-g\/check$/);
+  await user.click(screen.getByTestId('check-gate-btn-PLAN'));
+  await next.fail(500, 'INTERNAL_ERROR', '현재 점검 실패');
+  expect(screen.getByTestId('api-error-banner')).toHaveTextContent('현재 점검 실패');
+});

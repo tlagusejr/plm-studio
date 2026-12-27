@@ -1,6 +1,11 @@
 package studio.plm.pms.gate
 
 import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.core.JsonToken
+import com.fasterxml.jackson.databind.DeserializationContext
+import com.fasterxml.jackson.databind.JsonDeserializer
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
@@ -17,6 +22,7 @@ import studio.plm.pms.api.*
 import studio.plm.pms.project.*
 import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 data class GateViolation(val code: ViolationCode, val message: String, val field: String?, val entityId: String?)
@@ -50,7 +56,27 @@ data class GatePdmBaselineResponse(
 data class GatePdmBaselineItem(val ref: ExternalArtifactRef, val name: String?, val revisionLabel: String?, val usage: String?)
 
 data class GateSubmit(val approverIds: List<String>)
-data class GatePatch(val dueDate: LocalDate)
+data class GatePatch(@field:JsonDeserialize(using = GateDueDateDeserializer::class) val dueDate: LocalDate)
+
+internal class GateDueDateDeserializer : JsonDeserializer<LocalDate>() {
+    private val format = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+    override fun deserialize(parser: JsonParser, context: DeserializationContext): LocalDate? {
+        if (parser.hasToken(JsonToken.VALUE_STRING)) {
+            val value = parser.text
+            if (value.isBlank()) return null // 기존 필수값 오류 유지
+            if (format.matches(value)) {
+                try {
+                    return LocalDate.parse(value)
+                } catch (_: DateTimeParseException) {
+                    // 존재하지 않는 날짜도 같은 형식 오류로 처리한다.
+                }
+            }
+        }
+        return context.reportInputMismatch(LocalDate::class.java, "Expected a calendar date in YYYY-MM-DD format")
+    }
+}
+
 data class Verification(val refs: List<ExternalArtifactRef>, val violations: List<Violation>) {
     fun requireEligible(): List<ExternalArtifactRef> {
         if (violations.isNotEmpty()) throw PlmException.gateBlocked(violations)

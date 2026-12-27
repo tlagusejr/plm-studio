@@ -31,7 +31,7 @@ info:
     | STALE_VERSION | 409 | If-Match 불일치 또는 커밋 시 낙관적 잠금 실패. 자동 재시도하지 않는다 |
     | LOCK_CONFLICT | 409 | 잠금 대기 시간 초과·데드락 |
     | DUPLICATE | 409 | 프로젝트 code, login, 의존선, 멤버 등 유일성 충돌 |
-    | INVALID_TRANSITION | 409 | 상태 전이 위반, 읽기 전용 프로젝트, 열리지 않은 게이트의 변경 |
+    | INVALID_TRANSITION | 409 | 상태 전이 위반, 읽기 전용 프로젝트, OPEN이 필요한 작업을 다른 상태에서 시도한 경우. 예정일 변경은 LOCKED·OPEN·IN_REVIEW에서 허용 |
     | APPROVAL_PENDING | 409 | 같은 대상의 대기 결재 존재, 대기 결재가 있는 프로젝트 취소 |
     | REFERENCE_IN_USE | 409 | 담당·소유·대기 결재가 남은 멤버 해제, 자식·의존선이 있는 작업 삭제 |
     | PERIOD_CONFLICT | 409 | 프로젝트 기간 축소로 작업·미통과 게이트가 범위를 벗어남 |
@@ -298,7 +298,8 @@ paths:
       operationId: updateGate
       summary: 게이트 예정일 변경
       description: |
-        PM만 아직 통과하지 않은 게이트의 예정일을 바꾼다. 결재 중인 게이트도 바꿀 수 있고 그 결재는 그대로 진행된다.
+        진행 중인 프로젝트의 PM만 LOCKED·OPEN·IN_REVIEW 게이트의 예정일을 바꾼다. 진행 중인 결재는 그대로 유지된다.
+        dueDate는 실제 달력에 있는 YYYY-MM-DD 문자열이어야 한다. 날짜 배열과 시각이 붙은 문자열은 400 INVALID_INPUT이다.
         통과한 게이트와 완료·취소된 프로젝트는 409 `INVALID_TRANSITION`이다. 프로젝트 기간을 벗어나면 400 INVALID_INPUT과
         `GATE_DUE_OUT_OF_RANGE`(field=dueDate)다. 다른 게이트의 예정일과 순서를 비교하지 않으며 함께 옮기지도 않는다.
 
