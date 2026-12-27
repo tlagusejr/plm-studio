@@ -165,6 +165,7 @@ export const koMessages = {
 
   // Notice banner & unsaved changes dialog
   'notice.label': '공지',
+  'notice.session': '세션 만료 안내',
   'unsaved.title': '저장하지 않은 변경이 있습니다',
   'unsaved.body': '지금 이동하면 저장하지 않은 변경을 잃습니다.',
   'unsaved.checking': '로그인 상태를 확인하는 중입니다...',
