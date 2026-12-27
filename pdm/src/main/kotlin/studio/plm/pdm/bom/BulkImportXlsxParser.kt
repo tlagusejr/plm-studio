@@ -217,16 +217,26 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
     }
 
     private class SharedStrings : TextHandler() {
+        /** 앞뒤 공백을 뺀 값. 여러 셀이 같은 글자를 가리켜도 다시 훑거나 복사하지 않게 여기서 한 번만 정리한다. */
         val values = mutableListOf<String>()
+        private var inItem = false
 
         override fun startElement(uri: String?, localName: String, qName: String?, attributes: Attributes) {
-            if (localName == "si") text.setLength(0)
+            if (localName == "si") {
+                // 겹치면 바깥 항목이 안쪽 글자를 다시 담아 깊이만큼 불어난다.
+                if (inItem) throw unreadable()
+                inItem = true
+                text.setLength(0)
+            }
             open(localName, localName == "t")
         }
 
         override fun endElement(uri: String?, localName: String, qName: String?) {
             close(localName)
-            if (localName == "si") values += decoded()
+            if (localName == "si") {
+                inItem = false
+                values += decoded().trim()
+            }
         }
     }
 
