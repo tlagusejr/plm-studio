@@ -2,6 +2,7 @@ package studio.plm.it.admin
 
 import com.fasterxml.jackson.databind.JsonNode
 import org.assertj.core.api.Assertions.assertThat
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
@@ -14,6 +15,7 @@ import studio.plm.it.project.GateObserver
 import studio.plm.it.project.GatePdmTargetFixture
 import studio.plm.it.project.Reply
 import studio.plm.pms.api.fake.EnableApprovalScopeProbe
+import java.time.Duration
 import java.util.UUID
 
 /**
@@ -36,6 +38,7 @@ class PermissionMatrixHttpTest : GatePdmTargetFixture() {
 
         /** 준비 자료는 [request] 밖에서 만든다. [code]가 NOT_FOUND인 경우는 볼 수 없는 대상의 존재를 숨기는 거절이다. */
         fun no(code: String = "FORBIDDEN", request: () -> Reply) {
+            awaitPreparedNotifications()
             val before = businessData()
             val json = request().expect(if (code == "FORBIDDEN") 403 else 404)
             assertThat(json["code"].asText()).isEqualTo(code)
@@ -77,6 +80,26 @@ class PermissionMatrixHttpTest : GatePdmTargetFixture() {
 
     private fun businessData(): Map<String, Any> = tables.associateWith { table ->
         jdbc.queryForList("select * from $table").map { it.toString() }.sorted()
+    }
+
+    /**
+     * 앞선 정상 요청이 남긴 알림을 작업자가 모두 옮길 때까지 기다린다.
+     *
+     * 작업자는 요청과 별개로 대기 행을 옮긴다. 거절 전후 비교 사이에 옮기면 거절된 요청이 자료를 바꾼 것처럼 보인다.
+     * 비교는 그대로 두고 준비만 마친다. 제한 시간 안에 옮기지 못하거나 옮긴 내용이 대기 행과 다르면 실패한다. 알림 표가 없으면 기다릴 것도 없다.
+     */
+    private fun awaitPreparedNotifications() {
+        val outbox = "core_notification_outbox"
+        val inbox = "core_notification"
+        if (outbox !in tables && inbox !in tables) return
+        assertThat(tables).describedAs("알림 표는 둘 다 있어야 한다").contains(outbox, inbox)
+        fun rows(table: String) = jdbc.queryForList(
+            "select id, recipient_id, event_key, category, title, message, target_module, target_type, target_id, scope_id, created_at from $table",
+        )
+        val prepared = rows(outbox)
+        if (prepared.isEmpty()) return
+        await("준비 알림 전달").atMost(Duration.ofSeconds(5)).until { rows(outbox).isEmpty() }
+        assertThat(rows(inbox)).describedAs("전달된 준비 알림").containsOnlyOnceElementsOf(prepared)
     }
 
     private fun short() = UUID.randomUUID().toString().take(8)
