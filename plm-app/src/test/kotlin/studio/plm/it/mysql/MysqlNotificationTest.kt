@@ -14,6 +14,7 @@ import studio.plm.app.notification.RelaySession
 import studio.plm.core.notification.InAppNotificationChannel
 import studio.plm.core.notification.NotificationChannel
 import studio.plm.core.notification.NotificationDelivery
+import studio.plm.it.notification.LateRelayCheck
 import studio.plm.it.notification.NotificationFixture
 import java.sql.DriverManager
 import java.time.Instant
@@ -171,6 +172,26 @@ class MysqlNotificationTest : NotificationFixture() {
         if (upper != n.id) call("POST", "/notifications/$upper/read", me).expect(404, "NOT_FOUND")
         call("POST", "/notifications/${n.id}/read", stranger).expect(404, "NOT_FOUND")
     }
+
+    @Test
+    fun mysqlFifthAttemptInTimeDeliversOnce() = late().fifthAttemptInTime()
+
+    @Test
+    fun mysqlFifthWorkerStalledBeforeInsertKeepsFailedRow() = late().fifthAttemptAfterFailed(stored = false)
+
+    @Test
+    fun mysqlFifthWorkerStalledAfterInsertKeepsFailedRow() = late().fifthAttemptAfterFailed(stored = true)
+
+    @Test
+    fun mysqlEarlierWorkerStalledBeforeInsertKeepsNewerResult() = late().earlierAttemptAfterNewerFailure(stored = false)
+
+    @Test
+    fun mysqlEarlierWorkerStalledAfterInsertKeepsNewerResult() = late().earlierAttemptAfterNewerFailure(stored = true)
+
+    @Test
+    fun mysqlEarlierWorkerReturningAfterTakeoverDeliversOnce() = late().earlierAttemptAfterTakeover()
+
+    private fun late() = LateRelayCheck(this, dataSource, channel)
 
     private fun session(channel: NotificationChannel = this.channel) = RelaySession(dataSource, channel, clock)
 

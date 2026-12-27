@@ -137,7 +137,10 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
         try {
             tx.executeWithoutResult {
                 channel.deliver(row.notification, jdbc)
-                jdbc.update("delete from core_notification_outbox where id = ?", row.id)
+                if (!remove(row.id, attempt)) {
+                    it.setRollbackOnly()
+                    log.info("다른 작업자가 넘겨받아 전달을 취소했습니다. outboxId={} attempt={}", row.id, attempt)
+                }
             }
         } catch (e: Exception) {
             val error = e.javaClass.simpleName.take(MAX_ERROR)
@@ -163,6 +166,15 @@ internal class RelaySession(source: DataSource, private val channel: Notificatio
         )
         return attempt.takeIf { claimed == 1 }
     }
+
+    /**
+     * 아직 내 선점일 때만 대기 행을 지운다. 늦게 돌아온 사이 다른 작업자가 다시 선점했거나 실패로 남겼으면 false다.
+     *
+     * 행이 이미 없으면 다른 작업자가 전달까지 커밋한 것이다. 이때 내 알림 추가는 중복으로 걸러져 되돌릴 것이 없다.
+     */
+    private fun remove(id: String, attempt: Int): Boolean =
+        jdbc.update("delete from core_notification_outbox where id = ? and status = ? and attempts = ?", id, PENDING, attempt) == 1 ||
+            jdbc.queryForObject("select count(*) from core_notification_outbox where id = ?", Int::class.java, id) == 0
 
     private fun fail(id: String, attempts: Int, error: String) {
         val failed = jdbc.update(

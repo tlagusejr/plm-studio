@@ -26,6 +26,9 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.LocalDateTime
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
 /** 대기 행 전달: 중복 방지, 재시도와 중단, 전용 연결. 배경에서 도는 실제 작업자를 켜 둔 채 확인한다. */
@@ -237,5 +240,145 @@ class NotificationRelayTest : NotificationFixture() {
         }
     }
 
+    @Test
+    fun `다섯 번째 시도가 제때 끝나면 한 건을 전달한다`() = late().fifthAttemptInTime()
+
+    @Test
+    fun `알림을 추가하기 전에 멈춘 다섯 번째 작업자가 돌아와도 실패 행을 남긴다`() = late().fifthAttemptAfterFailed(stored = false)
+
+    @Test
+    fun `알림을 추가한 뒤 멈춘 다섯 번째 작업자가 돌아와도 실패 행을 남긴다`() = late().fifthAttemptAfterFailed(stored = true)
+
+    @Test
+    fun `알림을 추가하기 전에 멈춘 앞 회차가 돌아와도 다음 회차의 결과를 바꾸지 않는다`() = late().earlierAttemptAfterNewerFailure(stored = false)
+
+    @Test
+    fun `알림을 추가한 뒤 멈춘 앞 회차가 돌아와도 다음 회차의 결과를 바꾸지 않는다`() = late().earlierAttemptAfterNewerFailure(stored = true)
+
+    @Test
+    fun `다음 회차가 전달한 뒤 앞 회차가 돌아와도 한 건이다`() = late().earlierAttemptAfterTakeover()
+
+    private fun late() = LateRelayCheck(this, dataSource, channel)
+
     private fun time(value: Any?): LocalDateTime = if (value is LocalDateTime) value else (value as java.sql.Timestamp).toLocalDateTime()
+}
+
+/**
+ * 전달하다 멈춘 작업자 A가 늦게 돌아오는 경계를 H2와 MySQL에서 같은 단언으로 확인한다.
+ *
+ * A는 별도 스레드와 연결에서 실제 경로로 선점한 뒤 채널에서 멈춘다. 대기 행의 다음 시각은 커밋하지 않고 앞당겨 읽으므로
+ * 배경 작업자가 끼어들지 않고, 기다릴 필요도 없다.
+ */
+internal class LateRelayCheck(private val t: NotificationFixture, private val source: DataSource, private val channel: NotificationChannel) {
+    private val later get() = t.now().plusSeconds(3600)
+
+    private fun session(channel: NotificationChannel = this.channel) = RelaySession(source, channel, t.clock)
+
+    fun fifthAttemptInTime() {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later, attempts = 4) }
+        session().process(due(n))
+        assertDeliveredOnce(me, n)
+    }
+
+    /** [stored]이면 A가 알림을 추가하고 대기 행을 지우기 전에, 아니면 추가하기 전에 멈춘다. */
+    fun fifthAttemptAfterFailed(stored: Boolean) {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later, attempts = 4) }
+        val failed = whileStalled(due(n), stored) {
+            assertThat(t.outboxRow(n.scopeId)).containsEntry("status", "PENDING").containsEntry("attempts", 5).containsEntry("last_error", null)
+            assertThat(session().findDue().map { it.id }).doesNotContain(n.id)
+            session().process(due(n))
+            t.outboxRow(n.scopeId).also {
+                assertThat(it).containsEntry("status", "FAILED").containsEntry("attempts", 5).containsEntry("last_error", "INTERRUPTED")
+            }
+        }
+        assertUndelivered(me, n, failed)
+
+        // 운영자가 되돌리면 한 번만 간다.
+        t.jdbc.update("update core_notification_outbox set status = 'PENDING', attempts = 0 where id = ?", n.id)
+        session().process(due(n))
+        assertDeliveredOnce(me, n)
+    }
+
+    /** 앞 회차의 A가 돌아와도 다음 회차가 남긴 결과를 바꾸지 않는다. */
+    fun earlierAttemptAfterNewerFailure(stored: Boolean) {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later) }
+        val broken = object : NotificationChannel {
+            override fun deliver(notification: NotificationDelivery, jdbc: JdbcOperations) = throw IllegalStateException("합성 실패")
+        }
+        val retrying = whileStalled(due(n), stored) {
+            session(broken).process(due(n))
+            t.outboxRow(n.scopeId).also {
+                assertThat(it).containsEntry("status", "PENDING").containsEntry("attempts", 2).containsEntry("last_error", "IllegalStateException")
+            }
+        }
+        assertUndelivered(me, n, retrying)
+        session().process(due(n))
+        assertDeliveredOnce(me, n)
+    }
+
+    fun earlierAttemptAfterTakeover() {
+        val me = t.login()
+        val n = t.delivery(t.uid(me)).also { t.enqueue(it, later) }
+        whileStalled(due(n), stored = false) {
+            session().process(due(n))
+            assertDeliveredOnce(me, n)
+        }
+        assertDeliveredOnce(me, n)
+    }
+
+    private fun due(n: NotificationDelivery): RelaySession.DueRow = requireNotNull(
+        t.tx.execute {
+            it.setRollbackOnly()
+            t.pullForward(n.scopeId)
+            session().findDue().single { row -> row.id == n.id }
+        },
+    )
+
+    /** A가 [row]를 선점하고 멈춘 동안 [block]을 실행한 뒤, A를 돌려보내 끝날 때까지 기다린다. */
+    private fun <T> whileStalled(row: RelaySession.DueRow, stored: Boolean, block: () -> T): T {
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val stalled = object : NotificationChannel {
+            override fun deliver(notification: NotificationDelivery, jdbc: JdbcOperations) {
+                if (stored) channel.deliver(notification, jdbc)
+                entered.countDown()
+                check(resume.await(20, TimeUnit.SECONDS)) { "돌아올 신호를 받지 못했습니다." }
+                if (!stored) channel.deliver(notification, jdbc)
+            }
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val worker = pool.submit { session(stalled).process(row) }
+            val result = try {
+                check(entered.await(20, TimeUnit.SECONDS)) { "전달을 시작하지 않았습니다." }
+                block()
+            } finally {
+                resume.countDown()
+            }
+            worker.get(20, TimeUnit.SECONDS)
+            return result
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun assertUndelivered(me: String, n: NotificationDelivery, row: Map<String, Any?>) {
+        assertThat(t.waiting(n.scopeId)).describedAs("대기 행").isEqualTo(1)
+        assertThat(t.outboxRow(n.scopeId)).isEqualTo(row)
+        assertReceived(me, n, 0)
+    }
+
+    private fun assertDeliveredOnce(me: String, n: NotificationDelivery) {
+        assertThat(t.waiting(n.scopeId)).describedAs("대기 행").isZero()
+        assertReceived(me, n, 1)
+    }
+
+    private fun assertReceived(me: String, n: NotificationDelivery, expected: Int) {
+        assertThat(t.count("select count(*) from core_notification where event_key = ? and recipient_id = ?", n.eventKey, n.recipientId)).describedAs("알림").isEqualTo(expected)
+        assertThat(t.call("GET", "/notifications", me).expect(200)["items"]).describedAs("받은 목록").hasSize(expected)
+        assertThat(t.call("GET", "/notifications/unread-count", me).expect(200)["count"].asInt()).describedAs("안 읽은 수").isEqualTo(expected)
+    }
 }
