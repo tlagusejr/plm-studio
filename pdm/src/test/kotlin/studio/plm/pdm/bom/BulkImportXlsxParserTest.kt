@@ -2,13 +2,16 @@ package studio.plm.pdm.bom
 
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.ThrowingSupplier
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
 import studio.plm.pdm.testkit.ImportWorkbook
 import studio.plm.pdm.testkit.ImportWorkbook.Companion.number
 import studio.plm.pdm.testkit.ImportWorkbook.Raw
+import java.time.Duration
 
 /** 일괄 등록 양식 읽기. 상한은 작은 값을 넣어 확인하므로 큰 파일을 만들지 않는다. */
 class BulkImportXlsxParserTest {
@@ -101,9 +104,13 @@ class BulkImportXlsxParserTest {
     @Test
     fun `날짜나 시간 서식의 숫자는 일련번호로 읽지 않고 그 셀의 오류다`() {
         // 서식 번호 → 사용자 지정 서식. 1/2을 입력하면 엑셀이 날짜 서식과 일련번호 46024로 저장한다.
-        val dates = mapOf(14 to null, 22 to null, 31 to null, 46 to null, 164 to "yyyy\\-mm\\-dd", 165 to "[h]", 166 to "[$-412]AM/PM h:mm", 167 to "m&quot;월&quot; d&quot;일&quot;")
+        val dates = mapOf(
+            14 to null, 22 to null, 31 to null, 46 to null, 164 to "yyyy\\-mm\\-dd", 165 to "[h]", 166 to "[$-412]AM/PM h:mm", 167 to "m&quot;월&quot; d&quot;일&quot;",
+            168 to "aaaa", 169 to "ggge&quot;년&quot;",
+        )
         val numbers = mapOf(
             0 to null, 2 to null, 9 to null, 11 to null, 49 to null, 170 to "0.00&quot; days&quot;", 171 to "[Red]#,##0.00_);\\(#,##0\\)", 172 to "0.0E+00", 173 to "General\\d",
+            174 to "0.00&quot; [h]&quot;", 175 to "0 kg", 176 to "0&quot;d", 177 to "0[d",
         )
         val formats = (dates + numbers).toList()
         val styles = """<styleSheet xmlns="${ImportWorkbook.MAIN}"><numFmts>""" +
@@ -119,6 +126,16 @@ class BulkImportXlsxParserTest {
             .containsExactlyElementsOf(listOf(listOf("품목", 2, "이름", "INVALID_FORMAT")) + dates.keys.indices.map { listOf("BOM", it + 2, "수량", "INVALID_FORMAT") })
         assertThat(parsed.errors).allSatisfy { assertThat(it.message).contains("날짜나 시간") }
         assertThat(parsed.rowsOf(ImportSheet.BOM).drop(dates.size).map { it.values[ImportColumn.QUANTITY] }).hasSize(numbers.size).containsOnly("46024")
+    }
+
+    @Test
+    fun `닫히지 않은 괄호로 채운 긴 서식도 곧바로 읽는다`() {
+        val styles = """<styleSheet xmlns="${ImportWorkbook.MAIN}"><numFmts><numFmt numFmtId="164" formatCode="${"[".repeat(1_000_000)}"/></numFmts></styleSheet>"""
+        val bytes = ImportWorkbook(parts = listOf(part), styles = styles).bytes()
+
+        val parsed = assertTimeoutPreemptively(Duration.ofSeconds(10), ThrowingSupplier { parser.parse(bytes) })
+
+        assertThat(parsed.errors).isEmpty()
     }
 
     @Test

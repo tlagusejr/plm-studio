@@ -247,6 +247,7 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
         private var next = 0
 
         override fun startElement(uri: String?, localName: String, qName: String?, attributes: Attributes) {
+            if (uri !in MAIN_NAMESPACES) return
             when (localName) {
                 // 조건부 서식(`dxfs`)에도 `numFmt`가 있으므로 어느 목록 안인지 본다.
                 "numFmts", "cellStyleXfs", "cellXfs", "dxfs" -> list = localName
@@ -261,9 +262,34 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
             }
         }
 
-        /** 따옴표·이스케이프·색·로캘처럼 그대로 보이거나 꾸미는 부분을 빼고 연·월·일·시·분·초 자리가 남는지 본다. */
-        private fun isDate(code: String) =
-            ELAPSED_TIME.containsMatchIn(code) || FORMAT_LITERAL.replace(code, "").any { it.lowercaseChar() in "ymdhs" }
+        /**
+         * 따옴표·이스케이프·색·로캘처럼 그대로 보이거나 꾸미는 부분을 건너뛰고 날짜나 시간 자리가 있는지 본다.
+         *
+         * 서식의 길이를 믿을 수 없으므로 앞에서부터 한 번만 훑는다. 닫히지 않은 따옴표와 괄호 뒤는 보지 않는다.
+         */
+        private fun isDate(code: String): Boolean {
+            var at = 0
+            while (at < code.length) {
+                when (val char = code[at].lowercaseChar()) {
+                    '"' -> at = code.indexOf('"', at + 1).also { if (it < 0) return false }
+                    '\\', '_', '*' -> at++
+                    '[' -> {
+                        val end = code.indexOf(']', at).also { if (it < 0) return false }
+                        // `[h]`처럼 한 글자만 되풀이한 괄호는 경과 시간이다.
+                        val unit = code[at + 1].lowercaseChar()
+                        if (unit in "hms" && (at + 1 until end).all { code[it].lowercaseChar() == unit }) return true
+                        at = end
+                    }
+                    'g' -> if (code.startsWith("General", at, ignoreCase = true)) at += "General".length - 1 else if (code.startsWith("gg", at, ignoreCase = true)) return true
+                    // `aaa`는 요일, `bb`는 불기 연도다.
+                    'a' -> if (code.startsWith("aaa", at, ignoreCase = true)) return true
+                    'b' -> if (code.startsWith("bb", at, ignoreCase = true)) return true
+                    else -> if (char in "ymdhs") return true
+                }
+                at++
+            }
+            return false
+        }
     }
 
     private class SheetHandler(
@@ -443,8 +469,6 @@ internal class BulkImportXlsxParser(private val limits: ImportLimits = ImportLim
 
         /** 서식 문자열 없이 쓰는 날짜·시간 서식의 번호. 27~36과 50~58은 한국어·중국어·일본어 엑셀의 날짜다. */
         val BUILT_IN_DATES = (14..22) + (27..36) + (45..47) + (50..58)
-        val ELAPSED_TIME = Regex("\\[(h+|m+|s+)]", RegexOption.IGNORE_CASE)
-        val FORMAT_LITERAL = Regex("\"[^\"]*\"|\\\\.|_.|\\*.|\\[[^\\]]*]|General", RegexOption.IGNORE_CASE)
         val ESCAPE = Regex("_x([0-9A-Fa-f]{4})_")
         val CELL_REFERENCE = Regex("^([A-Z]{1,3})([1-9][0-9]{0,6})$")
         val MAIN_NAMESPACES = setOf("http://schemas.openxmlformats.org/spreadsheetml/2006/main", "http://purl.oclc.org/ooxml/spreadsheetml/main")
