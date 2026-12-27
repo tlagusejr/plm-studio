@@ -15,6 +15,7 @@ import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
 import studio.plm.core.gate.GateTargetSource
 import studio.plm.core.link.ModuleLinkService
+import studio.plm.core.notification.NotificationOutbox
 import studio.plm.core.time.BusinessCalendar
 import studio.plm.core.user.Actor
 import studio.plm.core.user.UserService
@@ -82,6 +83,7 @@ class ProjectService(
     private val links: ModuleLinkService,
     private val calendar: BusinessCalendar,
     private val gateTargets: ObjectProvider<GateTargetSource>,
+    private val notifications: NotificationOutbox,
 ) {
     private fun Project.view(role: ProjectRole?, rows: List<Task>) =
         ProjectView(id, code, name, ownerId, status, GateStage.entries.getOrNull(currentSeq - 1),
@@ -218,9 +220,11 @@ class ProjectService(
         if (ownerId == p.ownerId && nextCancelOwner == cancelOwner)
             throw PlmException.invalidInput(DUPLICATE_VALUE, "ownerId", "이미 이 프로젝트의 소유자입니다.")
         val before = describeOwner(p)
+        val previousOwner = p.ownerId
         p.ownerId = ownerId
         p.cancelOwnerId = nextCancelOwner.takeIf { it != ownerId }
         audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.project(id), "PROJECT_OWNER_CHANGED", before, describeOwner(p))
+        notifications.assigned(actor, previousOwner, ownerId, PmsRefs.project(id), PmsRefs.scope(id), version)
         return ProjectWriteResponse(id, access.finishWrite(id), p.view(scope.role, tasks.findAllByProjectId(id)))
     }
 

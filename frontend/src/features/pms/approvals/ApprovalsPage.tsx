@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, RefreshCw, Undo2, XCircle, ArrowRight } from 'lucide-react';
 import { ApiError, isAbortError, plmApi } from '../../../api/client';
 import { createLinkedAbortController } from '../../../api/dateUtils';
@@ -52,6 +52,7 @@ export const ApprovalsPage: React.FC = () => {
   const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { key: locationKey } = useLocation();
 
   const box: ApprovalBox = searchParams.get('box') === 'sent' ? 'sent' : 'mine';
   const paramId = searchParams.get('id');
@@ -88,6 +89,25 @@ export const ApprovalsPage: React.FC = () => {
     setLoadingList(true);
   }
 
+  // Every navigation to a linked approval, even to the same address, opens it again. Drop the previous target before it can
+  // render, so nothing else can be decided until the linked one is confirmed. A comment stays only with its own approval.
+  const [linkVisit, setLinkVisit] = useState({ locationKey, count: 0 });
+  if (linkVisit.locationKey !== locationKey) {
+    setLinkVisit({ locationKey, count: linkVisit.count + (paramId ? 1 : 0) });
+    if (paramId) {
+      if (selectedId !== paramId) {
+        setSelectedId(null);
+        setComment('');
+      }
+      setDetail(null);
+      setValidationMsg(null);
+      setListError(null);
+      setDetailError(null);
+      setLoadingList(true);
+    }
+  }
+  const visitCount = linkVisit.count;
+
   const listRef = useRef<HTMLDivElement | null>(null);
   const epochRef = useRef(sessionEpoch);
   const boxRef = useRef(box);
@@ -95,8 +115,10 @@ export const ApprovalsPage: React.FC = () => {
   const listSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<(() => void) | null>(null);
-  // The link whose approval has been opened, and whether that approval was outside the list
-  const openedLinkRef = useRef<{ link: string; outside: boolean } | null>(null);
+  // The link visit whose approval has been opened, whether that approval was outside the list,
+  // and whether the user has picked an approval in the list since
+  const openedLinkRef = useRef<{ link: string; outside: boolean; picked: boolean } | null>(null);
+  const link = `${visitCount}:${box}:${paramId}`;
 
   epochRef.current = sessionEpoch;
   boxRef.current = box;
@@ -111,7 +133,6 @@ export const ApprovalsPage: React.FC = () => {
       const baseCtx = getRequestContext();
       const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
       const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
-      const link = `${box}:${paramId}`;
       if (openedLinkRef.current?.link !== link) openedLinkRef.current = null;
 
       if (!preserveSelection) {
@@ -132,11 +153,12 @@ export const ApprovalsPage: React.FC = () => {
         // A linked approval may be outside this box: open exactly that one and never another in its place.
         // Once opened, the link is not applied again after a user switch or another selection.
         const firstOpen = openedLinkRef.current === null;
-        const opened = openedLinkRef.current ?? { link, outside: !!paramId && !inList(paramId) };
+        const opened = openedLinkRef.current ?? { link, outside: !!paramId && !inList(paramId), picked: false };
         openedLinkRef.current = opened;
         setSelectedId((prev) => {
+          const keepsPicked = opened.picked && prev !== null && inList(prev);
           const nextId =
-            paramId && (firstOpen || inList(paramId) || (opened.outside && prev === paramId))
+            paramId && (firstOpen || (inList(paramId) && !keepsPicked) || (opened.outside && prev === paramId))
               ? paramId
               : prev && inList(prev)
                 ? prev
@@ -157,8 +179,10 @@ export const ApprovalsPage: React.FC = () => {
         if (isCurrent()) setLoadingList(false);
       }
     },
-    [box, getRequestContext, paramId],
+    [box, getRequestContext, link, paramId],
   );
+  const loadListRef = useRef(loadList);
+  loadListRef.current = loadList;
 
   const loadDetail = useCallback(
     async (id: string) => {
@@ -217,7 +241,7 @@ export const ApprovalsPage: React.FC = () => {
       detailAbortRef.current?.();
       detailAbortRef.current = null;
     };
-  }, [selectedId, loadDetail, sessionEpoch]);
+  }, [selectedId, loadDetail, sessionEpoch, visitCount]);
 
   // Actions MUST ONLY bind to a verified detail snapshot matching the currently selectedId!
   const matchedDetail = detail && detail.id === selectedId ? detail : null;
@@ -243,6 +267,7 @@ export const ApprovalsPage: React.FC = () => {
   const busy = selectedId !== null && busyKeys.has(`${sessionEpoch}:${selectedId}`);
 
   const handleSelectApproval = (id: string) => {
+    openedLinkRef.current = { link, outside: openedLinkRef.current?.outside ?? false, picked: true };
     if (id === selectedId) return;
     detailAbortRef.current?.();
     setDetail(null);
@@ -306,7 +331,8 @@ export const ApprovalsPage: React.FC = () => {
         setComment('');
       }
       if (isSameBox()) {
-        await loadList({ preserveSelection: selectedIdRef.current !== null });
+        // The user may have followed another link meanwhile, so reload for the current one
+        await loadListRef.current({ preserveSelection: selectedIdRef.current !== null });
       }
     } catch (err) {
       if (isAbortError(err) || !isSameItem()) return;
