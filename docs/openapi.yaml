@@ -238,7 +238,9 @@ paths:
       description: |
         PM만 가능하다. 소유자는 항상 PM이다(`OWNER_ROLE_FIXED`). 대기 결재자·담당자·소유자의 역할을 바꾸려면 참조를 먼저
         정리해야 하며, 남아 있으면 409 REFERENCE_IN_USE다. 통과한 게이트의 산출물은 담당자를 바꿀 수 없으므로 세지 않고,
-        산출물에는 담당자가 기록으로 남는다. 활성 사용자가 아니면 400이다.
+        산출물에는 담당자가 기록으로 남는다. 기존 멤버의 역할을 바꿀 때는 참조를 먼저 검사하므로 대상이 비활성이어도
+        참조가 남아 있으면 409 REFERENCE_IN_USE가 우선한다. 참조가 없거나 멤버 추가·동일 역할 저장으로 참조 검사를
+        건너뛴 경우, 비활성 대상은 400 INVALID_INPUT(REFERENCE_NOT_FOUND, field=userId)이다.
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1050,8 +1052,15 @@ components:
       name: If-Match
       in: header
       required: true
-      description: 마지막으로 받은 projectVersion(/admin/users는 그 사용자의 version)을 큰따옴표로 감싼 값. 누락은 IF_MATCH_REQUIRED, 형식 오류는 IF_MATCH_INVALID다.
-      schema: {type: string, pattern: '^"(0|[1-9][0-9]*)"$'}
+      description: |
+        마지막으로 받은 projectVersion(/admin/users는 해당 사용자의 version)을 큰따옴표로 감싸 한 번만 보낸다.
+        앞뒤 공백을 제거한 뒤 0 또는 선행 0이 없는 십진 정수 하나만 허용한다(최대 9223372036854775807).
+        누락·빈 값·공백뿐인 값은 400 INVALID_INPUT(IF_MATCH_REQUIRED)이다. 중복 헤더는 쉼표로 합쳐 검사하므로
+        여러 값, 약한 태그, 와일드카드, 그 밖의 형식 오류나 범위 초과는 400 INVALID_INPUT(IF_MATCH_INVALID)이다.
+      schema:
+        type: string
+        # 18자리 이하는 그대로 허용하고 19자리는 Long.MAX_VALUE와 처음 달라지는 자리로 구분한다.
+        pattern: '^[ \t]*"(0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-7])"[ \t]*$'
       example: '"12"'
 
   headers:
@@ -1192,13 +1201,13 @@ components:
                 violations:
                   - {code: DEPENDENCY_CYCLE, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f05, message: 이 연결을 추가하면 선후행이 순환합니다.}
             referenceInUse:
-              summary: 정리되지 않은 멤버 참조
+              summary: 미결 결재자의 역할 변경 또는 해제
               value:
                 code: REFERENCE_IN_USE
-                message: 담당 업무를 먼저 정리하세요.
+                message: 멤버에게 연결된 역할이나 담당 업무가 있습니다.
                 traceId: 5b0d6c1e-3f8a-4a55-9b55-0c3a3b1f7a24
                 violations:
-                  - {code: MEMBER_PENDING_APPROVER, field: userId, message: 결정하지 않은 결재가 있습니다.}
+                  - {code: MEMBER_PENDING_APPROVER, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f05, message: 멤버에게 연결된 역할이나 담당 업무가 있습니다.}
     Deleted:
       description: 삭제됨
       content:
@@ -1308,7 +1317,7 @@ components:
         - FILE_TOO_LARGE
     Violation:
       type: object
-      description: field와 entityId는 해당할 때만 나타난다.
+      description: field와 entityId는 해당할 때만 나타난다. MEMBER_PENDING_APPROVER는 역할 변경·해제 대상 멤버의 userId를 entityId로 반환하고 field는 생략한다.
       required: [code, message]
       properties:
         code: {$ref: '#/components/schemas/ViolationCode'}
