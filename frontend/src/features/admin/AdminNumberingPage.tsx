@@ -96,8 +96,8 @@ function display(field: Field, values: Values, t: Translate): string {
 
 export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onForbidden }) => {
   const { locale, t } = useI18n();
-  /** `base`가 null이면 추가다. 최신 상태를 부를 때만 `base`를 바꾼다. */
-  const [editor, setEditor] = useState<{ base: NumberingRule | null } | null>(null);
+  /** `base`가 null이면 추가다. 규칙과 업무일은 같은 응답의 값이며, 이 창에서 최신 상태를 부를 때만 함께 바꾼다. */
+  const [editor, setEditor] = useState<{ base: NumberingRule | null; businessDate: string } | null>(null);
   const [latestWanted, setLatestWanted] = useState(false);
   const [notice, setNotice] = useState<MessageKey | null>(null);
 
@@ -115,6 +115,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   const { clearError } = write;
 
   const rules = rulesQuery.data?.items;
+  const businessDate = rulesQuery.data?.businessDate;
   const scopes = scopesQuery.data?.items ?? [];
   const scopeName = (id: string | null) => {
     if (id === null) return t('numbering.global');
@@ -124,20 +125,23 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   const nameOf = (rule: NumberingRule) =>
     t('numbering.ruleName', { target: t(`numbering.target.${rule.targetType}`), scope: scopeName(rule.scopeId) });
 
-  // 최신 상태를 부른 조회가 끝나면 창의 바탕값과 버전만 바꾼다. 고친 값은 창이 들고 있다.
+  // 최신 상태를 부른 조회가 끝나면 창의 바탕값, 버전과 업무일만 바꾼다. 고친 값은 창이 들고 있다.
   useEffect(() => {
     if (!latestWanted || rulesQuery.status !== 'ready') return;
     setLatestWanted(false);
-    setEditor((prev) => prev && { base: rules?.find((r) => r.id === prev.base?.id) ?? prev.base });
+    setEditor((prev) => {
+      const base = rules?.find((r) => r.id === prev?.base?.id);
+      return base && businessDate ? { base, businessDate } : prev;
+    });
     clearError();
-  }, [latestWanted, rulesQuery.status, rules, clearError]);
+  }, [latestWanted, rulesQuery.status, rules, businessDate, clearError]);
 
   const open = (base: NumberingRule | null) => {
-    if (write.pending) return;
+    if (write.pending || !businessDate) return;
     setNotice(null);
     setLatestWanted(false);
     clearError();
-    setEditor({ base });
+    setEditor({ base, businessDate });
   };
   const close = () => {
     if (write.pending) return;
@@ -263,7 +267,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
       {editor && rulesQuery.data && (
         <RuleEditorModal
           base={editor.base}
-          businessDate={rulesQuery.data.businessDate}
+          businessDate={editor.businessDate}
           scopes={scopes.map((s) => ({ id: s.id, label: scopeName(s.id) }))}
           scopeName={scopeName}
           pending={write.pending}
@@ -310,14 +314,20 @@ const RuleEditorModal: React.FC<{
   const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError && !error;
   const overlapping = previous ? FIELDS.filter((f) => previous[f] !== current[f] && draft[f] !== undefined && draft[f] !== current[f]) : [];
 
-  // 누른 버튼이 사라지거나 결과가 나오면 안내로 초점을 옮긴다. 사용자가 고치는 칸의 초점은 빼앗지 않는다.
+  // 저장 결과가 나오면 안내로 초점을 옮긴다. 사용자가 고치는 칸의 초점은 빼앗지 않는다.
   const messageRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!formError && !error && !latestError && !latestLoaded) return;
+    if (!formError && !error) return;
     const active = document.activeElement;
     if (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) return;
     messageRef.current?.focus();
-  }, [formError, error, latestError, latestLoaded]);
+  }, [formError, error]);
+  // 최신 상태를 읽는 동안 옮긴 초점은 그대로 둔다. 누른 버튼이 사라져 초점을 잃었을 때만 안내로 옮긴다.
+  useEffect(() => {
+    if (!error && !latestError && !latestLoaded) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    messageRef.current?.focus();
+  }, [error, latestError, latestLoaded]);
 
   const change = <F extends Field>(field: F, value: Values[F]) => setDraft((prev) => ({ ...prev, [field]: value }));
 
