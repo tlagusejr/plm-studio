@@ -2,6 +2,7 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search } from 'lucide-react';
 import { LIFECYCLE_LABELS } from '../../../api/labels';
+import { ApiError } from '../../../api/client';
 import { pdmApi } from '../../../api/pdm';
 import type {
   BomCreate,
@@ -44,6 +45,34 @@ export interface PdmBomBrowserProps {
  */
 export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   const scopeState = usePdmScope();
+  const { currentLogin, sessionEpoch } = useSession();
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('scope');
+  const scopeKey = JSON.stringify([currentLogin, sessionEpoch, scopeState.scopeId]);
+  // 자동 범위 재조회에서 같은 범위가 다시 와도 거절된 목록을 반복 호출하지 않는다.
+  const [denied, setDenied] = useState<{ key: string; retryFrom?: PdmScope } | null>(null);
+  const blocked = denied?.key === scopeKey && (!denied.retryFrom || denied.retryFrom === scopeState.scope);
+  const fallback = scopeState.query.status === 'ready' && (requested
+    ? requested !== scopeState.scopeId
+    : !!denied && denied.key !== scopeKey && params.has('bom'));
+  const reloadScopes = scopeState.reloadScopes;
+  const checkAccess = blocked && !denied.retryFrom;
+  useEffect(() => {
+    if (checkAccess) void reloadScopes();
+  }, [checkAccess, reloadScopes]);
+  useEffect(() => {
+    if (denied && !blocked) setDenied(null);
+  }, [denied, blocked]);
+  useEffect(() => {
+    // 자동 선택된 다른 범위에 이전 BOM과 고정 개정을 보내기 전에 주소를 정리한다.
+    // 범위를 생략한 딥링크도 처음 열린 범위에 묶어 둔다.
+    if (!fallback && (requested || !params.has('bom') || !scopeState.scopeId)) return;
+    const next = new URLSearchParams(params);
+    if (scopeState.scopeId) next.set('scope', scopeState.scopeId);
+    else next.delete('scope');
+    if (fallback) for (const key of BOM_SELECTION_KEYS) next.delete(key);
+    setParams(next, { replace: true });
+  }, [fallback, requested, params, scopeState.scopeId, setParams]);
   const refresh = React.useRef<BomRefreshTarget | null>(null);
   const navigate = useNavigate();
   useResetSelectionOnUserSwitch(BOM_SELECTION_KEYS);
@@ -51,15 +80,24 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   return (
     <div className="space-y-6" data-testid="pdm-bom-page">
       <PdmScopeHeader
-        scopeState={scopeState}
+        scopeState={blocked ? {
+          ...scopeState,
+          reloadScopes: () => {
+            if (scopeState.scope) setDenied({ key: scopeKey, retryFrom: scopeState.scope });
+            return scopeState.reloadScopes();
+          },
+        } : scopeState}
         title="BOM (자재 명세서)"
         description="다단계 EBOM 구조와 개정을 편집하고 발행된 EBOM으로 MBOM을 만들며, 경로별 전개·역조회·개정 diff를 제공합니다. 하위 BOM은 고정된 루트 개정과 자품목 개정이 일치해야 합니다."
       />
-      {scopeState.scope ? (
+      {fallback ? null : blocked ? (
+        <p role="alert" data-testid="bom-error-state">BOM을 읽을 권한이 없습니다. 범위를 새로고침하세요.</p>
+      ) : scopeState.scope ? (
         <BomRevisionRefresh.Provider value={refresh}>
           <BomWorkspace
             key={scopeState.scope.id}
             scope={scopeState.scope}
+            onReadDenied={() => setDenied({ key: scopeKey })}
             View={View}
             onOpenPart={(partId, revisionId) => navigate(partUrl(scopeState.scope!.id, partId, revisionId))}
           />
@@ -73,9 +111,10 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
 
 const BomWorkspace: React.FC<{
   scope: PdmScope;
+  onReadDenied: () => void;
   View: React.ComponentType<BomViewProps>;
   onOpenPart: (partId: string, partRevisionId: string) => void;
-}> = ({ scope, View, onOpenPart }) => {
+}> = ({ scope, View, onOpenPart, onReadDenied }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
@@ -93,9 +132,14 @@ const BomWorkspace: React.FC<{
     targetId: `boms:list:${usageFilter}`,
     load: (ctx) => pdmApi.listBoms(scope.id, null, ctx, usageFilter),
   });
+  React.useLayoutEffect(() => {
+    const error = listQuery.error;
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) onReadDenied();
+  }, [listQuery.error, onReadDenied]);
   useReloadListBehindScope(scope, listQuery);
   useBomRevisionRefresh(scope.id, bomParam ? null : listQuery.reload);
   const boms = listQuery.data?.items ?? [];
+  const selected = boms.find(bom => bom.id === bomParam);
   const visibleBoms = filterText.trim()
     ? boms.filter((bom) => {
         const q = filterText.trim().toLowerCase();
@@ -109,6 +153,7 @@ const BomWorkspace: React.FC<{
 
   const selectBom = (bomId: string) => {
     const next = new URLSearchParams(searchParams);
+    next.set('scope', scope.id);
     next.set('bom', bomId);
     next.delete('bomRev');
     setSearchParams(next);
@@ -116,6 +161,7 @@ const BomWorkspace: React.FC<{
 
   const selectRevision = (bomId: string, revisionId: string | null) => {
     const next = new URLSearchParams(searchParams);
+    next.set('scope', scope.id);
     next.set('bom', bomId);
     if (revisionId) next.set('bomRev', revisionId);
     else next.delete('bomRev');
@@ -245,12 +291,14 @@ const BomWorkspace: React.FC<{
         {bomParam ? (
           <BomContainer
             key={`${scope.id}:${bomParam}`}
+            listedOwner={selected && listQuery.data ? { id: selected.ownerId, version: listQuery.data.scopeVersion } : undefined}
             scoped={scope}
             bomId={bomParam}
             revisionId={bomRevParam}
             View={View}
             onSelectRevision={(nextRevision) => selectRevision(bomParam, nextRevision)}
             onListChanged={() => void listQuery.reload()}
+            onReadDenied={onReadDenied}
             onOpenPart={onOpenPart}
           />
         ) : (
