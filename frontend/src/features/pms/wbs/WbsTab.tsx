@@ -105,6 +105,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   // Task Modal (create / edit)
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const taskFormRef = useRef<HTMLFormElement>(null);
+  const editSequence = useRef(0);
+  const [hasFollowUp, setHasFollowUp] = useState(false);
   const [taskError, setTaskError] = useState<ApiError | string | null>(null);
   const [taskBaseVersion, setTaskBaseVersion] = useState<number>(project.projectVersion);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -130,6 +132,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   // Close all open modals immediately on user switch
   useEffect(() => {
     setTaskModalOpen(false);
+    setHasFollowUp(false);
     setDepModalOpen(false);
     setEditingTask(null);
     setTaskError(null);
@@ -196,11 +199,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   }, []);
   const closeTaskModal = () => {
     setTaskModalOpen(false);
+    setHasFollowUp(false);
     setTaskError(null);
     submittedInput.current = null;
   };
   const keepEditing = () => {
     if (form.saving) submittedInput.current = null;
+  };
+  const recordTaskEdit = () => {
+    // 숫자 입력 도중이나 원래 값으로 되돌린 경우도 제출 뒤의 편집이다.
+    editSequence.current += 1;
+    keepEditing();
   };
   const dismissTaskError = () => {
     const target = submittedInput.current ?? taskFormRef.current?.querySelector<HTMLElement>(
@@ -428,9 +437,18 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     if (form.saving) return;
     const active = document.activeElement;
     submittedInput.current = active instanceof HTMLInputElement && active.form === e.currentTarget ? active : null;
+    const submittedForm = e.currentTarget;
+    const submittedSequence = editSequence.current;
     void form.save(sendTask, {
-      onSaved: (_, isSameForm) => {
-        if (!isSameForm) return;
+      onSaved: ({ result, projectVersion }, isSameForm) => {
+        if (!isSameForm || taskFormRef.current !== submittedForm) return;
+        if (editSequence.current !== submittedSequence) {
+          // 생성도 다음부터는 방금 저장한 작업만 수정한다. 재조회 버전으로 초안을 덮지 않는다.
+          setEditingTask(result);
+          setTaskBaseVersion(projectVersion);
+          setHasFollowUp(true);
+          return;
+        }
         closeTaskModal();
       },
       onFailed: recheckAfter,
@@ -467,6 +485,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   };
 
   const rechooseAssignee = rechooseMessage([assigneeId], editingTask?.assigneeId);
+  const followUpNotice = hasFollowUp
+    ? '제출한 내용만 저장했습니다. 이후 변경은 저장되지 않았습니다. 작업 저장을 다시 눌러 주세요.'
+    : '';
   const isMemberOnlyEdit = Boolean(editingTask && !isPm && isMember);
 
   return (
@@ -851,13 +872,13 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       <Modal
         open={taskModalOpen}
         title={editingTask ? `작업 수정 — ${editingTask.title}` : '새 WBS 작업 추가'}
-        subtitle={
+        subtitle={followUpNotice || (
           isMemberOnlyEdit
             ? '담당자(MEMBER)는 본인이 담당한 리프 작업의 진척률만 수정할 수 있습니다.'
             : editingTask && !editingTask.isLeaf
               ? '상위 그룹 작업의 일정과 진척률은 하위 작업에서 자동 계산되며 직접 수정할 수 없습니다.'
               : '작업 기간은 프로젝트 기간 안에 있어야 하며 가중치는 양수(0.01 이상)입니다.'
-        }
+        )}
         onClose={closeTaskModal}
         testId="task-modal"
         maxWidthClass="max-w-xl [&_h2]:line-clamp-2 [&_h2]:break-all"
@@ -866,7 +887,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           ref={taskFormRef}
           onSubmit={handleSaveTask}
           onFocusCapture={keepEditing}
-          onInputCapture={keepEditing}
+          onInputCapture={recordTaskEdit}
+          onChangeCapture={recordTaskEdit}
           onPointerDownCapture={keepEditing}
           className="space-y-4"
         >
@@ -1041,6 +1063,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               {form.saving ? '저장 중...' : editingTask ? '작업 저장' : '작업 생성'}
             </Button>
           </div>
+          <span role="status" className="sr-only">{followUpNotice}</span>
         </form>
       </Modal>
 
