@@ -22,6 +22,7 @@ import {
 import { DeliverablesTab } from '../deliverables/DeliverablesTab';
 import { GatesTab } from '../gates/GatesTab';
 import { TicketsPanel } from '../tickets/TicketsPanel';
+import { useWbsVisit } from '../wbs/useWbsVisit';
 import { WbsTab } from '../wbs/WbsTab';
 import { OverviewTab } from './OverviewTab';
 
@@ -58,7 +59,7 @@ export const ProjectDetailPage: React.FC = () => {
   const [gates, setGates] = useState<Gate[]>([]);
   const [gatesVersion, setGatesVersion] = useState<number | null>(null);
   const [remoteDetectedVersion, setRemoteDetectedVersion] = useState<number | null>(null);
-  // 교체된 WBS 폼의 성공은 헤더에만 즉시 반영한다. 상세 스냅샷과 폼의 If-Match는 그대로 둔다.
+  // WBS 편집 중 도착한 쓰기 성공은 헤더에만 즉시 반영한다. 상세 스냅샷과 폼의 If-Match는 그대로 둔다.
   const [wbsWriteVersion, setWbsWriteVersion] = useState<number | null>(null);
   const [reloadToken, setReloadToken] = useState<number>(0);
   const [explicitReloadToken, setExplicitReloadToken] = useState<number>(0);
@@ -79,6 +80,9 @@ export const ProjectDetailPage: React.FC = () => {
     visitRef.current = { key: visitKey, id: nextProjectWriteSourceId() };
   }
   const activeVisitId = visitRef.current.id;
+  const wbsVisit = useWbsVisit(activeVisitId);
+  const activeWbsRef = useRef(wbsVisit);
+  activeWbsRef.current = wbsVisit;
 
   epochRef.current = sessionEpoch;
   projectIdRef.current = projectId;
@@ -91,6 +95,15 @@ export const ProjectDetailPage: React.FC = () => {
       epochRef.current !== sessionEpoch ||
       projectIdRef.current !== projectId
     ) {
+      return;
+    }
+
+    // 다른 탭이나 이전 방문에서 시작한 쓰기도 현재 WBS 초안을 지우지 않는다.
+    // GatePdmTargets 등은 같은 프로젝트로 돌아온 뒤에도 이전 콜백을 직접 호출한다.
+    const currentWbs = activeWbsRef.current;
+    if (!options?.explicit && currentWbs.editing) {
+      currentWbs.defer(() => loadAll());
+      await currentWbs.reloadWbs?.();
       return;
     }
 
@@ -187,8 +200,12 @@ export const ProjectDetailPage: React.FC = () => {
 
     const unsubscribe = projectId
       ? subscribeProjectWrite(sessionEpoch, projectId, (event) => {
-          if (event.sourceId !== null && event.sourceId === activeVisitId) return;
           if (mountedVisitRef.current !== activeVisitId) return;
+          const version = event.projectVersion;
+          if (wbsVisit.editing && version !== undefined) {
+            setWbsWriteVersion(prev => Math.max(prev ?? 0, version));
+          }
+          if (event.sourceId === activeVisitId) return;
           if (
             event.projectVersion !== undefined &&
             loadedVersionRef.current !== null &&
@@ -208,7 +225,7 @@ export const ProjectDetailPage: React.FC = () => {
       activeAbortRef.current?.();
       activeAbortRef.current = null;
     };
-  }, [loadAll, reloadAll, sessionEpoch, projectId, activeVisitId]);
+  }, [loadAll, reloadAll, sessionEpoch, projectId, activeVisitId, wbsVisit]);
 
   const writeSyncScope = useMemo<ProjectWriteSyncScope>(
     () => ({
@@ -419,13 +436,11 @@ export const ProjectDetailPage: React.FC = () => {
             overdueOnly={filterParam === 'overdue'}
             onRemoteVersionDetected={(version) => {
               handleRemoteVersionDetected(version);
-              setWbsWriteVersion(prev => prev === null ? null : Math.max(prev, version));
+              const syncing = wbsVisit.hasPending();
+              setWbsWriteVersion(prev => prev === null && !syncing ? null : Math.max(prev ?? 0, version));
             }}
             refreshingDetail={loading}
-            onReplacedFormSaved={(version) => {
-              if (mountedVisitRef.current !== activeVisitId) return;
-              setWbsWriteVersion(prev => Math.max(prev ?? 0, version));
-            }}
+            visit={wbsVisit}
             onReloadProject={reloadAll}
           />
         )}

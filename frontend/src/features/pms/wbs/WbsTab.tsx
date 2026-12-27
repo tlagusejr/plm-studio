@@ -18,6 +18,7 @@ import { useMemberChoices } from '../../../hooks';
 import { useProjectWriteSyncScope } from '../common/projectWriteSync';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
+import { useWbsVisit } from './useWbsVisit';
 
 const ROW_HEIGHT = 44;
 
@@ -37,7 +38,7 @@ interface WbsTabProps {
   overdueOnly?: boolean;
   onRemoteVersionDetected: (version: number) => void;
   refreshingDetail?: boolean;
-  onReplacedFormSaved?: (version: number) => void;
+  visit?: ReturnType<typeof useWbsVisit>;
   onReloadProject: () => Promise<void>;
 }
 
@@ -97,7 +98,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   overdueOnly = false,
   onRemoteVersionDetected,
   refreshingDetail = false,
-  onReplacedFormSaved,
+  visit: projectVisit,
   onReloadProject,
 }) => {
   const { currentUser, sessionEpoch } = useSession();
@@ -147,27 +148,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   // 상세·멤버·게이트 조회가 실패하면 상위 페이지가 WBS 전체를 제거한다.
   // 쓰기마다 WBS는 즉시 읽되, 현재 창을 닫을 때까지 상세 동기화만 합쳐 둔다.
   const scope = useProjectWriteSyncScope();
-  const modalOpen = useRef(false);
-  const pendingDetail = useRef<(() => Promise<void>) | null>(null);
-  // 상세 조회는 탭보다 오래 살아남는다. 페이지의 최신 조회가 끝날 때까지 행 ID만 보관한다.
+  const localVisit = useWbsVisit(sessionEpoch);
+  const visit = projectVisit ?? localVisit;
   const [waitingTaskId, setWaitingTaskId] = useState<string | null>(null);
-
-  const reloadDetail = async () => {
-    pendingDetail.current = null;
-    if (scope && !scope.isActive()) return;
-    await onReloadProject();
-  };
-
-  useLayoutEffect(() => {
-    modalOpen.current = taskModalOpen || depModalOpen;
-    if (!modalOpen.current) void pendingDetail.current?.();
-  }, [taskModalOpen, depModalOpen]);
-
-  useEffect(() => () => {
-    // 같은 상세 화면에서 다른 탭으로 옮긴 경우에도 저장된 버전을 반영한다.
-    modalOpen.current = false;
-    void pendingDetail.current?.();
-  }, []);
 
   const [accessError, setAccessError] = useState<ApiError | null>(null);
   const {
@@ -184,6 +167,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       return plmApi.getWbs(project.id, ctx);
     },
     onLoaded: (res) => {
+      if (visit.reloadWbs !== loadWbs) return;
       setAccessError(null);
       if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
     },
@@ -197,14 +181,30 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     },
   });
 
+  useLayoutEffect(() => {
+    visit.reloadWbs = loadWbs;
+    // 상세 대기 중에는 아직 입력을 받지 않았으므로 새 조회를 막지 않는다.
+    visit.editing = (taskModalOpen && !waitingTaskId) || depModalOpen;
+    if (!visit.editing) void visit.flush();
+    return () => {
+      visit.reloadWbs = null;
+      visit.editing = false;
+    };
+  }, [visit, loadWbs, taskModalOpen, waitingTaskId, depModalOpen]);
+
+  useEffect(() => () => {
+    if (!visit.editing && (!scope || scope.isActive())) void visit.flush();
+  }, [visit, scope]);
+
   const saveOptions = {
     setError,
     reload: async () => {
-      // 후속 저장 성공으로 닫힐 때 이전 보류분도 이 재조회 한 번으로 처리한다.
-      pendingDetail.current = null;
-      await loadWbs();
-      if (modalOpen.current) pendingDetail.current = reloadDetail;
-      else await reloadDetail();
+      // 직접 다시 저장하면 이전 보류분도 이번 상세 조회로 합친다.
+      visit.clear();
+      await (visit.reloadWbs ?? loadWbs)();
+      if (scope && !scope.isActive()) return;
+      if (visit.editing) visit.defer(onReloadProject);
+      else await onReloadProject();
     },
   };
   // 작업 창과 의존선 창은 함께 열리지 않으므로 하나를 같이 쓴다.
@@ -510,10 +510,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     const submittedSequence = editSequence.current;
     void form.save(sendTask, {
       onSaved: ({ result, projectVersion }, isSameForm) => {
-        if (!isSameForm) {
-          onReplacedFormSaved?.(projectVersion);
-          return;
-        }
+        if (!isSameForm) return;
         if (taskFormRef.current !== submittedForm) return;
         if (editSequence.current !== submittedSequence) {
           // 생성도 다음부터는 방금 저장한 작업만 수정한다. 재조회 버전으로 초안을 덮지 않는다.
@@ -542,11 +539,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     void form.save(
       (ctx) => plmApi.createDependency(project.id, { predecessorId: predId, successorId: succId }, depBaseVersion, ctx),
       {
-        onSaved: ({ projectVersion }, isSameForm) => {
-          if (!isSameForm) {
-            onReplacedFormSaved?.(projectVersion);
-            return;
-          }
+        onSaved: (_, isSameForm) => {
+          if (!isSameForm) return;
           setDepModalOpen(false);
           setPredId('');
           setSuccId('');
