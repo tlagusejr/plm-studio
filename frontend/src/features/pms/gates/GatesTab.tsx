@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle, ShieldAlert, Send, RefreshCw, BookmarkCheck } from 'lucide-react';
-import { isAbortError, plmApi, type ApiError } from '../../../api/client';
+import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import {
   formatUtcDateTime,
   GATE_STATUS_LABELS,
@@ -22,11 +22,15 @@ export interface GateDateDraft {
   gateId: string;
   baseVersion: number;
   dueDate: string;
+  pending?: symbol;
+  conflict?: ApiError;
 }
 
 interface GatesTabProps {
-  initialDateDraft?: GateDateDraft | null;
-  onDateDraftChange?: (draft: GateDateDraft | null) => void;
+  canEditDate: boolean;
+  onDateSettled: (pending: symbol, failure?: ApiError) => void;
+  dateDraft: GateDateDraft | null;
+  onDateDraftChange: (draft: GateDateDraft | null) => void;
   project: Project;
   gates: Gate[];
   gatesVersion: number;
@@ -52,7 +56,9 @@ function gateTone(status: Gate['status']): BadgeTone {
 }
 
 export const GatesTab: React.FC<GatesTabProps> = ({
-  initialDateDraft,
+  canEditDate,
+  onDateSettled,
+  dateDraft,
   onDateDraftChange,
   project,
   gates,
@@ -89,11 +95,12 @@ export const GatesTab: React.FC<GatesTabProps> = ({
   const startForm = () => {
     // 점검 결과는 보드에 반영하되 새 창의 오류는 해당 폼만 바꾼다.
     if (pendingCheck.current) pendingCheck.current.showError = false;
+    onDateDraftChange(null);
     form.startForm();
   };
 
   const dueDateRestriction = (gate?: Gate) => {
-    if (!isPm) return '프로젝트 PM만 예정일을 변경할 수 있습니다.';
+    if (!canEditDate) return '프로젝트 PM만 예정일을 변경할 수 있습니다.';
     if (isReadOnly) return '완료되거나 취소된 프로젝트의 예정일은 변경할 수 없습니다.';
     if (!gate) return '대상 게이트를 찾을 수 없습니다.';
     if (gate.status === 'PASSED') return '통과한 게이트의 예정일은 변경할 수 없습니다.';
@@ -102,19 +109,24 @@ export const GatesTab: React.FC<GatesTabProps> = ({
 
   useEffect(() => {
     setSubmitGate(null);
-    // 상세 오류로 탭이 다시 마운트될 때만 복구한다. 버전은 처음 열 때의 값으로 둔다.
-    const gate = gates.find((item) => item.id === initialDateDraft?.gateId);
-    if (initialDateDraft && gate && !dueDateRestriction(gate)) {
-      setDueDateForm({ gate, baseVersion: initialDateDraft.baseVersion });
-      setDueDate(initialDateDraft.dueDate);
-    } else {
-      setDueDateForm(null);
-      onDateDraftChange?.(null);
-    }
+    setDueDateForm(null);
     setSelectedApprovers([]);
     setCheckResults({});
     setError(null);
   }, [sessionEpoch, project.id]);
+
+  // 상세 복구와 PATCH 응답 중 어느 쪽이 먼저 끝나도, 거절이 확정된 뒤에만 다시 연다.
+  useEffect(() => {
+    if (!dateDraft) return;
+    const gate = gates.find((item) => item.id === dateDraft.gateId);
+    if (!gate || dueDateRestriction(gate)) {
+      onDateDraftChange(null);
+    } else if (!dueDateForm && !dateDraft.pending) {
+      setDueDateForm({ gate, baseVersion: dateDraft.baseVersion });
+      setDueDate(dateDraft.dueDate);
+      setError(dateDraft.conflict ?? null);
+    }
+  }, [dateDraft, dueDateForm, gates, canEditDate, isReadOnly]);
 
   // 게이트 목록이 새로 읽히면(PDM 새 발행본 등으로 프로젝트 버전이 같더라도) 예전 점검 결과를 비운다.
   useLayoutEffect(() => {
@@ -173,18 +185,25 @@ export const GatesTab: React.FC<GatesTabProps> = ({
   const dateDisabled = form.saving || restriction !== null;
 
   const closeDueDateForm = () => {
-    onDateDraftChange?.(null);
+    onDateDraftChange(null);
     setDueDateForm(null);
   };
 
   const handleSaveDueDate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!dueDateForm || dateDisabled) return;
-    onDateDraftChange?.(null);
+    const pending = Symbol();
+    onDateDraftChange({ gateId: dueDateForm.gate.id, baseVersion: dueDateForm.baseVersion, dueDate, pending });
     void form.save(
-      (ctx) => plmApi.updateGate(project.id, dueDateForm.gate.id, { dueDate }, dueDateForm.baseVersion, ctx),
+      // 새 폼을 열면 공용 훅이 이전 폼의 실패를 무시한다. 권한 거절은 같은 방문 전체에 적용한다.
+      (ctx) => plmApi.updateGate(project.id, dueDateForm.gate.id, { dueDate }, dueDateForm.baseVersion, ctx)
+        .catch((err) => {
+          onDateSettled(pending, toApiError(err));
+          throw err;
+        }),
       {
         onSaved: (_, isSameForm) => {
+          onDateSettled(pending);
           if (isSameForm) setDueDateForm(null);
         },
       },
@@ -433,10 +452,11 @@ export const GatesTab: React.FC<GatesTabProps> = ({
               onChange={(e) => {
                 if (!dueDateForm || dateDisabled) return;
                 setDueDate(e.target.value);
-                onDateDraftChange?.({
+                onDateDraftChange({
                   gateId: dueDateForm.gate.id,
                   baseVersion: dueDateForm.baseVersion,
                   dueDate: e.target.value,
+                  conflict: dateDraft?.conflict,
                 });
               }}
               aria-describedby="gate-due-date-range"
