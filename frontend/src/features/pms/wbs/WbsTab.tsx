@@ -41,6 +41,8 @@ interface WbsTabProps {
   visit?: ReturnType<typeof useWbsVisit>;
   /** afterWbsEdit: 편집 창을 닫으며 시작하는 조회. 실패해 이 탭이 사라지면 상위 페이지가 초점을 옮긴다. */
   onReloadProject: (options?: { afterWbsEdit?: boolean }) => Promise<void>;
+  /** 편집 뒤 WBS 접근이 거절돼 이 탭의 내용과 함께 초점이 사라졌다. 남아 있는 요소로 옮긴다. */
+  onFocusLost?: () => void;
 }
 
 function parseIsoDay(iso: string): number {
@@ -101,6 +103,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   refreshingDetail = false,
   visit: projectVisit,
   onReloadProject,
+  onFocusLost,
 }) => {
   const { currentUser, sessionEpoch } = useSession();
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
@@ -175,6 +178,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     onFailed: (failure) => {
       setError(failure);
       if (typeof failure !== 'string' && [401, 403, 404].includes(failure.status)) {
+        // 창이 열려 있거나 방금 닫혔거나 사라진 행의 초점을 옮기던 중이면, 지금 본문에 있어도 이용자가 고른 위치가 아니다.
+        visit.focusLost = taskModalOpen || depModalOpen || wasTaskOpen.current ||
+          (visit.afterEdit !== null && (document.activeElement !== document.body || restoreFocus.current !== null));
         setAccessError(failure);
         closeTaskModal();
         setDepModalOpen(false);
@@ -194,12 +200,14 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   }, [visit, loadWbs, taskModalOpen, waitingTaskId, depModalOpen]);
 
   useEffect(() => () => {
+    visit.focusLost = false;
     if (!visit.editing && (!scope || scope.isActive())) void visit.flush();
   }, [visit, scope]);
 
   const reloadAfterSave = async (afterWbsEdit: boolean) => {
     // 직접 다시 저장하면 이전 보류분도 이번 상세 조회로 합친다.
     visit.clear();
+    if (afterWbsEdit) visit.afterEdit = 'detail';
     await (visit.reloadWbs ?? loadWbs)();
     if (scope && !scope.isActive()) return;
     if (visit.editing) visit.defer(() => onReloadProject({ afterWbsEdit: true }));
@@ -278,6 +286,13 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   useEffect(() => {
     const closed = wasTaskOpen.current && !taskModalOpen;
     wasTaskOpen.current = taskModalOpen;
+    if (accessError) {
+      const lost = visit.focusLost;
+      visit.focusLost = false;
+      restoreFocus.current = null;
+      if (lost && document.activeElement === document.body) onFocusLost?.();
+      return;
+    }
     if (taskModalOpen || depModalOpen) {
       restoreFocus.current = null;
       return;
@@ -304,6 +319,14 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         trigger.scrollIntoView?.({ block: 'center', inline: 'nearest' });
       }
     } else if (document.activeElement === document.body) filter?.focus();
+  });
+
+  const seenVersion = useRef(project.projectVersion);
+  useEffect(() => {
+    // 새 버전을 받은 렌더에서는 그에 따른 WBS 재조회가 아직 loading에 나타나지 않는다.
+    const reloading = seenVersion.current !== project.projectVersion;
+    seenVersion.current = project.projectVersion;
+    if (visit.afterEdit === 'wbs' && !reloading && !loading && !refreshingDetail) visit.afterEdit = null;
   });
 
   const snapshotVersion = () => wbs?.projectVersion ?? project.projectVersion;

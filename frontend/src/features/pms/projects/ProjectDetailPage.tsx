@@ -80,6 +80,7 @@ export const ProjectDetailPage: React.FC = () => {
   const afterWbsEditRef = useRef(false);
   const focusLostRef = useRef(false);
   const listLinkRef = useRef<HTMLAnchorElement>(null);
+  const wbsTabRef = useRef<HTMLButtonElement>(null);
   const mountedVisitRef = useRef<number | null>(null);
   const loadedVersionRef = useRef<number | null>(null);
 
@@ -139,7 +140,10 @@ export const ProjectDetailPage: React.FC = () => {
     if (options?.explicit) {
       pendingExplicitReloadRef.current = true;
     }
-    if (options?.afterWbsEdit) afterWbsEditRef.current = true;
+    if (options?.afterWbsEdit) {
+      afterWbsEditRef.current = true;
+      currentWbs.afterEdit = 'detail';
+    }
 
     // Cancel any previous in-flight project detail load
     activeAbortRef.current?.();
@@ -172,6 +176,7 @@ export const ProjectDetailPage: React.FC = () => {
       ]);
       if (!isCurrent()) return;
       afterWbsEditRef.current = false;
+      if (currentWbs.afterEdit) currentWbs.afterEdit = 'wbs';
       loadedVersionRef.current = Math.min(proj.projectVersion, memRes.projectVersion, gateRes.projectVersion);
       setWbsWriteVersion(prev => prev !== null && prev > proj.projectVersion ? prev : null);
       // 늦게 끝난 선행 조회의 버전까지 기록한다. 거절 후 더 새 상세를 읽어야 잠금을 푼다.
@@ -199,8 +204,12 @@ export const ProjectDetailPage: React.FC = () => {
       if (isAbortError(err) || !isCurrent()) return;
       loadedVersionRef.current = null;
       pendingExplicitReloadRef.current = false;
-      focusLostRef.current = afterWbsEditRef.current && document.activeElement !== document.body;
+      // WBS 거절로 사라진 초점을 아직 옮기지 못했으면 본문에 있어도 잃은 것이다.
+      focusLostRef.current = afterWbsEditRef.current &&
+        (document.activeElement !== document.body || currentWbs.focusLost);
       afterWbsEditRef.current = false;
+      currentWbs.afterEdit = null;
+      currentWbs.focusLost = false;
       setProject(null);
       setMembers([]);
       setMembersVersion(null);
@@ -436,6 +445,7 @@ export const ProjectDetailPage: React.FC = () => {
           return (
             <button
               key={tabKey}
+              ref={tabKey === 'wbs' ? wbsTabRef : undefined}
               type="button"
               role="tab"
               aria-selected={selected}
@@ -509,6 +519,7 @@ export const ProjectDetailPage: React.FC = () => {
             refreshingDetail={loading}
             visit={wbsVisit}
             onReloadProject={reloadAll}
+            onFocusLost={() => wbsTabRef.current?.focus()}
           />
         )}
 
