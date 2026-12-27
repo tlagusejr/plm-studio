@@ -65,6 +65,8 @@ const resultRows = () => screen.getAllByTestId(/^admin-audit-search-row-/);
 
 it('검색을 누르기 전에는 기존 목록만 부르고, 누르면 조건을 UTC 그대로 보낸다', async () => {
   const { user, lists, searches } = open();
+  // 이미 끝난 응답이 일으킨 렌더를 먼저 비운다. 아직 오지 않은 응답은 기다리지 않는다.
+  await act(async () => { await Promise.resolve(); });
   await screen.findByRole('option', { name: '김사용 (kim)' });
   await screen.findByText('변경 기록이 없습니다.');
   expect(lists()).toEqual(['/admin/audit']);
