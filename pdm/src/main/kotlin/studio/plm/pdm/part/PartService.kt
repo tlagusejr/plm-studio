@@ -42,6 +42,12 @@ import studio.plm.pdm.shared.displayLabel
 import studio.plm.pdm.shared.requireChangeAllowed
 import java.util.Locale
 
+/** 규칙을 통과해 정리된 편집 필드. */
+internal data class PartFields(val name: String, val description: String?, val unit: String)
+
+/** 새로 저장한 품목과 첫 개정. */
+internal class CreatedPart(val part: PdmPart, val revision: RevisionView, val attributes: PdmPartRevision)
+
 /** 품목 마스터·개정·조회. 최신 개정만 편집하고 지나간 반복은 남겨 둔다. */
 @Service
 class PartService(
@@ -52,8 +58,6 @@ class PartService(
     private val revisions: RevisionService,
     private val audit: AuditLogService,
 ) {
-    private data class Fields(val name: String, val description: String?, val unit: String)
-
     @Transactional(readOnly = true)
     fun list(scopeId: String, query: String?, actor: Actor): PdmItemsResponse<PartView> {
         val scope = access.requireRead(scopeId, actor)
@@ -88,6 +92,18 @@ class PartService(
         val number = PdmNumbers.normalize(input.number, "number")
         val fields = normalize(input.name, input.description, input.unit)
         if (parts.existsByScopeIdAndNumber(scopeId, number)) throw PlmException.duplicate("이미 사용 중인 품번입니다.")
+        val created = insert(scopeId, actor, number, fields)
+        return PdmWriteResponse(
+            scopeId, access.finishWrite(scopeId), created.part.view(created.attributes, created.revision, created.revision.id),
+        )
+    }
+
+    /**
+     * 품목과 첫 개정을 저장하고 감사를 남긴다. 버전은 호출자가 [PdmAccess.finishWrite]로 올린다.
+     *
+     * 편집 역할, [PdmNumbers]로 정리한 품번과 그 중복, [normalize]한 필드는 호출자가 먼저 확인한다.
+     */
+    internal fun insert(scopeId: String, actor: Actor, number: String, fields: PartFields): CreatedPart {
         val part = parts.saveAndFlush(PdmPart(scopeId, number, actor.userId))
         val owner = PdmRefs.ref(PdmRefs.PART, part.id)
         val revision = revisions.create(CreateRevisionCommand(owner, PdmRefs.scope(scopeId), null, null, actor, RevisionChange.NEW_REVISION))
@@ -101,7 +117,7 @@ class PartService(
             "PART_CREATED",
             afterState = "${part.number} ${revision.displayLabel}",
         )
-        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), part.view(attributes, revision, revision.id))
+        return CreatedPart(part, revision, attributes)
     }
 
     @Transactional
@@ -111,11 +127,16 @@ class PartService(
             part = requirePart(scopeId, partId)
             locked.requireDraftOwner(part.ownerId, actor)
         }
-        val owner = PdmRefs.ref(PdmRefs.PART, partId)
         val latest = lockLatest(part)
         requireEditable(latest)
         val fields = normalize(input.name, input.description, input.unit)
         val attributes = requireAttributes(part, latest)
+        update(scopeId, actor, attributes, fields)
+        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), part.view(attributes, latest, latest.id))
+    }
+
+    /** 잠그고 소유자와 상태를 확인한 최신 개정의 필드를 바꾸고 감사를 남긴다. 버전은 호출자가 올린다. */
+    internal fun update(scopeId: String, actor: Actor, attributes: PdmPartRevision, fields: PartFields) {
         val before = "${attributes.name} ${attributes.unit}"
         attributes.name = fields.name
         attributes.description = fields.description
@@ -124,12 +145,11 @@ class PartService(
         audit.record(
             actor.userId,
             PdmRefs.scope(scopeId),
-            owner,
+            PdmRefs.ref(PdmRefs.PART, attributes.partId),
             "PART_UPDATED",
             beforeState = before,
             afterState = "${attributes.name} ${attributes.unit}",
         )
-        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), part.view(attributes, latest, latest.id))
     }
 
     @Transactional(readOnly = true)
@@ -198,13 +218,14 @@ class PartService(
         return requireLatest(part).also { revisions.lockAll(listOf(it.id)) }
     }
 
-    private fun requireEditable(latest: RevisionView) {
+    internal fun requireEditable(latest: RevisionView) {
         if (latest.lifecycleState != LifecycleState.IN_WORK) {
             throw PlmException.invalidTransition("최신 작성 중 개정만 편집할 수 있습니다.")
         }
     }
 
-    private fun normalize(name: String, description: String?, unit: String): Fields {
+    /** 이름·설명·단위 규칙. 어긋난 항목을 모두 담아 거절한다. */
+    internal fun normalize(name: String, description: String?, unit: String): PartFields {
         val violations = mutableListOf<Violation>()
         val cleanName = name.trim()
         if (cleanName.isEmpty() || cleanName.length > 200) {
@@ -219,7 +240,7 @@ class PartService(
             violations += Violation(ViolationCode.OUT_OF_RANGE, "단위는 1~16자입니다.", "unit")
         }
         if (violations.isNotEmpty()) throw PlmException.invalidInput("품목 정보를 확인하세요.", *violations.toTypedArray())
-        return Fields(cleanName, cleanDescription, cleanUnit)
+        return PartFields(cleanName, cleanDescription, cleanUnit)
     }
 
     private fun PdmPart.view(attributes: PdmPartRevision, revision: RevisionView, latestRevisionId: String) = PartView(

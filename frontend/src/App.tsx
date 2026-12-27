@@ -80,6 +80,8 @@ const AppContent: React.FC = () => {
         <Route path="/admin/cache" element={<AdminPage tab="cache" />} />
         <Route path="/admin/codes" element={<AdminPage tab="codes" />} />
         <Route path="/admin/settings" element={<AdminPage tab="settings" />} />
+        <Route path="/admin/permissions" element={<AdminPage tab="permissions" />} />
+        <Route path="/admin/numbering" element={<AdminPage tab="numbering" />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </AppShell>

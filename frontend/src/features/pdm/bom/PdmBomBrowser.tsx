@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { FileUp, Plus, Search } from 'lucide-react';
 import { LIFECYCLE_LABELS } from '../../../api/labels';
 import { ApiError } from '../../../api/client';
 import { pdmApi } from '../../../api/pdm';
@@ -30,8 +30,9 @@ import { partUrl } from '../common/pdmLinks';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { BomRevisionRefresh, useBomRevisionRefresh, type BomRefreshTarget } from './useBomRevisionRefresh';
-import { BomContainer } from './BomContainer';
+import { BomContainer, type EbomImportState } from './BomContainer';
 import { BomRevisionOptions } from './BomRevisionOptions';
+import { PdmBulkImportModal, useSentImports } from './PdmBulkImportModal';
 
 const BOM_SELECTION_KEYS = ['bom', 'bomRev'] as const;
 
@@ -48,13 +49,27 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   const { currentLogin, sessionEpoch } = useSession();
   const [params, setParams] = useSearchParams();
   const requested = params.get('scope');
+  // 생략 링크의 첫 주소 교체가 반영되기 전에도 이 기록의 선택은 처음 열린 범위에 속한다.
+  const { key: locationKey } = useLocation();
+  const linkKey = !requested && params.has('bom') ? JSON.stringify([currentLogin, sessionEpoch, locationKey]) : null;
+  const [binding, setBinding] = useState<{ key: string; scopeId: string } | null>(null);
+  const firstScope = binding && binding.key === linkKey ? binding.scopeId : null;
+  if (linkKey && !firstScope && scopeState.scopeId) {
+    setBinding({ key: linkKey, scopeId: scopeState.scopeId });
+  } else if (binding && binding.key !== linkKey) {
+    setBinding(null);
+  }
+  const selectionScope = requested || firstScope;
   const scopeKey = JSON.stringify([currentLogin, sessionEpoch, scopeState.scopeId]);
   // 자동 범위 재조회에서 같은 범위가 다시 와도 거절된 목록을 반복 호출하지 않는다.
   const [denied, setDenied] = useState<{ key: string; retryFrom?: PdmScope } | null>(null);
   const blocked = denied?.key === scopeKey && (!denied.retryFrom || denied.retryFrom === scopeState.scope);
-  const fallback = scopeState.query.status === 'ready' && (requested
-    ? requested !== scopeState.scopeId
-    : !!denied && denied.key !== scopeKey && params.has('bom'));
+  // 주소 교체가 반영되기 전 재조회·오류로 목록이 유지돼도 다른 범위의 선택은 전달하지 않는다.
+  const scopeMismatch = !!selectionScope && selectionScope !== scopeState.scopeId;
+  const fallback = scopeState.query.status === 'ready' && (
+    scopeMismatch || (!requested && !!denied && denied.key !== scopeKey && params.has('bom'))
+  );
+  const hideWorkspace = fallback || (scopeState.scope !== null && scopeMismatch);
   const reloadScopes = scopeState.reloadScopes;
   const checkAccess = blocked && !denied.retryFrom;
   useEffect(() => {
@@ -66,15 +81,17 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   useEffect(() => {
     // 자동 선택된 다른 범위에 이전 BOM과 고정 개정을 보내기 전에 주소를 정리한다.
     // 범위를 생략한 딥링크도 처음 열린 범위에 묶어 둔다.
-    if (!fallback && (requested || !params.has('bom') || !scopeState.scopeId)) return;
+    if (!fallback && (!linkKey || scopeMismatch || !scopeState.scopeId)) return;
     const next = new URLSearchParams(params);
     if (scopeState.scopeId) next.set('scope', scopeState.scopeId);
     else next.delete('scope');
     if (fallback) for (const key of BOM_SELECTION_KEYS) next.delete(key);
     setParams(next, { replace: true });
-  }, [fallback, requested, params, scopeState.scopeId, setParams]);
+  }, [fallback, linkKey, scopeMismatch, params, scopeState.scopeId, setParams]);
   const refresh = React.useRef<BomRefreshTarget | null>(null);
   const navigate = useNavigate();
+  // 어느 범위에 보낸 반영이든 결과가 정해지면 화면의 범위 버전을 새로 받는다.
+  useOnImportSettled(null, () => void scopeState.reloadScopes());
   useResetSelectionOnUserSwitch(BOM_SELECTION_KEYS);
 
   return (
@@ -90,7 +107,7 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
         title="BOM (자재 명세서)"
         description="다단계 EBOM 구조와 개정을 편집하고 발행된 EBOM으로 MBOM을 만들며, 경로별 전개·역조회·개정 diff를 제공합니다. 하위 BOM은 고정된 루트 개정과 자품목 개정이 일치해야 합니다."
       />
-      {fallback ? null : blocked ? (
+      {hideWorkspace ? null : blocked ? (
         <p role="alert" data-testid="bom-error-state">BOM을 읽을 권한이 없습니다. 범위를 새로고침하세요.</p>
       ) : scopeState.scope ? (
         <BomRevisionRefresh.Provider value={refresh}>
@@ -109,6 +126,18 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   );
 };
 
+/** 일괄 반영의 결과(저장·거절·불명)가 정해질 때마다 부른다. 처음 그릴 때는 부르지 않는다. */
+function useOnImportSettled(scopeId: string | null, onSettled: () => void) {
+  const { settledAt } = useSentImports(scopeId);
+  const seen = React.useRef(settledAt);
+  useEffect(() => {
+    if (seen.current === settledAt) return;
+    seen.current = settledAt;
+    onSettled();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledAt]);
+}
+
 const BomWorkspace: React.FC<{
   scope: PdmScope;
   onReadDenied: () => void;
@@ -122,10 +151,15 @@ const BomWorkspace: React.FC<{
   const bomParam = searchParams.get('bom');
   const bomRevParam = searchParams.get('bomRev');
   const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [editor, setEditor] = useState<EbomImportState | null>(null);
   const [filterText, setFilterText] = useState('');
   const [usageFilter, setUsageFilter] = useState<BomUsageFilter>('EBOM');
 
-  useEffect(() => setCreateOpen(false), [sessionEpoch]);
+  useEffect(() => {
+    setCreateOpen(false);
+    setImportOpen(false);
+  }, [sessionEpoch]);
 
   const listQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
     scopeId: scope.id,
@@ -137,6 +171,7 @@ const BomWorkspace: React.FC<{
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) onReadDenied();
   }, [listQuery.error, onReadDenied]);
   useReloadListBehindScope(scope, listQuery);
+  useOnImportSettled(scope.id, () => void listQuery.reload());
   useBomRevisionRefresh(scope.id, bomParam ? null : listQuery.reload);
   const boms = listQuery.data?.items ?? [];
   const selected = boms.find(bom => bom.id === bomParam);
@@ -172,8 +207,14 @@ const BomWorkspace: React.FC<{
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
       <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="BOM 목록">
         <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#161616]">BOM 목록</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-[#161616] mr-auto">BOM 목록</h2>
+            {permissions.canEdit && (
+              <Button variant="tertiary" size="sm" data-testid="pdm-open-import-btn" onClick={() => setImportOpen(true)}>
+                <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
+                엑셀 일괄 등록
+              </Button>
+            )}
             <Button
               variant="primary"
               size="sm"
@@ -293,6 +334,7 @@ const BomWorkspace: React.FC<{
             key={`${scope.id}:${bomParam}`}
             listedOwner={selected && listQuery.data ? { id: selected.ownerId, version: listQuery.data.scopeVersion } : undefined}
             scoped={scope}
+            onImportState={setEditor}
             bomId={bomParam}
             revisionId={bomRevParam}
             View={View}
@@ -321,6 +363,13 @@ const BomWorkspace: React.FC<{
           if (usageFilter !== 'ALL' && usageFilter !== detail.usage) setUsageFilter(detail.usage);
           else void listQuery.reload();
         }}
+      />
+      <PdmBulkImportModal
+        key={sessionEpoch}
+        editor={editor}
+        open={importOpen && permissions.canEdit}
+        onClose={() => setImportOpen(false)}
+        scope={scope}
       />
     </div>
   );

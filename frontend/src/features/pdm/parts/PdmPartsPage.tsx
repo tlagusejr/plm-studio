@@ -29,6 +29,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } fro
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { revisionLockedReason } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -369,6 +370,13 @@ const CreatePartModal: React.FC<{
             className="carbon-input font-mono-num"
             placeholder="예: P-1001"
             autoComplete="off"
+          />
+          <AutoNumberButton
+            target="PART"
+            scopeId={scope.id}
+            value={number}
+            onNumber={setNumber}
+            testId="pdm-part-auto-number"
           />
           <p className="text-[11px] text-[#525252] mt-1">범위 안에서 유일하며 영문 대문자·숫자로 정규화됩니다.</p>
         </div>
