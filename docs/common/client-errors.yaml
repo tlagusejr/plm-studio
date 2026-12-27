@@ -1,0 +1,141 @@
+openapi: 3.1.0
+info:
+  title: PLM Studio 브라우저 오류
+  version: 1.0.0
+paths:
+  /api/v1/client-errors:
+    post:
+      summary: 인증 후 브라우저 오류 접수
+      description: 동일 출처에서만 사용한다. 세션 인증은 CSRF 헤더가 필요하며 데모 모드에서만 기존 데모 헤더가 허용된다. 사용자별 60초에 20회까지 받는다.
+      security:
+        - session: []
+          csrf: []
+        - demo: []
+      requestBody:
+        required: true
+        description: UTF-8 JSON 전체 8192바이트 이하. 중복 키와 추가 필드는 허용하지 않는다.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClientErrorReport'}
+      responses:
+        '202':
+          description: 접수 또는 60초 이내 중복. 본문 없음. 중복은 최초 기록만 남긴다.
+          headers:
+            X-Trace-Id:
+              description: 서버가 이 접수 요청에 부여한 번호
+              schema: {type: string, format: uuid}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SessionConflict'}
+        '413': {description: 8192바이트 초과. 본문 없음}
+        '429':
+          description: 요청 한도 초과. 본문 없음
+          headers:
+            Retry-After:
+              required: true
+              description: 다시 요청할 때까지 기다릴 초
+              schema: {type: integer, minimum: 1, maximum: 60}
+        '503': {description: 설정한 파일에 기록할 수 없음. 본문 없음}
+  /api/v1/admin/monitoring/client-errors:
+    get:
+      summary: ADMIN이 현재 인스턴스의 브라우저 오류를 최신순으로 조회
+      security:
+        - session: []
+        - demo: []
+      parameters:
+        - in: query
+          name: limit
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: 저장 상태와 최근 접수 내역
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientErrorList'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SessionConflict'}
+components:
+  securitySchemes:
+    session: {type: apiKey, in: cookie, name: PLM_SESSION}
+    csrf: {type: apiKey, in: header, name: X-CSRF-Token}
+    demo: {type: apiKey, in: header, name: X-Demo-User, description: 데모 모드 전용}
+  responses:
+    Invalid:
+      description: INVALID_INPUT
+      content:
+        application/json:
+          schema: {$ref: '../openapi.yaml#/components/schemas/Error'}
+    Unauthenticated:
+      description: UNAUTHENTICATED
+      content:
+        application/json:
+          schema: {$ref: '../openapi.yaml#/components/schemas/Error'}
+    SessionConflict:
+      description: LOCK_CONFLICT (세션의 마지막 사용 시각 갱신 중 잠금 경합)
+      content:
+        application/json:
+          schema: {$ref: '../openapi.yaml#/components/schemas/Error'}
+    Forbidden:
+      description: FORBIDDEN
+      content:
+        application/json:
+          schema: {$ref: '../openapi.yaml#/components/schemas/Error'}
+  schemas:
+    ClientErrorReport:
+      type: object
+      additionalProperties: false
+      required: [kind, screen, version, name]
+      properties:
+        kind:
+          type: string
+          enum: [JS, PROMISE, REACT, CHUNK, RESOURCE, API_5XX, NETWORK]
+        screen:
+          type: string
+          enum: [DASHBOARD, PROJECTS, OVERVIEW, GATES, WBS, DELIVERABLES, TICKETS, APPROVALS, PARTS, BOM, DOCUMENTS, ECR, ECO, ECN, USERS, AUDIT, MONITORING, CACHE, CODES, SETTINGS, OTHER]
+        version:
+          type: string
+          pattern: '^(dev|[0-9a-f]{12})$'
+          description: Vite 진입 번들의 8자리 해시를 16진수로 변환한 값. 개발 서버는 dev
+        name:
+          type: string
+          enum: [Error, TypeError, ReferenceError, RangeError, SyntaxError, URIError, EvalError]
+        bundle: {type: string, enum: [MAIN, BOM]}
+        line: {type: integer, minimum: 1, maximum: 10000000}
+        column: {type: integer, minimum: 1, maximum: 10000000}
+        originalTraceId:
+          type: string
+          format: uuid
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: 원래 실패한 API 요청에 서버가 발급한 UUID. 없으면 생략
+      dependentRequired:
+        line: [bundle]
+        column: [line]
+      if: {required: [originalTraceId]}
+      then:
+        properties:
+          kind: {const: API_5XX}
+    ClientErrorEvent:
+      type: object
+      additionalProperties: false
+      required: [receivedAt, receiptTraceId, userId, report, summary]
+      properties:
+        receivedAt: {type: string, format: date-time, description: 서버 수신 시각 UTC}
+        receiptTraceId: {type: string, format: uuid}
+        userId: {type: string, format: uuid, description: 서버가 확인한 내부 식별자}
+        report: {$ref: '#/components/schemas/ClientErrorReport'}
+        summary:
+          type: string
+          enum: [SCRIPT_FAILED, UNHANDLED_REJECTION, RENDER_FAILED, CHUNK_FAILED, RESOURCE_FAILED, SERVER_FAILED, CONNECTION_FAILED]
+    ClientErrorList:
+      type: object
+      additionalProperties: false
+      required: [storage, items]
+      properties:
+        storage: {type: string, enum: [MEMORY, FILE, FAILED]}
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ClientErrorEvent'}

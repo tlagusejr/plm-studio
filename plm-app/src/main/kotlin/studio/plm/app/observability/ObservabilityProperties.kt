@@ -16,6 +16,7 @@ data class ObservabilityProperties(
     val ringBufferSize: Int = 100,
     val metricsToken: String = "",
     val allowLoopbackMetrics: Boolean = true,
+    val clientErrorLogDir: String = "",
 ) {
     init {
         require(slowRequestThresholdMs > 0) { "plm.observability.slow-request-threshold-ms는 1 이상이어야 합니다." }

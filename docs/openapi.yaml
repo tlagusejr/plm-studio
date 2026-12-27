@@ -904,6 +904,11 @@ paths:
       description: |
         ADMIN만 가능하며 If-Match가 없다. login은 앞뒤 공백을 빼고 소문자로 저장하며 나중에 바꿀 수 없다.
         비활성 사용자를 포함해 같은 login이 있으면 409 DUPLICATE다. 감사에 USER_CREATED를 남긴다.
+        initialPassword를 생략하거나 null 또는 빈 문자열로 보내면 계정만 만든다.
+        이 경우 관리자가 [비밀번호 초기화](./common/openapi.yaml#/paths/~1admin~1users~1%7BuserId%7D~1password-reset/post)를
+        할 때까지 비밀번호로 로그인할 수 없다. 생성 시 설정하면 같은 트랜잭션에서
+        AUTH_INITIAL_PASSWORD_SET도 한 건 기록한다. 두 경우 모두 비밀번호를 부여한 뒤
+        다음 로그인에서 본인이 변경해야 한다. 응답에는 initialPassword를 포함하지 않는다.
       requestBody:
         required: true
         content:
@@ -999,10 +1004,17 @@ paths:
     get:
       tags: [admin]
       operationId: listAdminAudit
-      summary: 사용자 변경 기록
+      summary: 관리자 변경 기록
       description: |
-        ADMIN만 본다. 최신순 최대 200건이다. action은 USER_CREATED, USER_ROLE_CHANGED, USER_DEACTIVATED, USER_REACTIVATED이고
-        subjectRef는 CORE/USER/사용자 ID다.
+        ADMIN만 본다. CORE의 사용자(USERS), 캐시(CACHE), 공통 코드(CODE), 시스템 설정(SETTING)
+        기록과 아래 두 인증(AUTH) 기록을 선별한 뒤, occurredAt 내림차순으로 최대 200건을 반환한다.
+        시각이 같으면 id 내림차순이다.
+
+        사용자 변경은 USER_CREATED, USER_ROLE_CHANGED, USER_DEACTIVATED, USER_REACTIVATED다.
+        인증 기록은 사용자 생성 시 최초 부여(AUTH_INITIAL_PASSWORD_SET)와 관리자 초기화
+        (AUTH_PASSWORD_RESET)만 포함한다. 생성 후 처음 설정한 경우도 관리자 초기화에 해당한다.
+        두 인증 기록의 beforeState와 afterState는 null이다. 로그인 성공·실패, 로그아웃,
+        본인의 비밀번호 변경은 제외한다. 사용자 변경과 두 인증 기록의 subjectRef는 CORE/USER/사용자 ID다.
       responses:
         '200':
           description: 변경 기록
@@ -2015,6 +2027,14 @@ components:
         login: {type: string, description: '앞뒤 공백을 빼고 소문자(Locale.ROOT)로 정규화한 뒤 검사·저장한다. 정규화 후 영문 소문자·숫자·._- 1~64자(^[a-z0-9][a-z0-9._-]{0,63}$).', pattern: '^\s*[A-Za-z0-9][A-Za-z0-9._-]{0,63}\s*$'}
         displayName: {type: string, minLength: 1, maxLength: 100}
         systemRole: {$ref: '#/components/schemas/SystemRole'}
+        initialPassword:
+          type: string
+          format: password
+          nullable: true
+          writeOnly: true
+          description: |
+            선택 입력이다. 생략·null·빈 문자열이면 자격 증명을 만들지 않는다.
+            비어 있지 않은 문자열에는 [NewPassword 정책](./common/openapi.yaml#/components/schemas/NewPassword)을 적용한다.
       example: {login: new.engineer, displayName: 새 엔지니어, systemRole: USER}
     AdminUserRolePut:
       type: object
