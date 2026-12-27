@@ -152,7 +152,8 @@ paths:
       summary: 이름·기간 변경
       description: |
         PM만 가능하다. 기간을 좁힐 때 모든 작업과 미통과 게이트를 다시 검사한다. 하나라도 벗어나면 전체를 거절하고
-        409 PERIOD_CONFLICT에 `TASK_OUT_OF_RANGE`, `GATE_DUE_OUT_OF_RANGE`와 대상 ID를 담는다.
+        409 PERIOD_CONFLICT에 `TASK_OUT_OF_RANGE`, `GATE_DUE_OUT_OF_RANGE`와 대상 ID를 담는다. 게이트 예정일은 자동으로
+        옮기지 않으므로 PATCH /projects/{projectId}/gates/{gateId}로 먼저 새 기간 안으로 옮긴다.
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -288,6 +289,38 @@ paths:
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /projects/{projectId}/gates/{gateId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/GateId'}
+    patch:
+      tags: [gates]
+      operationId: updateGate
+      summary: 게이트 예정일 변경
+      description: |
+        PM만 아직 통과하지 않은 게이트의 예정일을 바꾼다. 결재 중인 게이트도 바꿀 수 있고 그 결재는 그대로 진행된다.
+        통과한 게이트와 완료·취소된 프로젝트는 409 `INVALID_TRANSITION`이다. 프로젝트 기간을 벗어나면 400 INVALID_INPUT과
+        `GATE_DUE_OUT_OF_RANGE`(field=dueDate)다. 다른 게이트의 예정일과 순서를 비교하지 않으며 함께 옮기지도 않는다.
+
+        감사에 GATE_DUE_DATE_CHANGED를 남긴다.
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GatePatch'}
+      responses:
+        '200':
+          description: 변경된 게이트
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GateWriteResult'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /projects/{projectId}/gates/{gateId}/check:
     parameters:
       - {$ref: '#/components/parameters/ProjectId'}
@@ -1495,7 +1528,7 @@ components:
         seq: {type: integer, minimum: 1, maximum: 4}
         stage: {$ref: '#/components/schemas/GateStage'}
         status: {$ref: '#/components/schemas/GateStatus'}
-        dueDate: {type: string, format: date, description: 초기값은 프로젝트 기간 4등분의 구간 끝 날짜}
+        dueDate: {type: string, format: date, description: 초기값은 프로젝트 기간 4등분의 구간 끝 날짜. 통과하기 전에는 PM이 바꿀 수 있다.}
         activeRequestId: {type: string, format: uuid, nullable: true}
         passedAt: {type: string, format: date-time, nullable: true}
         baselineId: {type: string, format: uuid, nullable: true, description: PASSED일 때만 값이 있다.}
@@ -1511,6 +1544,12 @@ components:
         baselineId: null
         violations:
           - {code: DELIVERABLE_NOT_APPROVED, entityId: 0f6e3a7c-52f4-4d2d-9d9e-0e3b8a4c1f01, message: "'요구사항서'가 아직 승인되지 않았습니다."}
+    GatePatch:
+      type: object
+      required: [dueDate]
+      properties:
+        dueDate: {type: string, format: date}
+      example: {dueDate: '2027-06-15'}
     GateList:
       type: object
       required: [projectVersion, items]
@@ -1969,6 +2008,10 @@ components:
       allOf:
         - {$ref: '#/components/schemas/WriteEnvelope'}
         - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Project'}}}
+    GateWriteResult:
+      allOf:
+        - {$ref: '#/components/schemas/WriteEnvelope'}
+        - {type: object, required: [result], properties: {result: {$ref: '#/components/schemas/Gate'}}}
     GatePdmTargetWriteResult:
       allOf:
         - {$ref: '#/components/schemas/WriteEnvelope'}

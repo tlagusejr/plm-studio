@@ -99,6 +99,7 @@ class GateDueDateHttpTest : ProjectFixture() {
     fun `프로젝트의 PM만 바꾼다`() {
         val admin = users.create(UUID.randomUUID().toString(), "관리자", SystemRole.ADMIN).login
         val target = url(2)
+        task()
         unchanged {
             // 버전이 낡았어도 권한이 먼저다.
             for (login in listOf(engineer, qa, viewer, outsider, admin)) for (v in listOf(version, version - 1)) call("PATCH", target, login, v, due("2027-06-01")).expect(403)
@@ -110,6 +111,7 @@ class GateDueDateHttpTest : ProjectFixture() {
     fun `If-Match가 없거나 낡았거나 이 프로젝트의 게이트가 아니면 바뀌지 않는다`() {
         val first = path
         val target = url(2)
+        task()
         unchanged {
             assertThat(call("PATCH", target, v = null, body = due("2027-06-01")).expect(400)["violations"][0]["code"].asText()).isEqualTo("IF_MATCH_REQUIRED")
             assertThat(call("PATCH", target, v = version - 1, body = due("2027-06-01")).expect(409)["code"].asText()).isEqualTo("STALE_VERSION")

@@ -19,10 +19,12 @@ import type {
   GateBaseline,
   GateCheck,
   GateList,
+  GatePatch,
   GatePdmBaseline,
   GatePdmTargetCreate,
   GatePdmTargetList,
   GatePdmTargetWriteResult,
+  GateWriteResult,
   LinkList,
   MemberList,
   MemberPut,
@@ -424,6 +426,14 @@ export const plmApi = {
   // Gates (7)
   listGates(projectId: string, ctx: RequestContext): Promise<GateList> {
     return requestJson<GateList>(`/projects/${encodeURIComponent(projectId)}/gates`, { ctx });
+  },
+  updateGate(projectId: string, gateId: string, payload: GatePatch, version: number, ctx: RequestContext): Promise<GateWriteResult> {
+    return requestJson<GateWriteResult>(`/projects/${encodeURIComponent(projectId)}/gates/${encodeURIComponent(gateId)}`, {
+      method: 'PATCH',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
   },
   checkGate(projectId: string, gateId: string, ctx: RequestContext): Promise<GateCheck> {
     return requestJson<GateCheck>(

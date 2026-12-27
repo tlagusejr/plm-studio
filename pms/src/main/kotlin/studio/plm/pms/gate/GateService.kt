@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
 import studio.plm.core.approval.*
+import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
 import studio.plm.core.gate.*
@@ -49,6 +50,7 @@ data class GatePdmBaselineResponse(
 data class GatePdmBaselineItem(val ref: ExternalArtifactRef, val name: String?, val revisionLabel: String?, val usage: String?)
 
 data class GateSubmit(val approverIds: List<String>)
+data class GatePatch(val dueDate: LocalDate)
 data class Verification(val refs: List<ExternalArtifactRef>, val violations: List<Violation>) {
     fun requireEligible(): List<ExternalArtifactRef> {
         if (violations.isNotEmpty()) throw PlmException.gateBlocked(violations)
@@ -119,14 +121,40 @@ class GateService(
     private val quality: QualityRead,
     private val revisions: RevisionService,
     private val pdmTargets: GatePdmTargetService,
+    private val audit: AuditLogService,
 ) {
+    private fun Gate.view(actor: Actor): GateResponse {
+        val issues = if (status == GateStatus.OPEN || status == GateStatus.IN_REVIEW)
+            (rules.verify(this, actor).violations + pdmTargets.violations(this, actor)).response() else emptyList()
+        return GateResponse(id, seq, stage, status, dueDate, activeRequestId, passedAt, baselineId, issues)
+    }
+
     fun list(id: String, actor: Actor): ProjectItemsResponse<GateResponse> {
         val scope = projects.requireRead(id, actor)
-        return ProjectItemsResponse(scope.version, gates.findAllByProjectIdOrderBySeq(id).map {
-            val issues = if (it.status == GateStatus.OPEN || it.status == GateStatus.IN_REVIEW)
-                (rules.verify(it, actor).violations + pdmTargets.violations(it, actor)).response() else emptyList()
-            GateResponse(it.id, it.seq, it.stage, it.status, it.dueDate, it.activeRequestId, it.passedAt, it.baselineId, issues)
-        })
+        return ProjectItemsResponse(scope.version, gates.findAllByProjectIdOrderBySeq(id).map { it.view(actor) })
+    }
+
+    /**
+     * 아직 통과하지 않은 게이트의 예정일을 바꾼다.
+     *
+     * 프로젝트 기간은 통과하지 않은 게이트의 예정일을 모두 품어야 한다. 그래서 결재 중인 게이트도 바꿀 수 있어야
+     * PM이 기간을 줄일 수 있다. 예정일은 결재 근거가 아니므로 진행 중인 결재에 영향을 주지 않는다.
+     */
+    @Transactional
+    fun changeDueDate(id: String, gateId: String, actor: Actor, version: Long, dueDate: LocalDate): ProjectWriteResponse<GateResponse> {
+        lateinit var gate: Gate
+        val scope = projects.lockForWrite(id, actor, version) {
+            gate = access.get(id, gateId)
+            it.requirePm()
+        }
+        scope.requireActive()
+        if (gate.status == GateStatus.PASSED) throw PlmException.invalidTransition("통과한 게이트의 예정일은 바꿀 수 없습니다.")
+        if (dueDate !in scope.startDate..scope.endDate)
+            throw PlmException.invalidInput(GATE_DUE_OUT_OF_RANGE, "dueDate", "게이트 예정일은 프로젝트 기간 안이어야 합니다.")
+        val before = gate.dueDate
+        gate.dueDate = dueDate
+        audit.record(actor.userId, PmsRefs.scope(id), PmsRefs.gate(gate.id), "GATE_DUE_DATE_CHANGED", "dueDate=$before", "dueDate=$dueDate")
+        return ProjectWriteResponse(id, projects.finishWrite(id), gate.view(actor))
     }
 
     fun check(id: String, gateId: String, actor: Actor): GateCheck {
@@ -208,6 +236,10 @@ class GateController(private val service: GateService) {
 
     @GetMapping("/{gateId}/baseline")
     fun baseline(@PathVariable id: String, @PathVariable gateId: String, actor: Actor) = service.baseline(id, gateId, actor)
+
+    @PatchMapping("/{gateId}")
+    fun patch(@PathVariable id: String, @PathVariable gateId: String, actor: Actor, expected: ExpectedVersion,
+              @RequestBody input: GatePatch) = service.changeDueDate(id, gateId, actor, expected.value, input.dueDate)
 
     @PostMapping("/{gateId}/submit")
     fun submit(@PathVariable id: String, @PathVariable gateId: String, actor: Actor, expected: ExpectedVersion,

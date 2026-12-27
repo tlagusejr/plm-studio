@@ -245,6 +245,10 @@ export interface Gate {
   violations: Violation[];
 }
 
+export interface GatePatch {
+  dueDate: string;
+}
+
 export interface GateList {
   projectVersion: number;
   items: Gate[];
@@ -557,6 +561,7 @@ export interface DeletedId {
 
 export type DeleteWriteResult = WriteEnvelope<DeletedId>;
 export type ProjectWriteResult = WriteEnvelope<Project>;
+export type GateWriteResult = WriteEnvelope<Gate>;
 export type MemberWriteResult = WriteEnvelope<Member>;
 export type TaskWriteResult = WriteEnvelope<Task>;
 export type DependencyWriteResult = WriteEnvelope<Dependency>;

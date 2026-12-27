@@ -60,6 +60,9 @@ export const GatesTab: React.FC<GatesTabProps> = ({
   const [checkingGateId, setCheckingGateId] = useState<string | null>(null);
   const [submitGate, setSubmitGate] = useState<Gate | null>(null);
   const [submitBaseVersion, setSubmitBaseVersion] = useState<number>(gatesVersion);
+  // 폼을 연 순간의 게이트와 버전. 목록을 다시 읽어도 열린 창은 바뀌지 않는다.
+  const [dueDateForm, setDueDateForm] = useState<{ gate: Gate; baseVersion: number } | null>(null);
+  const [dueDate, setDueDate] = useState('');
   const {
     approverIds: selectedApprovers,
     setApproverIds: setSelectedApprovers,
@@ -76,6 +79,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
 
   useEffect(() => {
     setSubmitGate(null);
+    setDueDateForm(null);
     setSelectedApprovers([]);
     setCheckResults({});
     setError(null);
@@ -123,6 +127,19 @@ export const GatesTab: React.FC<GatesTabProps> = ({
           setSelectedApprovers([]);
         },
         onFailed: recheckAfter,
+      },
+    );
+  };
+
+  const handleSaveDueDate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dueDateForm) return;
+    void form.save(
+      (ctx) => plmApi.updateGate(project.id, dueDateForm.gate.id, { dueDate }, dueDateForm.baseVersion, ctx),
+      {
+        onSaved: (_, isSameForm) => {
+          if (isSameForm) setDueDateForm(null);
+        },
       },
     );
   };
@@ -185,9 +202,26 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                 </div>
 
                 <div className="text-xs space-y-1 border-t border-[#e0e0e0] pt-2.5 text-[#525252]">
-                  <div className="flex justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span>예정일</span>
-                    <span className="font-mono-num text-[#161616]">{gate.dueDate}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="font-mono-num text-[#161616]">{gate.dueDate}</span>
+                      {gate.status !== 'PASSED' && isPm && !isReadOnly && (
+                        <button
+                          type="button"
+                          data-testid={`edit-gate-due-btn-${gate.stage}`}
+                          aria-label={`${STAGE_LABELS[gate.stage]} 게이트 예정일 변경`}
+                          onClick={() => {
+                            form.startForm();
+                            setDueDate(gate.dueDate);
+                            setDueDateForm({ gate, baseVersion: gatesVersion });
+                          }}
+                          className="px-1.5 py-0.5 text-[#0f62fe] hover:underline"
+                        >
+                          변경
+                        </button>
+                      )}
+                    </span>
                   </div>
                   {gate.passedAt && (
                     <div className="flex justify-between">
@@ -324,6 +358,46 @@ export const GatesTab: React.FC<GatesTabProps> = ({
           );
         })}
       </div>
+
+      <Modal
+        open={dueDateForm !== null}
+        title={dueDateForm ? `${STAGE_LABELS[dueDateForm.gate.stage]} 게이트 예정일 변경` : '게이트 예정일 변경'}
+        subtitle="이 게이트의 예정일만 바뀝니다. 프로젝트 기간을 줄이려면 새 기간을 벗어나는 게이트의 예정일을 먼저 옮기세요."
+        onClose={() => setDueDateForm(null)}
+        testId="gate-due-date-modal"
+      >
+        <form onSubmit={handleSaveDueDate} className="space-y-4">
+          <ErrorBanner error={error} onDismiss={() => setError(null)} />
+          <div>
+            <label htmlFor="gate-due-date-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              예정일 *
+            </label>
+            <input
+              id="gate-due-date-input"
+              data-testid="gate-due-date-input"
+              type="date"
+              required
+              min={project.startDate}
+              max={project.endDate}
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              aria-describedby="gate-due-date-range"
+              className="carbon-input font-mono-num"
+            />
+            <p id="gate-due-date-range" className="mt-1 text-xs text-[#525252]">
+              프로젝트 기간 {project.startDate} ~ {project.endDate} 안에서 고르세요.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+            <Button variant="tertiary" onClick={() => setDueDateForm(null)}>
+              취소
+            </Button>
+            <Button type="submit" variant="primary" disabled={form.saving} data-testid="save-gate-due-btn">
+              {form.saving ? '저장 중...' : '예정일 저장'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Submit Gate Modal */}
       <Modal

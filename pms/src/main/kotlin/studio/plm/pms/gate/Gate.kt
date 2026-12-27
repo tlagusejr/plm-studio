@@ -22,7 +22,7 @@ class Gate(
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     val stage: GateStage,
-    val dueDate: LocalDate,
+    var dueDate: LocalDate,
 ) : VersionedEntity() {
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
