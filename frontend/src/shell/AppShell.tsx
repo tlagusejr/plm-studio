@@ -10,6 +10,7 @@ import {
   FileText,
   FolderKanban,
   GitBranch,
+  Hash,
   History,
   Home,
   KeyRound,
@@ -51,6 +52,7 @@ const ADMIN_NAV = [
   { to: '/admin/codes', labelKey: 'nav.admin.codes', icon: ListTree },
   { to: '/admin/settings', labelKey: 'nav.admin.settings', icon: Settings },
   { to: '/admin/permissions', labelKey: 'nav.admin.permissions', icon: ShieldCheck },
+  { to: '/admin/numbering', labelKey: 'nav.admin.numbering', icon: Hash },
 ] as const;
 
 const STAGE_MESSAGE_KEYS: Record<GateStage, MessageKey> = {

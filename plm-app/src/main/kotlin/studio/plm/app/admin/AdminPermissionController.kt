@@ -65,6 +65,7 @@ class AdminPermissionController {
             listOf(
                 table("SYSTEM", "시스템 역할", listOf(SystemRole.ADMIN, SystemRole.USER)) {
                     row("ADMIN_ACCESS", "관리자 화면·API", "Actor.requireAdmin", ALLOW, DENY)
+                    row("NUMBERING_RULES", "채번 규칙 조회·추가·수정", "NumberingService.list, create, update", ALLOW, DENY)
                     row("SCOPE_CREATE", "프로젝트·PDM 범위 만들기", "ProjectService.create, PdmScopeService.create", ALLOW, ALLOW)
                     row("NON_MEMBER_READ", "멤버가 아닌 프로젝트·범위 읽기", "ProjectAccessService.requireRead, PdmAccess.requireRead", ALLOW, DENY)
                     row("NON_MEMBER_WRITE", "멤버가 아닌 프로젝트·범위 쓰기", "ProjectAccessService.lockForWrite, PdmAccess.lockForWrite", DENY, DENY)
@@ -101,6 +102,7 @@ class AdminPermissionController {
                 table("PDM", "PDM 역할", listOf(PdmRole.MANAGER, PdmRole.EDITOR, PdmRole.APPROVER, PdmRole.VIEWER)) {
                     row("PDM_READ", "읽기", "PdmAccess.requireRead", ALLOW, ALLOW, ALLOW, ALLOW)
                     row("PDM_CREATE", "품목·BOM·문서·ECR·ECO 생성, 문서 체크아웃", "requireEditor", ALLOW, ALLOW, DENY, DENY)
+                    row("NUMBERING_ISSUE", "자동 채번으로 번호 받기", "NumberingController.next", ALLOW, ALLOW, DENY, DENY)
                     row("PDM_DRAFT", "초안 수정·상신", "requireDraftOwner", only("본인 소유 초안"), only("본인 소유 초안"), DENY, DENY)
                     row(
                         "PDM_OWNER_CHANGE", "소유자 변경", "requireOwnerChange",

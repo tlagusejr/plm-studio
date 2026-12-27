@@ -33,8 +33,24 @@ const CODE_ACTIONS: Record<string, string> = {
   CODE_ITEM_REACTIVATED: '코드 항목 재활성화',
 };
 
+const NUMBERING_ACTIONS: Record<string, string> = {
+  NUMBERING_RULE_CREATED: '채번 규칙 추가',
+  NUMBERING_RULE_UPDATED: '채번 규칙 수정',
+  NUMBERING_RULE_DEACTIVATED: '채번 규칙 비활성화',
+  NUMBERING_RULE_REACTIVATED: '채번 규칙 재활성화',
+};
+const NUMBERING_TARGETS: Record<string, string> = { PART: '품목', DOCUMENT: '문서', ECR: 'ECR', ECO: 'ECO' };
+
+/** 서버는 입력 원문 없이 `PART, GLOBAL, active=true, v0`처럼 대상과 적용 범위만 남긴다. */
+function numberingRuleOf({ afterState, subjectRef }: Audit): string {
+  const parsed = /^(\w+), (GLOBAL|SCOPE),/.exec(afterState ?? '');
+  if (!parsed) return `채번 규칙 (${subjectRef.entityId})`;
+  return `채번 규칙 (${NUMBERING_TARGETS[parsed[1]] ?? parsed[1]}, ${parsed[2] === 'GLOBAL' ? '전역' : '범위별'})`;
+}
+
 function describe({ action, beforeState, afterState }: Audit): string {
   if (Object.hasOwn(CODE_ACTIONS, action)) return CODE_ACTIONS[action];
+  if (Object.hasOwn(NUMBERING_ACTIONS, action)) return NUMBERING_ACTIONS[action];
   switch (action) {
     case 'USER_CREATED': {
       const created = /^login=(.*), role=(.*)$/.exec(afterState ?? '');
@@ -262,6 +278,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
       return `코드 항목 (${audit.afterState?.split(',')[0] || audit.subjectRef.entityId})`;
     }
     if (audit.subjectRef.entityType === 'SETTING') return `시스템 설정 (${audit.subjectRef.entityId})`;
+    if (audit.subjectRef.entityType === 'NUMBERING_RULE') return numberingRuleOf(audit);
     if (audit.subjectRef.entityType === 'CACHE') {
       return audit.subjectRef.entityId === 'ALL' ? '캐시 전체 (ALL)' : `캐시 (${audit.subjectRef.entityId})`;
     }

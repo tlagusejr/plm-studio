@@ -130,6 +130,12 @@ class PermissionMatrixHttpTest : GatePdmTargetFixture() {
         return made(login, "POST", "/deliverables/$deliverable/revisions/$revision/submit", mapOf("approverIds" to approvers.map(::uid)), 200)["id"].asText()
     }
 
+    // ---- 채번 요청. 규칙은 이 테스트의 PDM 범위에만 둔다. ----
+    private fun ruleBody(target: String, digits: Int = 4) =
+        mapOf("targetType" to target, "scopeId" to pdm.id, "prefix" to "P", "datePattern" to "NONE", "seqDigits" to digits, "separator" to "-")
+    private fun createRule(login: String, target: String) = call("POST", "/admin/numbering-rules", login, null, ruleBody(target))
+    private fun issue(login: String, target: String) = call("POST", "/numbering/next/$target", login, null, mapOf("scopeId" to pdm.id))
+
     @Test
     fun `시스템 역할`() = matrix("SYSTEM") {
         val admin = login(SystemRole.ADMIN)
@@ -144,6 +150,18 @@ class PermissionMatrixHttpTest : GatePdmTargetFixture() {
             adminPaths.forEach { no { call("GET", "/admin$it", user, null) } }
             no { newUser(user) }
         }
+        val rule = createRule(admin, "PART").expect(201)
+        fun updateRule(login: String) = call("PUT", "/admin/numbering-rules/${rule["id"].asText()}", login, rule["version"].asLong(), ruleBody("PART", digits = 5))
+        cell("NUMBERING_RULES", "USER") {
+            no { call("GET", "/admin/numbering-rules", user, null) }
+            no { createRule(user, "DOCUMENT") }
+            no { updateRule(user) }
+        }
+        cell("NUMBERING_RULES", "ADMIN") {
+            ok { call("GET", "/admin/numbering-rules", admin, null) }
+            ok(201) { createRule(admin, "DOCUMENT") }
+            ok { updateRule(admin) }
+        }
         for ((role, login) in listOf("ADMIN" to admin, "USER" to user)) {
             cell("SCOPE_CREATE", role) {
                 ok(201) { call("POST", "/projects", login, null, mapOf("code" to "n-${short()}", "name" to "신규", "startDate" to "2027-01-01", "endDate" to "2027-12-31")) }
@@ -156,6 +174,8 @@ class PermissionMatrixHttpTest : GatePdmTargetFixture() {
                 no { p(login, "POST", "/tasks", taskBody()) }
                 no { s(login, "POST", "/parts", partBody()) }
                 no { s(login, "PUT", "/owner-change-rule", mapOf("rule" to "MANAGER_ONLY")) }
+                // 활성 규칙이 있으므로 거절의 이유는 규칙이 아니라 역할이다.
+                no { issue(login, "PART") }
             }
         }
         // 같은 ADMIN도 멤버 역할을 받으면 그 역할만큼 쓴다.
@@ -402,6 +422,13 @@ class PermissionMatrixHttpTest : GatePdmTargetFixture() {
                 200 to { s(login, "POST", "/documents/$document/checkout") },
             )
             cell("PDM_CREATE", role) { creations.forEach { (status, request) -> if (role in editors) ok(status, request) else no(request = request) } }
+        }
+
+        val targets = listOf("PART", "DOCUMENT", "ECR", "ECO")
+        val ruleAdmin = login(SystemRole.ADMIN)
+        targets.forEach { createRule(ruleAdmin, it).expect(201) }
+        for ((role, login) in roles) cell("NUMBERING_ISSUE", role) {
+            targets.forEach { target -> if (role in editors) ok { issue(login, target) } else no { issue(login, target) } }
         }
 
         /** [owner]의 초안을 [login]이 고치고 상신하는 요청. */

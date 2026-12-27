@@ -19,6 +19,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, Tabl
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
@@ -274,6 +275,13 @@ const CreateEcoModal: React.FC<{
             className="carbon-input font-mono-num"
             placeholder="예: ECO-1001"
             autoComplete="off"
+          />
+          <AutoNumberButton
+            target="ECO"
+            scopeId={scope.id}
+            value={number}
+            onNumber={setNumber}
+            testId="pdm-eco-auto-number"
           />
           <p className="text-[11px] text-[#525252] mt-1">ECN 번호는 ECN-&lt;ECO 번호&gt;로 만들어지므로 ECO 번호는 60자 이하여야 합니다.</p>
         </div>
