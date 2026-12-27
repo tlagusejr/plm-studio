@@ -44,7 +44,15 @@ interface DeliverableRepository : JpaRepository<Deliverable, String> {
 
     fun findAllByProjectIdAndGateIdAndRequiredTrueOrderByCreatedAtAscIdAsc(projectId: String, gateId: String): List<Deliverable>
 
-    fun existsByProjectIdAndOwnerId(projectId: String, ownerId: String): Boolean
+    /** 이 프로젝트에서 아직 통과하지 않은 게이트의 산출물 수. 통과한 게이트의 담당자는 바꿀 수 없는 기록이라 세지 않는다. */
+    @Query(
+        """
+        select count(d) from Deliverable d
+        where d.projectId = :projectId and d.ownerId = :ownerId
+          and not exists (select 1 from Gate g where g.id = d.gateId and g.status = studio.plm.pms.api.GateStatus.PASSED)
+        """,
+    )
+    fun countOpenOwnedInProject(projectId: String, ownerId: String): Long
 
     /** 진행 중인 프로젝트에서 아직 통과하지 않은 게이트의 산출물. */
     @Query(
