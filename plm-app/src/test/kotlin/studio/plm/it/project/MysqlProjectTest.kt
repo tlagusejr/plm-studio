@@ -87,4 +87,9 @@ class MysqlProjectTest : ProjectFixture() {
         verifyDatabase()
         inboxVsTicket()
     }
+
+    @Test fun mysqlReleaseOwnerOfPassedGate() {
+        verifyDatabase()
+        releaseOwnerOfPassedGate()
+    }
 }

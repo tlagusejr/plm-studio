@@ -35,6 +35,6 @@ interface QualityRead {
     /** projectId → 미해결 blocking 티켓 수. 0건인 프로젝트는 빠질 수 있다. */
     fun blockingCount(projectIds: Set<String>): Map<String, Int>
 
-    /** 사용자가 산출물 소유자이거나 미해결 티켓 담당자인지. 멤버 해제·역할 변경 전에 확인한다. */
+    /** 사용자가 통과하지 않은 게이트의 산출물 소유자이거나 미해결 티켓 담당자인지. 멤버 해제·역할 변경 전에 확인한다. */
     fun hasAssignments(projectId: String, userId: String): Boolean
 }
