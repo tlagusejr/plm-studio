@@ -18,7 +18,15 @@ import { useProjectSave } from '../common/useProjectSave';
 import { GateBaselinePanel } from './GateBaselinePanel';
 import { GatePdmTargets } from './GatePdmTargets';
 
+export interface GateDateDraft {
+  gateId: string;
+  baseVersion: number;
+  dueDate: string;
+}
+
 interface GatesTabProps {
+  initialDateDraft?: GateDateDraft | null;
+  onDateDraftChange?: (draft: GateDateDraft | null) => void;
   project: Project;
   gates: Gate[];
   gatesVersion: number;
@@ -44,6 +52,8 @@ function gateTone(status: Gate['status']): BadgeTone {
 }
 
 export const GatesTab: React.FC<GatesTabProps> = ({
+  initialDateDraft,
+  onDateDraftChange,
   project,
   gates,
   gatesVersion,
@@ -82,9 +92,25 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     form.startForm();
   };
 
+  const dueDateRestriction = (gate?: Gate) => {
+    if (!isPm) return '프로젝트 PM만 예정일을 변경할 수 있습니다.';
+    if (isReadOnly) return '완료되거나 취소된 프로젝트의 예정일은 변경할 수 없습니다.';
+    if (!gate) return '대상 게이트를 찾을 수 없습니다.';
+    if (gate.status === 'PASSED') return '통과한 게이트의 예정일은 변경할 수 없습니다.';
+    return null;
+  };
+
   useEffect(() => {
     setSubmitGate(null);
-    setDueDateForm(null);
+    // 상세 오류로 탭이 다시 마운트될 때만 복구한다. 버전은 처음 열 때의 값으로 둔다.
+    const gate = gates.find((item) => item.id === initialDateDraft?.gateId);
+    if (initialDateDraft && gate && !dueDateRestriction(gate)) {
+      setDueDateForm({ gate, baseVersion: initialDateDraft.baseVersion });
+      setDueDate(initialDateDraft.dueDate);
+    } else {
+      setDueDateForm(null);
+      onDateDraftChange?.(null);
+    }
     setSelectedApprovers([]);
     setCheckResults({});
     setError(null);
@@ -143,19 +169,18 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     );
   };
 
-  const dueDateRestriction = (gate?: Gate) => {
-    if (!isPm) return '프로젝트 PM만 예정일을 변경할 수 있습니다.';
-    if (isReadOnly) return '완료되거나 취소된 프로젝트의 예정일은 변경할 수 없습니다.';
-    if (!gate) return '대상 게이트를 찾을 수 없습니다.';
-    if (gate.status === 'PASSED') return '통과한 게이트의 예정일은 변경할 수 없습니다.';
-    return null;
-  };
   const restriction = dueDateRestriction(gates.find((gate) => gate.id === dueDateForm?.gate.id));
   const dateDisabled = form.saving || restriction !== null;
+
+  const closeDueDateForm = () => {
+    onDateDraftChange?.(null);
+    setDueDateForm(null);
+  };
 
   const handleSaveDueDate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!dueDateForm || dateDisabled) return;
+    onDateDraftChange?.(null);
     void form.save(
       (ctx) => plmApi.updateGate(project.id, dueDateForm.gate.id, { dueDate }, dueDateForm.baseVersion, ctx),
       {
@@ -385,7 +410,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
         open={dueDateForm !== null}
         title={dueDateForm ? `${STAGE_LABELS[dueDateForm.gate.stage]} 게이트 예정일 변경` : '게이트 예정일 변경'}
         subtitle="이 게이트의 예정일만 바뀝니다. 프로젝트 기간을 줄이려면 새 기간을 벗어나는 게이트의 예정일을 먼저 옮기세요."
-        onClose={() => setDueDateForm(null)}
+        onClose={closeDueDateForm}
         testId="gate-due-date-modal"
       >
         <form onSubmit={handleSaveDueDate} className="space-y-4">
@@ -405,7 +430,15 @@ export const GatesTab: React.FC<GatesTabProps> = ({
               min={project.startDate}
               max={project.endDate}
               value={dueDate}
-              onChange={(e) => { if (!dateDisabled) setDueDate(e.target.value); }}
+              onChange={(e) => {
+                if (!dueDateForm || dateDisabled) return;
+                setDueDate(e.target.value);
+                onDateDraftChange?.({
+                  gateId: dueDateForm.gate.id,
+                  baseVersion: dueDateForm.baseVersion,
+                  dueDate: e.target.value,
+                });
+              }}
               aria-describedby="gate-due-date-range"
               className="carbon-input font-mono-num"
             />
@@ -414,7 +447,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
             </p>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
-            <Button variant="tertiary" onClick={() => setDueDateForm(null)}>
+            <Button variant="tertiary" onClick={closeDueDateForm}>
               취소
             </Button>
             <Button type="submit" variant="primary" disabled={dateDisabled} data-testid="save-gate-due-btn">

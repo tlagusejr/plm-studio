@@ -20,7 +20,7 @@ import {
   type ProjectWriteSyncScope,
 } from '../common/projectWriteSync';
 import { DeliverablesTab } from '../deliverables/DeliverablesTab';
-import { GatesTab } from '../gates/GatesTab';
+import { GatesTab, type GateDateDraft } from '../gates/GatesTab';
 import { TicketsPanel } from '../tickets/TicketsPanel';
 import { WbsTab } from '../wbs/WbsTab';
 import { OverviewTab } from './OverviewTab';
@@ -77,6 +77,11 @@ export const ProjectDetailPage: React.FC = () => {
     visitRef.current = { key: visitKey, id: nextProjectWriteSourceId() };
   }
   const activeVisitId = visitRef.current.id;
+  const [gateDateDraft, setGateDateDraft] = useState<(GateDateDraft & { visitId: number }) | null>(null);
+  const currentDraft = gateDateDraft?.visitId === activeVisitId ? gateDateDraft : null;
+  useEffect(() => {
+    setGateDateDraft(null);
+  }, [activeVisitId, activeTab]);
 
   epochRef.current = sessionEpoch;
   projectIdRef.current = projectId;
@@ -149,7 +154,9 @@ export const ProjectDetailPage: React.FC = () => {
       setMembersVersion(null);
       setGates([]);
       setGatesVersion(null);
-      setError(toApiError(err));
+      const failure = toApiError(err);
+      if (failure.status !== 0 && failure.status < 500) setGateDateDraft(null);
+      setError(failure);
     } finally {
       cleanup();
       if (isCurrent()) setLoading(false);
@@ -256,6 +263,11 @@ export const ProjectDetailPage: React.FC = () => {
           프로젝트 목록으로 돌아가기
         </Link>
         <ErrorBanner error={error} onReload={() => void loadAll({ explicit: true })} />
+        {currentDraft && activeTab === 'gates' && (
+          <button type="button" className="text-sm text-[#0f62fe] underline" onClick={() => void loadAll()}>
+            프로젝트 다시 불러오기
+          </button>
+        )}
       </div>
     );
   }
@@ -390,6 +402,8 @@ export const ProjectDetailPage: React.FC = () => {
 
         {activeTab === 'gates' && (
           <GatesTab
+            initialDateDraft={currentDraft}
+            onDateDraftChange={(draft) => setGateDateDraft(draft && { ...draft, visitId: activeVisitId })}
             key={scopeKey}
             project={project}
             gates={gates}
