@@ -1,11 +1,11 @@
-import React, { startTransition, useCallback, useEffect, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bell, X } from 'lucide-react';
 import { CSRF_COOKIE_NAME, InvalidNotificationResponse, readCookie, type RequestContext } from '../api/client';
 import { createLinkedAbortController } from '../api/dateUtils';
 import { formatUtcDateTime } from '../api/labels';
-import { notificationsApi, notificationUrl, type AppNotification } from '../api/notifications';
+import { LIST_LIMIT, notificationsApi, notificationUrl, type AppNotification } from '../api/notifications';
 import { onAccountChange } from '../context/accountSignal';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
@@ -53,6 +53,32 @@ function isSamePage(url: string, current: { pathname: string; search: string }):
   return key(url) === key(current.pathname + current.search);
 }
 
+/** 함께 확인한 수와 목록. unread는 목록에 있던 알림마다 그때 안 읽었는지다. */
+interface CheckedPair {
+  userId: string;
+  count: number;
+  items: AppNotification[];
+  unread: ReadonlyMap<string, boolean>;
+}
+
+/**
+ * 수를 받은 뒤 목록을 받기 전에 다른 창에서 읽어 둘이 맞을 수 없는지.
+ *
+ * 목록이 가득 차면 목록 밖의 안 읽은 수를 알 수 없다. 이때는 지난번에 함께 확인한 [before]보다 수가 목록에 보이는 변화만큼도 줄지 않았는지만 본다.
+ * 화면에 보일 수를 여기서 계산하지 않는다.
+ */
+function missesReads(count: number, items: AppNotification[], before: CheckedPair | null): boolean {
+  const unread = items.filter((n) => n.readAt === null);
+  if (items.length < LIST_LIMIT) return count > unread.length && unread.length < items.length;
+  if (!before) return false;
+  const wasUnread = before.unread;
+  // 겹치는 알림이 없으면 그사이 온 알림이 목록 밖에도 있을 수 있다.
+  if (!items.some((n) => wasUnread.has(n.id))) return false;
+  const read = items.filter((n) => n.readAt !== null && wasUnread.get(n.id) !== false);
+  const arrived = unread.filter((n) => !wasUnread.has(n.id));
+  return read.length > 0 && count > before.count - read.filter((n) => wasUnread.get(n.id)).length + arrived.length;
+}
+
 export interface NotificationBellProps {
   open: boolean;
   /** 열린 동안 뒤 화면을 막는 일은 셸이 맡는다. */
@@ -78,7 +104,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   // 창을 떠나거나 다른 탭에서 로그인 상태가 바뀐 횟수. 그 전에 보낸 확인은 지금 사용자의 확인으로 쓰지 않는다.
   const leftRef = useRef(0);
   const accountChangesRef = useRef(0);
-  type CountRequest = { left: number; panel: HTMLDivElement | null };
+  type CountRequest = { left: number; panel: HTMLDivElement | null; recheck?: boolean };
   const countSentRef = useRef<CountRequest | null>(null);
   // 활성화 확인 실패 때만 이전 목록을 숨긴다. 열 때 별도로 받은 새 목록은 읽기 전용으로 남긴다.
   const panelCheckFailedRef = useRef(false);
@@ -99,7 +125,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
             !ctx.signal?.aborted && !moveRef.current) {
           // 다시 이탈한 사이 받은 수로 기존 목록의 동작을 허용하지 않는다.
           if (sent.left !== leftRef.current || loginMark() !== mark) throw new Error('Stale notification count');
-          setListAttempt((attempt) => attempt + 1);
+          if (!sent.recheck) setListAttempt((attempt) => attempt + 1);
         }
         if (countSentRef.current === sent) panelCheckFailedRef.current = false;
         return value;
@@ -113,7 +139,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   });
   // 이동하지 못해 목록을 다시 열 때 알릴 까닭과 마지막으로 받은 목록.
   const reopenedWithRef = useRef<Failure | null>(null);
-  const receivedRef = useRef<{ userId: string; items: AppNotification[] } | null>(null);
+  const receivedRef = useRef<{ userId: string; items: AppNotification[]; left: number; mark: string | null } | null>(null);
 
   const list = useScopedQuery({
     scopeId: null,
@@ -123,8 +149,9 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
       const received = receivedRef.current;
       // 스스로 다시 연 목록은 조회하지 않는다. 그사이 로그아웃했으면 401로 화면과 초안이 사라진다.
       if (reopenedWithRef.current && received?.userId === userId) return received.items;
+      const sent = { left: leftRef.current, mark: loginMark() };
       const items = await notificationsApi.list(userId, ctx);
-      if (!ctx.signal?.aborted) receivedRef.current = { userId, items };
+      if (!ctx.signal?.aborted) receivedRef.current = { userId, items, ...sent };
       return items;
     },
   });
@@ -153,6 +180,27 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
   // 다시 열 때 이전 응답에서 확실한 것은 이 창에서 읽음을 마친 행뿐이다.
   const items = listFailed ? [] : (list.data ?? []).filter((item) => !refreshing || readIds.has(item.id));
   const isUnread = (n: AppNotification) => n.readAt === null && !readIds.has(n.id);
+
+  // 새 목록과 수가 어긋나면 그리기 전에 수만 다시 확인한다. 같은 목록으로는 한 번만 묻는다.
+  const pairRef = useRef<CheckedPair | null>(null);
+  const recheckedRef = useRef<AppNotification[] | null>(null);
+  useLayoutEffect(() => {
+    const received = receivedRef.current;
+    if (actionsBlocked || count.data === null || !received || received.items !== list.data) return;
+    const before = pairRef.current?.userId === userId ? pairRef.current : null;
+    const sameList = before?.items === received.items;
+    // 이미 확인한 목록이다. 이 창에서 모두 읽었을 때만 그 뒤의 수를 다음 비교의 기준으로 바꾼다.
+    if (sameList && received.items.some(isUnread)) return;
+    if (!sameList && recheckedRef.current !== received.items && missesReads(count.data, received.items, before)) {
+      // 목록을 기다리다 창을 떠났거나 로그인 상태가 바뀌었으면 묻지 않는다. 돌아오면 수와 목록을 새로 확인한다.
+      if (received.left !== leftRef.current || received.mark !== loginMark()) return;
+      recheckedRef.current = received.items;
+      void count.reload();
+      if (countSentRef.current) Object.assign(countSentRef.current, { panel: panelRef.current, recheck: true });
+      return;
+    }
+    pairRef.current = { userId, count: count.data, items: received.items, unread: new Map(received.items.map((n) => [n.id, isUnread(n)])) };
+  });
 
   const countLabel = countFailed ? null : refreshing || checking
     ? t('notifications.refreshing')

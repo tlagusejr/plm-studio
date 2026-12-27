@@ -16,7 +16,7 @@ export interface AppNotification {
   createdAt: string;
 }
 
-const LIST_LIMIT = 50;
+export const LIST_LIMIT = 50;
 
 function isNotification(item: unknown): item is AppNotification {
   if (!item || typeof item !== 'object') return false;
