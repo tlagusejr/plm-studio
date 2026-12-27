@@ -212,6 +212,48 @@ abstract class AuditSearchCases : PdmFixture() {
     }
 
     @Test
+    fun `60초와 24시와 없는 날짜는 다른 시각으로 바꾸지 않고 검색과 CSV의 from과 to에서 모두 거부한다`() {
+        val times = listOf(
+            // 60초는 윤초가 실제로 있었던 날에도 받지 않는다.
+            "2036-05-01T23:59:60Z", "2036-05-01T23:59:60.0Z", "2036-05-01T23:59:60.123456Z", "2016-12-31T23:59:60Z", "2036-05-01T12:00:60Z", "2036-05-01T00:00:61Z",
+            "2036-05-01T24:00:00Z", "2036-05-01T24:00:00.0Z", "2036-05-01T24:00:00.000000Z", "2036-05-01T24:00:01Z", "2036-05-01T25:00:00Z",
+            "2036-05-01T23:60:00Z", "2036-05-01T00:99:00Z",
+            "2035-02-29T00:00:00Z", "2100-02-29T00:00:00Z", "2036-02-30T00:00:00Z", "2036-04-31T00:00:00Z", "2036-13-01T00:00:00Z", "2036-00-01T00:00:00Z", "2036-05-00T00:00:00Z",
+            "2036-05-01T23:59:59.9999999Z", "2036-05-01T23:59:59.000000000Z",
+        )
+        val accepted = times.flatMap { at ->
+            listOf(SEARCH, EXPORT).flatMap { path ->
+                listOf("from", "to").filter { request(path, admin, it to at).status != 400 }.map { "$path $it=$at" }
+            }
+        }
+        assertThat(accepted).isEmpty()
+        for (at in times) for (field in listOf("from", "to")) invalid("INVALID_FORMAT", field to at)
+    }
+
+    @Test
+    fun `하루의 마지막 1초와 윤일과 자정의 경계에서 검색과 CSV가 from은 포함하고 to는 제외한다`() {
+        val rows = listOf(
+            "2036-02-29T00:00:00Z", "2036-02-29T23:59:58.999999Z", "2036-02-29T23:59:59Z", "2036-02-29T23:59:59.500000Z",
+            "2036-02-29T23:59:59.999999Z", "2036-03-01T00:00:00Z",
+        ).map { Instant.parse(it) }.associateWith { insert(at = it) }
+        val mine = "actorId" to actorId
+        fun expected(range: (Instant) -> Boolean) = rows.filterKeys(range).values.reversed()
+        val bounds = listOf(
+            "2036-02-29T00:00:00Z", "2036-02-29T23:59:59Z", "2036-02-29T23:59:59.5Z", "2036-02-29T23:59:59.500000Z",
+            "2036-02-29T23:59:59.999999Z", "2036-03-01T00:00:00Z",
+        )
+        for (bound in bounds) {
+            val at = Instant.parse(bound)
+            assertThat(same(mine, "from" to bound).map { it["id"].asText() }).describedAs("from $bound").isEqualTo(expected { it >= at })
+            assertThat(same(mine, "to" to bound).map { it["id"].asText() }).describedAs("to $bound").isEqualTo(expected { it < at })
+        }
+        assertThat(same(mine, "from" to "2036-02-29T23:59:59Z", "to" to "2036-03-01T00:00:00Z").map { it["occurredAt"].asText() })
+            .containsExactly("2036-02-29T23:59:59.999999Z", "2036-02-29T23:59:59.500Z", "2036-02-29T23:59:59Z")
+        assertThat(same(mine, "from" to "2036-02-29T23:59:59.5Z", "to" to "2036-02-29T23:59:59.999999Z").map { it["occurredAt"].asText() })
+            .containsExactly("2036-02-29T23:59:59.500Z")
+    }
+
+    @Test
     fun `인증 감사는 두 행위의 사실만 나오고 다른 행위는 조건으로 지정해도 나오지 않는다`() {
         val subject = ExternalArtifactRef("CORE", "USER", actorId)
         fun auth(action: String) = insert(action, "CORE", "AUTH", subject = subject, before = "synthetic-before", after = "synthetic-after")

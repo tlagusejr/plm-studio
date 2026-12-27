@@ -116,6 +116,18 @@ class AdminAuditSearchContractTest {
             assertThat(pattern.matches(invalid)).describedAs(invalid).isFalse()
         }
     }
+
+    @Test
+    fun `시각 형식은 시 00~23과 분초 00~59만 받는다`() {
+        val pattern = Regex(resolve("#/components/parameters/From")["schema"]["pattern"].asText())
+        fun accepted(times: List<String>) = times.filter { pattern.matches("2026-12-27T${it}Z") }
+        val numbers = (0..99).map { "%02d".format(it) }
+        assertThat(accepted(numbers.map { "$it:00:00" })).isEqualTo(numbers.take(24).map { "$it:00:00" })
+        assertThat(accepted(numbers.map { "00:$it:00" })).isEqualTo(numbers.take(60).map { "00:$it:00" })
+        assertThat(accepted(numbers.map { "00:00:$it" })).isEqualTo(numbers.take(60).map { "00:00:$it" })
+        assertThat(accepted(listOf("23:59:59.9", "23:59:59.999999"))).hasSize(2)
+        assertThat(accepted(listOf("23:59:60.0", "23:59:60.123456", "24:00:00.0", "24:00:00.000000"))).isEmpty()
+    }
 }
 
 @CoreIntegrationTest

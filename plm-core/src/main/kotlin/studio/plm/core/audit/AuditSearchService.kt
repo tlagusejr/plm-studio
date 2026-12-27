@@ -132,7 +132,9 @@ class AuditSearchService(private val em: EntityManager) {
         val STATE_CODE_ACTIONS = setOf("USER_ROLE_CHANGED", "USER_DEACTIVATED", "USER_REACTIVATED")
         val STATE_CODES = setOf("ADMIN", "USER", "ACTIVE", "INACTIVE")
         val DIGITS = Regex("-?[0-9]+")
-        val UTC_TIME = Regex("[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z")
-        const val UTC_MESSAGE = "시각은 끝이 Z인 UTC ISO-8601입니다(예: 2026-12-27T00:00:00Z). 소수 초는 6자리까지 쓸 수 있습니다."
+
+        /** Instant.parse는 23:59:60을 59초로, 24:00:00을 다음 날 0시로 바꾸므로 시·분·초를 먼저 제한한다. 없는 날짜는 Instant.parse가 거부한다. */
+        val UTC_TIME = Regex("[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,6})?Z")
+        const val UTC_MESSAGE = "시각은 끝이 Z인 UTC ISO-8601입니다(예: 2026-12-27T00:00:00Z). 실제 있는 날짜와 00:00:00~23:59:59만 받으며 소수 초는 6자리까지 쓸 수 있습니다."
     }
 }
