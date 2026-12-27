@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
+import studio.plm.core.notification.NotificationOutbox
 import studio.plm.core.user.Actor
 import studio.plm.pms.api.*
 import studio.plm.pms.project.*
@@ -65,6 +66,7 @@ class WbsService(
     private val dependencies: DependencyRepository,
     private val audit: AuditLogService,
     private val em: EntityManager,
+    private val notifications: NotificationOutbox,
 ) {
     private fun load(id: String) = Wbs(tasks.findAllByProjectId(id), dependencies.findAllByProjectId(id))
 
@@ -131,6 +133,7 @@ class WbsService(
         tree.tasks[task.id] = task
         val result = settle(tree, version, task.id)
         tasks.save(task)
+        notifications.assigned(actor, null, task.assigneeId, PmsRefs.task(task.id), PmsRefs.scope(id), version)
         return finish(id, actor, task.id, "TASK_CREATED", result)
     }
 
@@ -148,6 +151,7 @@ class WbsService(
         if (row.progress == null && (input.startDate != null || input.endDate != null || input.progress != null))
             throw PlmException.invalidInput(DERIVED_FIELD_READ_ONLY, "progress", "부모 일정과 진척률은 자동 계산됩니다.")
         val before = describe(row)
+        val previousAssignee = row.assigneeId
         if (input.assign) {
             input.assignee?.let { access.requireMember(id, it) }
             row.assigneeId = input.assignee
@@ -161,6 +165,7 @@ class WbsService(
         input.progress?.let { row.progress = progress(it) }
         validate(row, scope)
         val result = settle(tree, version, taskId)
+        notifications.assigned(actor, previousAssignee, row.assigneeId, PmsRefs.task(taskId), PmsRefs.scope(id), version)
         return finish(id, actor, taskId, "TASK_UPDATED", result, before, describe(row))
     }
 

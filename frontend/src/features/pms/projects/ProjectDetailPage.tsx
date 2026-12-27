@@ -20,8 +20,9 @@ import {
   type ProjectWriteSyncScope,
 } from '../common/projectWriteSync';
 import { DeliverablesTab } from '../deliverables/DeliverablesTab';
-import { GatesTab } from '../gates/GatesTab';
+import { GatesTab, type GateDateDraft } from '../gates/GatesTab';
 import { TicketsPanel } from '../tickets/TicketsPanel';
+import { useVanishedFocus, useWbsVisit } from '../wbs/useWbsVisit';
 import { WbsTab } from '../wbs/WbsTab';
 import { OverviewTab } from './OverviewTab';
 
@@ -36,6 +37,11 @@ const TAB_LABELS: Record<ProjectTabKey, string> = {
   deliverables: '산출물',
   tickets: '이슈 / 리스크',
 };
+
+interface ReloadOptions {
+  explicit?: boolean;
+  afterWbsEdit?: boolean;
+}
 
 export const ProjectDetailPage: React.FC = () => {
   const { id: projectId = '', tab: pathTab } = useParams<{ id: string; tab?: string }>();
@@ -58,6 +64,8 @@ export const ProjectDetailPage: React.FC = () => {
   const [gates, setGates] = useState<Gate[]>([]);
   const [gatesVersion, setGatesVersion] = useState<number | null>(null);
   const [remoteDetectedVersion, setRemoteDetectedVersion] = useState<number | null>(null);
+  // WBS 편집 중 도착한 쓰기 성공은 헤더에만 즉시 반영한다. 상세 스냅샷과 폼의 If-Match는 그대로 둔다.
+  const [wbsWriteVersion, setWbsWriteVersion] = useState<number | null>(null);
   const [reloadToken, setReloadToken] = useState<number>(0);
   const [explicitReloadToken, setExplicitReloadToken] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -68,6 +76,11 @@ export const ProjectDetailPage: React.FC = () => {
   const loadSeqRef = useRef(0);
   const activeAbortRef = useRef<(() => void) | null>(null);
   const pendingExplicitReloadRef = useRef(false);
+  // WBS 편집을 마치며 시작한 조회인지. 다른 조회가 대신 이어받아도 끝날 때까지 유지한다.
+  const afterWbsEditRef = useRef(false);
+  const focusLostRef = useRef(false);
+  const listLinkRef = useRef<HTMLAnchorElement>(null);
+  const wbsTabRef = useRef<HTMLButtonElement>(null);
   const mountedVisitRef = useRef<number | null>(null);
   const loadedVersionRef = useRef<number | null>(null);
 
@@ -77,11 +90,34 @@ export const ProjectDetailPage: React.FC = () => {
     visitRef.current = { key: visitKey, id: nextProjectWriteSourceId() };
   }
   const activeVisitId = visitRef.current.id;
+  const wbsVisit = useWbsVisit(activeVisitId);
+  const activeWbsRef = useRef(wbsVisit);
+  activeWbsRef.current = wbsVisit;
+  const [gateDateDraft, setGateDateDraft] = useState<(GateDateDraft & { visitId: number }) | null>(null);
+  const [dateAccess, setDateAccess] = useState<{ version: number; deniedAt?: number }>({ version: -1 });
+  const settleDate = (pending: symbol, failure?: ApiError) => {
+    if (mountedVisitRef.current !== activeVisitId) return;
+    if (failure?.status === 401 || failure?.status === 403) {
+      // 거절 전에 시작한 조회로 권한을 다시 열지 않는다.
+      const deniedAt = loadSeqRef.current;
+      setDateAccess((access) => ({ ...access, deniedAt }));
+      setGateDateDraft(null);
+      return;
+    }
+    setGateDateDraft((draft) => {
+      if (draft?.pending !== pending) return draft;
+      return failure?.isStaleVersion ? { ...draft, pending: undefined, conflict: failure } : null;
+    });
+  };
+  const currentDraft = gateDateDraft?.visitId === activeVisitId ? gateDateDraft : null;
+  useEffect(() => {
+    setGateDateDraft(null);
+  }, [activeVisitId, activeTab]);
 
   epochRef.current = sessionEpoch;
   projectIdRef.current = projectId;
 
-  const loadAll = useCallback(async (options?: { explicit?: boolean }) => {
+  const loadAll = useCallback(async (options?: ReloadOptions) => {
     if (!projectId) return;
     // Tabs also call this when a write completes; by then the user may have left this route, project, or session
     if (
@@ -92,8 +128,21 @@ export const ProjectDetailPage: React.FC = () => {
       return;
     }
 
+    // 다른 탭이나 이전 방문에서 시작한 쓰기도 현재 WBS 초안을 지우지 않는다.
+    // GatePdmTargets 등은 같은 프로젝트로 돌아온 뒤에도 이전 콜백을 직접 호출한다.
+    const currentWbs = activeWbsRef.current;
+    if (!options?.explicit && currentWbs.editing) {
+      currentWbs.defer(() => loadAll({ afterWbsEdit: true }));
+      await currentWbs.reloadWbs?.();
+      return;
+    }
+
     if (options?.explicit) {
       pendingExplicitReloadRef.current = true;
+    }
+    if (options?.afterWbsEdit) {
+      afterWbsEditRef.current = true;
+      currentWbs.afterEdit = 'detail';
     }
 
     // Cancel any previous in-flight project detail load
@@ -126,7 +175,18 @@ export const ProjectDetailPage: React.FC = () => {
         plmApi.listGates(reqProjectId, ctx),
       ]);
       if (!isCurrent()) return;
+      afterWbsEditRef.current = false;
+      if (currentWbs.afterEdit) currentWbs.afterEdit = 'wbs';
       loadedVersionRef.current = Math.min(proj.projectVersion, memRes.projectVersion, gateRes.projectVersion);
+      setWbsWriteVersion(prev => prev !== null && prev > proj.projectVersion ? prev : null);
+      // 늦게 끝난 선행 조회의 버전까지 기록한다. 거절 후 더 새 상세를 읽어야 잠금을 푼다.
+      setDateAccess((previous) => {
+        const version = Math.max(previous.version, proj.projectVersion, memRes.projectVersion, gateRes.projectVersion);
+        if (previous.deniedAt !== undefined && (seq <= previous.deniedAt || proj.projectVersion <= previous.version)) {
+          return { version, deniedAt: previous.deniedAt };
+        }
+        return { version };
+      });
       setProject(proj);
       setMembers(memRes.items);
       setMembersVersion(memRes.projectVersion);
@@ -144,12 +204,20 @@ export const ProjectDetailPage: React.FC = () => {
       if (isAbortError(err) || !isCurrent()) return;
       loadedVersionRef.current = null;
       pendingExplicitReloadRef.current = false;
+      // WBS 거절로 사라진 초점을 아직 옮기지 못했으면 본문에 있어도 잃은 것이다.
+      focusLostRef.current = afterWbsEditRef.current &&
+        (document.activeElement !== document.body || currentWbs.focusLost);
+      afterWbsEditRef.current = false;
+      currentWbs.afterEdit = null;
+      currentWbs.focusLost = false;
       setProject(null);
       setMembers([]);
       setMembersVersion(null);
       setGates([]);
       setGatesVersion(null);
-      setError(toApiError(err));
+      const failure = toApiError(err);
+      if (failure.status !== 0 && failure.status < 500) setGateDateDraft(null);
+      setError(failure);
     } finally {
       cleanup();
       if (isCurrent()) setLoading(false);
@@ -158,7 +226,7 @@ export const ProjectDetailPage: React.FC = () => {
 
   // Every tab reports a completed write here so all snapshots move to the new version together
   const reloadAll = useCallback(
-    async (options?: { explicit?: boolean }) => {
+    async (options?: ReloadOptions) => {
       await loadAll(options);
       await refreshProjects();
     },
@@ -168,14 +236,18 @@ export const ProjectDetailPage: React.FC = () => {
   // Immediately clear stale project data and permissions whenever user or projectId changes
   useEffect(() => {
     mountedVisitRef.current = activeVisitId;
+    setDateAccess({ version: -1 });
     loadedVersionRef.current = null;
     pendingExplicitReloadRef.current = false;
+    afterWbsEditRef.current = false;
+    focusLostRef.current = false;
     setProject(null);
     setMembers([]);
     setMembersVersion(null);
     setGates([]);
     setGatesVersion(null);
     setRemoteDetectedVersion(null);
+    setWbsWriteVersion(null);
     setError(null);
     setLoading(true);
 
@@ -183,8 +255,12 @@ export const ProjectDetailPage: React.FC = () => {
 
     const unsubscribe = projectId
       ? subscribeProjectWrite(sessionEpoch, projectId, (event) => {
-          if (event.sourceId !== null && event.sourceId === activeVisitId) return;
           if (mountedVisitRef.current !== activeVisitId) return;
+          const version = event.projectVersion;
+          if (wbsVisit.editing && version !== undefined) {
+            setWbsWriteVersion(prev => Math.max(prev ?? 0, version));
+          }
+          if (event.sourceId === activeVisitId) return;
           if (
             event.projectVersion !== undefined &&
             loadedVersionRef.current !== null &&
@@ -204,7 +280,20 @@ export const ProjectDetailPage: React.FC = () => {
       activeAbortRef.current?.();
       activeAbortRef.current = null;
     };
-  }, [loadAll, reloadAll, sessionEpoch, projectId, activeVisitId]);
+  }, [loadAll, reloadAll, sessionEpoch, projectId, activeVisitId, wbsVisit]);
+
+  // 오류 화면으로 바뀌며 초점을 둔 요소가 사라졌을 때만 옮긴다. 열려 있던 창이 배경 잠금을 푼 뒤여야 하므로 layout 효과로 바꾸지 않는다.
+  useEffect(() => {
+    if (!error || project) return;
+    const lost = focusLostRef.current;
+    focusLostRef.current = false;
+    if (lost && activeTab === 'wbs' && document.activeElement === document.body) listLinkRef.current?.focus();
+  }, [error, project, activeTab]);
+
+  // 저장 직후의 새 버전 안내는 상세를 읽으면 저절로 사라진다.
+  const headerFocusWatch = useVanishedFocus(() => {
+    if (activeTab === 'wbs') wbsTabRef.current?.focus();
+  });
 
   const writeSyncScope = useMemo<ProjectWriteSyncScope>(
     () => ({
@@ -251,11 +340,16 @@ export const ProjectDetailPage: React.FC = () => {
   if (error && !project) {
     return (
       <div className="space-y-4" data-testid="project-detail-error">
-        <Link to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
+        <Link ref={listLinkRef} to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           프로젝트 목록으로 돌아가기
         </Link>
         <ErrorBanner error={error} onReload={() => void loadAll({ explicit: true })} />
+        {currentDraft && activeTab === 'gates' && (
+          <button type="button" className="text-sm text-[#0f62fe] underline" onClick={() => void loadAll()}>
+            프로젝트 다시 불러오기
+          </button>
+        )}
       </div>
     );
   }
@@ -263,6 +357,10 @@ export const ProjectDetailPage: React.FC = () => {
   if (!project || project.id !== projectId) return null;
 
   const isPm = project.myRole === 'PM';
+  // 같은 버전은 세션별 상세 myRole을 따른다. 더 새 명단은 권한 상실 확인에만 쓴다.
+  const self = members.filter((m) => m.userId === currentUser?.id);
+  const canEditDate = isPm && dateAccess.deniedAt === undefined && !!currentUser && membersVersion !== null &&
+    (membersVersion <= project.projectVersion || (self.length === 1 && self[0].role === 'PM'));
   const isMember = project.myRole === 'MEMBER';
   const canCancelProject = isPm && currentUser?.id === (project.cancelOwnerId ?? project.ownerId);
   const isReadOnly = project.status !== 'ACTIVE';
@@ -272,7 +370,7 @@ export const ProjectDetailPage: React.FC = () => {
     <ProjectWriteSyncContext.Provider value={writeSyncScope}>
       <div className="space-y-5" data-testid="project-detail-page">
       {/* Header */}
-      <div className="border-b border-[#e0e0e0] pb-4 space-y-3">
+      <div className="border-b border-[#e0e0e0] pb-4 space-y-3" {...headerFocusWatch}>
         <Link to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           프로젝트 목록
@@ -315,7 +413,7 @@ export const ProjectDetailPage: React.FC = () => {
             <div className="border-l border-[#e0e0e0] pl-4">
               <span className="text-[#525252] block">버전</span>
               <span className="font-mono-num font-semibold text-[#161616]" data-testid="project-header-version">
-                v{project.projectVersion}
+                v{Math.max(project.projectVersion, wbsWriteVersion ?? 0)}
               </span>
             </div>
           </div>
@@ -352,6 +450,7 @@ export const ProjectDetailPage: React.FC = () => {
           return (
             <button
               key={tabKey}
+              ref={tabKey === 'wbs' ? wbsTabRef : undefined}
               type="button"
               role="tab"
               aria-selected={selected}
@@ -390,6 +489,10 @@ export const ProjectDetailPage: React.FC = () => {
 
         {activeTab === 'gates' && (
           <GatesTab
+            canEditDate={canEditDate}
+            onDateSettled={settleDate}
+            dateDraft={currentDraft}
+            onDateDraftChange={(draft) => setGateDateDraft(draft && { ...draft, visitId: activeVisitId })}
             key={scopeKey}
             project={project}
             gates={gates}
@@ -413,8 +516,15 @@ export const ProjectDetailPage: React.FC = () => {
             isReadOnly={isReadOnly}
             highlightTaskId={highlightId}
             overdueOnly={filterParam === 'overdue'}
-            onRemoteVersionDetected={handleRemoteVersionDetected}
+            onRemoteVersionDetected={(version) => {
+              handleRemoteVersionDetected(version);
+              const syncing = wbsVisit.hasPending();
+              setWbsWriteVersion(prev => prev === null && !syncing ? null : Math.max(prev ?? 0, version));
+            }}
+            refreshingDetail={loading}
+            visit={wbsVisit}
             onReloadProject={reloadAll}
+            onFocusLost={() => wbsTabRef.current?.focus()}
           />
         )}
 

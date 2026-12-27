@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import studio.plm.core.audit.AuditLogService
 import studio.plm.core.audit.AuditView
+import studio.plm.core.auth.AuthService
 import studio.plm.core.auth.CoreAuthSessionRepository
 import studio.plm.core.auth.CoreUserCredential
 import studio.plm.core.auth.CoreUserCredentialRepository
@@ -19,6 +20,7 @@ import studio.plm.core.common.ModuleCodes
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ScopeRef
 import studio.plm.core.event.TransactionGuard
+import studio.plm.core.numbering.NumberingService
 import studio.plm.core.setting.SystemSettingService
 import studio.plm.core.time.nowUtc
 import java.time.Clock
@@ -63,7 +65,11 @@ class UserAdminService(
     @Transactional(readOnly = true)
     fun audit(actor: Actor): List<AuditView> {
         actor.requireAdmin()
-        return audit.listScopes(ModuleCodes.CORE, ADMIN_AUDIT_SCOPES)
+        return audit.listAdminChanges(
+            ADMIN_AUDIT_SCOPES,
+            AuthService.AUTH_SCOPE,
+            setOf(AuthService.ACTION_INITIAL_PASSWORD_SET, AuthService.ACTION_PASSWORD_RESET),
+        )
     }
 
     fun create(
@@ -96,6 +102,12 @@ class UserAdminService(
                 )
             }
             record(actor, user, "USER_CREATED", null, "login=${user.login}, role=${user.systemRole}")
+            if (passwordHash != null) {
+                audit.record(
+                    actor.userId, AuthService.AUTH_SCOPE, ExternalArtifactRef(ModuleCodes.CORE, USER, user.id),
+                    AuthService.ACTION_INITIAL_PASSWORD_SET,
+                )
+            }
             user
         }
     }
@@ -174,7 +186,7 @@ class UserAdminService(
         const val INACTIVE = "INACTIVE"
         const val SELF_CHANGE = "자신의 관리자 권한은 내리거나 비활성화할 수 없습니다. 다른 관리자가 바꿔야 합니다."
         val SCOPE = ScopeRef(ModuleCodes.CORE, "USERS")
-        val ADMIN_AUDIT_SCOPES = listOf(SCOPE.id, CacheAdminService.SCOPE.id, CommonCodeService.SCOPE.id, SystemSettingService.SCOPE.id)
+        val ADMIN_AUDIT_SCOPES = listOf(SCOPE.id, CacheAdminService.SCOPE.id, CommonCodeService.SCOPE.id, SystemSettingService.SCOPE.id, NumberingService.SCOPE.id)
     }
 }
 

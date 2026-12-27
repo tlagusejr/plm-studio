@@ -1,3 +1,4 @@
+import { validateClientErrors, type ClientErrorList } from '../observability/clientErrors';
 import { requestJson, type RequestContext } from './client';
 
 export interface JvmMetrics {
@@ -74,6 +75,9 @@ export interface MonitoringSlowRequestsResponse {
 }
 
 export const monitoringApi = {
+  async listClientErrors(ctx: RequestContext): Promise<ClientErrorList> {
+    return validateClientErrors(await requestJson<ClientErrorList>('/admin/monitoring/client-errors', { ctx }));
+  },
   getSummary(ctx: RequestContext): Promise<MonitoringSummary> {
     return requestJson<MonitoringSummary>('/admin/monitoring/summary', { ctx });
   },

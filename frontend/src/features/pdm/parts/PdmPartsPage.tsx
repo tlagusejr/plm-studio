@@ -1,6 +1,9 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { History, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { localizedName } from '../../../i18n/codeLabel';
+import { useCurrentLocale } from '../../../i18n/I18nContext';
+import { codesApi } from '../../../api/codes';
 import { ApiError } from '../../../api/client';
 import {
   formatUtcDateTime,
@@ -26,6 +29,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } fro
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { revisionLockedReason } from '../common/pdmDraftState';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -367,6 +371,13 @@ const CreatePartModal: React.FC<{
             placeholder="예: P-1001"
             autoComplete="off"
           />
+          <AutoNumberButton
+            target="PART"
+            scopeId={scope.id}
+            value={number}
+            onNumber={setNumber}
+            testId="pdm-part-auto-number"
+          />
           <p className="text-[11px] text-[#525252] mt-1">범위 안에서 유일하며 영문 대문자·숫자로 정규화됩니다.</p>
         </div>
         <div>
@@ -409,6 +420,7 @@ const CreatePartModal: React.FC<{
             placeholder="EA"
             autoComplete="off"
           />
+          <UnitSuggestions scopeId={scope.id} unit={unit} onSelect={setUnit} />
         </div>
         <div className="flex justify-end gap-2">
           <Button variant="tertiary" size="md" onClick={onClose}>
@@ -426,6 +438,52 @@ const CreatePartModal: React.FC<{
         </div>
       </form>
     </Modal>
+  );
+};
+
+/** 새 품목 창이 닫히면 조회도 함께 사라진다. 선택할 때만 직접 입력한 값을 바꾼다. */
+const UnitSuggestions: React.FC<{
+  scopeId: string;
+  unit: string;
+  onSelect: (code: string) => void;
+}> = ({ scopeId, unit, onSelect }) => {
+  const locale = useCurrentLocale();
+  const query = useScopedQuery({
+    scopeId,
+    targetId: 'UNIT_OF_MEASURE',
+    load: (ctx) => codesApi.active('UNIT_OF_MEASURE', ctx),
+  });
+  const items = query.data?.items.filter((item) => item.active && item.code.length <= 16) ?? [];
+  if (!items.length) {
+    return (
+      <p role="status" className="mt-1 text-xs text-[#525252]">
+        {query.status === 'loading'
+          ? '추천 단위를 불러오는 중입니다. 직접 입력할 수도 있습니다.'
+          : query.status === 'error'
+            ? '추천 단위를 불러오지 못했습니다. 단위를 직접 입력하세요.'
+            : '추천 단위가 없습니다. 단위를 직접 입력하세요.'}
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 flex items-center gap-2">
+      <label htmlFor="pdm-unit-suggestions" className="shrink-0 text-xs text-[#525252]">추천 단위</label>
+      <select
+        id="pdm-unit-suggestions"
+        className="carbon-input min-w-0"
+        value={items.some((item) => item.code === unit) ? unit : ''}
+        onChange={(e) => onSelect(e.target.value)}
+        onKeyDown={(e) => {
+          // 추천을 확정하는 Enter가 품목 생성까지 실행하지 않게 한다.
+          if (e.key === 'Enter') e.preventDefault();
+        }}
+      >
+        <option value="" disabled>목록에서 선택 (선택 사항)</option>
+        {items.map((item) => (
+          <option key={item.code} value={item.code}>{item.code} · {localizedName(item, locale) || item.code}</option>
+        ))}
+      </select>
+    </div>
   );
 };
 

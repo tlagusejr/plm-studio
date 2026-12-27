@@ -39,10 +39,7 @@ import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.requireEditor
 import studio.plm.pdm.shared.displayLabel
-import java.io.IOException
-import java.security.MessageDigest
 import java.time.Clock
-import java.util.HexFormat
 
 /** [open]이 저장 파일을 한 번 열어 해시를 확인하고 그 파일을 그대로 돌려준다. */
 class DocumentContent(val fileName: String, val open: () -> PdmFileBody)
@@ -55,12 +52,10 @@ class DocumentService(
     private val checkouts: PdmDocumentCheckoutRepository,
     private val revisions: RevisionService,
     private val audit: AuditLogService,
-    private val vault: PdmVaultStorage,
+    private val vault: DocumentStorage,
     private val clock: Clock,
 ) {
     private data class LockedDocument(val doc: PdmDocument, val latest: RevisionView)
-
-    private class Upload(val fileName: String, val bytes: ByteArray, val mimeType: String?)
 
     @Transactional(readOnly = true)
     fun list(scopeId: String, q: String?, actor: Actor): PdmItemsResponse<DocumentView> {
@@ -92,7 +87,7 @@ class DocumentService(
     @Transactional
     fun create(scopeId: String, actor: Actor, expected: Long, input: DocumentCreate): PdmWriteResponse<DocumentView> {
         access.lockForWrite(scopeId, actor, expected) { it.requireEditor() }
-        vault.requireEnabled()
+        vault.requireWritable()
         val number = PdmNumbers.normalize(input.number, "number")
         val title = requireTitle(input.title)
         if (documents.existsByScopeIdAndNumber(scopeId, number)) throw PlmException.duplicate("이미 사용 중인 문서 번호입니다.")
@@ -146,7 +141,7 @@ class DocumentService(
         return finish(scopeId, doc)
     }
 
-    @Transactional
+    @Transactional(rollbackFor = [Exception::class])
     fun checkin(
         scopeId: String,
         documentId: String,
@@ -166,30 +161,31 @@ class DocumentService(
             throw PlmException.invalidTransition("체크아웃 기준의 작성 중 개정만 체크인할 수 있습니다.")
         }
         val normalizedNote = normalizeNote(note)
-        val upload = readUpload(file)
-        val storageKey = vault.store(upload.bytes)
-        deleteOnRollback(storageKey)
-        try {
-            val meta = FileMetaInput(upload.fileName, upload.bytes.size.toLong(), sha256(upload.bytes), upload.mimeType, storageKey)
-            val scope = PdmRefs.scope(scopeId)
-            val target = if (latest.file == null) {
-                revisions.attachFile(latest.id, scope, meta, actor)
-            } else {
-                revisions.create(
-                    CreateRevisionCommand(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), scope, normalizedNote, meta, actor, RevisionChange.NEW_ITERATION),
-                )
+        val fileName = requireFileName(file.originalFilename)
+        requireWithinLimit(file.size)
+        val mimeType = file.contentType?.trim()?.takeIf { it.isNotEmpty() }
+        val published = vault.publish(file) {
+            if ((mimeType?.length ?: 0) > MAX_MIME_LENGTH) {
+                throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "mimeType", "MIME 형식은 ${MAX_MIME_LENGTH}자 이하입니다.")
             }
-            checkouts.delete(checkout)
-            checkouts.flush()
-            audit.record(
-                actor.userId, scope, PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), "PDM_DOCUMENT_CHECKED_IN",
-                beforeState = latest.displayLabel, afterState = target.displayLabel,
-            )
-            return finish(scopeId, doc)
-        } catch (error: Throwable) {
-            vault.delete(storageKey)
-            throw error
         }
+        deleteOnRollback(published)
+        val meta = FileMetaInput(fileName, published.size, published.sha256, mimeType, published.key)
+        val scope = PdmRefs.scope(scopeId)
+        val target = if (latest.file == null) {
+            revisions.attachFile(latest.id, scope, meta, actor)
+        } else {
+            revisions.create(
+                CreateRevisionCommand(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), scope, normalizedNote, meta, actor, RevisionChange.NEW_ITERATION),
+            )
+        }
+        checkouts.delete(checkout)
+        checkouts.flush()
+        audit.record(
+            actor.userId, scope, PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), "PDM_DOCUMENT_CHECKED_IN",
+            beforeState = latest.displayLabel, afterState = target.displayLabel,
+        )
+        return finish(scopeId, doc)
     }
 
     @Transactional(readOnly = true)
@@ -248,7 +244,7 @@ class DocumentService(
 
     /** 저장소 사용 여부를 확인한 뒤 문서 마스터 → 최신 개정 순으로 잠근다. 범위 루트를 잠근 뒤에만 부른다. */
     private fun lockForChange(scopeId: String, documentId: String): LockedDocument {
-        vault.requireEnabled()
+        vault.requireWritable()
         val doc = documents.findByIdAndScopeIdForUpdate(documentId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
         val latest = latestRevision(doc)
         revisions.lockAll(listOf(latest.id))
@@ -308,19 +304,6 @@ class DocumentService(
         return value
     }
 
-    /** 파일명 → 신고된 크기 → 실제 크기 → MIME 순으로 확인한다. 신고된 크기가 넘으면 본문을 읽지 않는다. */
-    private fun readUpload(file: MultipartFile): Upload {
-        val fileName = requireFileName(file.originalFilename)
-        requireWithinLimit(file.size)
-        val bytes = readBytes(file)
-        requireWithinLimit(bytes.size.toLong())
-        val mimeType = file.contentType?.trim()?.takeIf { it.isNotEmpty() }
-        if ((mimeType?.length ?: 0) > MAX_MIME_LENGTH) {
-            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "mimeType", "MIME 형식은 ${MAX_MIME_LENGTH}자 이하입니다.")
-        }
-        return Upload(fileName, bytes, mimeType)
-    }
-
     private fun requireWithinLimit(size: Long) {
         if (size > vault.maxBytes) {
             throw PlmException.invalidInput(ViolationCode.FILE_TOO_LARGE, "file", "파일은 ${vault.maxBytes}바이트까지 저장할 수 있습니다.")
@@ -335,22 +318,12 @@ class DocumentService(
         return name
     }
 
-    private fun readBytes(file: MultipartFile): ByteArray =
-        try {
-            file.bytes
-        } catch (_: IOException) {
-            throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, "file", "파일을 읽을 수 없습니다.")
-        }
-
-    private fun sha256(bytes: ByteArray): String =
-        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-
-    private fun deleteOnRollback(storageKey: String) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) return
+    private fun deleteOnRollback(published: PublishedFile) {
+        check(TransactionSynchronizationManager.isSynchronizationActive())
         TransactionSynchronizationManager.registerSynchronization(
             object : TransactionSynchronization {
                 override fun afterCompletion(status: Int) {
-                    if (status != TransactionSynchronization.STATUS_COMMITTED) vault.delete(storageKey)
+                    if (status == TransactionSynchronization.STATUS_ROLLED_BACK) published.rollback()
                 }
             },
         )

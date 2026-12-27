@@ -192,6 +192,23 @@ abstract class ProjectFixture {
         assertThat(events.events.filter { it.gateId == gate }).isEmpty()
     }
 
+    fun gates(): List<JsonNode> = get("$path/gates")["items"].toList()
+
+    /** 종료일은 출시 게이트의 예정일에 걸린다. PM이 그 예정일을 먼저 옮기면 종료일을 앞당길 수 있다. */
+    fun moveGateThenShrink() {
+        val launch = gates().last()
+        assertThat(launch["dueDate"].asText()).isEqualTo("2027-12-31")
+        val earlier = mapOf("endDate" to "2027-11-30")
+        val blocked = call("PATCH", path, body = earlier).expect(409)
+        assertThat(blocked["code"].asText()).isEqualTo("PERIOD_CONFLICT")
+        assertThat(blocked["violations"].map { it["code"].asText() to it["entityId"] }).containsExactly("GATE_DUE_OUT_OF_RANGE" to launch["id"])
+
+        val moved = write("$path/gates/${launch["id"].asText()}", mapOf("dueDate" to "2027-11-30"), 200, "PATCH")
+        assertThat(moved["dueDate"].asText()).isEqualTo("2027-11-30")
+        assertThat(write(path, earlier, 200, "PATCH")["endDate"].asText()).isEqualTo("2027-11-30")
+        assertThat(gates().last()).isEqualTo(moved)
+    }
+
     fun doubleApproval() {
         submit()
         val before = audit.list(PmsRefs.scope(id)).size
@@ -208,6 +225,30 @@ abstract class ProjectFixture {
         assertThat(snapshot.items.single().revisionId).isEqualTo(revision)
         assertThat(events.events.single { it.gateId == gate }.baselineId).isEqualTo(snapshot.id)
         assertThat(audit.list(PmsRefs.scope(id))).hasSize(before + 1)
+    }
+
+    /** 산출물 담당자는 게이트가 통과하기 전에는 뺄 수 없고, 통과한 뒤에는 역할 변경과 해제가 되며 기록은 그대로다. */
+    fun releaseOwnerOfPassedGate() {
+        val member = "$path/members/${uid(engineer)}"
+        fun refused() = listOf(call("PUT", member, body = mapOf("role" to "VIEWER")), call("DELETE", member)).forEach {
+            assertThat(it.expect(409)["code"].asText()).isEqualTo("REFERENCE_IN_USE")
+        }
+        prepareEvidence()
+        refused()
+        approval = write("$path/gates/$gate/submit", line(), 200)["id"].asText()
+        refused()
+        write("/approvals/$approval/approve", emptyMap<String, String>(), 200, login = qa)
+        val baseline = get("$path/gates/$gate/baseline")["items"]
+        val deliverable = get("$path/deliverables")["items"].single()
+        assertThat(deliverable["ownerId"].asText()).isEqualTo(uid(engineer))
+
+        assertThat(write(member, mapOf("role" to "VIEWER"), 200, "PUT")["role"].asText()).isEqualTo("VIEWER")
+        assertThat(write(member, emptyMap<String, String>(), 200, "DELETE")["id"].asText()).isEqualTo(uid(engineer))
+
+        call("GET", path, engineer, null).expect(403)
+        assertThat(get("$path/deliverables")["items"].single()).isEqualTo(deliverable)
+        assertThat(get("$path/gates/$gate/baseline")["items"]).isEqualTo(baseline)
+        assertThat(get("$path/audit")["items"].map { it["action"].asText() }).contains("MEMBER_SAVED", "MEMBER_REMOVED")
     }
 
     fun inboxVsTicket() {

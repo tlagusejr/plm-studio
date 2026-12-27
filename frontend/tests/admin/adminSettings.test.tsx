@@ -118,9 +118,9 @@ describe('시스템 설정', () => {
 
   it.each([
     ['UI_NOTICE_BANNER', '전역 공지 배너', ['내 화면 위쪽에 바로 나타나고', '다른 사용자에게는 화면을 새로 열 때']],
-    ['UI_DEFAULT_PAGE_SIZE', '기본 페이지 크기', ['값만 저장됩니다', '목록의 페이지 크기는 바뀌지 않습니다']],
-    ['UPLOAD_POLICY_NOTICE', '파일 업로드 정책 안내', ['문구만 저장됩니다', '화면에 표시되지 않고', '업로드 정책도 바뀌지 않습니다']],
-    ['SESSION_IDLE_NOTICE', '세션 만료 안내', ['문구만 저장됩니다', '화면에 표시되지 않고', '세션 시간도 바뀌지 않습니다']],
+    ['UI_DEFAULT_PAGE_SIZE', '기본 페이지 크기', ['제조 BOM 원본 비교', '관리자 변경 기록', '더 보기', '조회 상한과 내보내기 범위는 바뀌지 않습니다']],
+    ['UPLOAD_POLICY_NOTICE', '파일 업로드 정책 안내', ['문서 체크인', '파일 선택란에 표시', '20MB 용량 제한과 업로드 정책은 바뀌지 않습니다']],
+    ['SESSION_IDLE_NOTICE', '세션 만료 안내', ['실제 로그인 후', '화면 상단에서 펼쳐', '데모에서는 숨깁니다', '세션 만료 시각과 자동 로그아웃 정책은 바뀌지 않습니다']],
   ] as const)('%s 입력칸은 저장 전에 공개 범위와 실제 효과를 화면과 접근성 설명으로 알린다', async (key, description, effects) => {
     const { writes } = open((req) => {
       if (req.method !== 'GET' || req.apiPath !== '/admin/settings') return;
@@ -128,7 +128,7 @@ describe('시스템 설정', () => {
       return jsonResponse({ items: [{ ...(numeric ? size : banner), key, description }] });
     });
     const input = await screen.findByLabelText(description);
-    for (const text of ['로그인한 모든 사용자가 볼 수 있습니다', '비밀번호나 토큰 같은 비밀값, 개인정보', ...effects]) {
+    for (const text of ['로그인한 모든 사용자가 볼 수 있습니다', '비밀번호나 토큰 같은 비밀값, 개인정보', '저장하면 내 화면에는 바로 반영', '앱을 다시 열거나 새로고침', ...effects]) {
       expect(input).toHaveAccessibleDescription(expect.stringContaining(text));
     }
     expect(screen.getByText(new RegExp(effects[0]))).toBeVisible();
