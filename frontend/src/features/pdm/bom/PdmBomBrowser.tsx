@@ -52,9 +52,12 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   // 자동 범위 재조회에서 같은 범위가 다시 와도 거절된 목록을 반복 호출하지 않는다.
   const [denied, setDenied] = useState<{ key: string; retryFrom?: PdmScope } | null>(null);
   const blocked = denied?.key === scopeKey && (!denied.retryFrom || denied.retryFrom === scopeState.scope);
-  const fallback = scopeState.query.status === 'ready' && (requested
-    ? requested !== scopeState.scopeId
-    : !!denied && denied.key !== scopeKey && params.has('bom'));
+  // 주소 교체가 반영되기 전 재조회·오류로 목록이 유지돼도 다른 범위의 선택은 전달하지 않는다.
+  const scopeMismatch = !!requested && requested !== scopeState.scopeId;
+  const fallback = scopeState.query.status === 'ready' && (
+    scopeMismatch || (!requested && !!denied && denied.key !== scopeKey && params.has('bom'))
+  );
+  const hideWorkspace = fallback || (scopeState.scope !== null && scopeMismatch);
   const reloadScopes = scopeState.reloadScopes;
   const checkAccess = blocked && !denied.retryFrom;
   useEffect(() => {
@@ -90,7 +93,7 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
         title="BOM (자재 명세서)"
         description="다단계 EBOM 구조와 개정을 편집하고 발행된 EBOM으로 MBOM을 만들며, 경로별 전개·역조회·개정 diff를 제공합니다. 하위 BOM은 고정된 루트 개정과 자품목 개정이 일치해야 합니다."
       />
-      {fallback ? null : blocked ? (
+      {hideWorkspace ? null : blocked ? (
         <p role="alert" data-testid="bom-error-state">BOM을 읽을 권한이 없습니다. 범위를 새로고침하세요.</p>
       ) : scopeState.scope ? (
         <BomRevisionRefresh.Provider value={refresh}>
