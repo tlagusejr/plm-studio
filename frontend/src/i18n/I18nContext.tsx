@@ -103,6 +103,11 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 };
 
+/** 다른 탭의 저장값은 현재 탭의 언어를 바꾸지 않는다. 단독 화면만 저장값을 읽는다. */
+export function useCurrentLocale(): Locale {
+  return useContext(I18nContext)?.locale ?? readStoredLocale();
+}
+
 export function useI18n(): I18nContextValue {
   const context = useContext(I18nContext);
   if (!context) throw new Error('useI18n requires an I18nProvider');
