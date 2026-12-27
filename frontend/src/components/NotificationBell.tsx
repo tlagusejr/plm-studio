@@ -281,6 +281,18 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
     };
   }, [cancelMove, close]);
 
+  // 초점이 있던 버튼이 비활성으로 바뀌거나 사라졌을 때만 그 행으로, 행도 없으면 패널로 옮긴다.
+  const focusedRef = useRef<{ element: HTMLElement; row: HTMLElement | null } | null>(null);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const focused = focusedRef.current;
+    if (!panel || !focused || (focused.element.isConnected && !focused.element.matches(':disabled'))) return;
+    // 비활성으로 바뀐 직후에는 브라우저에 따라 초점이 아직 그 버튼에 있다. 사용자가 다른 곳으로 옮겼으면 그대로 둔다.
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== focused.element) return;
+    (focused.row?.isConnected ? focused.row : panel).focus({ preventScroll: true });
+  });
+
   // 열려 있는 동안 초점을 목록 안에 두고, 닫히면 벨로 돌려준다.
   useEffect(() => {
     const drawer = drawerRef.current;
@@ -509,7 +521,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
             className="fixed inset-0 z-40 flex justify-end text-[#161616]"
           >
             <div className="flex-1 bg-black/40" aria-hidden="true" onClick={close} />
-            <div ref={panelRef} tabIndex={-1} className="w-96 max-w-[90vw] h-full bg-white border-l border-[#161616] flex flex-col focus:outline-none">
+            <div
+              ref={panelRef}
+              tabIndex={-1}
+              onFocus={(e) => {
+                focusedRef.current = { element: e.target, row: e.target.closest('li') };
+              }}
+              className="w-96 max-w-[90vw] h-full bg-white border-l border-[#161616] flex flex-col focus:outline-none"
+            >
               <div className="flex items-center justify-between gap-2 border-b border-[#e0e0e0] bg-[#f4f4f4] px-4 py-3">
                 <h2 className="text-base font-semibold">{t('notifications.title')}</h2>
                 <button type="button" aria-label={t('notifications.close')} onClick={close} className="p-1.5 hover:bg-[#e0e0e0]">
