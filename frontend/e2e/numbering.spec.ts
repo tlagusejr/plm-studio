@@ -90,6 +90,9 @@ for (const width of [1440, 375]) {
 
       await page.getByTestId(`numbering-toggle-${id}`).press('Enter');
       await expect(row).toContainText(lang === 'ko' ? '비활성' : 'Inactive');
+      // 활성 행의 '비활성화' 버튼도 위 문구를 포함하므로, 상태 칸과 재활성화 버튼까지 바뀐 뒤 진행한다.
+      await expect(row.getByRole('cell', { name: lang === 'ko' ? '비활성' : 'Inactive', exact: true })).toBeVisible();
+      await expect(row.getByRole('button', { name: lang === 'ko' ? /재활성화$/ : /Reactivate$/ })).toBeEnabled();
       const second = await addRule(request, scope.id, 'PART');
       await page.getByTestId(`numbering-toggle-${id}`).press('Enter');
       await expect(page.getByRole('alert')).toContainText(lang === 'ko' ? '활성 규칙이 이미 있습니다' : 'An active rule already exists');
