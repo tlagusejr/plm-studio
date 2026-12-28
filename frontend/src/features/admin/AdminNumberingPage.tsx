@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { ApiError } from '../../api/client';
 import {
@@ -67,8 +67,21 @@ function parse(values: Values, t: Translate): NumberingRuleInput | string {
   return { prefix, datePattern: values.datePattern, separator: values.separator, seqDigits, startValue, active: values.active };
 }
 
+/** 보내기 전에 막은 저장. 서버가 답한 409와 구별한다. */
+const NOT_SENT = 'NOT_SENT';
+
+/** 규칙마다 보낼 수 있는 가장 낮은 버전. 거절되었거나 뒤처진 것으로 확인된 버전은 이보다 낮다. */
+type MinVersions = Record<string, number>;
+
+function raise(min: MinVersions, id: string, version: number): void {
+  if (Number.isSafeInteger(version) && version > (min[id] ?? 0)) min[id] = version;
+}
+
+const isSendable = (min: MinVersions, id: string, version: number) => Number.isSafeInteger(version) && version >= (min[id] ?? 0);
+
 function errorText(error: unknown, t: Translate, write = false): string | null {
   if (!error) return null;
+  if (error === NOT_SENT) return t('numbering.error.notSent');
   if (!(error instanceof ApiError)) return t('numbering.error.failed', { status: '-', trace: '-' });
   if (error.status === 0) return t(write ? 'numbering.error.unknown' : 'numbering.error.network');
   switch (error.code) {
@@ -107,6 +120,9 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
    * 닫기가 아직 반영되지 않은 채 아래 effect가 먼저 돌 수 있어 상태가 아니라 ref로 둔다.
    */
   const latestRequested = useRef(false);
+  /** 창을 닫거나 다시 열어도 버리지 않는다. */
+  const minVersions = useRef<MinVersions>({});
+  const [notSent, setNotSent] = useState(false);
 
   const rulesQuery = useScopedQuery({ scopeId: null, targetId: 'admin-numbering-rules', load: numberingApi.rules });
   const scopesQuery = useScopedQuery({ scopeId: null, targetId: 'admin-numbering-scopes', load: (ctx) => pdmApi.listScopes(ctx) });
@@ -120,6 +136,11 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   });
   useForbidden(onForbidden, rulesQuery.error, write.error);
   const { clearError } = write;
+  const writeError = notSent ? NOT_SENT : write.error;
+  const dismissError = () => {
+    setNotSent(false);
+    clearError();
+  };
 
   const rules = rulesQuery.data?.items;
   const businessDate = rulesQuery.data?.businessDate;
@@ -132,6 +153,11 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   const nameOf = (rule: NumberingRule) =>
     t('numbering.ruleName', { target: t(`numbering.target.${rule.targetType}`), scope: scopeName(rule.scopeId) });
 
+  // 화면에 새 목록이 보이는 시점부터 그보다 낮은 버전을 막는다.
+  useLayoutEffect(() => {
+    rules?.forEach((rule) => raise(minVersions.current, rule.id, rule.version));
+  }, [rules]);
+
   // 최신 상태를 부른 조회가 끝나면 창의 바탕값, 버전과 업무일만 바꾼다. 고친 값은 창이 들고 있다.
   useEffect(() => {
     if (!latestWanted || !latestRequested.current || rulesQuery.status !== 'ready') return;
@@ -142,8 +168,17 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
       setLatestFault(base ? 'numbering.error.failed' : 'numbering.error.notFound');
       return;
     }
-    // 먼저 쌓인 닫기나 다른 행 열기를 덮지 않는다.
-    setEditor((prev) => (prev?.base?.id === base.id ? { base, businessDate } : prev));
+    const sendable = isSendable(minVersions.current, base.id, base.version);
+    // 먼저 쌓인 닫기나 다른 행 열기를 덮지 않는다. 버전이 그대로여도 업무일과 순번은 새 응답의 값을 함께 쓴다.
+    if (sendable || base.version === editor?.base?.version) {
+      setEditor((prev) => (prev?.base?.id === base.id ? { base, businessDate } : prev));
+    }
+    // 이미 낡은 것으로 확인된 버전이면 충돌을 풀지 않는다.
+    if (!sendable) {
+      setLatestFault('numbering.error.failed');
+      return;
+    }
+    setNotSent(false);
     clearError();
   }, [latestWanted, rulesQuery.status, rules, businessDate, editor, clearError]);
 
@@ -153,7 +188,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
     setNotice(null);
     setLatestWanted(false);
     setLatestFault(null);
-    clearError();
+    dismissError();
     setEditor({ base, businessDate });
   };
   const close = () => {
@@ -162,13 +197,24 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
     setEditor(null);
     setLatestWanted(false);
     setLatestFault(null);
-    clearError();
+    dismissError();
   };
   const save = async (input: Write, version: number, done: MessageKey) => {
     if (write.pending) return;
     setNotice(null);
+    if (input.kind === 'update' && !isSendable(minVersions.current, input.id, version)) {
+      clearError();
+      setNotSent(true);
+      return;
+    }
+    setNotSent(false);
     const outcome = await write.run(input, version);
+    if (outcome.kind === 'failed' && input.kind === 'update' && isStaleVersion(outcome.error)) {
+      raise(minVersions.current, input.id, version + 1);
+    }
     if (outcome.kind === 'applied') {
+      // 응답에 업무일이 없어 규칙을 목록에 섞지 않고 버전만 기억한다.
+      raise(minVersions.current, outcome.result.id, outcome.result.version);
       setEditor(null);
       setNotice(done);
     }
@@ -200,11 +246,19 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
       <div role="status" data-testid="numbering-notice">
         {notice && <p className="border border-[#198038] border-l-4 bg-white p-3 text-sm text-[#161616]">{t(notice)}</p>}
       </div>
-      {!editor && <ErrorBanner error={errorText(write.error, t, true)} onDismiss={clearError} dismissLabel={t('numbering.dismiss')} />}
-      {rulesQuery.error !== null && (
+      {!editor && <ErrorBanner error={errorText(writeError, t, true)} onDismiss={dismissError} dismissLabel={t('numbering.dismiss')} />}
+      {(rulesQuery.error !== null || (notSent && !editor)) && (
         <div className="space-y-2">
           <ErrorBanner error={errorText(rulesQuery.error, t)} />
-          <Button variant="tertiary" size="sm" data-testid="numbering-retry" onClick={() => void rulesQuery.reload()}>
+          <Button
+            variant="tertiary"
+            size="sm"
+            data-testid="numbering-retry"
+            onClick={() => {
+              setNotSent(false);
+              void rulesQuery.reload();
+            }}
+          >
             {t('numbering.reload')}
           </Button>
         </div>
@@ -286,7 +340,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
           scopes={scopes.map((s) => ({ id: s.id, label: scopeName(s.id) }))}
           scopeName={scopeName}
           pending={write.pending}
-          error={write.error}
+          error={writeError}
           loadingLatest={latestWanted && rulesQuery.status !== 'error'}
           latestError={latestWanted ? errorText(rulesQuery.error, t) : latestFault && t(latestFault, { status: '-', trace: '-' })}
           onLoadLatest={() => {
@@ -355,7 +409,7 @@ const RuleEditorModal: React.FC<{
   const values: Values = { ...current, ...draft };
   const parsed = parse(values, t);
   const preview = typeof parsed === 'string' ? null : previewNumber(parsed, businessDate, base?.nextValues ?? {});
-  const stale = isStaleVersion(error);
+  const stale = error === NOT_SENT || isStaleVersion(error);
   const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError && !error;
   const overlapping = previous ? FIELDS.filter((f) => previous[f] !== current[f] && draft[f] !== undefined && draft[f] !== current[f]) : [];
 

@@ -257,6 +257,7 @@ export const koMessages = {
   'numbering.error.digits': '순번 자릿수는 1부터 9까지의 정수로 입력하세요.',
   'numbering.error.start': '시작값은 1부터 {max}까지의 정수로 입력하세요.',
   'numbering.error.stale': '다른 관리자가 먼저 변경했습니다. 최신 상태를 불러와 확인한 뒤 다시 저장하세요.',
+  'numbering.error.notSent': '이전 버전이어서 저장 요청은 보내지 않았습니다. 최신 상태를 불러와 확인한 뒤 다시 시도하세요.',
   'numbering.error.duplicate': '같은 대상과 적용 범위에 활성 규칙이 이미 있습니다. 그 규칙을 먼저 비활성화하세요.',
   'numbering.error.busy': '다른 작업이 진행 중입니다. 잠시 후 다시 시도하세요.',
   'numbering.error.notFound': '규칙이나 PDM 범위를 찾을 수 없습니다. 목록을 다시 읽으세요.',
