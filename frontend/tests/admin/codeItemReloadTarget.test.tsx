@@ -1,7 +1,11 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { Profiler } from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { AppRoutes } from '../../src/App';
 import type { CodeGroup, CodeItem } from '../../src/api/codes';
+import { SessionProvider } from '../../src/context/SessionContext';
 import { apiErrorResponse, jsonResponse, stubFetch, type MockRequest } from '../httpMocks';
 import { renderApp, settle } from '../lateWriteHarness';
 
@@ -26,16 +30,23 @@ class Server {
   groups = [group(B)];
   items = [item(B, 'RED'), item(B, 'BLUE', 20), item(A, 'ALPHA')];
   calls: MockRequest[] = [];
+  /** 다음 저장 한 번의 응답. */
+  nextPut: Reply | null = null;
   private next: Array<{ path: string; reply: (current: () => Response) => Response | Promise<Response> }> = [];
 
-  install() {
+  install(accounts = users) {
     stubFetch((req) => {
       if (!req.apiPath.startsWith(root)) return undefined;
       this.calls.push(req);
       const current = () => this.respond(req);
+      if (req.method === 'PUT' && this.nextPut) {
+        const reply = this.nextPut;
+        this.nextPut = null;
+        return reply(current);
+      }
       const index = req.method === 'GET' ? this.next.findIndex((n) => n.path === req.apiPath) : -1;
       return index < 0 ? current() : this.next.splice(index, 1)[0].reply(current);
-    }, { users });
+    }, { users: accounts });
   }
   replyNext(path: string, reply: Reply) {
     this.next.push({ path, reply });
@@ -391,5 +402,370 @@ describe('#230 충돌한 항목은 편집을 시작한 그룹에서 다시 읽�
     expect(field('nameEn')).toHaveValue('Theirs');
     await user.click(field('submit'));
     await waitFor(() => expect(puts()).toEqual(['"0"', '"1"']));
+  });
+});
+
+const submitBy = async (user: User, by: string) => {
+  if (by === '버튼') await user.click(field('submit'));
+  else await user.type(field('nameEn'), '{Enter}');
+};
+
+describe('#230 확인한 최신 값은 창을 닫아도 잃지 않는다', () => {
+  /** v0에서 충돌한 뒤 명시적으로 v1을 읽는다. */
+  async function confirmLatest(server: Server, user: User) {
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    server.rival('RED', { nameEn: 'Theirs', sortOrder: 15 });
+    await conflict(user);
+    await reload(user);
+    await screen.findByTestId('code-editor-latest');
+  }
+  const latestPut = [redPath, '"1"', body({ nameEn: 'Theirs', sortOrder: 15 })];
+
+  it.each([
+    ['늦어도', '버튼'],
+    ['늦어도', 'Enter'],
+    ['실패해도', '버튼'],
+    ['실패해도', 'Enter'],
+  ])('뒤이은 목록 조회가 %s 바로 다시 열면 확인한 값과 버전으로 저장한다 (%s)', async (follow, by) => {
+    const { server, user } = await start();
+    server.replyNext(itemsPath(B), asIs);
+    if (follow === '늦어도') server.hold(itemsPath(B));
+    else server.replyNext(itemsPath(B), failure);
+    await confirmLatest(server, user);
+    await closeEditor(user);
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    await submitBy(user, by);
+    await waitFor(() => expect(server.itemPuts()).toHaveLength(2));
+    await settle();
+    expect(server.itemPuts()[1]).toEqual(latestPut);
+    expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+    expect(server.itemPuts()).toHaveLength(2);
+  });
+
+  it('최신 값은 명시한 조회 한 번으로 창과 목록에 함께 반영한다', async () => {
+    const { server, user } = await start();
+    const before = server.reads(itemsPath(B));
+    await confirmLatest(server, user);
+    await closeEditor(user);
+    await settle();
+    expect(screen.getByTestId('code-item-row-RED')).toHaveTextContent('Theirs');
+    expect(server.reads(itemsPath(B))).toBe(before + 1);
+  });
+
+  it('다시 읽기가 실패한 뒤 닫기만 하면 조회를 더 보내지 않는다', async () => {
+    const { server, user } = await start();
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    server.rival('RED', { nameEn: 'Theirs' });
+    await conflict(user);
+    server.replyNext(itemsPath(B), failure);
+    await reload(user);
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    const before = server.reads(itemsPath(B));
+    await closeEditor(user);
+    await settle();
+    expect(server.reads(itemsPath(B))).toBe(before);
+  });
+
+  it.each([
+    ['v0', '확인한 v1을 되돌리지 않는다', 1],
+    ['v2', '확인한 v1이 새 값을 덮지 않는다', 2],
+  ] as const)('먼저 떠난 목록이 %s로 늦게 와도 %s', async (arrives, _name, version) => {
+    const { server, user } = await start();
+    const late = server.hold(itemsPath(B));
+    await user.click(screen.getByTestId('code-item-toggle-BLUE'));
+    await late.arrived();
+    const old = server.items.filter((i) => i.groupCode === B);
+    await confirmLatest(server, user);
+    if (arrives === 'v2') server.rival('RED', { nameEn: 'Newest' });
+    await late.release(arrives === 'v2' ? asIs : () => jsonResponse({ items: old }));
+    await closeEditor(user);
+    const name = arrives === 'v2' ? 'Newest' : 'Theirs';
+    expect(screen.getByTestId('code-item-row-RED')).toHaveTextContent(name);
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    await user.click(field('submit'));
+    await waitFor(() => expect(screen.queryByTestId('code-editor-modal')).not.toBeInTheDocument());
+    expect(server.itemPuts().slice(-1)[0]).toEqual([redPath, `"${version}"`, body({ nameEn: name, sortOrder: 15 })]);
+  });
+
+  it('B에서 확인한 값은 A의 목록과 저장에 섞이지 않는다', async () => {
+    const { server, user } = await start();
+    await editWhileDefaultMoves(server, user);
+    await conflict(user);
+    await reload(user);
+    await screen.findByTestId('code-editor-latest');
+    await closeEditor(user);
+    expect(rows()).toEqual(['ALPHA']);
+    await user.click(screen.getByTestId('code-item-toggle-ALPHA'));
+    await waitFor(() => expect(server.itemPuts()).toHaveLength(2));
+    expect(server.itemPuts()[1].slice(0, 2)).toEqual([`${itemsPath(A)}/id-ALPHA`, '"0"']);
+    await settle();
+    expect(rows()).toEqual(['ALPHA']);
+    await user.click(screen.getByTestId(`code-group-${B}`));
+    await screen.findByTestId('code-item-row-RED');
+    expect(rows()).toEqual(['RED', 'BLUE']);
+  });
+
+  it.each([undefined, null, '1', 1.5])('버전이 정수가 아닌 응답(%s)은 최신으로 쓰지 않는다', async (version) => {
+    const { server, user } = await start();
+    const broken = (value: CodeGroup | CodeItem): Reply => () => jsonResponse({ items: [{ ...value, nameEn: 'Broken', version }] });
+    for (const [open, path, value] of [
+      ['code-item-edit-RED', itemsPath(B), item(B, 'RED')],
+      ['code-group-edit-btn', root, group(B)],
+    ] as const) {
+      await user.click(screen.getByTestId(open));
+      server.rival('RED', { nameEn: 'Theirs' });
+      server.rivalGroup();
+      await conflict(user);
+      const puts = server.itemPuts().length;
+      server.replyNext(path, broken(value));
+      await reload(user);
+      await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+      await expectBlocked(server, puts);
+      expect(field('nameEn')).not.toHaveValue('Broken');
+      await closeEditor(user);
+    }
+  });
+});
+
+/** 조회 결과를 담은 커밋 안에서 act를 실행한다. 그 커밋의 useEffect는 아직 실행되지 않았다. */
+async function startWithCommitHook() {
+  let armed: (() => void) | null = null;
+  const server = new Server();
+  server.install();
+  render(
+    <Profiler id="app" onRender={() => {
+      const act = armed;
+      armed = null;
+      act?.();
+    }}>
+      <MemoryRouter initialEntries={['/admin/codes']}>
+        <SessionProvider initialLogin="admin"><AppRoutes /></SessionProvider>
+      </MemoryRouter>
+    </Profiler>,
+  );
+  await screen.findByTestId('code-item-edit-RED');
+  return { server, user: userEvent.setup(), onNextCommit: (act: () => void) => (armed = act) };
+}
+
+describe('#230 최신 응답이 커밋된 직후 닫은 창은 되살아나지 않는다', () => {
+  const targets = { 항목: ['code-item-edit-RED', itemsPath(B)], 그룹: ['code-group-edit-btn', root] } as const;
+  const same: Reply = () => jsonResponse({ items: [item(B, 'RED'), group(B)] });
+
+  it.each([
+    ['항목', '닫기', '성공', asIs],
+    ['항목', 'Escape', '성공', asIs],
+    ['그룹', '닫기', '성공', asIs],
+    ['그룹', 'Escape', '성공', asIs],
+    ['항목', '닫기', '미확인', same],
+    ['그룹', 'Escape', '미확인', same],
+    ['항목', 'Escape', '실패', failure],
+    ['그룹', '닫기', '실패', failure],
+  ] as const)('%s 창을 %s로 닫는다: 응답 %s', async (kind, by, outcome, reply) => {
+    const { server, user, onNextCommit } = await startWithCommitHook();
+    const [edit, path] = targets[kind];
+    const versions = () => server.calls.filter((c) => c.method === 'PUT').map((c) => c.ifMatch);
+    await user.click(screen.getByTestId(edit));
+    type('nameKo', '버릴 초안');
+    if (kind === '항목') server.rival('RED', { nameEn: 'Theirs' });
+    else server.rivalGroup({ nameEn: 'Theirs' });
+    await conflict(user);
+    const held = server.hold(path);
+    await reload(user);
+    await held.arrived();
+    let loading: boolean | null = null;
+    onNextCommit(() => {
+      loading = screen.queryByText('최신 상태를 불러오는 중입니다...') !== null;
+      if (by === '닫기') screen.getByRole('button', { name: '닫기' }).click();
+      else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await held.release(reply);
+    // 성공과 미확인은 효과가 결과를 창에 옮기기 전의 커밋이다.
+    expect(loading).toBe(outcome !== '실패');
+    expect(screen.queryByTestId('code-editor-modal')).not.toBeInTheDocument();
+    expect(screen.getByTestId(edit)).toHaveFocus();
+    expect(versions()).toEqual(['"0"']);
+    if (outcome !== '성공') return;
+
+    expect(screen.getByTestId(kind === '항목' ? 'code-item-row-RED' : 'code-group-detail')).toHaveTextContent('Theirs');
+    await user.click(screen.getByTestId(edit));
+    expect(field('nameEn')).toHaveValue('Theirs');
+    expect(field('nameKo')).not.toHaveValue('버릴 초안');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('code-editor-latest')).not.toBeInTheDocument();
+    expect(field('submit')).toBeEnabled();
+    type('nameKo', '새 이름');
+    field('nameKo').focus();
+    field('nameKo').setSelectionRange(1, 2);
+    await settle();
+    expect(field('nameKo')).toHaveFocus();
+    expect([field('nameKo').selectionStart, field('nameKo').selectionEnd]).toEqual([1, 2]);
+    await user.click(field('submit'));
+    await waitFor(() => expect(screen.queryByTestId('code-editor-modal')).not.toBeInTheDocument());
+    expect(versions()).toEqual(['"0"', '"1"']);
+  });
+});
+
+describe('#230 거절된 버전은 다시 연 창에서도 보내지 않는다', () => {
+  const savedRed = (over: Partial<CodeItem>) => [redPath, '"1"', body({ nameEn: 'Theirs', ...over })];
+
+  /** v0이 409로 거절된 뒤 부른 최신 조회와, 닫을 때 부른 목록 조회를 모두 붙잡은 채 닫는다. */
+  async function closeBeforeLatest(server: Server, user: User) {
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    server.rival('RED', { nameEn: 'Theirs' });
+    await conflict(user);
+    const latest = server.hold(itemsPath(B));
+    await reload(user);
+    await latest.arrived();
+    const list = server.hold(itemsPath(B));
+    await closeEditor(user);
+    await list.arrived();
+    return { latest, list };
+  }
+
+  it.each<[string, string, Reply]>([
+    ['버튼', '성공', asIs],
+    ['Enter', '성공', asIs],
+    ['버튼', '실패', failure],
+    ['Enter', '실패', failure],
+  ])('최신 값과 목록이 오기 전에 다시 열어 %s로 보내지 않는다: 늦은 응답 %s', async (by, _name, reply) => {
+    const { server, user } = await start();
+    const { latest, list } = await closeBeforeLatest(server, user);
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    expect(field('nameEn')).toHaveValue('Name RED');
+    type('nameKo', '다시 쓴 이름');
+    await submitBy(user, by);
+    await settle();
+    expect(server.itemPuts().map((put) => put.slice(0, 2))).toEqual([[redPath, '"0"']]);
+    await expectBlocked(server, 1);
+
+    field('nameKo').focus();
+    field('nameKo').setSelectionRange(1, 3);
+    for (const late of [latest, list]) {
+      await late.release(reply);
+      expect(field('nameKo')).toHaveFocus();
+      expect([field('nameKo').selectionStart, field('nameKo').selectionEnd]).toEqual([1, 3]);
+      expect(field('nameKo')).toHaveValue('다시 쓴 이름');
+      expect(field('nameEn')).toHaveValue('Name RED');
+      expect(screen.getByTestId('code-editor-modal')).not.toHaveTextContent('늦은 실패');
+      await expectBlocked(server, 1);
+    }
+
+    await reload(user);
+    await screen.findByTestId('code-editor-latest');
+    expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+    expect(field('nameKo')).toHaveValue('다시 쓴 이름');
+    expect(server.itemPuts()).toHaveLength(1);
+    await submitBy(user, by);
+    await waitFor(() => expect(server.itemPuts()).toHaveLength(2));
+    await settle();
+    expect(server.itemPuts()).toHaveLength(2);
+    expect(server.itemPuts()[1]).toEqual(savedRed({ nameKo: '다시 쓴 이름' }));
+  });
+
+  it.each(['버튼', 'Enter'])('다시 읽기가 실패한 뒤 닫고 다시 열어도 %s로 보내지 않고, 확인 못 한 응답으로 풀지 않는다', async (by) => {
+    const { server, user } = await start();
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    server.rival('RED', { nameEn: 'Theirs' });
+    await conflict(user);
+    server.replyNext(itemsPath(B), failure);
+    await reload(user);
+    await screen.findByText('늦은 실패');
+    await closeEditor(user);
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    await submitBy(user, by);
+    await settle();
+    expect(server.itemPuts()).toHaveLength(1);
+    expect(screen.queryByText('늦은 실패')).not.toBeInTheDocument();
+    for (const reply of [failure, () => jsonResponse({ items: [item(B, 'RED')] })]) {
+      server.replyNext(itemsPath(B), reply);
+      await reload(user);
+      await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+      await expectBlocked(server, 1);
+    }
+    await reload(user);
+    await screen.findByTestId('code-editor-latest');
+    await submitBy(user, by);
+    await waitFor(() => expect(server.itemPuts()).toHaveLength(2));
+    expect(server.itemPuts()[1]).toEqual(savedRed({}));
+  });
+
+  it('막힌 채 다시 연 창을 닫으면 초점이 누른 수정 버튼으로 돌아간다', async () => {
+    const { server, user } = await start();
+    await closeBeforeLatest(server, user);
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    expect(screen.getByTestId('code-editor-modal').contains(document.activeElement)).toBe(true);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('code-editor-modal')).not.toBeInTheDocument();
+    expect(screen.getByTestId('code-item-edit-RED')).toHaveFocus();
+  });
+
+  it('목록의 활성 전환도 거절된 버전을 다시 보내지 않고, 다시 읽은 버전으로 한 번 보낸다', async () => {
+    const { server, user } = await start();
+    await closeBeforeLatest(server, user);
+    await user.click(screen.getByTestId('code-item-toggle-RED'));
+    await settle();
+    expect(server.itemPuts()).toHaveLength(1);
+    await reload(user);
+    await waitFor(() => expect(screen.getByTestId('code-item-row-RED')).toHaveTextContent('Theirs'));
+    expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+    expect(server.itemPuts()).toHaveLength(1);
+    await user.click(screen.getByTestId('code-item-toggle-RED'));
+    await waitFor(() => expect(server.itemPuts()).toHaveLength(2));
+    expect(server.itemPuts()[1]).toEqual(savedRed({ active: false }));
+  });
+
+  it('다시 열기 전에 목록이 더 높은 버전을 보이면 그 값과 버전으로 바로 저장한다', async () => {
+    const { server, user } = await start();
+    const { list } = await closeBeforeLatest(server, user);
+    await list.release();
+    expect(screen.getByTestId('code-item-row-RED')).toHaveTextContent('Theirs');
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    expect(field('nameEn')).toHaveValue('Theirs');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(field('submit'));
+    await waitFor(() => expect(server.itemPuts()).toHaveLength(2));
+    expect(server.itemPuts()[1]).toEqual(savedRed({}));
+  });
+
+  it('다른 행은 막지 않는다', async () => {
+    const { server, user } = await start();
+    await closeBeforeLatest(server, user);
+    await user.click(screen.getByTestId('code-item-edit-BLUE'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    type('nameKo', '파랑');
+    await user.click(field('submit'));
+    await waitFor(() => expect(server.itemPuts()).toHaveLength(2));
+    expect(server.itemPuts()[1]).toEqual([
+      `${itemsPath(B)}/id-BLUE`, '"0"', body({ code: 'BLUE', nameKo: '파랑', nameEn: 'Name BLUE', sortOrder: 20 }),
+    ]);
+  });
+
+  it.each([[409, 'DUPLICATE'], [500, 'INTERNAL_ERROR']])('버전 충돌이 아닌 거절(%i %s)은 다시 연 창을 막지 않는다', async (status, code) => {
+    const { server, user } = await start();
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    server.nextPut = () => apiErrorResponse(status, code, '다른 거절');
+    await user.click(field('submit'));
+    await screen.findByText('다른 거절');
+    await closeEditor(user);
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(field('submit'));
+    await waitFor(() => expect(screen.queryByTestId('code-editor-modal')).not.toBeInTheDocument());
+    expect(server.itemPuts().map((put) => put[1])).toEqual(['"0"', '"0"']);
+  });
+
+  it('사용자를 바꾸면 이전 사용자의 거절을 이어받지 않는다', async () => {
+    const server = new Server();
+    server.install([...users, { ...users[0], id: 'u-admin2', login: 'admin2' }]);
+    renderApp('/admin/codes', 'admin');
+    await screen.findByTestId('code-item-edit-RED');
+    const user = userEvent.setup();
+    await closeBeforeLatest(server, user);
+    server.replyNext(itemsPath(B), () => jsonResponse({ items: [item(B, 'RED')] }));
+    await user.selectOptions(screen.getByTestId('demo-user-select'), 'admin2');
+    await waitFor(() => expect(server.calls.slice(-1)[0]).toMatchObject({ demoUser: 'admin2', apiPath: itemsPath(B) }));
+    await user.click(await screen.findByTestId('code-item-edit-RED'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(field('submit')).toBeEnabled();
   });
 });
