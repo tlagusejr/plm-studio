@@ -102,6 +102,11 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   /** 조회는 됐지만 응답에 이 창의 규칙이나 업무일이 없을 때의 안내. */
   const [latestFault, setLatestFault] = useState<MessageKey | null>(null);
   const [notice, setNotice] = useState<MessageKey | null>(null);
+  /**
+   * 지금 열린 창이 명시적으로 부른 조회가 있는지. 창을 열거나 닫으면 바로 버린다.
+   * 닫기가 아직 반영되지 않은 채 아래 effect가 먼저 돌 수 있어 상태가 아니라 ref로 둔다.
+   */
+  const latestRequested = useRef(false);
 
   const rulesQuery = useScopedQuery({ scopeId: null, targetId: 'admin-numbering-rules', load: numberingApi.rules });
   const scopesQuery = useScopedQuery({ scopeId: null, targetId: 'admin-numbering-scopes', load: (ctx) => pdmApi.listScopes(ctx) });
@@ -129,7 +134,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
 
   // 최신 상태를 부른 조회가 끝나면 창의 바탕값, 버전과 업무일만 바꾼다. 고친 값은 창이 들고 있다.
   useEffect(() => {
-    if (!latestWanted || rulesQuery.status !== 'ready') return;
+    if (!latestWanted || !latestRequested.current || rulesQuery.status !== 'ready') return;
     setLatestWanted(false);
     const base = rules?.find((r) => r.id === editor?.base?.id);
     // 기준으로 쓸 수 없는 응답이면 충돌을 풀지 않고 다시 읽게 한다.
@@ -137,12 +142,14 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
       setLatestFault(base ? 'numbering.error.failed' : 'numbering.error.notFound');
       return;
     }
-    setEditor({ base, businessDate });
+    // 먼저 쌓인 닫기나 다른 행 열기를 덮지 않는다.
+    setEditor((prev) => (prev?.base?.id === base.id ? { base, businessDate } : prev));
     clearError();
   }, [latestWanted, rulesQuery.status, rules, businessDate, editor, clearError]);
 
   const open = (base: NumberingRule | null) => {
     if (write.pending || !businessDate) return;
+    latestRequested.current = false;
     setNotice(null);
     setLatestWanted(false);
     setLatestFault(null);
@@ -151,6 +158,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   };
   const close = () => {
     if (write.pending) return;
+    latestRequested.current = false;
     setEditor(null);
     setLatestWanted(false);
     setLatestFault(null);
@@ -282,6 +290,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
           loadingLatest={latestWanted && rulesQuery.status !== 'error'}
           latestError={latestWanted ? errorText(rulesQuery.error, t) : latestFault && t(latestFault, { status: '-', trace: '-' })}
           onLoadLatest={() => {
+            latestRequested.current = true;
             setLatestFault(null);
             setLatestWanted(true);
             void rulesQuery.reload();

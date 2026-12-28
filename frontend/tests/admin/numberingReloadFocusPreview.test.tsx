@@ -41,6 +41,8 @@ class FakeServer {
       await settle();
     };
     return {
+      /** act 밖에서 응답만 보낸다. 커밋과 effect 사이를 검사할 때 쓴다. */
+      send: (body: NumberingRuleList) => answer(jsonResponse(body)),
       ok: (body: NumberingRuleList) => finish(jsonResponse(body)),
       fail: () => finish(apiErrorResponse(500, 'INTERNAL_ERROR')),
     };
@@ -624,6 +626,81 @@ describe('다른 행으로 옮겨 저장', () => {
     await settle();
     expect(sent(server)).toEqual([['PUT', path('r1'), '"1"'], ['PUT', path('r2'), '"4"']]);
     expect(server.writes()[1].body).toEqual({ prefix: 'DOC', datePattern: 'yyyyMMdd', separator: '_', seqDigits: 4, startValue: 1, active: true });
+    expect(server.issued()).toHaveLength(0);
+  });
+});
+
+/**
+ * 응답을 act 밖에서 보내고, 목록 행이 새 값으로 커밋된 직후 passive effect가 돌기 전에 `interrupt`를 실행한다.
+ * act는 effect를 미리 비우므로 쓰지 않는다.
+ */
+async function interruptAfterCommit(send: () => void, committed: () => boolean, interrupt: () => void) {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    let observer!: MutationObserver;
+    await new Promise<void>((resolve, reject) => {
+      observer = new MutationObserver(() => {
+        if (!committed()) return;
+        observer.disconnect();
+        try {
+          // 조회 중 표시가 남아 있으면 응답을 처리하는 effect가 아직 돌지 않은 것이다.
+          expect(modal()).toHaveTextContent('최신 상태를 불러오는 중입니다');
+          interrupt();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      });
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+      send();
+    });
+    await new Promise((r) => setTimeout(r, 40));
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+  await settle();
+}
+
+const escape = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+describe('최신 응답이 화면에 반영된 직후의 닫기', () => {
+  it.each<[string, () => void]>([
+    ['Escape', escape],
+    ['머리의 닫기 버튼', () => within(modal()).getByRole('button', { name: '모달 닫기' }).click()],
+    ['아래의 닫기 버튼', () => within(modal()).getByRole('button', { name: '닫기' }).click()],
+  ])('effect보다 먼저 닫은 창은 닫힌 채 남고 초점은 연 버튼에 있다 (%s)', async (_name, close) => {
+    const { server, user } = await openEdited();
+    const latest = await requestLatest(server, user);
+    await interruptAfterCommit(() => latest.send(NEXT), () => field('row-r1').textContent!.includes('NEW-20261231-0012'), close);
+    expect(screen.queryByTestId('numbering-editor-modal')).not.toBeInTheDocument();
+    expect(field('edit-r1')).toHaveFocus();
+    expect(server.writes()).toHaveLength(1);
+    expect(server.issued()).toHaveLength(0);
+  });
+
+  const other = rule({ id: 'r2', targetType: 'ECO', prefix: 'ECO', version: 5, nextValues: { yyyyMMdd: 3 } });
+  const two: NumberingRuleList = { businessDate: '2026-12-30', items: [rule(), other] };
+  it.each<[string, NumberingRuleList]>([
+    ['성공', { businessDate: '2026-12-31', items: [NEXT.items[0], other] }],
+    ['규칙 없음', { businessDate: '2026-12-31', items: [other] }],
+  ])('effect보다 먼저 닫고 다른 행을 열면 이전 창의 응답이 새 창을 바꾸지 않는다 (%s)', async (_name, body) => {
+    const { server, user } = await openPage(two);
+    await user.click(field('edit-r1'));
+    const latest = await requestLatest(server, user);
+    await interruptAfterCommit(
+      () => latest.send(body),
+      () => modal().ownerDocument.body.textContent!.includes('2026-12-31'),
+      () => {
+        escape();
+        field('edit-r2').click();
+      },
+    );
+    expect(field('identity')).toHaveTextContent('ECO');
+    expect(field('prefix')).toHaveValue('ECO');
+    expect(within(modal()).queryByRole('alert')).not.toBeInTheDocument();
+    expect(server.writes()).toHaveLength(1);
     expect(server.issued()).toHaveLength(0);
   });
 });
