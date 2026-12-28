@@ -530,7 +530,7 @@ type TextField = HTMLInputElement | HTMLTextAreaElement;
 type SelectionProps = {
   children: React.ReactNode;
   form: React.RefObject<HTMLFormElement | null>;
-  reopened: CodeGroup | null;
+  groupBase: CodeGroup | null;
 };
 type Selected = {
   field: TextField;
@@ -542,20 +542,21 @@ type Selected = {
 
 /**
  * 값이 바뀌면 브라우저가 선택을 풀고 커서를 끝에 둔다. 전체 선택은 새 값 전체로 늘리고,
- * 막힌 채 다시 연 그룹의 직접 조회에서는 부분 선택과 커서도 새 값의 길이 안에서 유지한다.
+ * 그룹 충돌 복구를 위한 직접 조회에서는 부분 선택과 커서도 새 값의 길이 안에서 유지한다.
  *
  * React가 DOM을 고치기 직전에 읽고 고친 직후에 되살린다. 둘 사이에는 사용자의 입력이 끼어들 수 없어,
  * 먼저 옮긴 초점이나 친 글자를 되돌리지 않는다. 훅에는 고치기 직전 시점이 없어 클래스로 둔다.
  */
 class KeepSelection extends React.Component<SelectionProps> {
-  getSnapshotBeforeUpdate({ reopened: previous }: SelectionProps): Selected {
+  getSnapshotBeforeUpdate({ groupBase: previous }: SelectionProps): Selected {
     const field = document.activeElement;
     if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return null;
     const { value, selectionStart: start, selectionEnd: end } = field;
     if (start === null || end === null) return null;
-    const { reopened, form } = this.props;
+    // 열린 창의 편집 기준은 직접 요청한 최신 조회가 성공할 때만 바뀐다.
+    const { groupBase, form } = this.props;
     if (
-      previous && reopened && previous.code === reopened.code && isNewer(reopened, previous) &&
+      previous && groupBase && previous.code === groupBase.code && isNewer(groupBase, previous) &&
       form.current?.contains(field) && ['code-editor-nameKo', 'code-editor-nameEn', 'code-editor-description'].includes(field.id)
     ) {
       return { field, value, start, end, direction: field.selectionDirection ?? undefined };
@@ -622,9 +623,6 @@ const CodeEditorModal: React.FC<{
   const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
   const notSent = error === NOT_SENT;
   const stale = notSent || isStaleVersion(error);
-  // 열린 뒤 처음 충돌한 창과 구별한다. 선택 자체는 응답을 반영하기 직전에만 읽는다.
-  const [reopenedCode] = useState(() => stale && editor.kind === 'group' ? editor.base?.code : undefined);
-  const reopened = editor.kind === 'group' && editor.base?.code === reopenedCode ? editor.base : null;
   const formRef = useRef<HTMLFormElement>(null);
   // 연결이 끊겨도 서버에서는 이미 저장했을 수 있다. 이때는 버튼으로 보낸 값도 확인할 수 있게 한다.
   const unconfirmed = error instanceof ApiError && error.status === 0;
@@ -741,7 +739,7 @@ const CodeEditorModal: React.FC<{
         className="space-y-4"
         noValidate
       >
-        <KeepSelection form={formRef} reopened={reopened}>
+        <KeepSelection form={formRef} groupBase={editor.kind === 'group' ? editor.base : null}>
           {FIELDS[editor.kind].map((field) => {
             const id = `code-editor-${field}`;
             const required = field !== 'description' && field !== 'extraJson';

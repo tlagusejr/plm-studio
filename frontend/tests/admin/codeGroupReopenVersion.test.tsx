@@ -791,3 +791,69 @@ describe('#236 막힌 채 다시 연 그룹에서 직접 읽을 때의 선택', 
     expect(sent(server)).toEqual(['"0"']);
   });
 });
+
+describe('#236 정상 재개방 후 충돌', () => {
+  it.each([
+    ['늦은 목록', '역방향', 'W7Z'],
+    ['늦은 목록', '커서', 'WX7YZ'],
+    ['서버 409', '역방향', 'W7Z'],
+    ['서버 409', '커서', 'WX7YZ'],
+  ])('%s 뒤 직접 읽을 때 %s 위치에 입력하고 v3으로 한 번만 저장한다', async (cause, selection, typed) => {
+    const { server, user } = await start();
+    await open(user);
+    type('nameKo', '내 수정');
+    await conflict(server, user, 'COLOR', 'EFGH');
+    await reload(user);
+    await screen.findByTestId('code-editor-latest');
+    type('nameEn', 'ABCD');
+    const automatic = server.hold();
+    await submitBy(user);
+    await automatic.arrived();
+    await settle();
+    expect(sent(server)).toEqual(['"0"', '"1"']);
+    await open(user);
+    expect(field('submit')).toBeEnabled();
+    expect(field('nameEn')).toHaveValue('ABCD');
+
+    // 목록이 먼저 v3을 알면 전송 전에 막고, v2만 알면 서버가 한 번 거절한다.
+    const local = cause === '늦은 목록';
+    if (!local) await automatic.release();
+    server.rival('COLOR', { nameEn: 'WXYZ' });
+    if (local) {
+      await automatic.release();
+      expect(screen.getByTestId('code-group-detail')).toHaveTextContent('WXYZ');
+    }
+    expect(field('nameEn')).toHaveValue('ABCD');
+    await submitBy(user);
+    await screen.findByTestId('stale-reload-btn');
+    const messages = screen.getByTestId('code-editor-messages');
+    expect(messages).toHaveTextContent(local ? '저장 요청은 보내지 않았습니다.' : '409 STALE_VERSION');
+    const versions = local ? ['"0"', '"1"'] : ['"0"', '"1"', '"2"'];
+    expect(sent(server)).toEqual(versions);
+    await expectNotSent(server, user, 'Enter', versions.length);
+
+    const direct = server.hold();
+    await reload(user);
+    await direct.arrived();
+    const input = field('nameEn');
+    input.focus();
+    const range: [number, number, 'backward' | 'none'] = selection === '역방향' ? [1, 3, 'backward'] : [2, 2, 'none'];
+    input.setSelectionRange(...range);
+    await direct.release();
+    await screen.findByTestId('code-editor-latest');
+    expect(field('nameEn')).toBe(input);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('WXYZ');
+    const restored = [input.selectionStart, input.selectionEnd, input.selectionDirection];
+    await user.keyboard('7');
+    expect({ range: restored, value: input.value }).toEqual({ range, value: typed });
+    expect(sent(server)).toEqual(versions);
+
+    if (local) await submitBy(user);
+    else await user.keyboard('{Enter}');
+    await settle();
+    expect(server.puts().slice(versions.length)).toEqual([
+      [path('COLOR'), '"3"', body('COLOR', { nameKo: '내 수정', nameEn: typed })],
+    ]);
+  });
+});
