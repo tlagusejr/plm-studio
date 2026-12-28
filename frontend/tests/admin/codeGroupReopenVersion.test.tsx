@@ -675,3 +675,119 @@ describe('#236 저장 응답을 기억해도 정상 저장을 막지 않는다',
     expect(server.versions().slice(2)).toEqual([[`${path('COLOR')}/items/id-RED`, '"0"'], [path('SIZE'), '"0"']]);
   });
 });
+
+describe('#236 막힌 채 다시 연 그룹에서 직접 읽을 때의 선택', () => {
+  async function reopen(before: Partial<CodeGroup>, after: Partial<CodeGroup>) {
+    const server = new Server();
+    Object.assign(server.groups[0], before);
+    server.install();
+    renderApp('/admin/codes', 'admin');
+    await screen.findByTestId('code-item-edit-RED');
+    const user = userEvent.setup();
+    await open(user);
+    type('nameKo', '버린 초안');
+    server.rival('COLOR', after);
+    await submitBy(user);
+    await screen.findByTestId('stale-version-banner');
+    const old = server.hold();
+    await reload(user);
+    await old.arrived();
+    await close(user, 'Escape');
+    await open(user);
+    expect(field('submit')).toBeDisabled();
+    expect(sent(server)).toEqual(['"0"']);
+    return { server, user, old };
+  }
+
+  type Range = [number, number, 'forward' | 'backward' | 'none'];
+  const cases: Array<[string, string, Range, Range, string]> = [
+    ['정방향', 'WXYZ', [1, 3, 'forward'], [1, 3, 'forward'], 'W7Z'],
+    ['역방향', 'WXYZ', [1, 3, 'backward'], [1, 3, 'backward'], 'W7Z'],
+    ['커서', 'WXYZ', [2, 2, 'none'], [2, 2, 'none'], 'WX7YZ'],
+    ['길어진 값', 'WXYZUV', [1, 3, 'forward'], [1, 3, 'forward'], 'W7ZUV'],
+    ['전체 선택', 'WXYZUV', [0, 4, 'backward'], [0, 6, 'backward'], '7'],
+    ['짧아진 값', 'WX', [1, 3, 'backward'], [1, 2, 'backward'], 'W7'],
+    ['끝을 넘은 커서', 'WX', [3, 3, 'none'], [2, 2, 'none'], 'WX7'],
+  ];
+  it.each(cases)('%s에서 마지막 선택으로 치환하고 최신 버전으로 한 번만 저장한다', async (label, nameEn, before, after, typed) => {
+    const { server, user, old } = await reopen({ nameEn: 'ABCD' }, { nameEn });
+    const current = server.hold();
+    await reload(user);
+    await current.arrived();
+    const input = field('nameEn');
+    input.focus();
+    input.setSelectionRange(0, 1);
+    await old.release(label === '역방향' ? failure : asIs);
+    expect(input).toHaveValue('ABCD');
+    expect(field('submit')).toBeDisabled();
+    input.setSelectionRange(...before);
+    await current.release();
+    await screen.findByTestId('code-editor-latest');
+    expect(field('nameEn')).toBe(input);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue(nameEn);
+    const range = [input.selectionStart, input.selectionEnd, input.selectionDirection];
+    await user.keyboard('7');
+    expect({ range, value: input.value }).toEqual({ range: after, value: typed });
+    expect(sent(server)).toEqual(['"0"']);
+
+    const automatic = server.hold();
+    if (label === '역방향') {
+      await user.keyboard('{Enter}');
+      await user.click(await screen.findByRole('button', { name: '목록으로 돌아가기' }));
+    } else await submitBy(user);
+    await automatic.arrived();
+    await settle();
+    expect(server.puts().slice(1)).toEqual([[path('COLOR'), '"1"', body('COLOR', { nameEn: typed })]]);
+    await open(user);
+    expect(field('nameEn')).toHaveValue(typed);
+    await automatic.release(list({ ...group('COLOR'), nameEn, version: 1 }, group('SIZE')));
+    expect(field('nameEn')).toHaveValue(typed);
+    expect(sent(server)).toEqual(['"0"', '"1"']);
+  });
+
+  it.each([
+    ['nameKo', 'ABCD', 'WXYZ', 1, 3, 'W7Z'],
+    ['description', '', 'WX', 0, 0, '7WX'],
+    ['description', 'ABCD', '', 1, 3, '7'],
+  ] as const)('%s의 %s에서 조회 실패 후 재시도 중 옮긴 칸에 이어 입력한다', async (name, before, after, start, end, typed) => {
+    const { server, user, old } = await reopen({ [name]: before || null }, { [name]: after || null });
+    const failed = server.hold();
+    await reload(user);
+    await failed.arrived();
+    select('nameEn');
+    await failed.release(failure);
+    expectSelected('nameEn');
+    await expectNotSent(server, user, 'Enter', 1);
+    const retry = server.hold();
+    await reload(user);
+    await retry.arrived();
+    select('nameEn');
+    const input = field(name);
+    input.focus();
+    input.setSelectionRange(start, end);
+    await retry.release();
+    await screen.findByTestId('code-editor-latest');
+    await old.release(failure);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue(after);
+    await user.keyboard('7');
+    expect(input).toHaveValue(typed);
+    expect(sent(server)).toEqual(['"0"']);
+  });
+
+  it('닫기로 옮긴 초점을 되돌리지 않는다', async () => {
+    const { server, user, old } = await reopen({ nameEn: 'ABCD' }, { nameEn: 'WXYZ' });
+    const current = server.hold();
+    await reload(user);
+    await current.arrived();
+    select('nameEn');
+    const button = screen.getByRole('button', { name: '닫기' });
+    button.focus();
+    await current.release();
+    await old.release();
+    expect(field('nameEn')).toHaveValue('WXYZ');
+    expect(button).toHaveFocus();
+    expect(sent(server)).toEqual(['"0"']);
+  });
+});

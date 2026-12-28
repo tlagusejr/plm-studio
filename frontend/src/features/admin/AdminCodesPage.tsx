@@ -527,25 +527,49 @@ function itemBody({ code, nameKo, nameEn, sortOrder, extraJson }: CodeItem, acti
 }
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
-type Selected = { field: TextField; value: string } | null;
+type SelectionProps = {
+  children: React.ReactNode;
+  form: React.RefObject<HTMLFormElement | null>;
+  reopened: CodeGroup | null;
+};
+type Selected = {
+  field: TextField;
+  value: string;
+  start: number;
+  end: number;
+  direction?: 'forward' | 'backward' | 'none';
+} | null;
 
 /**
- * 칸의 값이 최신으로 바뀌면 브라우저가 전체 선택을 푼다. 되살리지 않으면 이어 친 글자가 최신 값 뒤에 붙는다.
+ * 값이 바뀌면 브라우저가 선택을 풀고 커서를 끝에 둔다. 전체 선택은 새 값 전체로 늘리고,
+ * 막힌 채 다시 연 그룹의 직접 조회에서는 부분 선택과 커서도 새 값의 길이 안에서 유지한다.
  *
  * React가 DOM을 고치기 직전에 읽고 고친 직후에 되살린다. 둘 사이에는 사용자의 입력이 끼어들 수 없어,
  * 먼저 옮긴 초점이나 친 글자를 되돌리지 않는다. 훅에는 고치기 직전 시점이 없어 클래스로 둔다.
  */
-class KeepFullSelection extends React.Component<{ children: React.ReactNode }> {
-  getSnapshotBeforeUpdate(): Selected {
+class KeepSelection extends React.Component<SelectionProps> {
+  getSnapshotBeforeUpdate({ reopened: previous }: SelectionProps): Selected {
     const field = document.activeElement;
-    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || !field.value) return null;
-    return field.selectionStart === 0 && field.selectionEnd === field.value.length ? { field, value: field.value } : null;
+    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return null;
+    const { value, selectionStart: start, selectionEnd: end } = field;
+    if (start === null || end === null) return null;
+    const { reopened, form } = this.props;
+    if (
+      previous && reopened && previous.code === reopened.code && isNewer(reopened, previous) &&
+      form.current?.contains(field) && ['code-editor-nameKo', 'code-editor-nameEn', 'code-editor-description'].includes(field.id)
+    ) {
+      return { field, value, start, end, direction: field.selectionDirection ?? undefined };
+    }
+    return value && start === 0 && end === value.length ? { field, value, start, end } : null;
   }
 
   componentDidUpdate(_props: unknown, _state: unknown, selected: Selected) {
-    if (!selected || selected.field !== document.activeElement || selected.field.value === selected.value) return;
-    // select()와 달리 초점을 옮기지 않는다.
-    selected.field.setSelectionRange(0, selected.field.value.length);
+    if (!selected) return;
+    const { field, value, start, end, direction } = selected;
+    if (!field.isConnected || field !== document.activeElement || field.value === value) return;
+    const length = field.value.length;
+    const full = value.length > 0 && start === 0 && end === value.length;
+    field.setSelectionRange(Math.min(start, length), full ? length : Math.min(end, length), direction);
   }
 
   render() {
@@ -598,6 +622,10 @@ const CodeEditorModal: React.FC<{
   const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
   const notSent = error === NOT_SENT;
   const stale = notSent || isStaleVersion(error);
+  // 열린 뒤 처음 충돌한 창과 구별한다. 선택 자체는 응답을 반영하기 직전에만 읽는다.
+  const [reopenedCode] = useState(() => stale && editor.kind === 'group' ? editor.base?.code : undefined);
+  const reopened = editor.kind === 'group' && editor.base?.code === reopenedCode ? editor.base : null;
+  const formRef = useRef<HTMLFormElement>(null);
   // 연결이 끊겨도 서버에서는 이미 저장했을 수 있다. 이때는 버튼으로 보낸 값도 확인할 수 있게 한다.
   const unconfirmed = error instanceof ApiError && error.status === 0;
   const submitted = submission?.review || unconfirmed ? submission?.input : null;
@@ -705,6 +733,7 @@ const CodeEditorModal: React.FC<{
       </div>
 
       <form
+        ref={formRef}
         onSubmit={(event) => {
           event.preventDefault();
           submit(false);
@@ -712,7 +741,7 @@ const CodeEditorModal: React.FC<{
         className="space-y-4"
         noValidate
       >
-        <KeepFullSelection>
+        <KeepSelection form={formRef} reopened={reopened}>
           {FIELDS[editor.kind].map((field) => {
             const id = `code-editor-${field}`;
             const required = field !== 'description' && field !== 'extraJson';
@@ -764,7 +793,7 @@ const CodeEditorModal: React.FC<{
               </div>
             );
           })}
-        </KeepFullSelection>
+        </KeepSelection>
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
           <Button variant="tertiary" onClick={onClose} disabled={pending}>
             닫기
