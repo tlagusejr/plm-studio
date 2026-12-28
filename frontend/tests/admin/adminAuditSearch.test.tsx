@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AuditSearchItem } from '../../src/api/adminAudit';
 import { apiErrorResponse, DEFAULT_DEMO_USERS, jsonResponse, stubFetch, type MockRequest } from '../httpMocks';
 import { renderApp, settle } from '../lateWriteHarness';
+import { removeBlobUrlMocksAfterTest } from '../pdm/testUtils';
 
 const admin = { id: 'u-admin', login: 'admin', displayName: '관리자', systemRole: 'ADMIN' as const };
 const kim = { id: 'u-kim', login: 'kim', displayName: '김사용', systemRole: 'USER' as const, active: true, version: 0 };
@@ -33,11 +34,8 @@ beforeEach(() => {
   createObjectURL.mockClear();
   Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true });
   Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
+  removeBlobUrlMocksAfterTest();
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-});
-afterEach(() => {
-  Reflect.deleteProperty(URL, 'createObjectURL');
-  Reflect.deleteProperty(URL, 'revokeObjectURL');
 });
 
 function open({ search = () => jsonResponse({ items: items(1), limit: 200 }), csv = csvResponse, login = 'admin', pageSize }: Options = {}) {
