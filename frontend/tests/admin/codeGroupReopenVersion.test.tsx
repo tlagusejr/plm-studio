@@ -439,3 +439,239 @@ describe('#236 그룹 편집의 기존 동작을 지킨다', () => {
     expect(field('submit')).toBeEnabled();
   });
 });
+
+/** 저장 성공 뒤 이어지는 자동 목록 조회를 늦추거나 실패시킨다. */
+const stall = (server: Server, follow: string) => (follow === '지연' ? void server.hold() : server.replyNext(failure));
+/** v0이 거절된 뒤 v1을 직접 읽고 이름을 바꿔 저장해 v2를 받는다. */
+async function recoverAndSave(server: Server, user: User, by = '버튼') {
+  await open(user);
+  await conflict(server, user);
+  await reload(user);
+  await screen.findByTestId('code-editor-latest');
+  const listed = server.groups;
+  type('nameKo', '저장한 이름');
+  return {
+    /** 저장 전의 v1 목록. */
+    listed,
+    save: async () => {
+      await submitBy(user, by);
+      if (by === 'Enter') await user.click(await screen.findByRole('button', { name: '목록으로 돌아가기' }));
+      await waitFor(() => expect(screen.queryByTestId('code-editor-modal')).not.toBeInTheDocument());
+      expect(screen.queryByTestId('code-save-result')).not.toBeInTheDocument();
+      await settle();
+      expect(sent(server)).toEqual(['"0"', '"1"']);
+    },
+  };
+}
+const sent = (server: Server) => server.puts().map((put) => put[1]);
+
+describe('#236 저장 응답으로 알게 된 것보다 낮은 그룹 버전은 보내지 않는다', () => {
+  it.each(['지연', '실패'].flatMap((follow) => ['버튼', 'Enter'].map((by) => [follow, by] as const)))(
+    '복구 저장 뒤 목록 조회 %s 중 다시 열어 %s로 저장하면 받은 값과 버전으로 한 번 보낸다',
+    async (follow, by) => {
+      const { server, user } = await start();
+      const { save } = await recoverAndSave(server, user, by);
+      stall(server, follow);
+      await save();
+      await open(user);
+      type('description', '이어 쓴 설명');
+      await submitBy(user, by);
+      await waitFor(() => expect(server.puts()).toHaveLength(3));
+      await settle();
+      expect(sent(server)).toEqual(['"0"', '"1"', '"2"']);
+      expect(server.puts()[2]).toEqual([
+        path('COLOR'), '"2"', body('COLOR', { nameKo: '저장한 이름', nameEn: 'Theirs', description: '이어 쓴 설명' }),
+      ]);
+      expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(['최신', '이전', '버전 이상'])('다시 연 뒤 늦게 온 목록(%s)은 초안과 선택을 바꾸거나 이전 버전을 되살리지 않는다', async (arrives) => {
+    const { server, user } = await start();
+    const { listed, save } = await recoverAndSave(server, user);
+    const late = server.hold();
+    await save();
+    await late.arrived();
+    await open(user);
+    type('nameEn', 'Draft');
+    select('nameEn');
+    const replies: Record<string, Reply> = {
+      최신: asIs, 이전: list(...listed), '버전 이상': list({ ...group('COLOR'), nameKo: 'Broken', version: 9.5 }, group('SIZE')),
+    };
+    await late.release(replies[arrives]);
+    expectSelected('nameEn');
+    expect(field('nameEn')).toHaveValue('Draft');
+    expect(server.puts()).toHaveLength(2);
+    await user.click(field('submit'));
+    await settle();
+    expect(server.puts().slice(2)).toEqual([[path('COLOR'), '"2"', body('COLOR', { nameKo: '저장한 이름', nameEn: 'Draft' })]]);
+  });
+
+  it.each(['지연', '실패'])('복구 저장 뒤 목록 조회 %s 중 비활성화와 재활성화도 받은 버전으로 한 번씩 보낸다', async (follow) => {
+    const { server, user } = await start();
+    const { save } = await recoverAndSave(server, user);
+    stall(server, follow);
+    await save();
+    for (const [active, version] of [[false, '"2"'], [true, '"3"']] as const) {
+      stall(server, follow);
+      const before = server.puts().length;
+      await user.click(screen.getByTestId('code-group-toggle-btn'));
+      await settle();
+      expect(server.puts().slice(before)).toEqual([
+        [path('COLOR'), version, body('COLOR', { nameKo: '저장한 이름', nameEn: 'Theirs', active })],
+      ]);
+      expect(screen.getByTestId('code-group-toggle-btn')).toHaveTextContent(active ? '그룹 비활성화' : '그룹 재활성화');
+      expect(screen.getByTestId('code-group-toggle-btn')).toHaveFocus();
+    }
+  });
+
+  it('충돌 없이 저장한 뒤 목록 조회가 실패해도 다시 열면 받은 버전으로 보낸다', async () => {
+    const { server, user } = await start();
+    await open(user);
+    type('nameKo', '첫 저장');
+    server.replyNext(failure);
+    await submitBy(user);
+    await settle();
+    await open(user);
+    await submitBy(user);
+    await settle();
+    expect(server.puts()).toEqual([
+      [path('COLOR'), '"0"', body('COLOR', { nameKo: '첫 저장' })],
+      [path('COLOR'), '"1"', body('COLOR', { nameKo: '첫 저장' })],
+    ]);
+  });
+
+  it('다시 충돌한 뒤 복구해 저장해도 앞선 버전으로 돌아가지 않는다', async () => {
+    const { server, user } = await start();
+    await open(user);
+    for (const nameEn of ['Theirs', 'Newest']) {
+      await conflict(server, user, 'COLOR', nameEn);
+      await reload(user);
+      await screen.findByTestId('code-editor-latest');
+    }
+    type('nameKo', '저장한 이름');
+    server.replyNext(failure);
+    await submitBy(user);
+    await settle();
+    await open(user);
+    await submitBy(user);
+    await settle();
+    expect(sent(server)).toEqual(['"0"', '"1"', '"2"', '"3"']);
+    expect(server.puts()[3][2]).toEqual(body('COLOR', { nameKo: '저장한 이름', nameEn: 'Newest' }));
+  });
+
+  it('직접 읽은 응답이 이미 받은 버전보다 낮으면 충돌을 풀지 않고, 더 높은 버전을 읽은 뒤 한 번 보낸다', async () => {
+    const { server, user } = await start();
+    const { listed, save } = await recoverAndSave(server, user);
+    server.replyNext(failure);
+    await save();
+    await open(user);
+    type('description', '내 설명');
+    await conflict(server, user, 'COLOR', 'Newest');
+    expect(sent(server)).toEqual(['"0"', '"1"', '"2"']);
+    server.replyNext(list(...listed));
+    await reload(user);
+    await waitFor(() => expect(screen.getByTestId('code-editor-messages')).toHaveTextContent('최신 상태를 확인하지 못했습니다.'));
+    await expectNotSent(server, user, '버튼', 3);
+    await close(user);
+    expect(screen.getByTestId('code-group-detail')).toHaveTextContent('저장한 이름');
+    await open(user);
+    type('description', '내 설명');
+    await expectNotSent(server, user, '버튼', 3);
+    await readAndSave(server, user, '버튼', [
+      path('COLOR'), '"3"', body('COLOR', { nameKo: '저장한 이름', nameEn: 'Newest', description: '내 설명' }),
+    ]);
+  });
+});
+
+describe('#236 막힌 그룹의 안내를 다른 그룹이나 서버 응답과 섞지 않는다', () => {
+  it.each([[500, 'INTERNAL_ERROR'], [409, 'STALE_VERSION']])('다른 그룹의 전환 실패(%i %s)가 막힌 그룹의 안내를 가리지 않는다', async (status, code) => {
+    const { server, user } = await start();
+    await open(user);
+    await conflict(server, user);
+    await close(user);
+    await user.click(screen.getByTestId('code-group-SIZE'));
+    server.nextPut = () => apiErrorResponse(status, code, '크기 실패', [], 'trace-size');
+    await user.click(screen.getByTestId('code-group-toggle-btn'));
+    await screen.findByText(/크기 실패/);
+    await user.click(screen.getByTestId('code-group-COLOR'));
+    await user.click(screen.getByTestId('code-group-toggle-btn'));
+    await settle();
+    expect(server.puts()).toHaveLength(2);
+    const page = screen.getByTestId('admin-codes-page');
+    expect(page).not.toHaveTextContent('크기 실패');
+    expect(page).not.toHaveTextContent('trace-size');
+    expect(screen.getByTestId('stale-version-banner')).toHaveTextContent('trace-test');
+    await reload(user);
+    await waitFor(() => expect(screen.getByTestId('code-group-detail')).toHaveTextContent('Theirs'));
+    await user.click(screen.getByTestId('code-group-toggle-btn'));
+    await settle();
+    expect(server.puts().slice(2)).toEqual([[path('COLOR'), '"1"', body('COLOR', { nameEn: 'Theirs', active: false })]]);
+  });
+
+  it.each(['버튼', 'Enter'])('보내기 전에 막은 저장(%s)은 서버의 409나 제출한 값으로 알리지 않는다', async (by) => {
+    const { server, user } = await start();
+    const late = await closeWhileReading(server, user);
+    await open(user, 'SIZE');
+    type('nameKo', '크기 초안');
+    server.rival('SIZE', { nameEn: 'Theirs SIZE' });
+    await late.release();
+    await expectNotSent(server, user, by, 1);
+    const messages = screen.getByTestId('code-editor-messages');
+    expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+    expect(within(messages).getByRole('alert')).toHaveTextContent('저장 요청은 보내지 않았습니다.');
+    expect(messages).not.toHaveTextContent('409');
+    expect(messages).not.toHaveTextContent('제출한 이름');
+    expect(messages).toHaveFocus();
+    if (by === 'Enter') {
+      expect(messages).toHaveTextContent('저장하려던 이름입니다. 읽기 전용입니다.');
+      expect(within(messages).getByLabelText('한국어 이름')).toHaveValue('크기 초안');
+      expect(within(messages).getByLabelText('한국어 이름')).toHaveAttribute('readonly');
+    }
+    await reload(user);
+    await screen.findByTestId('code-editor-latest');
+    expect(server.puts()).toHaveLength(1);
+
+    // 실제로 보낸 뒤 받은 409는 종전대로 알린다.
+    await conflict(server, user, 'SIZE', 'Newest SIZE');
+    expect(messages).toHaveTextContent('409 STALE_VERSION');
+    expect(messages).not.toHaveTextContent('보내지 않았습니다');
+    await readAndSave(server, user, by, [path('SIZE'), '"2"', body('SIZE', { nameKo: '크기 초안', nameEn: 'Newest SIZE' })]);
+  });
+});
+
+describe('#236 저장 응답을 기억해도 정상 저장을 막지 않는다', () => {
+  it('바뀐 값이 없어 서버가 같은 버전으로 답하면 그 버전으로 다시 저장할 수 있다', async () => {
+    const { server, user } = await start();
+    await open(user);
+    await conflict(server, user);
+    await reload(user);
+    await screen.findByTestId('code-editor-latest');
+    server.nextPut = () => jsonResponse(server.groups[0]);
+    server.replyNext(failure);
+    await submitBy(user);
+    await waitFor(() => expect(screen.queryByTestId('code-editor-modal')).not.toBeInTheDocument());
+    await settle();
+    await open(user);
+    expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+    type('nameKo', '바꾼 이름');
+    await submitBy(user);
+    await settle();
+    expect(sent(server)).toEqual(['"0"', '"1"', '"1"']);
+    expect(server.groups[0]).toMatchObject({ nameKo: '바꾼 이름', nameEn: 'Theirs', version: 2 });
+  });
+
+  it('다른 그룹과 같은 그룹의 항목은 각자의 버전으로 저장한다', async () => {
+    const { server, user } = await start();
+    const { save } = await recoverAndSave(server, user);
+    server.replyNext(failure);
+    await save();
+    await user.click(screen.getByTestId('code-item-edit-RED'));
+    await submitBy(user);
+    await settle();
+    await open(user, 'SIZE');
+    await submitBy(user);
+    await settle();
+    expect(server.versions().slice(2)).toEqual([[`${path('COLOR')}/items/id-RED`, '"0"'], [path('SIZE'), '"0"']]);
+  });
+});
