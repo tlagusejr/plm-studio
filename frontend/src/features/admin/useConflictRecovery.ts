@@ -1,40 +1,22 @@
-import { useEffect, useState } from 'react';
-import type { ScopedQuery } from '../../hooks';
+import { useCallback, useState } from 'react';
+import type { QueryStatus } from '../../hooks';
 import { isStaleVersion } from '../pdm/common/pdmHelpers';
 
-export interface LatestProps {
-  loadingLatest: boolean;
-  latestError: unknown;
-  onLoadLatest: () => void;
-}
-
-/** 목록만 갱신할 때는 편집 기준을 바꾸지 않는다. 실패하면 재시도할 때까지 충돌을 유지한다. */
-export function useConflictRecovery(
-  query: ScopedQuery<unknown>,
-  clearError: () => void,
-  applyLatest: () => void,
-) {
+/** 조회 오류는 현재 요청에서 읽고, 응답이 편집 기준으로 부적합한 이유는 다음 시도까지 보관한다. */
+export function useConflictRecovery<Fault extends string>() {
   const [wanted, setWanted] = useState(false);
-  useEffect(() => {
-    if (!wanted || query.status !== 'ready') return;
-    setWanted(false);
-    applyLatest();
-    clearError();
-  }, [wanted, query.status, applyLatest, clearError]);
+  const [fault, setFault] = useState<Fault | null>(null);
 
-  const latestProps: LatestProps = {
-    loadingLatest: wanted && query.status !== 'error',
-    latestError: wanted ? query.error : null,
-    onLoadLatest: () => {
-      setWanted(true);
-      void query.reload();
-    },
+  const request = () => {
+    setFault(null);
+    setWanted(true);
   };
-  const reset = () => {
+  const finish = useCallback((failure: Fault | null = null) => {
     setWanted(false);
-    clearError();
-  };
-  return { latestProps, reset };
+    setFault(failure);
+  }, []);
+
+  return { wanted, fault, request, finish, loading: (status: QueryStatus) => wanted && status !== 'error' };
 }
 
 export function submissionState(pending: boolean, loadingLatest: boolean, error: unknown) {

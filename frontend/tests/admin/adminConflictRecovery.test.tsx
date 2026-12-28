@@ -79,7 +79,7 @@ async function conflict(page: typeof pages[number]) {
     respond = undefined;
     await settle();
   }
-  return { user, writes, input, reload, finish, finishSave: () => completeSave!() };
+  return { user, writes, input, reload, finish, savedRow: () => saved, finishSave: () => completeSave!() };
 }
 
 describe.each(pages)('$name 충돌 복구', (page) => {
@@ -119,7 +119,7 @@ describe.each(pages)('$name 충돌 복구', (page) => {
   });
 
   it('닫은 창의 늦은 재조회가 새 편집의 기준값과 버전을 바꾸지 않는다', async () => {
-    const { user, writes, reload, finish } = await conflict(page);
+    const { user, writes, reload, finish, savedRow, finishSave } = await conflict(page);
     await reload();
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '닫기' }));
     await user.click(screen.getByTestId(page.edit));
@@ -135,5 +135,21 @@ describe.each(pages)('$name 충돌 복구', (page) => {
     expect(writes).toHaveLength(2);
     const body = page.route === '/admin/numbering' ? { prefix: 'NEW', separator: '_' } : { nameKo: 'NEW', nameEn: 'Color' };
     expect(writes[1]).toMatchObject({ ifMatch: page.route === '/admin/numbering' ? '"4"' : '"3"', body });
+    // 새 창에서 직접 보낸 옛 버전은 거절된다. 이전 창의 응답이나 목록 갱신만으로 재전송하지 않는다.
+    await screen.findByTestId(page.reload);
+    expect(savedRow()).toBeUndefined();
+    fireEvent.submit((input as HTMLInputElement).form!);
+    await user.click(screen.getByTestId(page.reload));
+    await screen.findByTestId(page.latest);
+    expect(input).toHaveValue('NEW');
+    expect(writes).toHaveLength(2);
+    await user.click(screen.getByTestId(page.submit));
+    expect(writes[2]).toMatchObject({ method: 'PUT', apiPath: page.path + '/' + page.id, ifMatch: '"7"' });
+    finishSave();
+    await settle();
+    expect(savedRow()).toMatchObject(page.route === '/admin/numbering'
+      ? { prefix: 'NEW', separator: '.', version: 8 }
+      : { nameKo: 'NEW', nameEn: 'Updated', version: 8 });
+    expect(writes).toHaveLength(3);
   });
 });
