@@ -110,8 +110,8 @@ function withConfirmed(list: { items: CodeItem[] }, confirmed: Confirmed | null,
   });
 }
 
-/** 서버가 버전 충돌로 거절한 항목과 그때 보낸 버전. */
-type Rejection = Versioned & { groupCode: string; id: string; error: unknown };
+/** 서버가 버전 충돌로 거절했거나 보내기 전에 낡은 것으로 확인한 버전. 그룹 자체는 id가 null이다. */
+type Rejection = Versioned & { groupCode: string; id: string | null; error: unknown };
 
 const nameOf = ({ kind, value }: Written) => `코드 ${kind === 'group' ? '그룹' : '항목'} ${value.code}`;
 
@@ -162,9 +162,13 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   useForbidden(onForbidden, groupsQuery.error, itemsQuery.error, latestItemsQuery.error, write.error);
 
   // 거절된 버전은 창을 닫고 다시 열어도 다시 보내지 않는다. 더 높은 버전을 받으면 저절로 풀린다.
-  const rejectionOf = (item: CodeItem) =>
-    rejections.find((r) => r.id === item.id && r.groupCode === item.groupCode && !isNewer(item, r)) ?? null;
-  const editorRejection = editor?.kind === 'item' && editor.base ? rejectionOf(editor.base) : null;
+  const rejectionOf = (row: CodeGroup | CodeItem) => {
+    const [code, id] = 'groupCode' in row ? [row.groupCode, row.id] : [row.code, null];
+    return rejections.find((r) => r.id === id && r.groupCode === code && !isNewer(row, r)) ?? null;
+  };
+  const reject = (rejected: Rejection) =>
+    setRejections((prev) => [...prev.filter((r) => r.id !== rejected.id || r.groupCode !== rejected.groupCode), rejected]);
+  const editorRejection = editor?.base ? rejectionOf(editor.base) : null;
 
   const { clearError } = write;
   const reload = () => {
@@ -217,10 +221,17 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const save = async (input: Write, version: number, message: (written: Written) => string, review = false) => {
     if (write.pending) return;
     setNotice(null);
+    // 닫은 창이 부른 목록이 늦게 와 편집 중인 그룹의 새 버전을 이미 알면, 보내지 않고 충돌로 알린다.
+    const known = input.kind === 'group' && !input.create ? groups.find((g) => g.code === input.body.code) : undefined;
+    if (known && isNewer(known, { version })) {
+      clearError();
+      reject({ groupCode: known.code, id: null, version, error: new ApiError(409, { code: 'STALE_VERSION', message: '', traceId: '', violations: [] }) });
+      return;
+    }
     const outcome = await write.run(input, version);
-    if (outcome.kind === 'failed' && input.kind === 'item' && input.id !== undefined && isStaleVersion(outcome.error)) {
-      const rejected: Rejection = { groupCode: input.groupCode, id: input.id, version, error: outcome.error };
-      setRejections((prev) => [...prev.filter((r) => r.id !== rejected.id), rejected]);
+    if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+      if (input.kind === 'group' && !input.create) reject({ groupCode: input.body.code, id: null, version, error: outcome.error });
+      if (input.kind === 'item' && input.id !== undefined) reject({ groupCode: input.groupCode, id: input.id, version, error: outcome.error });
     }
     if (outcome.kind !== 'applied') return;
     if (review) setSaved(outcome.result);
@@ -230,7 +241,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     reload();
   };
   const toggle = (target: Written) => {
-    const rejection = target.kind === 'item' && !write.pending ? rejectionOf(target.value) : null;
+    const rejection = write.pending ? null : rejectionOf(target.value);
     setToggleRejection(rejection?.error ?? null);
     if (rejection) {
       setNotice(null);
