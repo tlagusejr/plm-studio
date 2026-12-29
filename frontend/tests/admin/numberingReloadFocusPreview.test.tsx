@@ -78,6 +78,27 @@ async function requestLatest(server: FakeServer, user: User) {
   return latest;
 }
 
+/**
+ * 이미 낡은 것으로 확인된 버전의 창에서 저장을 눌러도 보내지 않는 것을 확인하고, 직접 부른 최신 조회를 붙잡는다.
+ * 보내지 않으므로 자동 목록 조회도 없다.
+ */
+async function requestLatestUnsent(server: FakeServer, user: User) {
+  const [writes, before] = [server.writes().length, server.reads()];
+  await user.click(field('submit'));
+  await settle();
+  expect(server.writes()).toHaveLength(writes);
+  expect(server.reads()).toBe(before);
+  expect(field('editor-messages')).toHaveTextContent('이전 버전이어서 저장 요청은 보내지 않았습니다. 최신 상태를 불러와 확인한 뒤 다시 시도하세요.');
+  expect(field('editor-messages')).not.toHaveTextContent('다른 관리자');
+  const latest = server.hold();
+  field('load-latest').focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(server.reads()).toBe(before + 1));
+  expect(server.writes()).toHaveLength(writes);
+  expect(document.body).toHaveFocus();
+  return latest;
+}
+
 afterEach(() => localStorage.removeItem('plm_studio_locale'));
 
 describe('최신 상태를 다시 읽는 동안의 초점', () => {
@@ -159,7 +180,7 @@ describe('최신 상태를 다시 읽는 동안의 초점', () => {
     const { server, user } = await openPage();
     for (const reopen of [false, true]) {
       await user.click(field('edit-r1'));
-      const latest = await requestLatest(server, user);
+      const latest = await (reopen ? requestLatestUnsent : requestLatest)(server, user);
       await user.keyboard('{Escape}');
       expect(screen.queryByTestId('numbering-editor-modal')).not.toBeInTheDocument();
       expect(field('edit-r1')).toHaveFocus();
@@ -173,6 +194,7 @@ describe('최신 상태를 다시 읽는 동안의 초점', () => {
       expect(document.activeElement).toBe(before);
       if (reopen) expect(field('editor-messages')).toBeEmptyDOMElement();
     }
+    expect(server.writes()).toHaveLength(1);
   });
 });
 
@@ -203,7 +225,8 @@ describe('편집 창의 미리보기 기준', () => {
     expect(modal()).toHaveTextContent(`업무 기준일 ${day}`);
     expect(field('start')).toHaveValue('1');
 
-    const latest = await requestLatest(server, user);
+    const latest = await requestLatestUnsent(server, user);
+    expect(server.writes()).toHaveLength(1);
     expect(server.writes().at(-1)!.ifMatch).toBe('"1"');
     await latest.ok(next);
     expect(field('preview')).toHaveTextContent(after.replaceAll('-', '_'));
@@ -211,9 +234,9 @@ describe('편집 창의 미리보기 기준', () => {
     expect(field('start')).toHaveValue('12');
     expect(field('separator')).toHaveValue('_');
     await user.click(field('submit'));
-    await waitFor(() => expect(server.writes()).toHaveLength(3));
-    expect(server.writes()[2].ifMatch).toBe('"2"');
-    expect(server.writes()[2].body).toMatchObject({ separator: '_', startValue: 12 });
+    await waitFor(() => expect(server.writes()).toHaveLength(2));
+    expect(server.writes()[1].ifMatch).toBe('"2"');
+    expect(server.writes()[1].body).toMatchObject({ separator: '_', startValue: 12 });
     expect(server.issued()).toHaveLength(0);
   });
 
@@ -252,7 +275,7 @@ describe('편집 창의 미리보기 기준', () => {
     const old = await requestLatest(server, user);
     await user.keyboard('{Escape}');
     await user.click(field('edit-r1'));
-    const own = await requestLatest(server, user);
+    const own = await requestLatestUnsent(server, user);
     const finishOld = () => (result === '성공' ? old.ok(NEXT) : old.fail());
     if (order === '먼저') {
       await finishOld();
@@ -265,6 +288,7 @@ describe('편집 창의 미리보기 기준', () => {
     expect(field('start')).toHaveValue('20');
     expect(field('latest')).toBeInTheDocument();
     expect(within(modal()).queryByRole('alert')).not.toBeInTheDocument();
+    expect(server.writes()).toHaveLength(1);
   });
 
   it.each([
@@ -469,11 +493,11 @@ describe('서버 계약에 맞는 기간과 순번', () => {
     await late.ok(next);
     expect(field('preview')).toHaveTextContent(before);
     expect(modal()).toHaveTextContent(`업무 기준일 ${old.businessDate}`);
-    const latest = await requestLatest(server, user);
+    const latest = await requestLatestUnsent(server, user);
     await latest.ok(next);
     expect(field('preview')).toHaveTextContent(after);
     expect(modal()).toHaveTextContent(`업무 기준일 ${next.businessDate}`);
-    expect(server.writes()).toHaveLength(2);
+    expect(server.writes()).toHaveLength(1);
     expect(server.issued()).toHaveLength(0);
   });
 
@@ -619,13 +643,34 @@ describe('다른 행으로 옮겨 저장', () => {
     expect(modal()).toHaveTextContent('업무 기준일 2026-12-30');
     expect(server.writes()).toHaveLength(1);
 
-    // 열어 둔 사이 바뀐 행이므로 서버가 막는다. 새 버전으로 몰래 바꿔 보내거나 다시 보내지 않는다.
-    server.nextWrite = () => apiErrorResponse(409, 'STALE_VERSION');
+    // 늦은 목록에서 이 행의 새 버전을 이미 확인했으므로 이전 버전을 보내지 않고, 창의 값과 미리보기도 그대로 둔다.
+    const latest = await requestLatestUnsent(server, user);
+    expect(sent(server)).toEqual([['PUT', path('r1'), '"1"']]);
+    expect(field('identity')).toHaveTextContent('문서');
+    expect(field('prefix')).toHaveValue('DOC');
+    expect(field('date')).toHaveValue('yyyyMMdd');
+    expect(field('separator')).toHaveValue('_');
+    expect(field('digits')).toHaveValue('4');
+    expect(field('start')).toHaveValue('1');
+    expect(field('active')).toBeChecked();
+    expect(field('preview')).toHaveTextContent('DOC_20261230_0003');
+    expect(modal()).toHaveTextContent('업무 기준일 2026-12-30');
+
+    // 직접 읽은 뒤에는 고친 구분자만 남기고 그 행의 최신 값과 버전으로 한 번만 저장한다.
+    await latest.ok(after);
+    expect(field('identity')).toHaveTextContent('문서');
+    expect(field('prefix')).toHaveValue('DOCX');
+    expect(field('separator')).toHaveValue('_');
+    expect(field('start')).toHaveValue('30');
+    expect(field('preview')).toHaveTextContent('DOCX_20261231_0030');
+    expect(modal()).toHaveTextContent('업무 기준일 2026-12-31');
+    expect(server.writes()).toHaveLength(1);
+    server.nextWrite = () => jsonResponse(doc({ ...after.items[1], separator: '_', version: 6 }));
     await user.click(field('submit'));
-    await screen.findByTestId('numbering-load-latest');
+    await waitFor(() => expect(screen.queryByTestId('numbering-editor-modal')).not.toBeInTheDocument());
     await settle();
-    expect(sent(server)).toEqual([['PUT', path('r1'), '"1"'], ['PUT', path('r2'), '"4"']]);
-    expect(server.writes()[1].body).toEqual({ prefix: 'DOC', datePattern: 'yyyyMMdd', separator: '_', seqDigits: 4, startValue: 1, active: true });
+    expect(sent(server)).toEqual([['PUT', path('r1'), '"1"'], ['PUT', path('r2'), '"5"']]);
+    expect(server.writes()[1].body).toEqual({ prefix: 'DOCX', datePattern: 'yyyyMMdd', separator: '_', seqDigits: 4, startValue: 30, active: true });
     expect(server.issued()).toHaveLength(0);
   });
 });

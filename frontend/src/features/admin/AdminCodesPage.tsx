@@ -13,6 +13,8 @@ import { useForbidden } from './useForbidden';
 const CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LOCKED_REASON = '시스템 그룹은 비활성화할 수 없습니다.';
 const LATEST_UNCONFIRMED = '최신 상태를 확인하지 못했습니다. 최신 데이터를 다시 불러오세요.';
+/** 보내기 전에 막은 저장. 서버가 답한 409와 구별한다. */
+const NOT_SENT = '다른 관리자가 먼저 변경했습니다. 저장 요청은 보내지 않았습니다. 최신 상태를 불러와 확인한 뒤 다시 저장하세요.';
 const MIN_INT = -2_147_483_648;
 const MAX_INT = 2_147_483_647;
 
@@ -111,8 +113,24 @@ function withConfirmed(list: { items: CodeItem[] }, confirmed: Confirmed | null,
   });
 }
 
-/** 서버가 버전 충돌로 거절한 항목과 그때 보낸 버전. */
-type Rejection = Versioned & { groupCode: string; id: string; error: unknown };
+type KnownGroups = Record<string, CodeGroup>;
+
+/** 조회나 저장 응답에서 확인한 그룹을 버전이 높은 것만 통째로 기억한다. 바뀐 값이 없으면 서버는 같은 버전으로 답한다. */
+function remember(known: KnownGroups, rows: CodeGroup[]): KnownGroups {
+  const newer = rows.filter((row) => isNewer(row, known[row.code] ?? { version: -1 }));
+  return newer.length === 0 ? known : { ...known, ...Object.fromEntries(newer.map((row) => [row.code, row])) };
+}
+
+/** 목록에 이미 확인한 것보다 낮거나 견줄 수 없는 버전이 있으면 확인한 그룹을 쓴다. */
+function withKnown(rows: CodeGroup[], known: KnownGroups): CodeGroup[] {
+  return rows.map((row) => {
+    const seen = known[row.code];
+    return seen && seen.version !== row.version && !isNewer(row, seen) ? seen : row;
+  });
+}
+
+/** 서버가 버전 충돌로 거절했거나 보내기 전에 낡은 것으로 확인한 버전. 그룹 자체는 id가 null이다. */
+type Rejection = Versioned & { groupCode: string; id: string | null; error: unknown };
 
 const nameOf = ({ kind, value }: Written) => `코드 ${kind === 'group' ? '그룹' : '항목'} ${value.code}`;
 
@@ -123,12 +141,18 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const { wanted: latestWanted, fault: latestFailure, request, finish, loading } = useConflictRecovery<string>();
   const [latestAttempt, setLatestAttempt] = useState(0);
   const [confirmed, setConfirmed] = useState<Confirmed | null>(null);
+  const [knownGroups, setKnownGroups] = useState<KnownGroups>({});
   const [rejections, setRejections] = useState<Rejection[]>([]);
   const [toggleRejection, setToggleRejection] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const groupsQuery = useScopedQuery({ scopeId: null, targetId: 'admin-code-groups', load: codesApi.groups });
-  const groups = groupsQuery.data?.items ?? [];
+  const groupList = groupsQuery.data;
+  useEffect(() => {
+    if (groupList) setKnownGroups((prev) => remember(prev, groupList.items));
+  }, [groupList]);
+  // 저장한 뒤의 목록이 늦거나 실패해도 이전 버전으로 되돌아가지 않는다.
+  const groups = withKnown(groupList?.items ?? [], knownGroups);
   const groupCode = picked ?? groups[0]?.code ?? null;
   const group = groups.find((g) => g.code === groupCode) ?? null;
   // 그룹이 대상에 들어 있어, 다른 그룹을 고른 뒤 늦게 온 항목은 버려진다.
@@ -162,9 +186,13 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   useForbidden(onForbidden, groupsQuery.error, itemsQuery.error, latestItemsQuery.error, write.error);
 
   // 거절된 버전은 창을 닫고 다시 열어도 다시 보내지 않는다. 더 높은 버전을 받으면 저절로 풀린다.
-  const rejectionOf = (item: CodeItem) =>
-    rejections.find((r) => r.id === item.id && r.groupCode === item.groupCode && !isNewer(item, r)) ?? null;
-  const editorRejection = editor?.kind === 'item' && editor.base ? rejectionOf(editor.base) : null;
+  const rejectionOf = (row: CodeGroup | CodeItem) => {
+    const [code, id] = 'groupCode' in row ? [row.groupCode, row.id] : [row.code, null];
+    return rejections.find((r) => r.id === id && r.groupCode === code && !isNewer(row, r)) ?? null;
+  };
+  const reject = (rejected: Rejection) =>
+    setRejections((prev) => [...prev.filter((r) => r.id !== rejected.id || r.groupCode !== rejected.groupCode), rejected]);
+  const editorRejection = editor?.base ? rejectionOf(editor.base) : null;
 
   const { clearError } = write;
   const reload = () => {
@@ -181,8 +209,10 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
       editor.kind === 'group'
         ? { ...editor, base: groups.find((g) => g.code === editor.base?.code) ?? null }
         : { ...editor, base: latestItems?.find((i) => i.id === editor.base?.id && i.groupCode === editor.groupCode) ?? null };
+    // 이미 확인한 것보다 낮은 응답은 최신이 아니다. 목록에는 확인한 그룹이 남는다.
+    const outdated = editor.kind === 'group' && next.base !== null && !groupList?.items.some((g) => g === next.base);
     // 충돌한 버전보다 새 값을 찾지 못했으면 충돌을 풀지 않는다. 추가하던 창에는 견줄 버전이 없다.
-    if (editor.base && (!next.base || !isNewer(next.base, editor.base) || (editorRejection && !isNewer(next.base, editorRejection)))) {
+    if (editor.base && (!next.base || outdated || !isNewer(next.base, editor.base) || (editorRejection && !isNewer(next.base, editorRejection)))) {
       finish(LATEST_UNCONFIRMED);
       return;
     }
@@ -192,7 +222,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     clearError();
     // 다시 조회하지 않고 뒤의 목록에도 반영한다. 창을 닫고 바로 다시 열어도 이전 버전으로 시작하지 않는다.
     if (editor.kind === 'item' && latestItems) setConfirmed({ groupCode: editor.groupCode, items: latestItems, over: itemList });
-  }, [editor, latestWanted, editorQuery.status, groups, latestItems, itemList, editorRejection, clearError, finish]);
+  }, [editor, latestWanted, editorQuery.status, groups, groupList, latestItems, itemList, editorRejection, clearError, finish]);
 
   const open = (next: Editor) => {
     if (write.pending) return;
@@ -215,12 +245,21 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const save = async (input: Write, version: number, message: (written: Written) => string, review = false) => {
     if (write.pending) return;
     setNotice(null);
+    // 닫은 창이 부른 목록이 늦게 와 편집 중인 그룹의 새 버전을 이미 알면, 보내지 않고 알린다.
+    const known = input.kind === 'group' && !input.create ? groups.find((g) => g.code === input.body.code) : undefined;
+    if (known && isNewer(known, { version })) {
+      clearError();
+      reject({ groupCode: known.code, id: null, version, error: NOT_SENT });
+      return;
+    }
     const outcome = await write.run(input, version);
-    if (outcome.kind === 'failed' && input.kind === 'item' && input.id !== undefined && isStaleVersion(outcome.error)) {
-      const rejected: Rejection = { groupCode: input.groupCode, id: input.id, version, error: outcome.error };
-      setRejections((prev) => [...prev.filter((r) => r.id !== rejected.id), rejected]);
+    if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+      if (input.kind === 'group' && !input.create) reject({ groupCode: input.body.code, id: null, version, error: outcome.error });
+      if (input.kind === 'item' && input.id !== undefined) reject({ groupCode: input.groupCode, id: input.id, version, error: outcome.error });
     }
     if (outcome.kind !== 'applied') return;
+    const { result } = outcome;
+    if (result.kind === 'group') setKnownGroups((prev) => remember(prev, [result.value]));
     if (review) setSaved(outcome.result);
     else setEditor(null);
     setNotice(message(outcome.result));
@@ -228,10 +267,12 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     reload();
   };
   const toggle = (target: Written) => {
-    const rejection = target.kind === 'item' && !write.pending ? rejectionOf(target.value) : null;
+    const rejection = write.pending ? null : rejectionOf(target.value);
     setToggleRejection(rejection?.error ?? null);
     if (rejection) {
       setNotice(null);
+      // 앞서 실패한 다른 그룹의 오류가 이 그룹의 안내를 가리지 않는다.
+      if (target.kind === 'group') clearError();
       return;
     }
     const active = !target.value.active;
@@ -483,25 +524,50 @@ function itemBody({ code, nameKo, nameEn, sortOrder, extraJson }: CodeItem, acti
 }
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
-type Selected = { field: TextField; value: string } | null;
+type SelectionProps = {
+  children: React.ReactNode;
+  form: React.RefObject<HTMLFormElement | null>;
+  groupBase: CodeGroup | null;
+};
+type Selected = {
+  field: TextField;
+  value: string;
+  start: number;
+  end: number;
+  direction?: 'forward' | 'backward' | 'none';
+} | null;
 
 /**
- * 칸의 값이 최신으로 바뀌면 브라우저가 전체 선택을 푼다. 되살리지 않으면 이어 친 글자가 최신 값 뒤에 붙는다.
+ * 값이 바뀌면 브라우저가 선택을 풀고 커서를 끝에 둔다. 전체 선택은 새 값 전체로 늘리고,
+ * 그룹 충돌 복구를 위한 직접 조회에서는 부분 선택과 커서도 새 값의 길이 안에서 유지한다.
  *
  * React가 DOM을 고치기 직전에 읽고 고친 직후에 되살린다. 둘 사이에는 사용자의 입력이 끼어들 수 없어,
  * 먼저 옮긴 초점이나 친 글자를 되돌리지 않는다. 훅에는 고치기 직전 시점이 없어 클래스로 둔다.
  */
-class KeepFullSelection extends React.Component<{ children: React.ReactNode }> {
-  getSnapshotBeforeUpdate(): Selected {
+class KeepSelection extends React.Component<SelectionProps> {
+  getSnapshotBeforeUpdate({ groupBase: previous }: SelectionProps): Selected {
     const field = document.activeElement;
-    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || !field.value) return null;
-    return field.selectionStart === 0 && field.selectionEnd === field.value.length ? { field, value: field.value } : null;
+    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return null;
+    const { value, selectionStart: start, selectionEnd: end } = field;
+    if (start === null || end === null) return null;
+    // 열린 창의 편집 기준은 직접 요청한 최신 조회가 성공할 때만 바뀐다.
+    const { groupBase, form } = this.props;
+    if (
+      previous && groupBase && previous.code === groupBase.code && isNewer(groupBase, previous) &&
+      form.current?.contains(field) && ['code-editor-nameKo', 'code-editor-nameEn', 'code-editor-description'].includes(field.id)
+    ) {
+      return { field, value, start, end, direction: field.selectionDirection ?? undefined };
+    }
+    return value && start === 0 && end === value.length ? { field, value, start, end } : null;
   }
 
   componentDidUpdate(_props: unknown, _state: unknown, selected: Selected) {
-    if (!selected || selected.field !== document.activeElement || selected.field.value === selected.value) return;
-    // select()와 달리 초점을 옮기지 않는다.
-    selected.field.setSelectionRange(0, selected.field.value.length);
+    if (!selected) return;
+    const { field, value, start, end, direction } = selected;
+    if (!field.isConnected || field !== document.activeElement || field.value === value) return;
+    const length = field.value.length;
+    const full = value.length > 0 && start === 0 && end === value.length;
+    field.setSelectionRange(Math.min(start, length), full ? length : Math.min(end, length), direction);
   }
 
   render() {
@@ -552,7 +618,9 @@ const CodeEditorModal: React.FC<{
   const values = { ...base, ...draft };
   const creating = !editor.base;
   const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
-  const { stale, submitBlocked } = submissionState(pending, loadingLatest, error);
+  const notSent = error === NOT_SENT;
+  const { stale, submitBlocked } = submissionState(pending, loadingLatest, error, notSent);
+  const formRef = useRef<HTMLFormElement>(null);
   // 연결이 끊겨도 서버에서는 이미 저장했을 수 있다. 이때는 버튼으로 보낸 값도 확인할 수 있게 한다.
   const unconfirmed = error instanceof ApiError && error.status === 0;
   const submitted = submission?.review || unconfirmed ? submission?.input : null;
@@ -583,6 +651,11 @@ const CodeEditorModal: React.FC<{
     messageRef.current?.focus();
   }, [pending, saved, loadingLatest, formError, error, latestError, latestLoaded]);
 
+  const loadLatest = () => {
+    setSubmission(null);
+    setPrevious({ base, changed });
+    onLoadLatest();
+  };
   const submit = (review: boolean) => {
     // 낡은 버전으로는 다시 보내지 않는다. 최신 상태를 본 뒤 사용자가 직접 다시 저장한다.
     if (submitBlocked) return;
@@ -617,24 +690,29 @@ const CodeEditorModal: React.FC<{
     >
       <div ref={messageRef} tabIndex={-1} className="space-y-4 empty:hidden focus:outline-none" data-testid="code-editor-messages">
         {pending && <p role="status">저장 중입니다. 완료될 때까지 입력할 수 없습니다.</p>}
-        {submitted && !pending && <p>제출한 이름입니다. 읽기 전용입니다.</p>}
+        {submitted && !pending && <p>{notSent ? '저장하려던 이름입니다.' : '제출한 이름입니다.'} 읽기 전용입니다.</p>}
         {submitted && <SubmittedNames key="names" value={submitted.body} />}
         <ErrorBanner error={formError} />
-        <ErrorBanner
-          error={unconfirmed
-            ? '저장 결과를 확인할 수 없습니다. 다시 저장하기 전에 목록에서 반영 여부를 확인하세요.'
-            : toDisplayError(error)}
-          onReload={() => {
-            setSubmission(null);
-            setPrevious({ base, changed });
-            onLoadLatest();
-          }}
-          onDismiss={stale ? undefined : () => {
-            setSubmission(null);
-            onDismissError();
-            if (!previous) document.getElementById('code-editor-nameKo')?.focus();
-          }}
-        />
+        {notSent ? (
+          <div className="space-y-2">
+            <ErrorBanner error={NOT_SENT} />
+            <Button size="sm" onClick={loadLatest} data-testid="stale-reload-btn">
+              최신 데이터 다시 불러오기
+            </Button>
+          </div>
+        ) : (
+          <ErrorBanner
+            error={unconfirmed
+              ? '저장 결과를 확인할 수 없습니다. 다시 저장하기 전에 목록에서 반영 여부를 확인하세요.'
+              : toDisplayError(error)}
+            onReload={loadLatest}
+            onDismiss={stale ? undefined : () => {
+              setSubmission(null);
+              onDismissError();
+              if (!previous) document.getElementById('code-editor-nameKo')?.focus();
+            }}
+          />
+        )}
         {latestError !== null && <ErrorBanner error={typeof latestError === 'string' ? latestError : toDisplayError(latestError)} />}
         {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
         {latestLoaded && !pending && (
@@ -650,6 +728,7 @@ const CodeEditorModal: React.FC<{
       </div>
 
       <form
+        ref={formRef}
         onSubmit={(event) => {
           event.preventDefault();
           submit(false);
@@ -657,7 +736,7 @@ const CodeEditorModal: React.FC<{
         className="space-y-4"
         noValidate
       >
-        <KeepFullSelection>
+        <KeepSelection form={formRef} groupBase={editor.kind === 'group' ? editor.base : null}>
           {FIELDS[editor.kind].map((field) => {
             const id = `code-editor-${field}`;
             const required = field !== 'description' && field !== 'extraJson';
@@ -709,7 +788,7 @@ const CodeEditorModal: React.FC<{
               </div>
             );
           })}
-        </KeepFullSelection>
+        </KeepSelection>
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
           <Button variant="tertiary" onClick={onClose} disabled={pending}>
             닫기
