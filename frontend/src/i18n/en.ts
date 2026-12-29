@@ -258,6 +258,7 @@ export const enMessages: Record<MessageKey, string> = {
   'numbering.error.digits': 'Enter a whole number from 1 to 9 for the sequence digits.',
   'numbering.error.start': 'Enter a whole number from 1 to {max} for the start value.',
   'numbering.error.stale': 'Another administrator changed this rule first. Load the latest version, review it, then save again.',
+  'numbering.error.notSent': 'The save request was not sent because this version is out of date. Load the latest version, review it, then try again.',
   'numbering.error.duplicate': 'An active rule already exists for the same target and scope. Deactivate it first.',
   'numbering.error.busy': 'Another operation is in progress. Try again shortly.',
   'numbering.error.notFound': 'The rule or PDM scope was not found. Reload the list.',
