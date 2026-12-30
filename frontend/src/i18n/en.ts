@@ -1,6 +1,19 @@
 import type { MessageKey } from './ko';
 
 export const enMessages: Record<MessageKey, string> = {
+  'projectScroll.tabs.left': '← Project tabs · Scroll left',
+  'projectScroll.tabs.both': '↔ Project tabs · Scroll either way',
+  'projectScroll.tabs.right': '→ Project tabs · Scroll right',
+  'projectScroll.gantt.left': '← Gantt · Scroll left',
+  'projectScroll.gantt.both': '↔ Gantt · Scroll either way',
+  'projectScroll.gantt.right': '→ Gantt · Scroll right',
+  'projectScroll.timeline': 'Read-only Gantt timeline',
+  'projectScroll.tabs': 'Project tabs',
+  'projectScroll.tab.overview': 'Overview',
+  'projectScroll.tab.gates': 'Gate board',
+  'projectScroll.tab.wbs': 'WBS · Gantt',
+  'projectScroll.tab.deliverables': 'Deliverables',
+  'projectScroll.tab.tickets': 'Issues / Risks',
   'client.title': 'This screen could not be displayed.',
   'client.warning': 'Reopening this screen may discard unsaved changes.',
   'client.reopen': 'Reopen this screen',

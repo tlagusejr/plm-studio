@@ -13,6 +13,8 @@ import { getBusinessTodayIso } from '../../../api/dateUtils';
 import { formatPercent } from '../../../api/labels';
 import type { Dependency, Member, Project, Task, Wbs } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
+import { useHorizontalScroll } from '../common/useHorizontalScroll';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices, useScopedQuery } from '../../../hooks';
 import { useProjectWriteSyncScope } from '../common/projectWriteSync';
@@ -382,6 +384,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
   const leafTasks = useMemo(() => (wbs?.tasks ?? []).filter((t) => t.isLeaf), [wbs]);
 
+  const locale = useCurrentLocale();
+
   // Gantt geometry calculation
   const gantt = useMemo(() => {
     const dates = [project.startDate, project.endDate];
@@ -422,6 +426,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
     return { minDay, maxDay, totalDays, pxPerDay, totalWidth, ticks, rowIndexMap, barRect };
   }, [project.startDate, project.endDate, wbs, visibleRows]);
+  const timeline = useHorizontalScroll('gantt', gantt);
 
   const toggleCollapse = (taskId: string) => {
     setCollapsedIds((prev) => {
@@ -673,6 +678,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         />
       ) : (
         <>
+          {timeline.hint && (
+            <p id="gantt-scroll-hint" lang={locale} data-testid="gantt-scroll-hint" className="text-right text-xs text-[#525252]">
+              {timeline.hint}
+            </p>
+          )}
           {/* Synchronized Split WBS Tree + Read-Only Gantt Timeline */}
           <div className="border border-[#e0e0e0] bg-white flex w-full overflow-hidden" data-testid="wbs-gantt-split">
             {/* Left WBS Tree Pane */}
@@ -803,9 +813,16 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
             {/* Right Read-Only Gantt Timeline (Horizontal Scroll ONLY here!) */}
             <div
-              className="flex-1 min-w-0 overflow-x-auto bg-white"
+              ref={timeline.ref}
+              lang={locale}
+              role="region"
+              tabIndex={timeline.hint ? 0 : undefined}
+              onKeyDown={timeline.hint ? timeline.onKeyDown : undefined}
+              onScroll={timeline.onScroll}
+              aria-describedby={timeline.hint ? 'gantt-scroll-hint' : undefined}
+              className="flex-1 min-w-0 overflow-x-auto overscroll-x-contain bg-white focus-visible:outline-offset-[-3px]"
               data-testid="gantt-scroll-container"
-              aria-label="읽기 전용 간트 타임라인"
+              aria-label={translate(locale, 'projectScroll.timeline')}
             >
               <div style={{ width: `${gantt.totalWidth}px` }} className="relative">
                 {/* Fixed 44px Timeline Header */}
@@ -815,6 +832,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                 >
                   {gantt.ticks.map((tick) => (
                     <div
+                      data-gantt-label=""
                       key={`${tick.label}-${tick.leftPx}`}
                       style={{ left: `${tick.leftPx}px` }}
                       className="absolute top-0 bottom-0 border-l border-[#e0e0e0] px-1.5 flex items-center text-[11px] font-mono-num text-[#525252] whitespace-nowrap"
@@ -862,6 +880,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           />
                         </div>
                         <span
+                          data-gantt-label=""
                           style={{ left: `${rect.left + rect.width + 6}px` }}
                           className="absolute text-[11px] font-mono-num text-[#525252] whitespace-nowrap pointer-events-none"
                         >

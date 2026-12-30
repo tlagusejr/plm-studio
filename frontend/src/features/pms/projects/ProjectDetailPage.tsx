@@ -12,6 +12,8 @@ import {
 import type { Gate, Member, Project, Violation } from '../../../api/types';
 import { violationToUrl } from '../../../api/violations';
 import { ErrorBanner, LoadingState, RemoteUpdateBanner, StatusBadge } from '../../../components/CarbonUI';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
+import { useHorizontalScroll } from '../common/useHorizontalScroll';
 import { useSession } from '../../../context/SessionContext';
 import {
   nextProjectWriteSourceId,
@@ -29,14 +31,6 @@ import { OverviewTab } from './OverviewTab';
 export type ProjectTabKey = 'overview' | 'gates' | 'wbs' | 'deliverables' | 'tickets';
 
 const VALID_TABS: ProjectTabKey[] = ['overview', 'gates', 'wbs', 'deliverables', 'tickets'];
-
-const TAB_LABELS: Record<ProjectTabKey, string> = {
-  overview: '개요',
-  gates: '게이트 보드',
-  wbs: 'WBS · 간트',
-  deliverables: '산출물',
-  tickets: '이슈 / 리스크',
-};
 
 interface ReloadOptions {
   explicit?: boolean;
@@ -85,6 +79,8 @@ export const ProjectDetailPage: React.FC = () => {
   const loadedVersionRef = useRef<number | null>(null);
 
   const visitKey = `${sessionEpoch}:${projectId}`;
+  const locale = useCurrentLocale();
+  const tabs = useHorizontalScroll('tabs', visitKey);
   const visitRef = useRef<{ key: string; id: number } | null>(null);
   if (!visitRef.current || visitRef.current.key !== visitKey) {
     visitRef.current = { key: visitKey, id: nextProjectWriteSourceId() };
@@ -444,7 +440,17 @@ export const ProjectDetailPage: React.FC = () => {
       </div>
 
       {/* Carbon Horizontal Tabs */}
-      <div className="border-b border-[#e0e0e0] flex overflow-x-auto" role="tablist" aria-label="프로젝트 하위 탭">
+      <div
+        key={scopeKey}
+        ref={tabs.ref}
+        lang={locale}
+        onFocus={tabs.onFocus}
+        onScroll={tabs.onScroll}
+        className="border-b border-[#e0e0e0] flex overflow-x-auto overscroll-x-contain"
+        role="tablist"
+        aria-label={translate(locale, 'projectScroll.tabs')}
+        aria-describedby={tabs.hint ? 'project-scroll-hint' : undefined}
+      >
         {VALID_TABS.map((tabKey) => {
           const selected = activeTab === tabKey;
           return (
@@ -456,17 +462,21 @@ export const ProjectDetailPage: React.FC = () => {
               aria-selected={selected}
               data-testid={`project-tab-${tabKey}`}
               onClick={() => handleTabChange(tabKey)}
-              className={`px-4 sm:px-5 py-3 text-sm whitespace-nowrap border-b-2 transition-colors ${
+              className={`shrink-0 focus-visible:outline-offset-[-3px] px-4 sm:px-5 py-3 text-sm whitespace-nowrap border-b-2 transition-colors ${
                 selected
                   ? 'border-b-[#0f62fe] text-[#161616] font-semibold bg-white'
                   : 'border-b-transparent text-[#525252] hover:text-[#161616] hover:bg-[#f4f4f4]'
               }`}
             >
-              {TAB_LABELS[tabKey]}
+              {translate(locale, `projectScroll.tab.${tabKey}`)}
             </button>
           );
         })}
       </div>
+
+      {tabs.hint && (
+        <p lang={locale} id="project-scroll-hint" className="text-xs text-[#525252]">{tabs.hint}</p>
+      )}
 
       {/* Tab Content (keyed by sessionEpoch:projectId so user/project switches reset all local state cleanly) */}
       <div>
