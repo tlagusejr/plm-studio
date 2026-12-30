@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
-import { formatPercent, PROJECT_STATUS_LABELS, ROLE_LABELS, STAGE_SHORT } from '../../../api/labels';
+import { formatPercent, PROJECT_STATUS_LABELS, ROLE_LABELS } from '../../../api/labels';
 import type { Project, ProjectMemberInput, ProjectRole, ProjectStatus } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { ProjectStageBadge } from '../common/ProjectStageBadge';
 import { useProjectSave } from '../common/useProjectSave';
 
 export const ProjectsPage: React.FC = () => {
@@ -234,11 +235,7 @@ export const ProjectsPage: React.FC = () => {
                     />
                   </td>
                   <td className="py-3 px-4">
-                    {p.currentStage ? (
-                      <StatusBadge tone="neutral" label={`${STAGE_SHORT[p.currentStage]} (${p.currentStage})`} />
-                    ) : (
-                      <span className="text-xs text-[#525252]">—</span>
-                    )}
+                    <ProjectStageBadge stage={p.currentStage} />
                   </td>
                   <td className="py-3 px-4 font-mono-num">{formatPercent(p.progress)}</td>
                   <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">
