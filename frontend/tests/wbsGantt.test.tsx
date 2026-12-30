@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
@@ -63,9 +63,7 @@ const TASKS: Task[] = [
 ];
 
 describe('WBS tree & read-only Gantt 1:1 row alignment and rollup', () => {
-  it('renders identical row order & 44px row heights in tree and Gantt, updating 1:1 on collapse/expand', async () => {
-    const user = userEvent.setup();
-
+  async function renderTree() {
     stubFetch(
       ({ url }) => {
         if (url.endsWith('/api/v1/projects')) return jsonResponse({ items: [PROJECT] });
@@ -96,6 +94,171 @@ describe('WBS tree & read-only Gantt 1:1 row alignment and rollup', () => {
     );
 
     await screen.findByTestId('wbs-tree-row-t-root');
+  }
+
+  it('reveals only the focused tab and tracks independent timeline edges', async () => {
+    await renderTree();
+    const strip = screen.getByRole('tablist');
+    const last = screen.getByTestId('project-tab-tickets');
+    const first = screen.getByTestId('project-tab-overview');
+    const timeline = screen.getByTestId('gantt-scroll-container');
+    for (const element of [strip, timeline]) {
+      Object.defineProperties(element, {
+        clientWidth: { value: 200, configurable: true },
+        scrollWidth: { value: 520 },
+      });
+    }
+    strip.getBoundingClientRect = () => new DOMRect(20, 0, 200, 44);
+    last.getBoundingClientRect = () => new DOMRect(190, 0, 106, 44);
+    first.getBoundingClientRect = () => new DOMRect(-23, 0, 70, 44);
+    fireEvent.focus(last);
+    expect(strip.scrollLeft).toBe(76);
+    fireEvent.focus(first);
+    expect(strip.scrollLeft).toBe(33);
+    expect(screen.getByTestId('project-tab-wbs')).toHaveAttribute('aria-selected', 'true');
+
+    const hint = () => screen.getByTestId('gantt-scroll-hint');
+    fireEvent.scroll(timeline);
+    expect(timeline.tabIndex).toBe(0);
+    expect(hint()).toHaveTextContent('오른쪽');
+    expect(hint()).not.toHaveTextContent('왼쪽');
+    fireEvent.keyDown(timeline, { key: 'ArrowRight' });
+    expect(timeline.scrollLeft).toBeGreaterThan(0);
+    expect(hint()).toHaveTextContent('양쪽');
+    fireEvent.keyDown(timeline, { key: 'End' });
+    expect(timeline.scrollLeft).toBe(320);
+    expect(hint()).toHaveTextContent('왼쪽');
+    fireEvent.keyDown(timeline, { key: 'Home' });
+    expect(timeline.scrollLeft).toBe(0);
+    expect(strip.scrollLeft).toBe(33);
+    Object.defineProperty(timeline, 'clientWidth', { value: 520 });
+    fireEvent.scroll(timeline);
+    expect(screen.queryByTestId('gantt-scroll-hint')).toBeNull();
+    expect(timeline).not.toHaveAttribute('tabindex');
+  });
+
+  function trackSizes() {
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private notify: () => void) {}
+      observe(element: Element) { observers.set(element, this.notify); }
+      disconnect() {
+        for (const [element, notify] of observers) if (notify === this.notify) observers.delete(element);
+      }
+    });
+    return observers;
+  }
+
+  it('updates overflow when only a trailing label changes size and observes replacement rows', async () => {
+    const observers = trackSizes();
+    try {
+      await renderTree();
+      const timeline = screen.getByTestId('gantt-scroll-container');
+      const label = () => screen.getByTestId('gantt-row-t-child-2').querySelector('span')!;
+      let width = 500;
+      Object.defineProperties(timeline, {
+        clientWidth: { value: 500 },
+        scrollWidth: { get: () => width },
+      });
+      fireEvent.scroll(timeline);
+      const previous = label();
+      width = 540;
+      act(() => observers.get(previous)?.());
+      expect(timeline).toHaveAttribute('tabindex', '0');
+      expect(screen.getByTestId('gantt-scroll-hint')).toHaveTextContent('오른쪽');
+      timeline.scrollLeft = 40;
+      fireEvent.scroll(timeline);
+      expect(screen.getByTestId('gantt-scroll-hint')).toHaveTextContent('왼쪽');
+      width = 580;
+      act(() => observers.get(previous)?.());
+      expect(screen.getByTestId('gantt-scroll-hint')).toHaveTextContent('양쪽');
+      expect(timeline.scrollLeft).toBe(40);
+
+      const toggle = screen.getByTestId('wbs-toggle-t-root');
+      fireEvent.click(toggle);
+      expect(observers.has(previous)).toBe(false);
+      fireEvent.click(toggle);
+      expect(label()).not.toBe(previous);
+      width = 500;
+      act(() => observers.get(label())?.());
+      expect(screen.queryByTestId('gantt-scroll-hint')).toBeNull();
+      expect(timeline).not.toHaveAttribute('tabindex');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('marks localized controls and descriptions without changing the Korean header or tree', async () => {
+    await renderTree();
+    const strip = screen.getByRole('tablist');
+    const timeline = screen.getByTestId('gantt-scroll-container');
+    for (const el of [strip, timeline]) {
+      Object.defineProperties(el, { clientWidth: { value: 200 }, scrollWidth: { value: 400 } });
+      fireEvent.scroll(el);
+    }
+    try {
+      for (const locale of ['en', 'ko']) {
+        fireEvent.click(screen.getByTestId(`lang-toggle-${locale}`));
+        const english = locale === 'en';
+        expect(strip).toHaveAccessibleName(english ? 'Project tabs' : '프로젝트 하위 탭');
+        expect(timeline).toHaveAccessibleName(english ? 'Read-only Gantt timeline' : '읽기 전용 간트 타임라인');
+        expect(screen.getByTestId('project-tab-wbs')).toHaveAccessibleName(english ? 'WBS · Gantt' : 'WBS · 간트');
+        for (const el of [strip, timeline]) {
+          expect(el).toHaveAttribute('lang', locale);
+          const hint = document.getElementById(el.getAttribute('aria-describedby')!);
+          expect(hint).toHaveAttribute('lang', locale);
+          expect(hint).toHaveTextContent(english ? 'Scroll right' : '오른쪽');
+        }
+        for (const id of ['project-header-version', 'wbs-tree-pane']) {
+          expect(screen.getByTestId(id).closest('[lang]')).toHaveAttribute('lang', 'ko');
+        }
+      }
+    } finally {
+      fireEvent.click(screen.getByTestId('lang-toggle-ko'));
+    }
+  });
+
+  it('rechecks focus on resize without undoing a swipe, and removes cues when content fits', async () => {
+    const observers = trackSizes();
+    try {
+      await renderTree();
+      const strip = screen.getByRole('tablist');
+      const last = screen.getByTestId('project-tab-tickets');
+      const timeline = screen.getByTestId('gantt-scroll-container');
+      let width = 500;
+      for (const el of [strip, timeline]) {
+        Object.defineProperties(el, {
+          clientWidth: { get: () => width },
+          scrollWidth: { value: 500 },
+        });
+      }
+      last.getBoundingClientRect = () => new DOMRect(380 - strip.scrollLeft, 0, 120, 44);
+      act(() => last.focus());
+      expect(strip.scrollLeft).toBe(0);
+      width = 180;
+      act(() => {
+        observers.get(last)!();
+        observers.get(timeline)!();
+      });
+      expect(strip.scrollLeft).toBe(320);
+      expect(timeline).toHaveAttribute('tabindex', '0');
+      strip.scrollLeft = 0;
+      fireEvent.scroll(strip);
+      expect(strip.scrollLeft).toBe(0);
+      expect(last).toHaveFocus();
+      width = 500;
+      act(() => observers.get(timeline.firstElementChild!)!());
+      expect(screen.queryByTestId('gantt-scroll-hint')).toBeNull();
+      expect(timeline).not.toHaveAttribute('tabindex');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('renders identical row order & 44px row heights in tree and Gantt, updating 1:1 on collapse/expand', async () => {
+    const user = userEvent.setup();
+
+    await renderTree();
 
     // Weighted rollup display (25.00%)
     expect(screen.getByTestId('wbs-project-progress')).toHaveTextContent('25.00%');
