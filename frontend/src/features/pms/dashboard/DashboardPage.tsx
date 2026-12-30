@@ -6,11 +6,11 @@ import {
   formatPercent,
   PROJECT_STATUS_LABELS,
   ROLE_LABELS,
-  STAGE_SHORT,
 } from '../../../api/labels';
 import type { Dashboard } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { ProjectStageBadge } from '../common/ProjectStageBadge';
 
 export const DashboardPage: React.FC = () => {
   const { currentUser, sessionEpoch, getRequestContext } = useSession();
@@ -238,11 +238,7 @@ export const DashboardPage: React.FC = () => {
                           />
                         </td>
                         <td className="py-3 px-4">
-                          {p.currentStage ? (
-                            <StatusBadge tone="neutral" label={`${STAGE_SHORT[p.currentStage]} (${p.currentStage})`} />
-                          ) : (
-                            <span className="text-xs text-[#525252]">—</span>
-                          )}
+                          <ProjectStageBadge stage={p.currentStage} />
                         </td>
                         <td className="py-3 px-4 font-mono-num whitespace-nowrap">
                           <div className="flex items-center gap-2">
