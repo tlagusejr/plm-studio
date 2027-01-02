@@ -6,9 +6,14 @@ import type { Member, Project, ProjectRole, Violation } from '../../../api/types
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { LoadFailed } from '../common/readNotices';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
+import { RESTRICTED_ITEMS_TEXT } from '../gates/GatePdmTargets';
 import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
+
+/** 감사 기록 표에 그리는 최대 행 수. */
+const AUDIT_ROWS = 50;
 
 interface OverviewTabProps {
   project: Project;
@@ -118,22 +123,34 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     setActionError(null);
   }, [sessionEpoch]);
 
-  // 읽지 못하면 오류를 띄우지 않고 마지막 기록을 남긴다.
-  const { data: trace, loading: loadingTrace } = useProjectQuery({
+  // 둘을 따로 읽어 한쪽의 실패가 다른 쪽을 가리지 않게 한다.
+  // 잠시 다시 읽지 못하면 오류를 띄우지 않고 마지막 기록을 남긴다. 한 번도 읽지 못했거나 거절됐을 때만 그 자리에서 알린다.
+  const reloadKey = `${project.projectVersion}:${reloadToken}`;
+  // Never silently overwrite editable snapshot projectVersion from auxiliary GETs!
+  const onLoaded = (res: { projectVersion: number }) => {
+    if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
+  };
+  const auditQuery = useProjectQuery({
     projectId: project.id,
-    targetId: 'trace',
-    reloadKey: `${project.projectVersion}:${reloadToken}`,
-    load: async (ctx) => {
-      const [audit, link] = await Promise.all([plmApi.listAudit(project.id, ctx), plmApi.listLinks(project.id, ctx)]);
-      return { audits: audit.items, links: link.items, projectVersion: Math.max(audit.projectVersion, link.projectVersion) };
-    },
-    onLoaded: (res) => {
-      // Never silently overwrite editable snapshot projectVersion from auxiliary GETs!
-      if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
-    },
+    targetId: 'audit',
+    reloadKey,
+    dropDenied: true,
+    load: (ctx) => plmApi.listAudit(project.id, ctx),
+    onLoaded,
   });
-  const audits = trace?.audits ?? [];
-  const links = trace?.links ?? [];
+  const linkQuery = useProjectQuery({
+    projectId: project.id,
+    targetId: 'links',
+    reloadKey,
+    dropDenied: true,
+    load: (ctx) => plmApi.listLinks(project.id, ctx),
+    onLoaded,
+  });
+  const auditRef = useRef<HTMLElement>(null);
+  const loadingAudit = auditQuery.loading;
+  const auditFailed = auditQuery.status === 'error' && auditQuery.data === null;
+  const audits = auditQuery.data?.items ?? [];
+  const auditsRestricted = auditQuery.data?.hasRestrictedItems ?? false;
 
   const handleSaveMeta = (e: React.FormEvent) => {
     e.preventDefault();
@@ -458,20 +475,33 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       </div>
 
       {/* PDM Link Card */}
-      <PdmLinkCard links={links} loading={loadingTrace} />
+      <PdmLinkCard
+        links={linkQuery.data?.items ?? []}
+        loading={linkQuery.loading}
+        failed={linkQuery.status === 'error' && linkQuery.data === null}
+        error={linkQuery.error}
+        onRetry={linkQuery.reload}
+      />
 
       {/* Audit Log */}
-      <section className="border border-carbon-hairline bg-carbon-canvas" aria-label="최근 감사 로그">
+      <section ref={auditRef} tabIndex={-1} className="border border-carbon-hairline bg-carbon-canvas" aria-label="최근 감사 로그">
         <div className="px-5 py-3.5 bg-carbon-surface-1 border-b border-carbon-hairline flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-carbon-ink">최근 감사 기록 ({audits.length})</h2>
+          <h2 className="text-sm font-semibold text-carbon-ink">최근 감사 기록{auditQuery.data && ` (${audits.length})`}</h2>
           <span className="text-xs text-carbon-ink-muted">최신순 최대 200건</span>
         </div>
 
-        {loadingTrace ? (
+        <LoadFailed
+          title="감사 기록을 불러오지 못했습니다."
+          show={auditFailed}
+          error={auditQuery.error}
+          onRetry={auditQuery.reload}
+          onDone={() => auditRef.current?.focus()}
+        />
+        {loadingAudit ? (
           <div className="p-4">
             <LoadingState label="감사 기록을 불러오는 중입니다..." />
           </div>
-        ) : audits.length === 0 ? (
+        ) : auditFailed || (audits.length === 0 && auditsRestricted) ? null : audits.length === 0 ? (
           <div className="p-4">
             <EmptyState title="감사 기록이 없습니다." />
           </div>
@@ -489,7 +519,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {audits.slice(0, 50).map((a) => (
+                {audits.slice(0, AUDIT_ROWS).map((a) => (
                   <tr key={a.id} className="border-b border-carbon-hairline hover:bg-carbon-hover">
                     <td className="py-2 px-3 font-mono-num whitespace-nowrap text-carbon-ink-muted">
                       {formatUtcDateTime(a.occurredAt)}
@@ -512,6 +542,16 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               </tbody>
             </table>
           </TableScroll>
+        )}
+        {!loadingAudit && (audits.length > AUDIT_ROWS || auditsRestricted) && (
+          <div className="px-5 py-3 space-y-1 text-xs text-carbon-ink-muted">
+            {audits.length > AUDIT_ROWS && (
+              <p>
+                {audits.length}건 중 최근 {AUDIT_ROWS}건
+              </p>
+            )}
+            {auditsRestricted && <p>{RESTRICTED_ITEMS_TEXT}</p>}
+          </div>
         )}
       </section>
 

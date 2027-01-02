@@ -57,9 +57,13 @@ class CoreRevision(
     val sequenceNo: Int,
     @Column(name = "created_by", nullable = false, length = 36, updatable = false)
     val createdBy: String,
-    @Column(name = "note", length = 1000, updatable = false)
-    val note: String?,
+    note: String?,
 ) : VersionedEntity() {
+    /** 작성 중일 때만 [writeNote]로 바꾼다. */
+    @Column(name = "note", length = 1000)
+    var note: String? = note
+        protected set
+
     @Column(name = "owner_module", nullable = false, length = 32, updatable = false)
     val ownerModule: String = owner.module
 
@@ -92,6 +96,11 @@ class CoreRevision(
     internal fun moveTo(target: LifecycleState) {
         check(lifecycleState.canMoveTo(target)) { "$lifecycleState 에서 $target (으)로 전이할 수 없습니다." }
         lifecycleState = target
+    }
+
+    internal fun writeNote(value: String) {
+        check(lifecycleState == LifecycleState.IN_WORK) { "$lifecycleState 리비전의 메모는 바꿀 수 없습니다." }
+        note = value
     }
 
     @PostLoad

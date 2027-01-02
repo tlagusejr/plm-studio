@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { adminApi } from '../../src/api/admin';
 import { authApi } from '../../src/api/auth';
+import { ApiError } from '../../src/api/client';
 import { renderApp } from '../lateWriteHarness';
 import { adminUser, FakeAdminServer } from './adminHarness';
 
@@ -96,6 +97,56 @@ it('닫은 초기화 창의 늦은 응답이 다시 연 창을 닫거나 결과�
   await user.click(field('admin-user-reset-password-kim'));
   await act(async () => finish());
   expect(field('admin-reset-password-input')).toHaveValue('');
+  expect(notice()).toBeEmptyDOMElement();
+});
+
+/** kim의 비밀번호를 초기화하는 요청을 보내고 답이 오기 전에 창을 닫는다. */
+async function resetAndClose() {
+  const opened = await open();
+  const { user } = opened;
+  let answer!: { ok: () => void; fail: (error: Error) => void };
+  const pending = new Promise<void>((resolve, reject) => { answer = { ok: resolve, fail: reject }; });
+  vi.spyOn(authApi, 'resetUserPassword').mockReturnValueOnce(pending);
+  await user.click(field('admin-user-reset-password-kim'));
+  const value = secret();
+  await user.type(field('admin-reset-password-input'), value);
+  await user.type(field('admin-reset-password-confirm'), value);
+  await user.click(field('admin-reset-password-submit'));
+  await user.keyboard('{Escape}');
+  expect(screen.queryByTestId('admin-password-reset-modal')).not.toBeInTheDocument();
+  return { ...opened, value, ok: () => act(async () => answer.ok()), fail: (error: Error) => act(async () => answer.fail(error)) };
+}
+
+it('초기화 창을 먼저 닫아도 거절되면 알린다', async () => {
+  const { fail } = await resetAndClose();
+  await fail(new ApiError(400, { code: 'INVALID_INPUT', message: '비밀번호 규칙에 맞지 않습니다.', traceId: '', violations: [] }));
+  expect(screen.getByRole('alert')).toHaveTextContent('비밀번호 규칙에 맞지 않습니다.');
+  expect(notice()).toBeEmptyDOMElement();
+});
+
+it('초기화 창을 먼저 닫아도 성공하면 대상과 함께 알리고 비밀번호는 보이지 않는다', async () => {
+  const { ok, value } = await resetAndClose();
+  await ok();
+  expect(notice()).toHaveTextContent(/kim.*비밀번호를 초기화했습니다/);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(document.body.textContent?.includes(value)).toBe(false);
+});
+
+it('늦게 성공한 초기화는 다시 연 창을 닫은 뒤에 알린다', async () => {
+  const { user, ok } = await resetAndClose();
+  await user.click(field('admin-user-reset-password-kim'));
+  await ok();
+  expect(field('admin-password-reset-modal')).toBeInTheDocument();
+  expect(notice()).toBeEmptyDOMElement();
+  await user.keyboard('{Escape}');
+  expect(notice()).toHaveTextContent(/kim.*비밀번호를 초기화했습니다/);
+});
+
+it('다른 관리자로 바꾼 뒤에는 이전 초기화의 결과를 알리지 않는다', async () => {
+  const { user, ok } = await resetAndClose();
+  await user.selectOptions(field('demo-user-select'), 'admin2');
+  await screen.findByRole('region', { name: '사용자 표' });
+  await ok();
   expect(notice()).toBeEmptyDOMElement();
 });
 

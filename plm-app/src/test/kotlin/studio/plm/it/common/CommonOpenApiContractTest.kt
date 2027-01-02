@@ -341,11 +341,7 @@ class CommonOpenApiContractTest @Autowired constructor(
 
     private fun verifyAccessAndErrors(doc: JsonNode) {
         val schemes = doc.at("/components/securitySchemes")
-        assertThat(schemes["session"]["name"].asText()).isEqualTo(AuthCookieSupport.SESSION_COOKIE)
-        assertThat(schemes["session"]["in"].asText()).isEqualTo("cookie")
-        assertThat(schemes["csrf"]["name"].asText()).isEqualTo(AuthCookieSupport.CSRF_HEADER)
-        assertThat(schemes["csrf"]["in"].asText()).isEqualTo("header")
-        assertThat(schemes["demoUser"].resolve(doc)["name"].asText()).isEqualTo(ActorInterceptor.DEMO_USER_HEADER)
+        ApiAccessContract.verifySchemes(schemes, schemes["demoUser"].resolve(doc))
         val errors = mapOf(
             "400" to "InvalidInput", "401" to "Unauthenticated", "403" to "Forbidden",
             "404" to "NotFound", "409" to "Conflict", "500" to "InternalError",
@@ -361,13 +357,12 @@ class CommonOpenApiContractTest @Autowired constructor(
                 else -> "USER"
             }
             assertThat(op["x-access"].asText()).describedAs(route).isEqualTo(access)
-            val session = if (method == "get") setOf("session") else setOf("session", "csrf")
             val security = when (access) {
                 "PUBLIC" -> emptySet()
-                "SESSION_OPTIONAL" -> setOf(emptySet(), session)
-                else -> setOf(session, setOf("demoUser"))
+                "SESSION_OPTIONAL" -> setOf(emptySet(), ApiAccessContract.session(method))
+                else -> ApiAccessContract.protected(method)
             }
-            assertThat((op["security"] ?: doc["security"]).map { it.keys() }.toSet()).describedAs(route).isEqualTo(security)
+            assertThat(ApiAccessContract.securityOf(doc, op)).describedAs(route).isEqualTo(security)
             val expected = buildSet {
                 add("500")
                 if (path != "/auth/mode") add("401")

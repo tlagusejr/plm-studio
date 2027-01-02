@@ -11,7 +11,7 @@ Wave 1이 정하고 A·B·C·D가 같은 동결 커밋에서 구현한다. 이 �
 | 고정한 SQL의 기준 커밋 | [migration-baselines.json](migration-baselines.json) | `tools/gates/migration_gate.py` |
 | 결과 하한·고정 테스트·필수 사례 | [results-baseline.json](results-baseline.json), [frozen-tests.json](frozen-tests.json), [required-cases.json](required-cases.json) | `tools/gates/verify_results.py` |
 
-SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C·D는 Wave 1 동결(`3914186`)을 등록한 커밋에서 나눴고, 이어서 통합본 `490547f`(16개), PDF 첨부 `f488b06`(17개), ECR 분리 `8f974ba`(19개), `V202612230018`~`0020`을 담은 `f8c5104`(22개), `V202612230021`~`0022`를 담은 `9a5c752`(24개), `V202612230023`을 담은 `3f3193e`(25개)를 등록했다. 이후 1단계 로그인 인증 `V202612230024`를 담은 `01a6157`(26개)과 2단계 공통 코드·시스템 설정 `V202612230025`~`0026`을 담은 `c3268d4`(28개)를 등록했다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
+SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C·D는 Wave 1 동결(`3914186`)을 등록한 커밋에서 나눴고, 이어서 통합본 `490547f`(16개), PDF 첨부 `f488b06`(17개), ECR 분리 `8f974ba`(19개), `V202612230018`~`0020`을 담은 `f8c5104`(22개), `V202612230021`~`0022`를 담은 `9a5c752`(24개), `V202612230023`을 담은 `3f3193e`(25개)를 등록했다. 이후 1단계 로그인 인증 `V202612230024`를 담은 `01a6157`(26개)과 2단계 공통 코드·시스템 설정 `V202612230025`~`0026`을 담은 `c3268d4`(28개), v1.2.0부터 쓰인 `V202612230027`~`0029`를 담은 v1.3.0 병합 커밋 `9c05338`(31개)을 등록했다. 계약을 바꿔야 하면 각자 고치지 말고 조정자에게 요청한다.
 
 ## 1. 파일 경계
 
@@ -161,7 +161,7 @@ class PartService(private val access: PdmAccess, private val parts: PartReposito
 
 - `lockForWrite`보다 먼저 같은 트랜잭션에서 SELECT하지 않는다. 범위를 추론하려고 미리 읽었다면 잠근 뒤 다시 확인한다.
 - `authorize` 안에서는 404와 403만 던진다. 400·409 업무 검사는 그 뒤에 한다.
-- `finishWrite`는 마지막에 정확히 한 번 부른다. 빠뜨리면 커밋 직전에, 두 번 부르면 그 자리에서 `IllegalStateException`이 나고 상태·감사·통지·버전이 모두 롤백된다. 바뀐 값이 없는 성공도 예외가 아니다.
+- `finishWrite`는 마지막에 정확히 한 번 부른다. 빠뜨리면 커밋 직전에, 두 번 부르면 그 자리에서 `IllegalStateException`이 나고 상태·감사·통지·버전이 모두 롤백된다. 바뀐 값이 없는 성공도 예외가 아니다. 다만 역할이 그대로인 멤버 저장과 값이 그대로인 소유자 변경 규칙 저장은 감사를 남기지 않는다.
 - 컨트롤러는 `actor: Actor`, `expected: ExpectedVersion` 파라미터를 받는다. 오류는 `PlmException`으로 던진다.
 - 읽기는 항상 `requireRead`를 먼저 부른다. 역조회·diff·감사·다운로드도 같다.
 
@@ -215,6 +215,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 하위 BOM의 루트 개정과 자품목 개정이 다르면 `COMPONENT_MISMATCH`다. DB의 복합 FK도 막는다.
 - 순환은 개정이 아니라 **품목** 기준으로 막는다. 라인의 하위 트리에 루트 품목이 있거나, 루트 품목의 모든 상위 품목(역조회) 안에 자품목이 있으면 `BOM_CYCLE`이다. 공유 하위 조립품은 허용한다. 각 BOM의 최신 개정과 발행된 개정, 그리고 이들이나 저장하려는 라인이 하위 BOM으로 고정한 개정의 라인만 본다. 고정되지 않은 채 대체된 미발행 개정은 보지 않는다. 하위 BOM을 고정한 라인은 그 아래 한 경로에 같은 품목이 되풀이돼도 `BOM_CYCLE`이다. PUT에 담긴 모든 라인을 보므로 바꾸지 않은 라인도 같다.
 - `BOM_UPDATED` 감사의 전후 값은 라인 수와 바뀐 라인의 바뀐 값이다. 감사 열은 1,000자이므로 다 담지 못하면 ` 외 N건`으로 남은 라인 수를 적는다.
+- `PART_UPDATED` 감사의 전후 값은 이름·단위·설명이다. 설명이 700자를 넘으면 바뀐 곳이 보이는 부분만 적는다.
 - 다른 BOM이 하위로 고정한 개정의 루트 개정을 바꾸면 409 `REFERENCE_IN_USE`다. FK 오류가 500으로 새지 않게 먼저 검사한다.
 - 다른 범위의 자품목은 쓸 수 없다. 일반 생성의 `usage=MBOM` 요청은 400이다. EBOM의 하위로 MBOM을 고정하면 400 `COMPONENT_MISMATCH`다.
 - 전개는 요청당 5,000개까지다. 넘으면 일부만 돌려주지 않고 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`로 거절한다. 트리는 노드 수를 세고 `field=tree`다. 역조회는 전개하며 방문한 단계 수를 세고 `field=where-used`다. 여러 경로가 공유하는 하위 쪽 단계는 한 번만 세므로 응답의 경로 수나 `steps` 총합과는 다르다.
@@ -223,7 +224,8 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 **B**: `pdm_document`(범위 내 번호 유일), `pdm_document_checkout`(PK `document_id`), 파일 메타는 core의 파일 메타를 쓴다. `pdm_eco`(범위 내 번호 유일), `pdm_eco_item`(UNIQUE `eco_id, entity_type, entity_id`), `pdm_ecn`(UNIQUE `eco_id`). `pdm_eco_item`은 A의 테이블이 아니라 `core_revision`만 FK로 참조한다.
 
-- 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
+- 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만들고, 첫 체크인은 그 개정에 파일을 붙인다.
+- 체크인 메모는 파일이 들어간 개정의 `note`에 남는다. 첫 체크인에서 개정에 이미 메모가 있으면 그 메모 뒤에 줄을 바꿔 덧붙이고, 둘이 같으면 한 번만 적는다. 체크인 메모가 없으면 개정 메모를 그대로 둔다. 합친 길이가 1,000자를 넘으면 파일을 저장하기 전에 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`(`field=note`)로 거절한다.
 - 로컬 저장소는 `PdmVaultProperties`만 쓴다. 기존대로 local·test에서만 켤 수 있고 prod에서는 금지한다.
 - 별도 공유 저장소는 기본 비활성이다. 로컬을 끄고 `plm.pdm.volume.provider=shared`, 전용 마운트 루트와 운영자가 준비한 식별자를 모두 지정한다. prod(자동 포함 mysql)와 실제 MySQL에서만 운영한다. 격리 시험은 test 단독과 `isolated-test=true`, 전용 임시 볼륨이 필요하다. [운영 조건과 대조 절차](../guide/operations.md#shared-volume)를 따른다. 동기화한 새 원본만 덮어쓰기 없이 원자적으로 게시한다. DB 롤백이 확정된 경우에만 해당 요청의 게시본을 정리하고 결과가 불명확하면 보존한다.
 - 두 저장소가 모두 꺼져 있으면 문서 쓰기와 다운로드, 첨부 연결과 본문 조회는 404다. 첨부 목록과 해제는 가능하다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다. 다운로드는 저장 파일을 한 번 열어 길이와 해시를 확인한 뒤 스트림으로 보내고, 기록한 해시와 다르면 보내지 않고 500이다. 보내던 중에 파일을 읽지 못하면 오류를 덧붙이지 않고 연결을 끊는다.
@@ -236,6 +238,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
   - `BomLineView`의 `childBomRevisionLabel`·`childBomIteration`은 고정한 하위 BOM 개정의 이름과 반복 번호다. 저장 형식 1에 그대로 더했다. 하위 BOM을 고정하지 않은 행과 그 전에 저장된 근거에는 `null`로 보내지 않고 필드를 뺀다. 하위 BOM이 있는데 두 필드가 없으면 예전 근거다.
   - 저장된 근거는 고치지 않으므로 응답에 필드를 더할 때는 옛 근거를 읽을 수 있게 기본값을 두고, 의미를 바꾸거나 필드 또는 enum 값을 빼거나 이름을 바꿀 때는 형식 번호를 올려 옛 번호도 계속 읽는다.
   - `GET …/ecos/{ecoId}/approvals/{approvalId}/impact`로 읽는다. 다른 ECO나 다른 범위의 결재는 404이고, 이 기능 전에 상신한 결재는 200에 `impact: null`이다.
+- `PDM_ECO_PUT`·`PDM_ECR_PUT` 감사의 전후 값은 제목·사유·대상 수와 대상 목록(`PART:P-100(A.1->B.1)`, BOM은 `EBOM`·`MBOM`)이다. 사유가 300자를 넘으면 바뀐 곳이 보이는 부분만 적는다. 대상은 바뀐 것부터 적고, 다 담지 못하면 ` 외 N건`으로 남은 대상 수를 적는다.
 - ECN 번호는 `ECN-<ECO 번호>`다. ECO 번호는 이 접두사를 더해도 64자를 넘지 않도록 60자까지 받는다.
 
 **ECR/ECO 분리(3-A)**: ECR은 "왜 바꾸는가", ECO는 "어떻게 바꾸고 발행하는가"다. `pdm_ecr`(`V202612230016`, UNIQUE `scope_id, number`와 `eco_id`)과 `pdm_ecr_item`(`V202612230017`, UNIQUE `ecr_id, entity_type, entity_id`)이 저장한다. `pdm_ecr_item`은 `core_revision`만 FK로 참조한다.
@@ -245,7 +248,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 결재는 공통 결재 엔진을 그대로 쓴다(`subjectRef.entityType=ECR`). **ECR 승인은 개정의 동결·발행과 ECN 생성을 하지 않는다.** 잠금 순서는 `pdm_scope → pdm_ecr → core_approval_request → core_approval_step`이다.
 - 승인된 ECR에서 `POST …/ecrs/{ecrId}/eco`로 ECO를 **한 건만** 만든다. 편집 역할이면 누구나 만들고 만든 사람이 ECO 소유자다. 제목·사유를 복사한 대상 없는 DRAFT이며 새 개정은 자동으로 만들지 않는다. 생성·연결·두 감사 기록·scopeVersion 1 증가가 한 트랜잭션이다. 낡은 버전은 `STALE_VERSION`, 최신 버전의 재연결은 `INVALID_TRANSITION`, 번호 중복은 `DUPLICATE`이며 전체가 롤백된다.
 - ECO 응답의 `ecrId`는 ECR 없이 만든 ECO에서 null이다. ECO 직접 생성은 그대로이며, ECO의 상태는 ECR의 상태를 바꾸지 않는다. ECR 응답의 `ecoStatus`는 연결 ECO의 현재 상태다.
-- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`). 상신·승인·반려·회수의 전후 값은 `상태 draftRevision=N`이다(#40 이전의 상신·승인 기록에는 상태만 있다). 상신 뒤 반려되어 내용을 고치면 처음 상신한 내용은 남지 않는다.
+- 감사: `PDM_ECR_CREATED`·`PUT`·`SUBMITTED`·`APPROVED`·`REJECTED`·`WITHDRAWN`·`ECO_LINKED`(접두사 `PDM_ECR_`). 상신·승인·반려·회수의 전후 값은 `상태 draftRevision=N`이다(#40 이전의 상신·승인 기록에는 상태만 있다). 상신 뒤 반려되어 내용을 고치면 처음 상신한 내용은 저장 감사의 전 값에 적힌 만큼만 남는다.
 
 **품목 PDF·STEP 첨부(3-A, STEP은 #30)**: `pdm_part_attachment`(`V202612230015`, UNIQUE `part_revision_id, document_id`)는 `pdm_part_revision`, `pdm_document`, `core_revision`, `core_file_meta`를 FK로 참조한다. 파일을 새로 올리지 않고 Vault 문서의 개정·파일·SHA-256을 고정한다.
 
@@ -300,7 +303,7 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 - 위치는 `pdm/src/main/resources/db/migration/pdm`, 이름은 `V20261223HHmm__소문자_이름.sql`이다. `R__`, `U__`, 콜백, Kotlin·Java 마이그레이션은 쓰지 않는다.
 - `migration-baselines.json`의 모든 커밋에 있던 SQL은 고치거나 지우거나 옮길 수 없다. 이 목록은 뒤에 추가만 한다.
-- 마지막 등록 커밋 `c3268d4`까지 SQL 28개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 모든 모듈을 통틀어 저장소의 가장 높은 버전(현재 `plm-core`의 `202612230029`; `c3268d4` 이후 미등록 `0027`~`0029` 포함 총 31개, 선택 적용용 `docs/pdm/optional/eco-cancel/V202612230030__pdm_eco_cancel.sql`은 기본 Flyway 경로 밖)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전까지 검사하므로, 등록하지 않은 구간을 고정하려면 그 SQL이 든 커밋을 `--base <SHA>`로 준다. CI의 `--base`에도 `c3268d4`까지 포함해 `0018`~`0026`의 수정을 막는다.
+- 마지막 등록 커밋 `9c05338`까지 SQL 31개를 고정했다. 항목의 `files`는 경로와 blob의 기록이고, 게이트는 `commit`의 트리와 비교한다. 새 SQL은 모든 모듈을 통틀어 저장소의 가장 높은 버전(현재 `plm-core`의 `202612230029`. 선택 적용용 `docs/pdm/optional/eco-cancel/V202612230030__pdm_eco_cancel.sql`은 기본 Flyway 경로 밖)보다 높아야 한다. 게이트는 등록한 커밋의 최고 버전까지 검사하므로, 등록하지 않은 구간을 고정하려면 그 SQL이 든 커밋을 `--base <SHA>`로 준다. CI의 `--base`에도 `9c05338`까지 포함해 `0018`~`0029`의 수정을 막는다.
 - Wave 2 구현 중의 담당별 검사: A `--allow-range 202612230001-202612230009`, B `--allow-range 202612230010-202612230019`.
 - `out-of-order=false`다. B 브랜치에서 만든 파일 H2(`.local/`)에 A의 낮은 버전을 나중에 적용할 수 없으므로, 병합 뒤에는 브랜치에서 쓰던 로컬 DB를 재사용하지 않는다.
 

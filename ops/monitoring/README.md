@@ -60,8 +60,9 @@ ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 <server-user>@<oracle-serve
   - HikariCP Connection Pool (Active / Idle / Pending / Max)
   - Slow Requests (`plm_http_slow_requests_total`)
   - Cache Hit Ratio
+  - Stale Version Conflicts (`plm_conflict_stale_total`)
 - Prometheus: `http://127.0.0.1:9090` (Targets에서 `plm-studio` 상태가 `UP`인지 확인)
-- 버전 충돌(409 `STALE_VERSION`) 횟수는 대시보드에 없습니다. Prometheus에서 `plm_conflict_stale_total`로 확인합니다([설명](../../docs/pdm/large-lists-and-conflicts.md)).
+- 버전 충돌(409 `STALE_VERSION`) 패널은 서버가 시작한 뒤의 누적 횟수를 작업별로 보여 줍니다. 충돌이 한 번도 없으면 비어 있습니다([설명](../../docs/pdm/large-lists-and-conflicts.md)).
 
 ## 5. 동작 확인 및 종료
 

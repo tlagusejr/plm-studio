@@ -737,6 +737,69 @@ describe('CAD comparison recovery after another change in the scope', () => {
 });
 
 describe('CAD list comparison in English', () => {
+  it('asks once per file whether a period separates thousands and sends nothing before the answer', async () => {
+    const server = install();
+    const { user } = await openModal();
+    await chooseFile(user, csv('Part Number;Quantity\nP-1;2\nP-2;1.000\nP-3;12.500\n'));
+    const question = await screen.findByRole('group', { name: '수량의 마침표가 소수점인지 천 단위 구분 기호인지 고르세요.' });
+    expect(question).toHaveTextContent('3행의 수량은 1.000입니다.');
+    const run = screen.getByTestId('cad-compare-run');
+    expect(run).toBeDisabled();
+    for (const radio of within(question).getAllByRole('radio')) expect(radio).not.toBeChecked();
+    expect(server.sent()).toHaveLength(0);
+
+    await user.click(within(question).getByRole('radio', { name: '천 단위 구분 기호 (1.000은 1000)' }));
+    expect(server.sent()).toHaveLength(0);
+    await user.click(run);
+    await waitFor(() => expect(server.sent()).toHaveLength(1));
+    const quantities = (index: number) => (server.sent()[index].body as { rows: { quantity: string }[] }).rows.map((row) => row.quantity);
+    expect(quantities(0)).toEqual(['2', '1000', '12500']);
+
+    // 답을 바꾸면 이전 결과를 버리고, 사용자가 비교를 다시 눌러야 보낸다.
+    await screen.findByTestId('cad-compare-result');
+    await user.click(within(question).getByRole('radio', { name: '소수점 (1.000은 1)' }));
+    expect(screen.queryByTestId('cad-compare-result')).not.toBeInTheDocument();
+    await settle();
+    expect(server.sent()).toHaveLength(1);
+    await user.click(run);
+    await waitFor(() => expect(server.sent()).toHaveLength(2));
+    expect(quantities(1)).toEqual(['2', '1.000', '12.500']);
+
+    // 다른 파일에서는 앞의 답을 쓰지 않고 다시 묻는다.
+    await chooseFile(user, csv('Part Number;Quantity\nP-1;3.000\n', 'next.csv'));
+    await waitFor(() => expect(screen.getByTestId('cad-compare-period')).toHaveTextContent('2행의 수량은 3.000입니다.'));
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
+    expect(screen.getByTestId('cad-compare-run')).toBeDisabled();
+    expect(server.sent()).toHaveLength(2);
+  });
+
+  it.each([
+    ['another quantity proves a decimal point', 'Part Number;Quantity\nP-1;1.000\nP-2;2.5\n'],
+    ['commas separate the columns', 'Part Number,Quantity\nP-1,1.000\nP-2,3\n'],
+  ])('does not ask when %s', async (_name, text) => {
+    const server = install();
+    const { user } = await openModal();
+    await chooseFile(user, csv(text));
+    await user.click(await screen.findByTestId('cad-compare-run'));
+    await waitFor(() => expect(server.sent()).toHaveLength(1));
+    expect(screen.queryByTestId('cad-compare-period')).not.toBeInTheDocument();
+    expect((server.sent()[0].body as { rows: { quantity: string }[] }).rows[0].quantity).toBe('1.000');
+  });
+
+  it('explains a bad quantity by the chosen meaning, in English as well', async () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+    const server = install();
+    const { user } = await openModal();
+    await chooseFile(user, csv('Part Number;Quantity\nP-1;1.000\nP-2;2,5\n'));
+    const question = await screen.findByRole('group', { name: /decimal point or a thousands separator/ });
+    expect(question).toHaveTextContent('Row 2 has the quantity 1.000.');
+    await user.click(within(question).getByRole('radio', { name: 'Thousands separator (1.000 is 1000)' }));
+    await user.click(screen.getByTestId('cad-compare-run'));
+    expect(await screen.findByTestId('cad-compare-problem')).toHaveTextContent('Row 3: The quantity must be a whole number');
+    expect(question.textContent).not.toMatch(/[가-힣]/);
+    expect(server.sent()).toHaveLength(0);
+  });
+
   it('localizes the entry, guidance, problems and results', async () => {
     localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
     install(undefined, { state: 'RELEASED' });

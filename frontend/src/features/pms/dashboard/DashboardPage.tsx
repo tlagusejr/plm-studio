@@ -9,7 +9,7 @@ import {
   STAGE_SHORT,
 } from '../../../api/labels';
 import type { DashboardPage as DashboardData } from '../../../api/types';
-import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, isTemporaryFailure, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { PdmListPager } from '../../pdm/common/PdmListPager';
 
@@ -23,6 +23,9 @@ export const DashboardPage: React.FC = () => {
   const [moving, setMoving] = useState<boolean>(false);
   const requestRef = useRef(0);
   const [error, setError] = useState<ApiError | null>(null);
+  /** 부르지 못한 쪽. 오류를 쪽 이동 단추 곁에 보인다. */
+  const [failedPage, setFailedPage] = useState<number | null>(null);
+  const movedToRef = useRef(0);
   const epochRef = useRef(sessionEpoch);
   epochRef.current = sessionEpoch;
 
@@ -32,7 +35,9 @@ export const DashboardPage: React.FC = () => {
     const isCurrent = () => epochRef.current === requestEpoch && requestRef.current === request;
     setLoading(!move);
     setMoving(move);
+    if (move) movedToRef.current = page;
     setError(null);
+    setFailedPage(null);
     try {
       let res = await plmApi.getDashboardPage(page, getRequestContext());
       // 그사이 프로젝트가 줄어 없어진 쪽이면 마지막 쪽을 보여 준다.
@@ -45,8 +50,9 @@ export const DashboardPage: React.FC = () => {
       if (isAbortError(err) || !isCurrent()) return;
       const failure = toApiError(err);
       setError(failure);
-      // 쪽 이동만 실패했으면 보던 쪽을 그대로 둔다. 권한이 없어졌으면 남기지 않는다.
-      if (!move || failure.status === 401 || failure.status === 403) setData(null);
+      // 쪽 이동이 실패했거나 잠시 읽지 못했으면 보던 내용을 그대로 둔다. 권한이 없어졌으면 남기지 않는다.
+      if (failure.status === 401 || failure.status === 403 || (!move && !isTemporaryFailure(failure))) setData(null);
+      else if (move) setFailedPage(page);
     } finally {
       if (isCurrent()) {
         setLoading(false);
@@ -56,10 +62,12 @@ export const DashboardPage: React.FC = () => {
   }, [getRequestContext]);
 
   useEffect(() => {
+    setData(null);
     void loadDashboard();
   }, [loadDashboard, sessionEpoch]);
 
-  const reload = () => void loadDashboard(data?.page ?? 0);
+  const retry = () => loadDashboard(data?.page ?? 0);
+  const reload = () => void retry();
 
   return (
     <div className="space-y-6" data-testid="dashboard-page">
@@ -85,7 +93,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      <ErrorBanner error={error} onReload={reload} />
+      <ErrorBanner error={failedPage === null ? error : null} onReload={reload} onRetry={retry} />
 
       {loading ? (
         <LoadingState label="대시보드 집계 데이터를 불러오는 중입니다..." />
@@ -292,12 +300,17 @@ export const DashboardPage: React.FC = () => {
                 </table>
               </TableScroll>
             )}
+            <ErrorBanner
+              error={failedPage === null ? null : error}
+              onReload={reload}
+              onRetry={() => loadDashboard(movedToRef.current, true)}
+            />
             {data.totalPages > 1 && (
               <PdmListPager
                 paging={{
                   info: { page: data.page, size: data.size, totalItems: data.totalProjects, totalPages: data.totalPages },
                   loading: moving,
-                  failed: false,
+                  failed: failedPage !== null,
                   changed: false,
                   goTo: (page) => void loadDashboard(page, true),
                 }}

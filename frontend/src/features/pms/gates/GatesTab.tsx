@@ -13,7 +13,7 @@ import { isNavigableViolation } from '../../../api/violations';
 import { Button, ErrorBanner, Modal, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { toBannerError } from '../common/bannerError';
-import { useApproverSelection } from '../common/useApproverSelection';
+import { MAX_APPROVERS, useApproverSelection } from '../common/useApproverSelection';
 import { useProjectSave } from '../common/useProjectSave';
 import { GateBaselinePanel } from './GateBaselinePanel';
 import { GatePdmTargets } from './GatePdmTargets';
@@ -486,7 +486,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
       <Modal
         open={Boolean(submitGate)}
         title={submitGate ? `${STAGE_LABELS[submitGate.stage]} 게이트 상신` : '게이트 상신'}
-        subtitle="활성 APPROVER 멤버 중 1~3명의 결재 순서를 지정하세요. 자기결재와 중복 선택은 금지됩니다."
+        subtitle={`활성 APPROVER 멤버 중 1~${MAX_APPROVERS}명의 결재 순서를 지정하세요. 자기결재와 중복 선택은 금지됩니다.`}
         onClose={() => setSubmitGate(null)}
         testId="submit-gate-modal"
       >
@@ -500,7 +500,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
             </div>
           ) : (
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-carbon-ink">결재자 선택 (클릭 순서가 결재 순번입니다 · 최대 3명)</p>
+              <p className="text-xs font-semibold text-carbon-ink">결재자 선택 (클릭 순서가 결재 순번입니다 · 최대 {MAX_APPROVERS}명)</p>
               <div className="border border-carbon-hairline divide-y divide-carbon-hairline">
                 {eligibleApprovers.map((m) => {
                   const idx = selectedApprovers.indexOf(m.userId);

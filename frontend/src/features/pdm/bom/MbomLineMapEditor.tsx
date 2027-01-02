@@ -3,10 +3,11 @@ import { Link } from 'react-router-dom';
 import { Split, Trash2 } from 'lucide-react';
 import { pdmApi } from '../../../api/pdm';
 import type { BomDetail, BomLineView, MbomLineMapping, MbomSourceView, PdmItemResponse } from '../../../api/types';
-import { Button, ErrorBanner, LoadingState, StatusBadge } from '../../../components/CarbonUI';
+import { Button, LoadingState, StatusBadge } from '../../../components/CarbonUI';
 import { useScopedQuery } from '../../../hooks';
-import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
+import { formatPdmRevisionLabel } from '../common/pdmHelpers';
 import { bomUrl } from '../common/pdmLinks';
+import { PdmReadError } from '../parts/PdmReadError';
 import { compareDraftQuantities, groupKeys, type BomDraftLine, type BomFieldErrorMap, type DraftComparison } from './bomDraft';
 
 /** 한 번에 그리는 원본 행의 수. 나머지는 찾거나 더 보기로 연다. */
@@ -152,7 +153,7 @@ export const MbomLineMapEditor: React.FC<{
         )}
       </div>
 
-      <ErrorBanner error={toDisplayError(sourceQuery.error)} onReload={() => void sourceQuery.reload()} />
+      <PdmReadError query={sourceQuery} />
       {!sourceDetail ? (
         sourceQuery.status === 'loading' && <LoadingState label="원본 EBOM 행을 불러오는 중입니다..." />
       ) : (

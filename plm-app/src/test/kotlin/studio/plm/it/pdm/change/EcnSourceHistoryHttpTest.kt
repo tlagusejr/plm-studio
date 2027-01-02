@@ -68,7 +68,6 @@ class EcnSourceHistoryHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomT
         }
         val writes = capture.insertCount + capture.updateCount + capture.deleteCount
         val after = snapshot()
-        println("initial MBOM status=$status writes=$writes unchanged=${before == after}")
         assertThat(status).isEqualTo(404)
         assertThat(writes).isZero()
         assertThat(after).isEqualTo(before)
@@ -83,7 +82,6 @@ class EcnSourceHistoryHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomT
         assertThat(jdbc.queryForObject(
             "select count(*) from core_audit_log where subject_id = ? and action = 'BOM_CREATED'", Long::class.java, valid.id,
         )).isEqualTo(1L)
-        println("retry historical=${first.revisionId} latest=${latest.revisionId} manufacturing=${valid.revisionId} version=$expectedVersion")
         assertThat(valid["source"]["ebomRevisionId"].asText()).isEqualTo(first.revisionId)
         assertThat(valid["lineMappings"]).isEmpty()
         assertThat(get(scope, "/boms?usage=MBOM")["items"].single().id).isEqualTo(valid.id)
@@ -111,7 +109,6 @@ class EcnSourceHistoryHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomT
         assertThat(jdbc.queryForList("select * from pdm_mbom_line_map where mbom_revision_id = ?", m.revisionId)).hasSize(1)
         val status = call("PUT", "${scope.path}/boms/${m.id}/mbom", scope.editor, scope.version, body).status
         val after = snapshot()
-        println("note PUT status=$status mappings=${before[0]} -> ${after[0]} unchanged=${before == after}")
         assertThat(after).isEqualTo(before)
         assertThat(status).isEqualTo(404)
         jdbc.update("update core_revision set lifecycle_state = 'RELEASED' where id = ?", f.engineering.revisionId)
@@ -208,7 +205,6 @@ class EcnSourceHistoryHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomT
         }
         val after = revisionState(m.id)
         val writes = capture.insertCount + capture.updateCount + capture.deleteCount
-        println("revision $change status=$status writes=$writes before=${before.map { it.hashCode() }} after=${after.map { it.hashCode() }}")
         assertThat(status).isEqualTo(404)
         assertThat(after).isEqualTo(before)
         assertThat(writes).isZero()
@@ -264,7 +260,6 @@ class EcnSourceHistoryHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomT
         jdbc.update("update pdm_bom_revision set root_part_revision_id = ? where id = ?", draft.revisionId, second.revisionId)
         assertThat(get(scope, "/boms/${f.manufacturing.id}")["item"]["source"]).isEqualTo(valid["source"])
         val statuses = listOf(path, exact).map { call("GET", scope.path + it, scope.viewer).status }
-        println("comparison automatic and explicit statuses=$statuses")
         assertThat(statuses).containsExactly(404, 404)
     }
 

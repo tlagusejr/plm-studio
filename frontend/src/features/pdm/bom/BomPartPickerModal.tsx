@@ -228,12 +228,7 @@ export const BomPartPickerModal: React.FC<{
     });
   };
 
-  const queryError =
-    partsQuery.error ??
-    revisionsQuery.error ??
-    bomsQuery.error ??
-    childBomRevisionsQuery.error ??
-    childBomDetailQuery.error;
+  const failedReads = [partsQuery, revisionsQuery, bomsQuery, childBomRevisionsQuery, childBomDetailQuery].filter((query) => !!query.error);
 
   return (
     <Modal
@@ -245,7 +240,10 @@ export const BomPartPickerModal: React.FC<{
       testId="pdm-bom-picker-modal"
     >
       <form onSubmit={submit} className="space-y-4">
-        <ErrorBanner error={toDisplayError(queryError)} />
+        <ErrorBanner
+          error={toDisplayError(failedReads[0]?.error)}
+          onRetry={() => Promise.all(failedReads.map((query) => query.reload()))}
+        />
         {formError && (
           <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-bom-picker-error">
             {formError}
@@ -263,7 +261,7 @@ export const BomPartPickerModal: React.FC<{
             onChange={(e) => pickPart(e.target.value)}
             className="h-9 w-full bg-carbon-surface-1 border-b border-carbon-hairline-control px-2 text-sm"
           >
-            <option value="">{partsQuery.status === 'loading' ? '품목 불러오는 중...' : parts.length === 0 ? '등록된 품목 없음' : '품목 선택'}</option>
+            <option value="">{partsQuery.status === 'loading' ? '품목 불러오는 중...' : !partsQuery.data ? '품목을 불러오지 못함' : parts.length === 0 ? '등록된 품목 없음' : '품목 선택'}</option>
             {parts.map((part) => (
               <option key={part.id} value={part.id}>
                 {part.number} — {part.name} ({formatPdmRevisionLabel(part.revision.revisionLabel, part.revision.iteration)}{' '}
@@ -291,7 +289,7 @@ export const BomPartPickerModal: React.FC<{
               onChange={(e) => pickRevision(e.target.value)}
               className="h-9 w-full bg-carbon-surface-1 border-b border-carbon-hairline-control px-2 text-sm"
             >
-              <option value="">{revisionsQuery.status === 'loading' ? '개정 불러오는 중...' : '개정 선택'}</option>
+              <option value="">{revisionsQuery.status === 'loading' ? '개정 불러오는 중...' : revisionsQuery.status === 'error' ? '개정을 불러오지 못함' : '개정 선택'}</option>
               <BomRevisionOptions revisions={revisions} />
             </select>
           </div>
@@ -307,7 +305,13 @@ export const BomPartPickerModal: React.FC<{
               onChange={(e) => pickChildBom(e.target.value)}
               className="h-9 w-full bg-carbon-surface-1 border-b border-carbon-hairline-control px-2 text-sm"
             >
-              <option value="">하위 BOM 없음</option>
+              <option value="">
+                {bomsQuery.status === 'loading'
+                  ? '하위 BOM 불러오는 중...'
+                  : bomsQuery.status === 'error'
+                    ? '하위 BOM 목록을 불러오지 못함'
+                    : '하위 BOM 없음'}
+              </option>
               {childBoms.map((bom) => (
                 <option key={bom.id} value={bom.id}>
                   {usage === 'MBOM' && `${bom.usage} · `}
@@ -336,6 +340,8 @@ export const BomPartPickerModal: React.FC<{
                   ? '하위 BOM 없음'
                   : childBomRevisionsQuery.status === 'loading'
                     ? '하위 BOM 개정 불러오는 중...'
+                    : childBomRevisionsQuery.status === 'error'
+                      ? '하위 BOM 개정을 불러오지 못함'
                     : '하위 BOM 개정 선택'}
               </option>
               <BomRevisionOptions revisions={childBomRevisions} />
@@ -349,6 +355,8 @@ export const BomPartPickerModal: React.FC<{
               >
                 {childBomRevisionsQuery.status === 'loading'
                   ? '하위 BOM 개정을 불러오는 중입니다.'
+                  : childBomRevisionsQuery.status === 'error'
+                    ? '하위 BOM 개정을 불러오지 못했습니다.'
                   : selectedChildBomRevision
                     ? `고정 하위 BOM 개정 ${formatPdmRevisionLabel(
                         selectedChildBomRevision.revisionLabel,

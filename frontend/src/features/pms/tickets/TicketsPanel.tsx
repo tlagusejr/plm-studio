@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Edit2, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import { plmApi, type ApiError, type RequestContext } from '../../../api/client';
 import {
@@ -21,8 +21,12 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { ignoreHeldEnter } from '../common/heldEnter';
+import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
+import { useVanishedFocus } from '../wbs/useWbsVisit';
+import { isReadDenied } from '../wbs/wbsConflict';
 
 interface TicketsPanelProps {
   project: Project;
@@ -75,8 +79,13 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 }) => {
   const { currentUser, sessionEpoch, userDisplayName } = useSession();
 
+  // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 행을 바꾸는 저장의 기준으로 쓰지 않는다.
   const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
+  /** 마지막으로 읽은 목록의 버전. 화면의 행은 이 버전으로 저장해, 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경이 충돌로 거절되게 한다. */
+  const [rowsVersion, setRowsVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
+  /** 목록을 읽지 못한 오류. 다시 읽는 버튼은 여기에만 붙인다. */
+  const [readError, setReadError] = useState<ApiError | string | null>(null);
   const [formError, setFormError] = useState<ApiError | string | null>(null);
 
   const [kindFilter, setKindFilter] = useState<TicketKind | ''>(initialFilter?.kind ?? '');
@@ -88,6 +97,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   // Create / Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
+  const [closedByDenial, setClosedByDenial] = useState(false);
   const [modalBaseVersion, setModalBaseVersion] = useState<number>(project.projectVersion);
   const [editing, setEditing] = useState<Ticket | null>(null);
   const [kind, setKind] = useState<TicketKind>('ISSUE');
@@ -106,6 +116,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setModalOpen(false);
     setEditing(null);
     setError(null);
+    setReadError(null);
     setFormError(null);
   }, [sessionEpoch]);
 
@@ -129,6 +140,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const {
     data: ticketList,
+    status: listStatus,
+    error: listError,
     loading,
     reload: loadTickets,
   } = useProjectQuery({
@@ -136,16 +149,25 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     targetId: 'tickets',
     // 필터를 바꾼 조회가 실패하면 마지막 목록이 오류와 함께 남도록 targetId가 아니라 여기에 넣는다.
     reloadKey: JSON.stringify([project.projectVersion, activeFilter]),
+    dropDenied: true,
     load: (ctx) => {
       setError(null);
+      setReadError(null);
       setFormError(null);
       return plmApi.listTickets(project.id, activeFilter, ctx);
     },
     onLoaded: (res) => {
       setTicketsVersion(res.projectVersion);
+      setRowsVersion(res.projectVersion);
       if (res.projectVersion > project.projectVersion) onRemoteVersionDetected?.(res.projectVersion);
     },
-    onFailed: setError,
+    onFailed: (failure) => {
+      setReadError(failure);
+      // 행을 지우므로 행의 내용을 담은 창도 닫는다. 새로 등록하던 내용은 남긴다.
+      if (!isReadDenied(failure) || !modalOpen || !editing) return;
+      setModalOpen(false);
+      setClosedByDenial(true);
+    },
   });
   const tickets = ticketList?.items ?? [];
 
@@ -157,13 +179,52 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const form = useProjectSave({ setError: setFormError, reload: reloadTicketsAndProject });
   const rowAction = useProjectSave({ setError, reload: reloadTicketsAndProject });
 
+  const savedUnread = listStatus === 'error' && !form.saving && !rowAction.saving && ticketsVersion > rowsVersion;
+
+  // 비어 있던 목록을 다시 읽지 못했을 때도 지금 비었는지는 알 수 없다.
+  const unread = listStatus === 'error' && tickets.length === 0;
+
+  // 저장한 뒤 목록을 다시 읽는 동안 표가 사라진다. 다 읽으면 누른 버튼으로, 없어졌으면 같은 행의 수정이나 새로고침으로 초점을 돌린다.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const refreshRef = useRef<HTMLDivElement>(null);
+  const focusRefresh = () => refreshRef.current?.querySelector('button')?.focus();
+
+  // 창을 연 행의 버튼이 없어져 초점이 돌아갈 곳이 없다.
+  useEffect(() => {
+    if (!closedByDenial) return;
+    setClosedByDenial(false);
+    if (document.activeElement === document.body) focusRefresh();
+  }, [closedByDenial]);
+  const lostFocusRef = useRef<string[] | null>(null);
+  const focusedRowRef = useRef<string | undefined>(undefined);
+  const rowFocusWatch = useVanishedFocus((element) => {
+    lostFocusRef.current = [
+      `[data-testid="${element.dataset.testid}"]`,
+      `[data-testid="${focusedRowRef.current}"] [data-testid^="edit-ticket-btn-"]`,
+    ];
+  });
+  useLayoutEffect(() => {
+    const lost = lostFocusRef.current;
+    if (!lost || loading || rowAction.saving) return;
+    lostFocusRef.current = null;
+    if (document.activeElement !== document.body) return;
+    const target = lost.map((selector) => panelRef.current?.querySelector<HTMLElement>(selector)).find(Boolean);
+    if (target) target.focus();
+    else focusRefresh();
+  });
+
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
     for (const g of gates) map.set(g.id, g);
     return map;
   }, [gates]);
 
-  const linkableGates = useMemo(() => gates.filter((g) => g.status !== 'PASSED'), [gates]);
+  // 통과한 게이트에는 새로 연결할 수 없지만, 이미 연결된 게이트는 그대로 둘 수 있고 연결을 풀 수도 있다.
+  const linkedGateId = editing?.gateId;
+  const linkableGates = useMemo(
+    () => gates.filter((g) => g.status !== 'PASSED' || g.id === linkedGateId),
+    [gates, linkedGateId],
+  );
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
   const owners = useMemo(() => members.filter((m) => m.role === 'PM' || m.role === 'MEMBER'), [members]);
   const ownerCandidates = selectable(owners, ownerId, editing?.ownerId);
@@ -174,6 +235,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const openCreateModal = () => {
     setEditing(null);
+    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없어 가장 새 버전을 쓴다. 목록을 아직 읽지 못했어도 내 저장과 충돌하지 않는다.
     setModalBaseVersion(ticketsVersion);
     setKind('ISSUE');
     setTitle('');
@@ -192,7 +254,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const openEditModal = (t: Ticket) => {
     setEditing(t);
-    setModalBaseVersion(ticketsVersion);
+    setModalBaseVersion(rowsVersion);
     setKind(t.kind);
     setTitle(t.title);
     setDescription(t.description ?? '');
@@ -253,20 +315,22 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     e.preventDefault();
     void form.save(sendTicket, {
       onSaved: (res, isSameForm) => {
-        setTicketsVersion(res.projectVersion);
+        setTicketsVersion((prev) => Math.max(prev, res.projectVersion));
         if (isSameForm) setModalOpen(false);
       },
       onFailed: recheckAfter,
     });
   };
 
-  const handleQuickPatch = (t: Ticket, patch: { status?: TicketStatus; blocking?: boolean }) =>
-    rowAction.save((ctx) => plmApi.updateTicket(project.id, t.id, patch, ticketsVersion, ctx), {
-      onSaved: (res) => setTicketsVersion(res.projectVersion),
+  const handleQuickPatch = (t: Ticket, patch: { status?: TicketStatus; blocking?: boolean }) => {
+    if (rowAction.saving) return;
+    void rowAction.save((ctx) => plmApi.updateTicket(project.id, t.id, patch, rowsVersion, ctx), {
+      onSaved: (res) => setTicketsVersion((prev) => Math.max(prev, res.projectVersion)),
     });
+  };
 
   return (
-    <div className="space-y-4" data-testid="tickets-panel">
+    <div ref={panelRef} className="space-y-4" data-testid="tickets-panel">
       {/* Filters & Actions */}
       <div className="flex flex-wrap items-end justify-between gap-3 bg-carbon-surface-1 border border-carbon-hairline p-3">
         <div className="flex flex-wrap items-end gap-2">
@@ -344,8 +408,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button variant="tertiary" size="sm" onClick={() => void loadTickets()}>
+        <div ref={refreshRef} className="flex items-center gap-2">
+          <Button variant="tertiary" size="sm" onKeyDown={ignoreHeldEnter} onClick={() => void loadTickets()}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
           </Button>
@@ -368,6 +432,16 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         }}
       />
 
+      <ErrorBanner
+        error={readError}
+        onDismiss={() => setReadError(null)}
+        onReload={() => {
+          void loadTickets();
+          if (onReloadProject) void onReloadProject();
+        }}
+        onRetry={unread || savedUnread ? undefined : loadTickets}
+      />
+
       {!modalOpen && (
         <ErrorBanner
           error={formError}
@@ -380,14 +454,31 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         />
       )}
 
+      <SavedUnreadNotice show={savedUnread} error={listError} onRetry={loadTickets} onDone={focusRefresh} />
+      <LoadFailed
+        title="이슈/리스크 목록을 불러오지 못했습니다."
+        show={unread && !savedUnread}
+        error={listError}
+        onRetry={loadTickets}
+        onDone={focusRefresh}
+      />
+
       {loading ? (
         <LoadingState label="이슈/리스크 목록을 불러오는 중입니다..." />
-      ) : tickets.length === 0 ? (
+      ) : unread ? null : tickets.length === 0 ? (
         <EmptyState
           title="조건에 맞는 이슈/리스크가 없습니다."
           description="필터를 조정하거나 새 이슈/리스크를 등록하세요."
         />
       ) : (
+        <div
+          onBlur={rowFocusWatch.onBlur}
+          onFocus={(e) => {
+            // 버튼만 사라지면 그 버튼에서 행을 찾을 수 없어 초점을 받을 때 적어 둔다.
+            focusedRowRef.current = e.target.closest('tr')?.dataset.testid;
+            rowFocusWatch.onFocus(e);
+          }}
+        >
         <TableScroll label="이슈/리스크 표" className="border border-carbon-hairline bg-carbon-canvas">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -446,8 +537,12 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                         <button
                           type="button"
                           data-testid={`toggle-blocking-btn-${t.id}`}
-                          onClick={() => void handleQuickPatch(t, { blocking: !t.blocking })}
+                          aria-disabled={rowAction.saving || undefined}
+                          onKeyDown={ignoreHeldEnter}
+                          onClick={() => handleQuickPatch(t, { blocking: !t.blocking })}
                           className={`inline-flex items-center gap-1 px-2 py-1 text-xs border ${
+                            rowAction.saving ? 'opacity-60 cursor-not-allowed ' : ''
+                          }${
                             t.blocking
                               ? 'bg-carbon-canvas text-carbon-error border-carbon-error font-semibold'
                               : 'bg-carbon-surface-1 text-carbon-ink-muted border-carbon-hairline-medium'
@@ -476,7 +571,10 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                             variant="tertiary"
                             size="sm"
                             data-testid={`resolve-ticket-btn-${t.id}`}
-                            onClick={() => void handleQuickPatch(t, { status: 'RESOLVED' })}
+                            aria-disabled={rowAction.saving || undefined}
+                            className={rowAction.saving ? 'opacity-60 cursor-not-allowed' : ''}
+                            onKeyDown={ignoreHeldEnter}
+                            onClick={() => handleQuickPatch(t, { status: 'RESOLVED' })}
                           >
                             해결
                           </Button>
@@ -487,6 +585,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                             size="sm"
                             aria-label={`${t.title} 수정`}
                             data-testid={`edit-ticket-btn-${t.id}`}
+                            onKeyDown={ignoreHeldEnter}
                             onClick={() => openEditModal(t)}
                           >
                             <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -501,6 +600,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             </tbody>
           </table>
         </TableScroll>
+        </div>
       )}
 
       {/* Create / Edit Ticket Modal */}
@@ -662,7 +762,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                 <option value="">프로젝트 공통</option>
                 {linkableGates.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {STAGE_SHORT[g.stage]} ({g.stage})
+                    {STAGE_SHORT[g.stage]} ({g.stage}){g.status === 'PASSED' ? ' (통과)' : ''}
                   </option>
                 ))}
               </select>

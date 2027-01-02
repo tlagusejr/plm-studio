@@ -551,7 +551,6 @@ class MbomLineMapHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomTreeDe
         val reply = made.switch(made.switchBody(target))
         val after = switchSnapshot()
         assertThat(after).describedAs("switch returned HTTP %s", reply.status).isEqualTo(before)
-        println("misowned target root=${other.revisionId} owner=${made.x.id} expected=${made.r.id} HTTP=${reply.status} unchanged=${after == before}")
         reply.expect(404, "NOT_FOUND")
     }
 
@@ -593,7 +592,6 @@ class MbomLineMapHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomTreeDe
         assertThat(next["source"]["ebomRevisionId"].asText()).isEqualTo(target.revisionId)
         assertThat(root.revisionId).isNotEqualTo(made.r.revisionId)
         assertThat(saved["rootPartRevisionId"].asText()).isEqualTo(made.r.revisionId)
-        println("root old=${made.r.revisionId} target=${root.revisionId} manufacturing=${next["rootPartRevisionId"]} part=${made.r.id} E2=${target.revisionId} E3=${latest.revisionId}")
         assertThat(next["rootPartRevisionId"]).isEqualTo(saved["rootPartRevisionId"])
         assertThat(next["lines"]).isEqualTo(saved["lines"])
         assertThat(next["unmappedSourceLineKeys"]).isEqualTo(saved["unmappedSourceLineKeys"])

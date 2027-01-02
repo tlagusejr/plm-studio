@@ -15,6 +15,8 @@ export interface SaveHandlers<R> {
   onSaved?: (result: R, isSameForm: boolean) => void;
   /** 보낸 폼이 그대로일 때의 실패. 오류는 이미 알렸다. */
   onFailed?: (error: unknown) => void;
+  /** 그사이 다른 폼을 연 뒤에 온 실패. setError로 알리지 않으므로, 넘기지 않으면 버려진다. */
+  onLateFailure?: (error: unknown) => void;
 }
 
 export interface ProjectSave {
@@ -57,7 +59,7 @@ export function useProjectSave({ setError, reload }: ProjectSaveOptions): Projec
     setSaving(false);
   };
 
-  const save: ProjectSave['save'] = async (send, { onSaved, onFailed } = {}) => {
+  const save: ProjectSave['save'] = async (send, { onSaved, onFailed, onLateFailure } = {}) => {
     const formSeq = formSeqRef.current;
     const isSameForm = () => formSeqRef.current === formSeq;
     const startEpoch = epochRef.current;
@@ -86,7 +88,11 @@ export function useProjectSave({ setError, reload }: ProjectSaveOptions): Projec
         await refreshProjects();
       }
     } catch (err) {
-      if (isAbortError(err) || !isSameForm()) return;
+      if (isAbortError(err)) return;
+      if (!isSameForm()) {
+        onLateFailure?.(err);
+        return;
+      }
       setError(toBannerError(err));
       onFailed?.(err);
     } finally {

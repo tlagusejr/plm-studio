@@ -9,7 +9,7 @@ import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
 import { PdmEcrPage } from '../../src/features/pdm/change/PdmEcrPage';
 import { PdmPartsPage } from '../../src/features/pdm/parts/PdmPartsPage';
 import { stubFetch } from '../httpMocks';
-import { FakeBackend, makeProjectState, renderApp, USERS } from '../lateWriteHarness';
+import { FakeBackend, fillRevision, makeProjectState, renderApp, USERS } from '../lateWriteHarness';
 import { apiErrorResponse, DEMO_USERS, installMockFetch, jsonResponse, makePart, makeRevision, makeScope, renderWithProviders } from '../pdm/testUtils';
 
 const GONE: User = { id: 'u-gone', login: 'gone', displayName: '떠난 사람', systemRole: 'USER' };
@@ -94,6 +94,7 @@ describe('PMS 선택지의 비활성 사용자', () => {
   it('CHOICE-04 산출물 상신: 결재자에 나오지 않는다', async () => {
     const { user } = project('APPROVER', 'deliverables');
     await user.click(await screen.findByTestId('new-revision-btn-pa-d1'));
+    await fillRevision(user);
     await user.click(screen.getByTestId('save-revision-btn'));
     await user.click(await screen.findByTestId('submit-revision-btn-pa-d1'));
     expect(screen.getByTestId('rev-approver-checkbox-u-qa')).toBeInTheDocument();

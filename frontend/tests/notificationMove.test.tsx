@@ -447,6 +447,24 @@ describe('기다리는 동안의 조작', () => {
     await waitFor(() => expect(where()).toBe('/approvals?id=own'));
   });
 
+  it('0.3초가 지나야, 그리고 지나자마자 여는 중임을 알린다', async () => {
+    const tab = openTab({ read: true });
+    await openList(tab);
+    const late = tab.hold(isConfirm(true));
+    vi.useFakeTimers();
+    try {
+      await act(async () => void fireEvent.click(row(0)));
+      await act(async () => vi.advanceTimersByTimeAsync(299));
+      expect(screen.queryByTestId('notification-cancel-open')).not.toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByTestId('notification-cancel-open')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+    await late.release();
+    await waitFor(() => expect(where()).toBe('/approvals?id=own'));
+  });
+
   it('빠르게 열리면 여는 중이라고 알리지 않는다', async () => {
     const tab = openTab();
     await openList(tab);

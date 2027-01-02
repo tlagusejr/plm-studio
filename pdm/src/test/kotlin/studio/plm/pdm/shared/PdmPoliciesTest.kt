@@ -3,14 +3,18 @@ package studio.plm.pdm.shared
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.mock.env.MockEnvironment
 import studio.plm.pdm.api.PdmScopePolicies
 import java.util.Optional
 
+@ExtendWith(OutputCaptureExtension::class)
 class PdmPoliciesTest {
     private val scopes = mock(PdmScopeRepository::class.java)
 
@@ -27,6 +31,7 @@ class PdmPoliciesTest {
         assertThat(policies.checkoutRecovery("id")).isFalse()
         assertThat(policies.ecoCancellation("id")).isFalse()
         assertThat(policies.anyEcoCancel).isFalse()
+        policies.warnUnknownCodes()
         verifyNoInteractions(scopes)
     }
 
@@ -40,6 +45,22 @@ class PdmPoliciesTest {
         assertThat(policies.documentFileRequired("missing")).isFalse()
         assertThat(policies.forCode("S-1")).isEqualTo(PdmScopePolicies(documentFileRequired = true))
         assertThat(policies.checkoutRecovery("one")).isFalse()
+    }
+
+    @Test
+    fun `없는 범위 코드는 설정마다 한 번 경고하고 있는 코드와 전체 표시는 경고하지 않는다`(output: CapturedOutput) {
+        `when`(scopes.existsByCode("S-1")).thenReturn(true)
+        PdmPolicies(
+            PdmPolicyProperties(
+                requiredFileScopes = listOf("S-1", "s-2", "S-2"),
+                checkoutRecoveryScopes = listOf("*"),
+                ecoCancelScopes = listOf("S-2", "S-3"),
+            ),
+            scopes,
+        ).warnUnknownCodes()
+        val warnings = output.all.lines().filter { "plm.pdm.policy." in it }
+        assertThat(warnings.map { it.substringAfter("plm.pdm.policy.").substringBefore("에 ") to it.substringAfter("code=").trim() })
+            .containsExactly("required-file-scopes" to "S-2", "eco-cancel-scopes" to "S-2", "eco-cancel-scopes" to "S-3")
     }
 
     @Test

@@ -5,13 +5,14 @@ import { formatUtcDateTime, LIFECYCLE_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type { Ecn, PdmItemResponse, PdmItemsResponse, PdmScope } from '../../../api/types';
 import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
-import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
+import { Button, EmptyState, ErrorBanner, isTemporaryFailure, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedQuery } from '../../../hooks';
 import { MissingFileNotice } from '../common/MissingFileNotice';
 import { PdmNoScope } from '../common/PdmNoScope';
+import { PdmReadError } from '../common/PdmReadError';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
-import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
+import { formatPdmRevisionLabel } from '../common/pdmHelpers';
 import { ecoUrl } from '../common/pdmLinks';
 import { usePdmScope, type PdmScopeState } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
@@ -111,12 +112,12 @@ const EcnWorkspace: React.FC<{
             새로고침
           </Button>
         </div>
-        <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
+        <PdmReadError query={listQuery} />
         {listQuery.status === 'loading' ? (
           <div className="p-3">
             <LoadingState label="ECN 목록을 불러오는 중입니다..." />
           </div>
-        ) : listQuery.status === 'error' && ecns.length === 0 ? (
+        ) : listQuery.data === null ? (
           <p className="p-3 text-xs text-carbon-ink-muted" data-testid="pdm-ecn-list-failed">{translate(locale, 'ecn.list.failed')}</p>
         ) : ecns.length === 0 ? (
           <div className="p-3">
@@ -191,10 +192,12 @@ const EcnDetail: React.FC<{
     load: (ctx) => pdmApi.getEcn(scope.id, ecnId, ctx),
   });
   useEcnReadAccess(detailQuery.error);
-  const ecn = detailQuery.error ? null : detailQuery.data?.item ?? null;
+  // 발행된 ECN은 바뀌지 않으므로 잠깐의 실패에는 그대로 둔다. 그 밖의 실패에는 읽을 수 없는 내용을 남기지 않는다.
+  const ecn = detailQuery.error && !isTemporaryFailure(detailQuery.error) ? null : detailQuery.data?.item ?? null;
 
   return (
     <div className="space-y-4" data-testid="pdm-ecn-detail">
+      <PdmReadError query={{ ...detailQuery, data: ecn }} failed="ECN 상세를 불러오지 못했습니다." />
       {detailQuery.status === 'loading' ? (
         <LoadingState label="ECN 상세를 불러오는 중입니다..." />
       ) : ecn ? (
@@ -271,11 +274,7 @@ const EcnDetail: React.FC<{
           )}
           <EcnImpactEvidence scopeId={scope.id} ecn={ecn} />
         </>
-      ) : (
-        <div className="space-y-3">
-          <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
-        </div>
-      )}
+      ) : null}
     </div>
   );
 };

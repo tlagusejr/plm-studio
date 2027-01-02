@@ -195,6 +195,33 @@ class VerifyResultsTest(unittest.TestCase):
         (self.run_dir / "vitest.json").write_text("{", encoding="utf-8")
         self.fails("JUnit XML을 읽을 수 없습니다", "Vitest JSON을 읽을 수 없습니다")
 
+    def command(self, *args, actions="true"):
+        env = {**os.environ, "GITHUB_ACTIONS": actions}
+        done = subprocess.run([sys.executable, "-X", "utf8", gate.__file__, *args, "--repo", str(self.repo)], capture_output=True, text=True, encoding="utf-8", env=env)
+        return done.returncode, [line for line in done.stdout.splitlines() if line.startswith("::")]
+
+    def test_failed_server_tests_become_annotations_only_in_github_actions(self):
+        verify = ("verify", "--run", str(self.run_dir))
+        self.assertEqual((0, []), self.command(*verify))
+        self.cases |= {"100% bad()": "<failure/>", "off": "<skipped/>"}
+        self.publish()
+        self.assertEqual((1, ["::error title=서버 테스트 실패::a.T.100%25 bad()"]), self.command(*verify))
+        self.assertEqual((1, []), self.command(*verify, actions=""))
+
+    def test_annotations_stop_at_ten_and_say_how_many_are_left(self):
+        self.cases |= {f"bad{i:02}": "<failure/>" for i in range(12)}
+        self.publish()
+        lines = self.command("verify", "--run", str(self.run_dir))[1]
+        self.assertEqual(10, len(lines))
+        self.assertTrue(lines[0].endswith("a.T.bad00"))
+        self.assertTrue(lines[-1].endswith("a.T.bad09 외 2건"))
+
+    def test_annotate_reads_one_result_folder_without_a_run(self):
+        self.cases |= {"bad": "<failure/>"}
+        self.publish()
+        self.assertEqual((0, ["::error title=서버 테스트 실패::a.T.bad"]), self.command("annotate", "--junit", str(self.xml.parent)))
+        self.assertEqual((0, []), self.command("annotate", "--junit", str(self.repo / "none")))
+
 
 if __name__ == "__main__":
     unittest.main()

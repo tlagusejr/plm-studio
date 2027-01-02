@@ -15,8 +15,8 @@ const project = (index: number): DashboardProject => ({
 
 const Where = () => <output data-testid="where">{useLocation().pathname + useLocation().search}</output>;
 
-function open(legacy = false) {
-  const state = { total: 120, fail: 0 };
+function open(legacy = false, fail = 0) {
+  const state = { total: 120, fail };
   const requests: string[] = [];
   stubFetch(
     (req) => {
@@ -90,6 +90,25 @@ it('쪽 이동이 실패하면 보던 쪽을 남기고, 권한이 없으면 지�
   await waitFor(() => expect(screen.queryByText('NPD-0')).not.toBeInTheDocument());
 });
 
+it('쪽 이동이 실패하면 오류를 쪽 이동 단추 곁에 보이고, 보이는 범위를 새로 읽은 것처럼 적지 않는다', async () => {
+  const { state, user } = open();
+  await screen.findByText('NPD-0');
+  expect(screen.getByTestId('pdm-list-count')).toHaveTextContent('120');
+  state.fail = 500;
+  await user.click(screen.getByTestId('pdm-list-next'));
+  const alert = (await screen.findByText('쪽 실패')).closest('[role="alert"]');
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(screen.getByRole('region', { name: '내 프로젝트 목록' })).toContainElement(alert as HTMLElement);
+  expect(screen.getByTestId('pdm-list-count').textContent).toBe('1 / 3쪽');
+  expect(screen.getByTestId('pdm-list-next')).toHaveFocus();
+
+  state.fail = 0;
+  await user.click(screen.getByRole('button', { name: '다시 시도' }));
+  await screen.findByText('NPD-50');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByTestId('pdm-list-count')).toHaveTextContent('120');
+});
+
 it('프로젝트가 줄어 없어진 쪽 대신 마지막 쪽을 보여 준다', async () => {
   const first = open();
   await screen.findByText('NPD-0');
@@ -99,4 +118,22 @@ it('프로젝트가 줄어 없어진 쪽 대신 마지막 쪽을 보여 준다',
   expect(screen.getByText('NPD-29')).toBeInTheDocument();
   expect(screen.queryByTestId('pdm-list-pager')).not.toBeInTheDocument();
   expect(first.requests.slice(-2)).toEqual(['/dashboard?page=1&size=50', '/dashboard?page=0&size=50']);
+});
+
+it('첫 조회가 실패하면 다시 시도할 수 있고, 새로고침이 실패하면 보던 내용을 남긴다', async () => {
+  const { state, user } = open(false, 503);
+  await screen.findByText('쪽 실패');
+  expect(screen.queryByTestId('kpi-active-projects')).not.toBeInTheDocument();
+  state.fail = 0;
+  await user.click(screen.getByRole('button', { name: '다시 시도' }));
+  await screen.findByText('NPD-0');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+  state.fail = 503;
+  await user.click(screen.getByRole('button', { name: '새로고침' }));
+  await screen.findByText('쪽 실패');
+  expect(screen.getByText('NPD-0')).toBeInTheDocument();
+  state.fail = 403;
+  await user.click(screen.getByRole('button', { name: '다시 시도' }));
+  await waitFor(() => expect(screen.queryByText('NPD-0')).not.toBeInTheDocument());
 });

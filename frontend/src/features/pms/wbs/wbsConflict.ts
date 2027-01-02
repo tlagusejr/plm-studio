@@ -1,5 +1,5 @@
 import { ApiError } from '../../../api/client';
-import type { Project, Task, Wbs } from '../../../api/types';
+import type { Member, Project, Task, Wbs } from '../../../api/types';
 
 export const TASK_FIELDS = [
   'title', 'parentId', 'assigneeId', 'startDate', 'endDate', 'sortNo', 'weight', 'progress',
@@ -35,6 +35,8 @@ export interface LatestTask {
   wbs: Wbs;
   /** 새 작업을 만드는 중이면 null이다. */
   task: Task | null;
+  /** 서버 담당자가 화면의 멤버 목록에 없어 새로 읽은 멤버. */
+  members?: Member[];
 }
 
 export interface TaskConflict {

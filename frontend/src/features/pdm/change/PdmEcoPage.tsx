@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckSquare, Plus, RefreshCw, Trash2 } from 'lucide-react';
@@ -23,6 +23,7 @@ import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmSlicePager } from '../common/PdmListPager';
 import { PdmNoScope } from '../common/PdmNoScope';
+import { PdmReadError } from '../common/PdmReadError';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { ecnUrl, ecrUrl } from '../common/pdmLinks';
@@ -31,6 +32,7 @@ import { usePdmSliceList } from '../common/usePdmSliceList';
 import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { useSavedUnread } from '../common/useSavedUnread';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { MissingFileNotice } from '../common/MissingFileNotice';
 import { PdmRecoveryAction } from '../common/PdmRecoveryAction';
@@ -146,7 +148,7 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. ECO 작성·상신은 EDITOR·MANAGER가 소유자일 때만 할 수 있습니다.
           </p>
         )}
-        <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
+        <PdmReadError query={listQuery} failed="ECO 목록을 불러오지 못했습니다." />
         {listQuery.status === 'loading' ? (
           <div className="p-3">
             <LoadingState label="ECO 목록을 불러오는 중입니다..." />
@@ -413,6 +415,7 @@ const EcoDetailPanel: React.FC<{
 
   useEffect(() => {
     setSubmitOpen(false);
+    setCancelledNumber(null);
   }, [scoped.id, ecoId, sessionEpoch]);
 
   const detailQuery = useScopedQuery<{ scopeVersion: number; item: Eco }>({
@@ -421,6 +424,22 @@ const EcoDetailPanel: React.FC<{
     load: (ctx) => pdmApi.getEco(scoped.id, ecoId, ctx),
   });
   useEcnReadAccess(detailQuery.error);
+  const { unread: savedUnread, markSaved } = useSavedUnread(detailQuery);
+  const reloadBoth = async () => {
+    await detailQuery.reload();
+    await listQuery.reload();
+  };
+  const reloadAfterWrite = async () => {
+    markSaved();
+    await reloadBoth();
+  };
+  /** 이 화면에서 취소한 ECO의 번호. 확인 창과 취소 버튼이 사라지므로 결과 안내로 초점을 옮긴다. */
+  const [cancelledNumber, setCancelledNumber] = useState<string | null>(null);
+  const cancelDoneRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (cancelledNumber !== null) cancelDoneRef.current?.focus();
+  }, [cancelledNumber]);
+  const cancelUnread = cancelledNumber !== null && savedUnread;
   const item = detailQuery.data?.item ?? null;
   const editable =
     !!item &&
@@ -447,14 +466,8 @@ const EcoDetailPanel: React.FC<{
       items: toEcoItemInputs(value.items),
     }),
     send: (payload, version, ctx) => pdmApi.putEco(scoped.id, ecoId, payload, version, ctx),
-    reloadAfterSave: async () => {
-      await detailQuery.reload();
-      await listQuery.reload();
-    },
-    onLateScopeChange: () => {
-      void detailQuery.reload();
-      void listQuery.reload();
-    },
+    reloadAfterSave: reloadAfterWrite,
+    onLateScopeChange: () => void reloadBoth(),
   });
   const { draft, conflict } = editor;
 
@@ -490,6 +503,26 @@ const EcoDetailPanel: React.FC<{
 
   return (
     <div className="space-y-4" data-testid="pdm-eco-detail">
+      {cancelledNumber !== null && (
+        <div
+          ref={cancelDoneRef}
+          role="status"
+          tabIndex={-1}
+          lang={locale}
+          data-testid="pdm-eco-cancel-done"
+          className="border border-carbon-success border-l-4 bg-carbon-canvas p-3 text-sm text-carbon-ink [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-carbon-focus"
+        >
+          {translate(locale, cancelUnread && detailQuery.error !== null ? 'ecoCancel.doneUnread' : 'ecoCancel.done', { number: cancelledNumber })}
+        </div>
+      )}
+      <PdmReadError
+        query={detailQuery}
+        failed="ECO 상세를 불러오지 못했습니다."
+        stale={cancelUnread ? null : undefined}
+        saved={savedUnread && !cancelUnread}
+        retryLabel={cancelUnread ? translate(locale, 'ecoCancel.retry') : undefined}
+        retryLang={cancelUnread ? locale : undefined}
+      />
       {detailQuery.status === 'loading' ? (
         <LoadingState label="ECO 상세를 불러오는 중입니다..." />
       ) : detailQuery.data && item ? (
@@ -551,10 +584,8 @@ const EcoDetailPanel: React.FC<{
                   ownerId={item.ownerId}
                   version={detailQuery.data.scopeVersion}
                   disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
-                  onChanged={async () => {
-                    await detailQuery.reload();
-                    await listQuery.reload();
-                  }}
+                  onChanged={(saved) => (saved ? reloadAfterWrite() : reloadBoth())}
+                  onLateScopeChange={() => void reloadBoth()}
                 />
               )}
               {editable && !item.lastApprovalId && scoped.policies?.ecoCancellation && (
@@ -579,14 +610,12 @@ const EcoDetailPanel: React.FC<{
                   }
                   testId="pdm-eco-cancel"
                   send={(input, version, ctx) => pdmApi.cancelEco(scoped.id, ecoId, input, version, ctx)}
-                  onDone={async () => {
-                    await detailQuery.reload();
-                    await listQuery.reload();
+                  onDone={() => {
+                    setCancelledNumber(item.number);
+                    return reloadAfterWrite();
                   }}
-                  onRejected={async () => {
-                    await detailQuery.reload();
-                    await listQuery.reload();
-                  }}
+                  onRejected={reloadBoth}
+                  onLateScopeChange={() => void reloadBoth()}
                 />
               )}
               <Button
@@ -820,11 +849,7 @@ const EcoDetailPanel: React.FC<{
 
           <EcoImpactPanel scopeId={scoped.id} eco={item} version={detailQuery.data.scopeVersion} dirty={draft.dirty} />
         </>
-      ) : (
-        <div className="space-y-3">
-          <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
-        </div>
-      )}
+      ) : null}
 
       <PdmDiscardDraftModal editor={editor} testIdPrefix="pdm-eco">
         저장하지 않은 ECO 초안 변경을 버리고 최신 서버 내용으로 되돌립니다.
@@ -841,23 +866,17 @@ const EcoDetailPanel: React.FC<{
         missingVersionMessage="ECO를 다시 조회한 뒤 시도하세요."
         reloading={detailQuery.status === 'refreshing'}
         detailError={detailQuery.error}
-        onReloadDetail={() => void detailQuery.reload()}
+        onReloadDetail={detailQuery.reload}
         showMemberDetail
         listTestId="pdm-eco-approver-list"
         send={(payload, version, ctx) => pdmApi.submitEco(scoped.id, ecoId, payload, version, ctx)}
         onRejected={async (error) => {
-          if (!isStaleVersion(error)) return;
-          await detailQuery.reload();
-          await listQuery.reload();
+          if (isStaleVersion(error)) await reloadBoth();
         }}
-        onLateScopeChange={() => {
-          void detailQuery.reload();
-          void listQuery.reload();
-        }}
+        onLateScopeChange={() => void reloadBoth()}
         onSubmitted={async () => {
           setSubmitOpen(false);
-          await detailQuery.reload();
-          await listQuery.reload();
+          await reloadAfterWrite();
         }}
       />
     </div>
@@ -874,7 +893,7 @@ const EcoItemPicker: React.FC<{
   const [pickerError, setPickerError] = useState<string | null>(null);
   const locale = useCurrentLocale();
 
-  const { targets, listLoading, listError, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
+  const { targets, listQuery, listLoading, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
 
   useEffect(() => {
     const list = revisionsQuery.data ?? [];
@@ -889,6 +908,9 @@ const EcoItemPicker: React.FC<{
     (entityId ? (revisionsQuery.data ?? []) : [])
       .filter((r) => r.state === 'RELEASED')
       .sort((a, b) => b.sequenceNo - a.sequenceNo)[0] ?? null;
+
+  /** 읽지 못했을 뿐 발행된 개정이 없다는 뜻이 아니다. */
+  const revisionsUnread = revisionsQuery.status === 'error' && revisionsQuery.data === null;
 
   const options = targets.map(({ id, usage, number, name, revision }) => {
     const label = formatPdmRevisionLabel(revision.revisionLabel, revision.iteration);
@@ -943,7 +965,7 @@ const EcoItemPicker: React.FC<{
   return (
     <div className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-2" data-testid="pdm-eco-item-picker">
       <p className="text-xs font-semibold text-carbon-ink">변경 대상 추가</p>
-      <ErrorBanner error={toDisplayError(listError)} />
+      <PdmReadError query={listQuery} failed="대상 목록을 불러오지 못했습니다." />
       {pickerError && (
         <p role="alert" data-testid="pdm-eco-picker-error" className="text-xs text-carbon-error">
           {pickerError}
@@ -986,7 +1008,9 @@ const EcoItemPicker: React.FC<{
             }}
             className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
-            <option value="">{listLoading ? '불러오는 중...' : options.length === 0 ? '대상 없음' : '대상 선택'}</option>
+            <option value="">
+              {listLoading ? '불러오는 중...' : listQuery.data === null ? '불러오지 못함' : options.length === 0 ? '대상 없음' : '대상 선택'}
+            </option>
             {options.map((opt) => (
               <option key={opt.id} value={opt.id}>
                 {opt.label}
@@ -1010,7 +1034,7 @@ const EcoItemPicker: React.FC<{
                 {LIFECYCLE_LABELS[releasedRevision.state]}
               </option>
             ) : (
-              <option value="">없음 (신규)</option>
+              <option value="">{revisionsUnread ? '불러오지 못함' : '없음 (신규)'}</option>
             )}
           </select>
         </div>
@@ -1026,7 +1050,9 @@ const EcoItemPicker: React.FC<{
             onChange={(e) => setToRevisionId(e.target.value)}
             className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
-            <option value="">{revisionsQuery.status === 'loading' ? '불러오는 중...' : '개정 선택'}</option>
+            <option value="">
+              {revisionsQuery.status === 'loading' ? '불러오는 중...' : revisionsUnread ? '불러오지 못함' : '개정 선택'}
+            </option>
             {(revisionsQuery.data ?? []).map((rev) => (
               <option key={rev.revisionId} value={rev.revisionId}>
                 {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
@@ -1041,13 +1067,13 @@ const EcoItemPicker: React.FC<{
         required={scoped.policies?.documentFileRequired ?? false}
         testId="pdm-eco-picker-missing-file"
       />
-      <ErrorBanner error={toDisplayError(revisionsQuery.error)} />
+      <PdmReadError query={revisionsQuery} failed="개정을 불러오지 못했습니다." />
       <div className="flex justify-end">
         <Button
           variant="tertiary"
           size="sm"
           data-testid="pdm-eco-item-add-btn"
-          disabled={!entityId || !toRevisionId || listLoading}
+          disabled={!entityId || !toRevisionId || listQuery.data === null}
           onClick={add}
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />

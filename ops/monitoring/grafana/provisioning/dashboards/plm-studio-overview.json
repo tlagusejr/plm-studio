@@ -199,6 +199,29 @@
           "legendFormat": "{{cache}} hit ratio"
         }
       ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Stale Version Conflicts (plm_conflict_stale_total)",
+      "description": "Writes refused with 409 STALE_VERSION since the server started, by operation.",
+      "gridPos": { "x": 0, "y": 24, "w": 24, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (method, operation) (plm_conflict_stale_total{application=\"plm-studio\"})",
+          "legendFormat": "{{method}} {{operation}}"
+        }
+      ]
     }
   ]
 }

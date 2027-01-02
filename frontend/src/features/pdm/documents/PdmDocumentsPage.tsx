@@ -45,6 +45,7 @@ import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { usePdmPagedList } from '../common/usePdmPagedList';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { PdmOutdatedNote, PdmReadError, useSavedUnread } from '../parts/PdmReadError';
 import { useDocumentWrite, type DocumentWriteKind } from './documentWrites';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { MissingFileNotice } from '../common/MissingFileNotice';
@@ -219,6 +220,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         )}
 
         <PdmListError query={listQuery} />
+        <PdmOutdatedNote query={listQuery} locale={locale} className="px-3 pb-3" />
 
         {listQuery.status === 'loading' ? (
           <div className="p-3">
@@ -363,7 +365,8 @@ const CreateDocumentModal: React.FC<{
   return (
     <Modal open={open} title="새 문서" subtitle={scope.name} onClose={onClose} testId="pdm-create-doc-modal">
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
-        <ErrorBanner error={toDisplayError(create.error || listQuery.error)} onReload={reloadLatest} />
+        <ErrorBanner error={toDisplayError(create.error)} onReload={reloadLatest} />
+        <PdmReadError query={listQuery} />
         {formError && (
           <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-doc-error">
             {formError}
@@ -566,6 +569,10 @@ const DocumentDetailPanel: React.FC<{
   useEcnReadAccess(versionsQuery.error);
 
   const item = detailQuery.data?.item ?? null;
+  const { savedUnread, watchSaved } = useSavedUnread(
+    JSON.stringify([sessionEpoch, scoped.id, documentId]),
+    detailQuery.data?.scopeVersion,
+  );
   const isLatest = item ? item.revision.revisionId === item.latestRevisionId : false;
   const lockedReason = revisionLockedReason(permissions, item);
   const editable = lockedReason === null;
@@ -589,7 +596,7 @@ const DocumentDetailPanel: React.FC<{
     toPayload: (value) => ({ title: value.title.trim() }),
     send: (payload, version, ctx) => {
       clearActionErrors();
-      return pdmApi.putDocument(scoped.id, documentId, payload, version, ctx);
+      return watchSaved(pdmApi.putDocument(scoped.id, documentId, payload, version, ctx));
     },
     reloadAfterSave: () => reloadDetailAndList(),
     onLateScopeChange: () => {
@@ -620,7 +627,7 @@ const DocumentDetailPanel: React.FC<{
     scopeId: scoped.id,
     targetId: `doc-revision:${documentId}`,
     send: (payload, version, ctx) =>
-      documentWrite.watchAnswer(pdmApi.createDocumentRevision(scoped.id, documentId, payload, version, ctx)),
+      watchWrite(pdmApi.createDocumentRevision(scoped.id, documentId, payload, version, ctx)),
   });
   const downloadMutation = useScopedMutation<{ revisionId: string; fallbackName: string }, DocumentDownload>({
     scopeId: scoped.id,
@@ -670,6 +677,9 @@ const DocumentDetailPanel: React.FC<{
     () => void readAfterOtherSave(),
   );
 
+  /** 개정과 소유자 변경처럼 위의 세 쓰기가 아닌 것의 답. 떠난 뒤의 저장과, 저장 뒤 읽지 못한 것을 함께 안다. */
+  const watchWrite = <R,>(answer: Promise<R>) => watchSaved(documentWrite.watchAnswer(answer));
+
   const actionError =
     (!editable ? editor.saveError : null) ??
     checkoutMutation.error ??
@@ -703,6 +713,8 @@ const DocumentDetailPanel: React.FC<{
     documentWrite.clearError();
     revisionMutation.clearError();
     downloadMutation.clearError();
+    // 앞서 푼 체크아웃의 알림도 새로 읽은 뒤면 지운다.
+    if (recovered && !checkoutUnconfirmed) setCheckoutChange(null);
   };
 
   // 누른 단추는 보내는 동안 잠기고 성공하면 사라진다. 그 단추에서 초점을 잃었을 때만 같은 문서의 체크아웃 상태로
@@ -726,6 +738,11 @@ const DocumentDetailPanel: React.FC<{
   const checkoutUnread = checkoutChange && checkoutUnconfirmed && checkoutChange.readFailed ? checkoutChange.message : null;
   /** 취소나 체크인이 저장됐고 아직 새로 읽지 못했다. 남은 체크인 칸에 쓴 내용이 다음 체크아웃에 되살아나지 않도록 칸을 바로 없앤다. */
   const checkoutReleased = checkoutUnconfirmed && checkoutChange?.released;
+  /** 관리자가 다른 사용자의 체크아웃을 풀었다. 새로 읽을 때까지 이전 사용자를 보이지 않고, 읽은 뒤에도 다음 작업까지 알림을 둔다. */
+  const recovered = checkoutChange?.key === focusKey && checkoutChange.message === 'pdmDoc.checkout.releasedUnread';
+  const holderGone = recovered && checkoutUnconfirmed;
+  /** 체크인한 파일을 아직 읽지 못했다. 화면의 상세는 체크인 전의 것이라 파일이 없다고 말할 수 없다. */
+  const checkedInFileUnread = checkoutUnconfirmed && checkoutChange?.message === 'pdmDoc.checkout.checkedInUnread';
 
   useEffect(() => {
     // 대상이 바뀐 뒤에는 이전 누름과 이전 쓰기를 다시 적용하지 않는다.
@@ -789,11 +806,13 @@ const DocumentDetailPanel: React.FC<{
     const released = saved && kind !== 'checkout';
     setCheckoutChange({
       key: focusKey,
-      message: !saved || kind === 'checkin'
+      message: !saved
         ? 'pdmDoc.checkout.unread'
-        : kind === 'cancel'
-          ? 'pdmDoc.checkout.cancelledUnread'
-          : 'pdmDoc.checkout.savedUnread',
+        : kind === 'checkin'
+          ? 'pdmDoc.checkout.checkedInUnread'
+          : kind === 'cancel'
+            ? 'pdmDoc.checkout.cancelledUnread'
+            : 'pdmDoc.checkout.savedUnread',
       released,
       answer: (checkoutAnswersRef.current += 1),
       readFailed: false,
@@ -832,6 +851,23 @@ const DocumentDetailPanel: React.FC<{
     void listQuery.reload();
     await detailQuery.reload();
     if (button) setSettledPress({ key: focusKey, button });
+  };
+
+  /** 다른 사용자의 체크아웃을 풀었다. 누른 단추와 창은 사라졌으므로 초점은 새로 읽은 체크아웃 상태로 옮긴다. */
+  const settleRecovery = async () => {
+    setCheckoutChange({
+      key: focusKey,
+      message: 'pdmDoc.checkout.releasedUnread',
+      released: true,
+      answer: (checkoutAnswersRef.current += 1),
+      readFailed: false,
+    });
+    const press: CheckoutPress = { key: focusKey, button: null };
+    pressedRef.current = press;
+    await reloadAfterChange();
+    if (pressedRef.current !== press) return;
+    pressedRef.current = null;
+    setSettledPress(press);
   };
 
   const sendWrite = async <I extends SentWrite>(
@@ -897,13 +933,15 @@ const DocumentDetailPanel: React.FC<{
         <div lang={locale}><LoadingState label={t('pdmDoc.loading')} /></div>
       ) : detailQuery.data && item ? (
         <>
+          {/* 체크아웃 상태를 확인하지 못했으면 아래의 알림이 이유와 다시 읽기를 보인다. */}
+          {!checkoutUnread && <PdmReadError query={detailQuery} locale={locale} saved={savedUnread} />}
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
             <div className="min-w-0">
               <div lang={locale} className="flex flex-wrap items-center gap-2">
                 <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{item.number}</span>
                 <DocumentRevisionBadge revision={item.revision} />
                 {!isLatest && <StatusBadge tone="neutral" label={t('pdmDoc.pastRevision')} />}
-                {item.checkout && !checkoutUnread && <StatusBadge tone="warning" label={t('pdmDoc.checkedOut')} />}
+                {item.checkout && !checkoutUnread && !holderGone && <StatusBadge tone="warning" label={t('pdmDoc.checkedOut')} />}
               </div>
               <h2 className="text-lg font-semibold text-carbon-ink mt-1">{item.title}</h2>
               <p lang={locale} className="text-xs text-carbon-ink-muted mt-1">
@@ -932,7 +970,7 @@ const DocumentDetailPanel: React.FC<{
                   clearActionErrors();
                   return reloadDetailAndList();
                 }}
-                watchAnswer={documentWrite.watchAnswer}
+                watchAnswer={watchWrite}
               />
               {canRevise && (
                 <Button
@@ -1058,7 +1096,7 @@ const DocumentDetailPanel: React.FC<{
               <h3 className="text-sm font-semibold text-carbon-ink">{t('pdmDoc.checkout.heading')}</h3>
               {!checkoutUnread && (
                 <div ref={checkoutStatusRef} tabIndex={-1} data-testid="pdm-doc-checkout-status" className="focus-visible:outline-2 focus-visible:outline-carbon-focus">
-                  {item.checkout ? (
+                  {holderGone ? null : item.checkout ? (
                     <div className="flex flex-wrap items-center gap-2" data-testid="pdm-doc-checkout-info">
                       <span className="text-xs text-carbon-ink">
                         {t('pdmDoc.checkout.holder', { user: userDisplayName(item.checkout.userId) })}
@@ -1078,6 +1116,11 @@ const DocumentDetailPanel: React.FC<{
             </div>
 
             {checkoutNotice}
+            {recovered && !checkoutUnread && (
+              <p role="status" data-testid="pdm-doc-checkout-released" className="text-xs text-carbon-ink bg-carbon-surface-1 border border-carbon-hairline px-3 py-2">
+                {t('pdmDoc.checkout.released')}
+              </p>
+            )}
 
             {permissions.canEdit && isLatest && item.revision.state === 'IN_WORK' && !item.checkout && !checkoutUnread && (
               <div className="space-y-2">
@@ -1195,12 +1238,12 @@ const DocumentDetailPanel: React.FC<{
               </div>
             )}
 
-            {item.checkout && !checkoutUnread && item.checkout.userId !== currentUser?.id && (
+            {item.checkout && !checkoutUnread && !holderGone && item.checkout.userId !== currentUser?.id && (
               <p className="text-xs text-carbon-ink bg-carbon-surface-1 border border-carbon-hairline px-3 py-2" data-testid="pdm-doc-other-checkout">
                 {t('pdmDoc.checkout.other', { user: userDisplayName(item.checkout.userId) })}
               </p>
             )}
-            {item.checkout && !checkoutUnread && item.checkout.userId !== currentUser?.id && isLatest && permissions.canManage && scoped.policies?.checkoutRecovery && (
+            {item.checkout && !checkoutUnread && !holderGone && item.checkout.userId !== currentUser?.id && isLatest && permissions.canManage && scoped.policies?.checkoutRecovery && (
               <PdmRecoveryAction
                 scopeId={scoped.id}
                 targetId={documentId}
@@ -1220,21 +1263,14 @@ const DocumentDetailPanel: React.FC<{
                   { label: 'checkoutRecovery.base', value: checkoutBaseLabel ?? item.checkout.baseRevisionId },
                 ]}
                 testId="pdm-doc-recover-checkout"
-                send={(input, version, ctx) =>
-                  pdmApi.recoverCheckout(
-                    scoped.id,
-                    documentId,
-                    {
-                      holderId: item.checkout!.userId,
-                      baseRevisionId: item.checkout!.baseRevisionId,
-                      checkedOutAt: item.checkout!.checkedOutAt,
-                      ...input,
-                    },
-                    version,
-                    ctx,
-                  )
-                }
-                onDone={reloadAfterChange}
+                send={(input, version, ctx) => {
+                  clearActionErrors();
+                  const { userId: holderId, baseRevisionId, checkedOutAt } = item.checkout!;
+                  return watchWrite(
+                    pdmApi.recoverCheckout(scoped.id, documentId, { holderId, baseRevisionId, checkedOutAt, ...input }, version, ctx),
+                  );
+                }}
+                onDone={settleRecovery}
                 onRejected={reloadAfterChange}
               />
             )}
@@ -1269,8 +1305,14 @@ const DocumentDetailPanel: React.FC<{
               </dl>
             ) : (
               <p className="text-xs text-carbon-ink-muted border border-carbon-hairline p-3 bg-carbon-surface-1">
-                <MissingFileNotice fileAttached={false} testId="pdm-doc-missing-file" />{' '}
-                {t('pdmDoc.file.empty')}
+                {checkedInFileUnread ? (
+                  t('pdmDoc.file.unread')
+                ) : (
+                  <>
+                    <MissingFileNotice fileAttached={false} testId="pdm-doc-missing-file" />{' '}
+                    {t('pdmDoc.file.empty')}
+                  </>
+                )}
               </p>
             )}
             <p className="text-[11px] text-carbon-ink-muted">
@@ -1283,18 +1325,14 @@ const DocumentDetailPanel: React.FC<{
                 {t('pdmDoc.history.refresh')}
               </Button>
             </div>
-            {!!versionsQuery.error && (
-              <div lang="ko">
-                <ErrorBanner error={toDisplayError(versionsQuery.error)} onReload={() => void versionsQuery.reload()} />
-              </div>
-            )}
+            <PdmReadError query={versionsQuery} locale={locale} />
             {versionsQuery.status === 'loading' ? (
               <LoadingState label={t('pdmDoc.history.loading')} />
-            ) : (versionsQuery.data?.items.length ?? 0) === 0 ? (
+            ) : !versionsQuery.data ? null : versionsQuery.data.items.length === 0 ? (
               <EmptyState title={t('pdmDoc.history.empty')} />
             ) : (
               <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-doc-versions-list">
-                {versionsQuery.data?.items.map((version) => {
+                {versionsQuery.data.items.map((version) => {
                   const rev = version.revision;
                   const isCurrent = rev.revisionId === item.revision.revisionId;
                   const isLatestRev = rev.revisionId === item.latestRevisionId;
@@ -1347,7 +1385,7 @@ const DocumentDetailPanel: React.FC<{
                           )}
                         </div>
                       </div>
-                      <p lang="ko" className="text-[11px] text-carbon-ink-muted">
+                      <p lang="ko" className="whitespace-pre-line text-[11px] text-carbon-ink-muted">
                         {formatUtcDateTime(rev.createdAt)}
                         {rev.note ? ` · ${rev.note}` : ''}
                       </p>
@@ -1372,7 +1410,11 @@ const DocumentDetailPanel: React.FC<{
       ) : (
         <div className="space-y-3">
           {checkoutNotice && <div lang={locale}>{checkoutNotice}</div>}
-          <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
+          {checkoutNotice ? (
+            <ErrorBanner error={toDisplayError(detailQuery.error)} />
+          ) : (
+            <PdmReadError query={detailQuery} locale={locale} saved={savedUnread} />
+          )}
           {fixedNotFound && (
             <p
               lang={locale}

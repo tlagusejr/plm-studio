@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { FakeBackend, makeProjectState, renderApp, settle, type RenderedApp } from './lateWriteHarness';
+import { FakeBackend, fillRevision, makeProjectState, renderApp, settle, type RenderedApp } from './lateWriteHarness';
 
 let user: UserEvent;
 let backend: FakeBackend;
@@ -156,6 +156,7 @@ describe('OPS-R2-01: one user\'s own writes refresh every tab snapshot together'
   it('leaves no remote-change banner after registering and submitting a revision', async () => {
     await openProject('pa', 'deliverables');
     await user.click(screen.getByTestId('new-revision-btn-pa-d1'));
+    await fillRevision(user);
     await user.click(screen.getByTestId('save-revision-btn'));
     await screen.findByTestId('revision-item-v1');
     await settle();
@@ -184,6 +185,7 @@ describe('same root cause: a dismissed form must not affect the one opened after
     const held = backend.hold('POST', /\/pa-d1\/revisions$/);
     await openProject('pa', 'deliverables');
     await user.click(screen.getByTestId('new-revision-btn-pa-d1'));
+    await fillRevision(user);
     await user.click(screen.getByTestId('save-revision-btn'));
     await closeModal();
     await user.click(screen.getByTestId('deliverable-row-pa-d2'));
@@ -202,6 +204,7 @@ describe('same root cause: a dismissed form must not affect the one opened after
     const held = backend.hold('POST', /\/pa-d1\/revisions$/);
     await openProject('pa', 'deliverables');
     await user.click(screen.getByTestId('new-revision-btn-pa-d1'));
+    await fillRevision(user);
     await user.click(screen.getByTestId('save-revision-btn'));
     await closeModal();
     await user.click(screen.getByTestId('deliverable-row-pa-d2'));

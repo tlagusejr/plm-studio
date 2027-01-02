@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { renderApp } from '../lateWriteHarness';
 import {
-  apiErrorResponse, bomTreeOf, installMockFetch, jsonResponse, makeBomDetail, makeLine, makePart, makeScope, type MockRequest,
+  apiErrorResponse, bomTreeOf, installMockFetch, jsonResponse, makeBomDetail, makeLine, makePart, makeScope, typeAndCheckSearchDelay, type MockRequest,
 } from './testUtils';
 
 /**
@@ -32,7 +32,7 @@ async function open() {
     holdLookup: null as Promise<void> | null,
     holdSave: null as Promise<void> | null,
   };
-  const calls = { scopes: 0, lookups: [] as string[], reads: [] as string[], writes: [] as MockRequest[] };
+  const calls = { scopes: 0, lookups: [] as string[], searches: [] as string[], reads: [] as string[], writes: [] as MockRequest[] };
   installMockFetch(async (req) => {
     if (req.pathname === ROOT) {
       calls.scopes += 1;
@@ -57,7 +57,7 @@ async function open() {
         const status = state.lookup;
         await state.holdLookup;
         if (status !== 200) return apiErrorResponse(status, status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', `소유자 조회 ${status}`);
-      }
+      } else if (q) calls.searches.push(q);
       const rows = Array.from({ length: TOTAL }, (_, i) => bomOf(`${scope === 'scope-1' ? 'bom' : 'other'}-${i}`, state.quantity))
         .filter((bom) => !q || bom.id === q || bom.rootPartName.includes(q));
       const [page, size] = [Number(req.params.get('page')), Number(req.params.get('size'))];
@@ -86,7 +86,7 @@ async function open() {
       await screen.findByTestId('pdm-bom-row-bom-55');
     },
     filter: async () => {
-      await user.type(screen.getByTestId('pdm-bom-filter-input'), '이름 bom-5');
+      await typeAndCheckSearchDelay(screen.getByTestId('pdm-bom-filter-input'), '이름 bom-5', () => calls.searches.length);
       await waitFor(() => expect(screen.queryByTestId(`pdm-bom-row-${SELECTED}`)).toBeNull());
       await screen.findByTestId('pdm-bom-row-bom-55');
     },

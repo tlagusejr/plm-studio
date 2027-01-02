@@ -7,6 +7,9 @@ import { Button, ErrorBanner, LoadingState, Modal } from '../../../components/Ca
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices, useScopedMutation, useScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError } from './pdmHelpers';
+import { PdmReadError } from './PdmReadError';
+import { useHideDenied } from './useHideDenied';
+import { useLateAnswer } from './useLateAnswer';
 import { pdmPermissions } from './usePdmScope';
 
 /**
@@ -23,10 +26,13 @@ export const PdmOwnerChange: React.FC<{
   disabledReason?: string;
   /** 이미 열린 창 안에서 쓸 때. 창을 겹치지 않고 그 자리에 펼친다. */
   inline?: boolean;
-  onChanged: () => Promise<void> | void;
+  /** 저장됐거나(true) 버전 충돌로 거절됐다(false). 어느 쪽이든 다시 읽는다. */
+  onChanged: (saved: boolean) => Promise<void> | void;
   /** 보낸 변경의 답을 화면이 함께 지켜본다. 대상을 떠나 이 부품이 사라진 뒤에도 저장을 안다. */
   watchAnswer?: <R>(answer: Promise<R>) => Promise<R>;
-}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged, watchAnswer = (answer) => answer }) => {
+  /** 대상을 떠난 뒤 저장됐다. 범위 버전이 올랐으므로 지금 화면을 다시 읽는다. watchAnswer를 쓰는 화면은 넘기지 않는다. */
+  onLateScopeChange?: () => void;
+}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged, watchAnswer = (answer) => answer, onLateScopeChange }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [open, setOpen] = useState(false);
   const [nextOwnerId, setNextOwnerId] = useState('');
@@ -37,17 +43,19 @@ export const PdmOwnerChange: React.FC<{
     setNextOwnerId('');
   }, [scoped.id, entityType, entityId, sessionEpoch]);
 
-  const membersQuery = useScopedQuery({
+  const membersQuery = useHideDenied(useScopedQuery({
     scopeId: scoped.id,
     targetId: `owner-candidates:${entityType}:${entityId}`,
     enabled: open,
     load: (ctx) => pdmApi.listScopeMembers(scoped.id, ctx),
-  });
+  }));
+  const lateAnswer = useLateAnswer(onLateScopeChange);
   const change = useScopedMutation<string, PdmWriteResponse<PdmOwner>>({
     scopeId: scoped.id,
     targetId: `owner-change:${entityType}:${entityId}`,
     send: (next, baseVersion, ctx) =>
-      watchAnswer(pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx)),
+      lateAnswer(watchAnswer(pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx)), ctx),
+    onLateScopeChange,
   });
 
   if (!pdmPermissions(scoped, currentUser?.id).canChangeOwner(ownerId)) return null;
@@ -68,16 +76,16 @@ export const PdmOwnerChange: React.FC<{
     const outcome = await change.run(nextOwnerId, version);
     if (outcome.kind === 'applied') {
       close();
-      await onChanged();
+      await onChanged(true);
     } else if (outcome.kind === 'failed') {
       recheckAfter(outcome.error);
-      if (isStaleVersion(outcome.error)) await onChanged();
+      if (isStaleVersion(outcome.error)) await onChanged(false);
     }
   };
 
   const form = (
     <div className="space-y-4">
-      <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
+      <PdmReadError query={membersQuery} failed="멤버 목록을 불러오지 못했습니다." />
       <ErrorBanner error={toDisplayError(change.error)} onDismiss={change.clearError} />
       <ErrorBanner error={rechooseOwner} />
       <p className="text-xs text-carbon-ink-muted">현재 소유자 {userDisplayName(ownerId)}</p>
@@ -95,7 +103,9 @@ export const PdmOwnerChange: React.FC<{
             onChange={(e) => setNextOwnerId(e.target.value)}
             className="carbon-input"
           >
-            <option value="">{candidates.length === 0 ? '넘길 수 있는 멤버 없음' : '멤버 선택'}</option>
+            <option value="">
+              {membersQuery.data === null ? '불러오지 못함' : candidates.length === 0 ? '넘길 수 있는 멤버 없음' : '멤버 선택'}
+            </option>
             {candidates.map((m) => (
               <option key={m.userId} value={m.userId}>
                 {memberLabel(m)} ({PDM_ROLE_LABELS[m.role]})
@@ -115,7 +125,7 @@ export const PdmOwnerChange: React.FC<{
           variant="primary"
           size="md"
           data-testid="pdm-owner-change-submit"
-          disabled={!nextOwnerId || change.pending || rechooseOwner !== null}
+          disabled={!nextOwnerId || membersQuery.data === null || change.pending || rechooseOwner !== null}
           onClick={() => void submit()}
         >
           {change.pending ? '바꾸는 중...' : '소유자 변경'}

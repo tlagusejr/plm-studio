@@ -1,7 +1,7 @@
 import React from 'react';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { expect, onTestFinished } from 'vitest';
+import { expect, onTestFinished, vi } from 'vitest';
 import { SessionProvider } from '../../src/context/SessionContext';
 import type {
   BomDetail,
@@ -50,6 +50,31 @@ export function renderWithProviders(ui: React.ReactElement, options: { entries?:
       <SessionProvider initialLogin={login}>{ui}</SessionProvider>
     </MemoryRouter>,
   );
+}
+
+/** 검색 입력이 멈춘 뒤 요청을 보낼 때까지의 시간. 화면의 값을 가져오지 않아야 시간이 바뀐 것을 알 수 있다. */
+const SEARCH_DELAY_MS = 300;
+
+/**
+ * 검색어를 한 글자씩 넣고, 마지막 글자 뒤 0.3초가 되기 전에는 아무것도 보내지 않고 그때 한 번만 보내는지 확인한다.
+ * 가짜 시계는 여기서만 쓴다. 돌아온 뒤에는 findBy와 waitFor를 평소처럼 쓸 수 있다.
+ */
+export async function typeAndCheckSearchDelay(input: HTMLElement, text: string, sentSearches: () => number) {
+  const before = sentSearches();
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    for (let end = 1; end <= text.length; end += 1) {
+      await pass(SEARCH_DELAY_MS - 1);
+      fireEvent.change(input, { target: { value: text.slice(0, end) } });
+    }
+    await pass(SEARCH_DELAY_MS - 1);
+    expect(sentSearches()).toBe(before);
+    await pass(1);
+    expect(sentSearches()).toBe(before + 1);
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 export function makeRevision(overrides: Partial<PdmRevisionView> = {}): PdmRevisionView {

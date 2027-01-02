@@ -19,7 +19,9 @@ import { isPdmTargetViolation } from '../../../api/violations';
 import { Button, ErrorBanner, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedQuery } from '../../../hooks';
-import { formatPdmRevisionLabel, toDisplayError } from '../../pdm/common/pdmHelpers';
+import { formatPdmRevisionLabel } from '../../pdm/common/pdmHelpers';
+import { PdmReadError } from '../../pdm/common/PdmReadError';
+import { useHideDenied } from '../../pdm/common/useHideDenied';
 
 /** 읽을 수 없는 항목이 있다는 사실만 알린다. 유형, ID, 개수는 서버도 주지 않는다. */
 export const RESTRICTED_ITEMS_TEXT = '접근 제한된 항목 있음';
@@ -148,8 +150,9 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
     }
   };
 
-  const items = list.data?.items ?? [];
-  const restricted = list.data?.hasRestrictedItems ?? false;
+  const shown = useHideDenied(list);
+  const items = shown.data?.items ?? [];
+  const restricted = shown.data?.hasRestrictedItems ?? false;
   const hasTargets = items.length > 0 || restricted;
   const canAdd = canEdit && list.data !== null;
   const gateLabel = STAGE_LABELS[gate.stage];
@@ -175,14 +178,7 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
         </div>
       )}
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
-      {list.error !== null && (
-        <div role="alert" className="space-y-1.5">
-          <p className="text-carbon-error">PDM 대상을 불러오지 못했습니다. {toApiError(list.error).message}</p>
-          <Button variant="tertiary" size="sm" onClick={() => void list.reload()}>
-            다시 시도
-          </Button>
-        </div>
-      )}
+      <PdmReadError query={shown} failed="PDM 대상을 불러오지 못했습니다." />
 
       {items.length > 0 && (
         <ul className="space-y-1.5" aria-label={`${gateLabel} PDM 대상 목록`}>
@@ -296,7 +292,7 @@ const AddTargetModal: React.FC<{
             usage: bom.usage,
           })),
   });
-  const revisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
+  const revisionsQuery = useHideDenied(useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
     scopeId,
     targetId: `gate-pdm-target-revisions:${entityType}:${entityId}`,
     enabled: scopeId !== '' && entityId !== '',
@@ -304,7 +300,7 @@ const AddTargetModal: React.FC<{
       entityType === 'PART'
         ? pdmApi.listPartRevisions(scopeId, entityId, ctx)
         : pdmApi.listBomRevisions(scopeId, entityId, ctx),
-  });
+  }));
   const released = (revisionsQuery.data?.items ?? [])
     .filter((revision) => revision.state === 'RELEASED')
     .reduce<PdmRevisionView | null>((latest, revision) => (latest && latest.sequenceNo > revision.sequenceNo ? latest : revision), null);
@@ -343,7 +339,9 @@ const AddTargetModal: React.FC<{
     >
       <form onSubmit={submit} className="space-y-4">
         <ErrorBanner error={error} onDismiss={() => setError(null)} />
-        <ErrorBanner error={toDisplayError(scopesQuery.error ?? candidatesQuery.error ?? revisionsQuery.error)} />
+        <PdmReadError query={scopesQuery} failed="PDM 범위를 불러오지 못했습니다." />
+        <PdmReadError query={candidatesQuery} failed={`${noun} 목록을 불러오지 못했습니다.`} />
+        <PdmReadError query={revisionsQuery} failed="개정을 불러오지 못했습니다." />
 
         <div>
           <label htmlFor="gate-pdm-target-scope" className={LABEL_CLASS}>
@@ -361,7 +359,13 @@ const AddTargetModal: React.FC<{
           >
             {scopeId === '' && (
               <option value="">
-                {scopesQuery.status === 'loading' ? '불러오는 중...' : scopes.length === 0 ? '멤버인 PDM 범위 없음' : '범위 선택'}
+                {scopesQuery.status === 'loading'
+                  ? '불러오는 중...'
+                  : scopesQuery.data === null
+                    ? '불러오지 못함'
+                    : scopes.length === 0
+                      ? '멤버인 PDM 범위 없음'
+                      : '범위 선택'}
               </option>
             )}
             {scopes.map((scope) => (
@@ -425,9 +429,11 @@ const AddTargetModal: React.FC<{
                 ? '범위를 먼저 선택하세요'
                 : candidatesQuery.status === 'loading'
                   ? '불러오는 중...'
-                  : candidates.length === 0
-                    ? `${noun} 없음`
-                    : `${noun} 선택`}
+                  : candidatesQuery.data === null
+                    ? '불러오지 못함'
+                    : candidates.length === 0
+                      ? `${noun} 없음`
+                      : `${noun} 선택`}
             </option>
             {candidates.map(({ id, number, name, usage }) => (
               <option key={id} value={id} disabled={isAssigned(id)}>

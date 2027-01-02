@@ -11,9 +11,12 @@ import type { Deliverable, Gate, Member, Project, Revision } from '../../../api/
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { ignoreHeldEnter } from '../common/heldEnter';
+import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useApproverSelection } from '../common/useApproverSelection';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
+import { isReadDenied } from '../wbs/wbsConflict';
 
 interface DeliverablesTabProps {
   project: Project;
@@ -41,23 +44,6 @@ function revTone(status: Revision['status']): BadgeTone {
   }
 }
 
-function makeDeterministicSha256(seed: string): string {
-  let h1 = 0xdeadbeef ^ seed.length;
-  let h2 = 0x41c6ce57 ^ seed.length;
-  for (let i = 0; i < seed.length; i += 1) {
-    const ch = seed.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  const parts: string[] = [];
-  for (let i = 0; i < 8; i += 1) {
-    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-    parts.push((h1 >>> 0).toString(16).padStart(8, '0'));
-  }
-  return parts.join('');
-}
-
 export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   project,
   gates,
@@ -72,8 +58,14 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 }) => {
   const { currentUser, sessionEpoch, userDisplayName } = useSession();
 
+  // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 행을 바꾸는 폼의 기준으로 쓰지 않는다.
   const [listVersion, setListVersion] = useState<number>(project.projectVersion);
+  /** 마지막으로 읽은 목록의 버전. 화면의 행은 이 버전으로 저장해, 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경이 충돌로 거절되게 한다. */
+  const [rowsVersion, setRowsVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
+  /** 목록을 읽지 못한 오류. 저장 오류와 달리 다시 읽는 버튼을 붙인다. */
+  const [readError, setReadError] = useState<ApiError | string | null>(null);
+  const [revisionError, setRevisionError] = useState<ApiError | string | null>(null);
   const [gateFilter, setGateFilter] = useState<string>(initialGateId || 'ALL');
 
   const [selectedDeliverableId, setSelectedDeliverableId] = useState<string | null>(highlightDeliverableId ?? null);
@@ -92,16 +84,19 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const [revBaseVersion, setRevBaseVersion] = useState<number>(project.projectVersion);
   const [revNote, setRevNote] = useState('');
   const [revFileName, setRevFileName] = useState('');
-  const [revSizeBytes, setRevSizeBytes] = useState('102400');
+  const [revSizeBytes, setRevSizeBytes] = useState('');
   const [revSha256, setRevSha256] = useState('');
 
   // Submit Revision Modal
   const [submitTarget, setSubmitTarget] = useState<{ deliverable: Deliverable; revision: Revision } | null>(null);
+  const [closedByDenial, setClosedByDenial] = useState(false);
   const [submitBaseVersion, setSubmitBaseVersion] = useState<number>(project.projectVersion);
   const { approverIds, setApproverIds, eligibleApprovers, toggleApprover, approverLabel, rechooseApprovers } =
     useApproverSelection(members, currentUser?.id);
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
 
+  const refreshRef = useRef<HTMLDivElement>(null);
+  const revisionsRef = useRef<HTMLDivElement>(null);
   const selectedIdRef = useRef(selectedDeliverableId);
 
   selectedIdRef.current = selectedDeliverableId;
@@ -123,22 +118,29 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setRevModalDeliverable(null);
     setSubmitTarget(null);
     setError(null);
+    setReadError(null);
+    setRevisionError(null);
   }, [sessionEpoch]);
 
   const {
     data: list,
+    status: listStatus,
+    error: listError,
     loading,
     reload: loadDeliverables,
   } = useProjectQuery({
     projectId: project.id,
     targetId: 'deliverables',
     reloadKey: project.projectVersion,
+    dropDenied: true,
     load: (ctx) => {
       setError(null);
+      setReadError(null);
       return plmApi.listDeliverables(project.id, ctx);
     },
     onLoaded: (res) => {
       setListVersion(res.projectVersion);
+      setRowsVersion(res.projectVersion);
       if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
       // Only keep a selectedDeliverableId that actually exists in loaded deliverables (prevents 404 on invalid/gateId highlight)
       setSelectedDeliverableId((prev) => {
@@ -146,7 +148,15 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         return res.items[0]?.id ?? null;
       });
     },
-    onFailed: setError,
+    onFailed: (failure) => {
+      setReadError(failure);
+      // 행을 지우므로 행의 내용을 담은 창도 닫는다. 새로 등록하던 내용은 남긴다.
+      if (!isReadDenied(failure) || !((slotModalOpen && editingSlot) || revModalDeliverable || submitTarget)) return;
+      if (editingSlot) setSlotModalOpen(false);
+      setRevModalDeliverable(null);
+      setSubmitTarget(null);
+      setClosedByDenial(true);
+    },
   });
   const deliverables = useMemo(() => list?.items ?? [], [list]);
 
@@ -160,12 +170,15 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     projectId: project.id,
     targetId: `deliverable-revisions:${selectedDeliverable?.id}:${listVersion}`,
     enabled: selectedDeliverable !== null,
-    load: (ctx) => plmApi.listRevisions(project.id, selectedDeliverable!.id, ctx),
+    load: (ctx) => {
+      setRevisionError(null);
+      return plmApi.listRevisions(project.id, selectedDeliverable!.id, ctx);
+    },
     onLoaded: (res) => {
       // Auxiliary GET /revisions MUST NOT overwrite listVersion or projectVersion!
       if (res.projectVersion > listVersion) onRemoteVersionDetected(res.projectVersion);
     },
-    onFailed: setError,
+    onFailed: setRevisionError,
   });
   // 다시 읽지 못한 이력은 최신인지 알 수 없으므로 보이지 않는다.
   const revisions = revisionsQuery.status === 'ready' ? (revisionsQuery.data?.items ?? []) : [];
@@ -179,6 +192,17 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
       await onReloadProject();
     },
   });
+
+  const savedUnread = listStatus === 'error' && !form.saving && listVersion > rowsVersion;
+
+  const focusRefresh = () => refreshRef.current?.querySelector('button')?.focus();
+
+  // 창을 연 행의 버튼이 없어져 초점이 돌아갈 곳이 없다.
+  useEffect(() => {
+    if (!closedByDenial) return;
+    setClosedByDenial(false);
+    if (document.activeElement === document.body) focusRefresh();
+  }, [closedByDenial]);
 
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
@@ -196,6 +220,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     return deliverables.filter((d) => d.gateId === gateFilter);
   }, [deliverables, gateFilter]);
 
+  // 비어 있던 목록을 다시 읽지 못했을 때도 지금 비었는지는 알 수 없다.
+  const unread = listStatus === 'error' && filteredDeliverables.length === 0;
+
   const canModifyDeliverable = (d: Deliverable): boolean => {
     if (isReadOnly) return false;
     const gate = gateById.get(d.gateId);
@@ -206,6 +233,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const openCreateSlot = () => {
     setEditingSlot(null);
+    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없어 가장 새 버전을 쓴다. 목록을 아직 읽지 못했어도 내 저장과 충돌하지 않는다.
     setSlotBaseVersion(listVersion);
     setSlotGateId((gateFilter !== 'ALL' && openGates.some((g) => g.id === gateFilter) ? gateFilter : openGates[0]?.id) ?? '');
     setSlotTitle('');
@@ -217,7 +245,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const openEditSlot = (d: Deliverable) => {
     setEditingSlot(d);
-    setSlotBaseVersion(listVersion);
+    setSlotBaseVersion(rowsVersion);
     setSlotGateId(d.gateId);
     setSlotTitle(d.title);
     setSlotOwnerId(d.ownerId);
@@ -256,7 +284,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     const selectedAtStart = selectedIdRef.current;
     void form.save(sendSlot, {
       onSaved: (res, isSameForm) => {
-        setListVersion(res.projectVersion);
+        setListVersion((prev) => Math.max(prev, res.projectVersion));
         if (!isSameForm) return;
         if (!editingSlot && selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(res.result.id);
         setSlotModalOpen(false);
@@ -269,12 +297,12 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     const nextNo = (d.currentRevision?.revNo ?? 0) + 1;
     const defaultName = `${d.title.replace(/\s+/g, '_')}_v${nextNo}.pdf`;
     form.startForm();
-    setRevBaseVersion(listVersion);
+    setRevBaseVersion(rowsVersion);
     setRevModalDeliverable(d);
     setRevNote('');
     setRevFileName(defaultName);
-    setRevSizeBytes('248320');
-    setRevSha256(makeDeterministicSha256(`${d.id}-${defaultName}-${Date.now()}`));
+    setRevSizeBytes('');
+    setRevSha256('');
   };
 
   const handleSaveRevision = (e: React.FormEvent) => {
@@ -297,7 +325,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         ),
       {
         onSaved: (res, isSameForm) => {
-          setListVersion(res.projectVersion);
+          setListVersion((prev) => Math.max(prev, res.projectVersion));
           if (!isSameForm) return;
           setRevModalDeliverable(null);
           if (selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(revModalDeliverable.id);
@@ -321,7 +349,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         ),
       {
         onSaved: (res, isSameForm) => {
-          setListVersion(res.projectVersion);
+          setListVersion((prev) => Math.max(prev, res.projectVersion));
           if (!isSameForm) return;
           setSubmitTarget(null);
           setApproverIds([]);
@@ -354,8 +382,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button variant="tertiary" size="sm" onClick={() => void loadDeliverables()}>
+        <div ref={refreshRef} className="flex items-center gap-2">
+          <Button variant="tertiary" size="sm" onKeyDown={ignoreHeldEnter} onClick={() => void loadDeliverables()}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
           </Button>
@@ -384,10 +412,38 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           void revisionsQuery.reload();
         }}
       />
+      <ErrorBanner
+        error={readError}
+        onDismiss={() => setReadError(null)}
+        onReload={() => void loadDeliverables()}
+        onRetry={unread || savedUnread ? undefined : loadDeliverables}
+      />
+      <ErrorBanner
+        error={revisionError}
+        onDismiss={() => setRevisionError(null)}
+        onReload={() => {
+          void loadDeliverables();
+          void revisionsQuery.reload();
+        }}
+      />
+
+      <SavedUnreadNotice
+        show={savedUnread}
+        error={listError}
+        onRetry={loadDeliverables}
+        onDone={focusRefresh}
+      />
+      <LoadFailed
+        title="산출물 목록을 불러오지 못했습니다."
+        show={unread && !savedUnread}
+        error={listError}
+        onRetry={loadDeliverables}
+        onDone={focusRefresh}
+      />
 
       {loading ? (
         <LoadingState label="산출물 목록을 불러오는 중입니다..." />
-      ) : filteredDeliverables.length === 0 ? (
+      ) : unread ? null : filteredDeliverables.length === 0 ? (
         <EmptyState
           title="등록된 산출물이 없습니다."
           description="OPEN 게이트에 필수 산출물 슬롯을 등록하고 개정 메타데이터를 관리하세요."
@@ -491,7 +547,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                               onClick={() => {
                                 form.startForm();
                                 setApproverIds([]);
-                                setSubmitBaseVersion(listVersion);
+                                setSubmitBaseVersion(rowsVersion);
                                 setSubmitTarget({ deliverable: d, revision: rev });
                               }}
                             >
@@ -524,12 +580,19 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
               <span className="text-[11px] text-carbon-ink-muted shrink-0">메타데이터 전용 (실파일 미저장)</span>
             </div>
 
-            <div className="p-4 flex-1">
+            <div ref={revisionsRef} tabIndex={-1} className="p-4 flex-1 focus:outline-none">
+              <LoadFailed
+                title="개정 이력을 불러오지 못했습니다."
+                show={selectedDeliverable !== null && revisionsQuery.status === 'error'}
+                error={revisionsQuery.error}
+                onRetry={revisionsQuery.reload}
+                onDone={() => revisionsRef.current?.focus()}
+              />
               {!selectedDeliverable ? (
                 <p className="text-xs text-carbon-ink-muted">산출물을 선택하면 개정 이력을 확인할 수 있습니다.</p>
               ) : revisionsQuery.loading ? (
                 <LoadingState label="개정 이력을 불러오는 중입니다..." />
-              ) : revisions.length === 0 ? (
+              ) : revisionsQuery.status === 'error' ? null : revisions.length === 0 ? (
                 <EmptyState
                   title="등록된 개정이 없습니다."
                   description="이 산출물은 빈 슬롯 상태입니다. 새 개정을 등록해 파일 메타데이터를 기록하세요."
@@ -736,14 +799,15 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
           <div>
             <label htmlFor="rev-sha256-input" className="block text-xs font-semibold text-carbon-ink mb-1">
-              SHA-256 해시 * (소문자 16진수 64자리)
+              SHA-256 해시 * (16진수 64자리)
             </label>
             <input
               id="rev-sha256-input"
               data-testid="rev-sha256-input"
               type="text"
               required
-              pattern="[0-9a-f]{64}"
+              pattern="\s*[0-9a-fA-F]{64}\s*"
+              title="숫자와 a~f로 된 16진수 64자리를 입력하세요. 대문자도 됩니다."
               value={revSha256}
               onChange={(e) => setRevSha256(e.target.value)}
               className="carbon-input font-mono-num text-xs"
