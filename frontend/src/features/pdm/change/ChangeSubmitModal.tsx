@@ -5,6 +5,8 @@ import type { PdmItemsResponse, PdmMember } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices, useScopedMutation, useScopedQuery } from '../../../hooks';
+import { MAX_APPROVERS } from '../../pms/common/useApproverSelection';
+import { PdmReadError } from '../common/PdmReadError';
 import { toDisplayError } from '../common/pdmHelpers';
 
 export interface ChangeSubmitModalProps {
@@ -23,7 +25,7 @@ export interface ChangeSubmitModalProps {
   reloading?: boolean;
   /** 충돌 뒤 상세 재조회 실패 오류. 모달 안에서도 실패를 알린다. */
   detailError?: unknown;
-  onReloadDetail?: () => void;
+  onReloadDetail?: () => Promise<void>;
   /** 결재자마다 사용자 ID와 역할도 보여 준다. */
   showMemberDetail?: boolean;
   listTestId?: string;
@@ -110,8 +112,8 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
       testId={`pdm-${key}-submit-modal`}
     >
       <div className="space-y-4">
-        <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
-        <ErrorBanner error={toDisplayError(detailError)} onReload={onReloadDetail} />
+        <PdmReadError query={membersQuery} failed="결재자 목록을 불러오지 못했습니다." />
+        <ErrorBanner error={toDisplayError(detailError)} onReload={() => void onReloadDetail?.()} onRetry={onReloadDetail} />
         <ErrorBanner error={toDisplayError(mutation.error)} />
         <ErrorBanner error={rechooseApprovers} />
         {formError && (
@@ -120,9 +122,10 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
           </p>
         )}
         <p className="text-xs text-carbon-ink-muted">{description}</p>
+        <p className="text-xs font-semibold text-carbon-ink">결재자 선택 (클릭 순서가 결재 순번입니다 · 최대 {MAX_APPROVERS}명)</p>
         {membersQuery.status === 'loading' ? (
           <LoadingState label="결재자 목록을 불러오는 중입니다..." />
-        ) : approvers.length === 0 ? (
+        ) : membersQuery.data === null ? null : approvers.length === 0 ? (
           <EmptyState title="지정 가능한 결재자가 없습니다." description="MANAGER가 범위 멤버를 APPROVER로 지정해야 합니다." />
         ) : (
           <ul className="border border-carbon-hairline divide-y divide-carbon-hairline" data-testid={listTestId}>
@@ -139,9 +142,10 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
                       checked={selected.includes(member.userId)}
                       disabled={self}
                       onChange={(e) =>
-                        setSelected((prev) =>
-                          e.target.checked ? [...prev, member.userId] : prev.filter((id) => id !== member.userId),
-                        )
+                        setSelected((prev) => {
+                          if (!e.target.checked) return prev.filter((id) => id !== member.userId);
+                          return prev.length >= MAX_APPROVERS ? prev : [...prev, member.userId];
+                        })
                       }
                     />
                     <span className="min-w-0 break-words">

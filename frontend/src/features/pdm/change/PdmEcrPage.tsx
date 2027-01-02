@@ -29,6 +29,7 @@ import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
+import { PdmReadError } from '../common/PdmReadError';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { ecoUrl } from '../common/pdmLinks';
@@ -36,6 +37,7 @@ import { usePdmDraftSave } from '../common/usePdmDraftSave';
 import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { useSavedUnread } from '../common/useSavedUnread';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { ChangeSubmitModal } from './ChangeSubmitModal';
 import { EcnDenial, useEcnReadAccess } from './ecnReadAccess';
@@ -138,12 +140,12 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. ECR 작성·상신은 EDITOR·MANAGER가 소유자일 때만 할 수 있습니다.
           </p>
         )}
-        <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
+        <PdmReadError query={listQuery} failed="ECR 목록을 불러오지 못했습니다." />
         {listQuery.status === 'loading' ? (
           <div className="p-3">
             <LoadingState label="ECR 목록을 불러오는 중입니다..." />
           </div>
-        ) : ecrs.length === 0 ? (
+        ) : listQuery.data === null ? null : ecrs.length === 0 ? (
           <div className="p-3">
             <EmptyState title="등록된 ECR이 없습니다." description="새 ECR로 변경이 필요한 이유와 대상을 요청하세요." />
           </div>
@@ -380,6 +382,13 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
     await detailQuery.reload();
     await listQuery.reload();
   };
+  const { unread: savedUnread, markSaved } = useSavedUnread(detailQuery);
+  const reloadAfterWrite = async () => {
+    markSaved();
+    await reloadBoth();
+  };
+  // 불러오는 중에도 같은 자리에 그려 다시 시도 단추와 초점을 지킨다.
+  const readError = <PdmReadError query={detailQuery} failed="ECR 상세를 불러오지 못했습니다." saved={savedUnread} />;
   const editor = usePdmDraftSave<Ecr, EcrDraftValue, EcrPut>({
     scopeId: scoped.id,
     targetId,
@@ -398,7 +407,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
       })),
     }),
     send: (payload, version, ctx) => pdmApi.putEcr(scoped.id, ecrId, payload, version, ctx),
-    reloadAfterSave: reloadBoth,
+    reloadAfterSave: reloadAfterWrite,
     onLateScopeChange: () => void reloadBoth(),
   });
   const { draft, conflict } = editor;
@@ -430,6 +439,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
   if (detailQuery.status === 'loading') {
     return (
       <div data-testid="pdm-ecr-detail">
+        {readError}
         <LoadingState label="ECR 상세를 불러오는 중입니다..." />
       </div>
     );
@@ -437,14 +447,14 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
   if (!item) {
     return (
       <div className="space-y-3" data-testid="pdm-ecr-detail">
-        <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
+        {readError}
       </div>
     );
   }
 
   return (
     <div className="space-y-4" data-testid="pdm-ecr-detail">
-      <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
+      {readError}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -509,7 +519,8 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
               ownerId={item.ownerId}
               version={detailQuery.data.scopeVersion}
               disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
-              onChanged={reloadBoth}
+              onChanged={(saved) => (saved ? reloadAfterWrite() : reloadBoth())}
+              onLateScopeChange={() => void reloadBoth()}
             />
           )}
           {item.status === 'DRAFT' && (
@@ -716,13 +727,13 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
         missingVersionMessage="ECR을 다시 조회한 뒤 시도하세요."
         reloading={detailQuery.status === 'refreshing'}
         detailError={detailQuery.error}
-        onReloadDetail={() => void detailQuery.reload()}
+        onReloadDetail={detailQuery.reload}
         send={(payload, version, ctx) => pdmApi.submitEcr(scoped.id, ecrId, payload, version, ctx)}
         onRejected={reloadBoth}
         onLateScopeChange={() => void reloadBoth()}
         onSubmitted={async () => {
           setSubmitOpen(false);
-          await reloadBoth();
+          await reloadAfterWrite();
         }}
       />
 
@@ -735,7 +746,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
         onRejected={reloadBoth}
         onCreated={async () => {
           setEcoOpen(false);
-          await reloadBoth();
+          await reloadAfterWrite();
         }}
       />
     </div>
@@ -748,7 +759,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
   const [revisionId, setRevisionId] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
 
-  const { targets, listLoading, listError, reloadList, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
+  const { targets, listQuery, listLoading, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
   const released = useMemo(
     () => (revisionsQuery.data ?? []).filter((rev) => rev.state === 'RELEASED'),
     [revisionsQuery.data],
@@ -781,7 +792,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
   return (
     <div className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-2" data-testid="pdm-ecr-item-picker">
       <p className="text-xs font-semibold text-carbon-ink">대상 추가</p>
-      <ErrorBanner error={toDisplayError(listError)} onReload={() => void reloadList()} />
+      <PdmReadError query={listQuery} failed="대상 목록을 불러오지 못했습니다." />
       {pickerError && (
         <p role="alert" data-testid="pdm-ecr-picker-error" className="text-xs text-carbon-error">
           {pickerError}
@@ -825,7 +836,9 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
             }}
             className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
-            <option value="">{listLoading ? '불러오는 중...' : targets.length === 0 ? '대상 없음' : '대상 선택'}</option>
+            <option value="">
+              {listLoading ? '불러오는 중...' : listQuery.data === null ? '불러오지 못함' : targets.length === 0 ? '대상 없음' : '대상 선택'}
+            </option>
             {targets.map((target) => (
               <option key={target.id} value={target.id}>
                 {target.usage && `${target.usage} · `}
@@ -848,7 +861,13 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
           >
             {released.length === 0 && (
               <option value="">
-                {!entityId ? '대상을 먼저 선택' : revisionsQuery.status === 'loading' ? '불러오는 중...' : '발행된 개정 없음'}
+                {!entityId
+                  ? '대상을 먼저 선택'
+                  : revisionsQuery.status === 'loading'
+                    ? '불러오는 중...'
+                    : revisionsQuery.data === null
+                      ? '불러오지 못함'
+                      : '발행된 개정 없음'}
               </option>
             )}
             {released.map((rev) => (
@@ -859,7 +878,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
           </select>
         </div>
       </div>
-      <ErrorBanner error={toDisplayError(revisionsQuery.error)} onReload={() => void revisionsQuery.reload()} />
+      <PdmReadError query={revisionsQuery} failed="개정을 불러오지 못했습니다." />
       <div className="flex justify-end">
         <Button
           variant="tertiary"
