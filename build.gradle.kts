@@ -23,7 +23,7 @@ val testInvocationId: String = UUID.randomUUID().toString()
 
 allprojects {
     group = "studio.plm"
-    version = "0.1.0-SNAPSHOT"
+    version = "1.3.1"
 }
 
 subprojects {

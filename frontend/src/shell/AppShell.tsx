@@ -24,6 +24,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { version } from '../../package.json';
 import { ApiError } from '../api/client';
 import type { GateStage } from '../api/types';
 import { Button, ErrorBanner, StatusBadge } from '../components/CarbonUI';
@@ -267,7 +268,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </div>
 
       <div className="border-t border-carbon-hairline bg-carbon-inverse text-carbon-on-fill px-4 py-3 text-xs">
-        <p className="font-semibold">PLM Studio v1.3</p>
+        <p className="font-semibold">PLM Studio v{version}</p>
         <p className="text-carbon-inverse-muted mt-0.5">IBM Carbon Design System</p>
       </div>
     </nav>
