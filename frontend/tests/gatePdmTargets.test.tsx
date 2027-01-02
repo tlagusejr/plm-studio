@@ -281,6 +281,20 @@ describe('게이트의 PDM 대상 목록', () => {
     expect(planCard().queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('나중에 불러오지 못하면 지정한 대상을 두고 최신이 아닐 수 있다고 알린다', async () => {
+    await openGates();
+    overrides.push({ method: 'GET', path: TARGETS, respond: () => failure(503, 'INTERNAL_ERROR', '서버 오류') });
+    await user.click(targetList().getByRole('button', { name: '품목 ACT-100 제거' }));
+    expect(await planCard().findByText(/최신이 아닐 수 있습니다/)).toBeInTheDocument();
+    expect(targetList().getAllByRole('listitem')).toHaveLength(2);
+    const retry = planCard().getByRole('button', { name: '다시 시도' });
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(targetList().getAllByRole('listitem')).toHaveLength(1));
+    expect(planCard().queryByText(/최신이 아닐 수 있습니다/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('gate-pdm-targets-PLAN')).toHaveFocus();
+  });
+
   it('목록의 버전이 더 새것이면 화면에 알린다', async () => {
     overrides.push({
       method: 'GET',
@@ -344,6 +358,35 @@ describe('PDM 대상 추가와 제거', () => {
 
     expect(await modal.findByText('발행된 개정이 없어 지정할 수 없습니다.')).toBeInTheDocument();
     expect(modal.getByRole('button', { name: '대상 지정' })).toBeDisabled();
+  });
+
+  it.each([
+    ['범위', /^\/pdm\/scopes$/, 'PDM 범위', '멤버인 PDM 범위 없음'],
+    ['품목', /^\/pdm\/scopes\/s-1\/parts$|\/parts\?/, '품목', '품목 없음'],
+  ])('%s 목록을 읽지 못하면 없다고 하지 않고 창 안에서 다시 읽는다', async (_, path, label, empty) => {
+    await openGates();
+    overrides.push({ method: 'GET', path, respond: () => failure(503, 'INTERNAL_ERROR', '서버 오류') });
+    await user.click(addButton()!);
+    const modal = within(await screen.findByTestId('add-gate-pdm-target-modal'));
+    const retry = await modal.findByRole('button', { name: '다시 시도' });
+    expect(modal.getByRole('combobox', { name: label })).toHaveTextContent('불러오지 못함');
+    expect(modal.queryByText(empty)).not.toBeInTheDocument();
+    await user.click(retry);
+    await waitFor(() => expect(modal.getByRole('combobox', { name: '품목' })).toBeEnabled());
+    expect(modal.getByRole('option', { name: /ACT-900/ })).toBeInTheDocument();
+    expect(screen.getByTestId('add-gate-pdm-target-modal')).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('개정을 읽지 못하면 발행된 개정이 없다고 하지 않고 다시 읽는다', async () => {
+    await openGates();
+    const modal = await openPicker();
+    overrides.push({ method: 'GET', path: /part-9\/revisions/, respond: () => failure(503, 'INTERNAL_ERROR', '서버 오류') });
+    await user.selectOptions(modal.getByRole('combobox', { name: '품목' }), 'part-9');
+    const retry = await modal.findByRole('button', { name: '다시 시도' });
+    expect(modal.getByText('개정을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(modal.queryByText('발행된 개정이 없어 지정할 수 없습니다.')).not.toBeInTheDocument();
+    await user.click(retry);
+    expect(await modal.findByText('발행된 개정이 없어 지정할 수 없습니다.')).toBeInTheDocument();
   });
 
   it('409가 아닌 거절은 폼에 이유를 보여 주고 고른 값을 지킨다', async () => {
