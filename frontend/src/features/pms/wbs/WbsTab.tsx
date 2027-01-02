@@ -863,6 +863,13 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const editFields: readonly TaskField[] = editsAsPm ? TASK_FIELDS : ['progress'];
   const reviews = conflict?.latest && editingTask ? reviewFields(editingTask, draft, conflict.latest, editFields) : [];
 
+  /** 비교하며 읽다가 거절됐다. 창과 목록을 지우고 상세를 다시 읽는다. */
+  const leaveUnreadable = (failure: ApiError) => {
+    setError(failure);
+    visit.defer(() => onReloadProject({ afterWbsEdit: true }));
+    loseAccess(failure);
+  };
+
   /**
    * 상세의 권한과 상태, WBS를 함께 읽는다. 그사이 닫히거나 다른 확인이 시작됐으면 null이다.
    * 두 응답 사이에 다른 저장이 끼어들면 버전이 다르다. 한 번만 더 읽고, 그래도 다르면 SNAPSHOT_MISMATCH를 던진다.
@@ -903,9 +910,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     } catch (err) {
       if (checkSeq.current !== seq || isAbortError(err)) return null;
       if (isReadDenied(err)) {
-        setError(err);
-        visit.defer(() => onReloadProject({ afterWbsEdit: true }));
-        loseAccess(err);
+        leaveUnreadable(err);
         return null;
       }
       throw err;
@@ -934,8 +939,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         const seq = checkSeq.current;
         try {
           latestMembers = (await plmApi.listMembers(project.id, getRequestContext())).items;
-        } catch {
-          // 비교 화면이 이름을 확인하지 못했다고 알린다.
+        } catch (err) {
+          // 멤버와 WBS는 읽을 수 있는 사람이 같다. 그 밖의 실패는 비교 화면이 이름을 확인하지 못했다고 알린다.
+          if (checkSeq.current === seq && isReadDenied(err)) {
+            leaveUnreadable(err);
+            return;
+          }
         }
         if (checkSeq.current !== seq) return;
       }

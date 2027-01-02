@@ -201,6 +201,39 @@ describe('권한 확인에서 거절된 작업 저장', () => {
     expect(t.ifMatches()).toEqual(['"5"']);
   });
 
+  /** 비교하려면 이름을 찾아야 하는 새 담당자가 있다. 상세와 목록은 읽었고 멤버 조회의 답만 기다린다. */
+  async function waitForMembers() {
+    const t = await open('PM');
+    await t.edit('pa-t1', '60');
+    t.remote(() => { t.state.members.push({ userId: 'u-new', displayName: '새담당', role: 'MEMBER' }); });
+    t.assign('pa-t1', 'u-new');
+    await t.click('save-task-btn');
+    const members = t.holdRead(/^\/projects\/pa\/members$/);
+    await t.click('task-compare-btn');
+    expect(members.arrived()).toBe(true);
+    expect(get('task-modal')).toBeInTheDocument();
+    return { t, members };
+  }
+
+  it('담당자 이름을 찾는 사이 프로젝트에서 빠졌으면 입력과 목록을 모두 지운다', async () => {
+    const { t, members } = await waitForMembers();
+    t.removeMember();
+    await members.succeed();
+    expectNothingReadable();
+    expect(get('project-detail-error')).toBeInTheDocument();
+    expect(t.ifMatches()).toEqual(['"5"']);
+  });
+
+  it.each([401, 403, 404])('담당자 이름의 조회가 %s로 거절되면 다시 읽기 전에 창과 목록을 지운다', async (status) => {
+    const { t, members } = await waitForMembers();
+    const detail = t.holdRead(/^\/projects\/pa$/);
+    await members.fail(status, 'REFUSED', '멤버 조회 거절');
+    expectNothingReadable();
+    expect(screen.queryByText('새담당')).toBeNull();
+    expect(detail.arrived()).toBe(true);
+    expect(t.ifMatches()).toEqual(['"5"']);
+  });
+
   it('확인하지 않고 닫아도 다시 읽은 뒤에만 편집하게 한다', async () => {
     const t = await open('MEMBER');
     await t.edit('pa-t1', '60');
