@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Eco, Ecr } from '../../src/api/types';
 import { PdmEcnPage } from '../../src/features/pdm/change/PdmEcnPage';
@@ -253,5 +253,52 @@ describe('고르기와 창', () => {
     state.fail = null;
     await user().click(retry);
     expect(await within(modal).findByRole('option', { name: /박피엠/ })).toBeInTheDocument();
+  });
+});
+
+describe('다른 대상을 연 뒤 도착한 저장', () => {
+  function held(path: RegExp) {
+    let release!: (response: Response) => void;
+    const answer = new Promise<Response>((resolve) => { release = resolve; });
+    return {
+      intercept: (req: MockRequest) => (req.method !== 'GET' && path.test(req.pathname) ? answer : undefined),
+      release: () => act(async () => release(jsonResponse({ scopeId: 'scope-1', scopeVersion: 6, result: {} }))),
+    };
+  }
+
+  it.each([ECO, ECR])('$name 소유자 변경이 늦게 저장되면 지금 화면을 다시 읽는다', async (target) => {
+    const write = held(/\/owners\//);
+    const { state, gets } = server(write.intercept);
+    open(target, `&${target.path}=${target.id}`);
+    await user().click(await screen.findByTestId('pdm-owner-change-btn'));
+    await user().selectOptions(await screen.findByTestId('pdm-owner-change-select'), 'u-pm');
+    await user().click(screen.getByTestId('pdm-owner-change-submit'));
+    await user().keyboard('{Escape}');
+    await user().click(screen.getByTestId(`pdm-${target.path}-row-${target.path}-2`));
+    await within(screen.getByTestId(`pdm-${target.path}-detail`)).findByText(`${target.name}-2`);
+    gets.length = 0;
+    state.version = 6;
+    await write.release();
+    await waitFor(() => expect(gets).toContain(`/${target.path}s`));
+    expect(gets).toContain(`/${target.path}s/${target.path}-2`);
+    expect(gets).not.toContain(`/${target.path}s/${target.path}-1`);
+  });
+
+  it('ECO 취소가 늦게 저장되면 지금 화면을 다시 읽는다', async () => {
+    const write = held(/\/cancel$/);
+    const { state, gets } = server(write.intercept, { ecoCancellation: true });
+    state.ecos = state.ecos.map((eco) => ({ ...eco, items: [] }));
+    open(ECO, '&eco=eco-1');
+    await user().click(await screen.findByTestId('pdm-eco-cancel-btn'));
+    await user().type(screen.getByTestId('pdm-eco-cancel-reason'), '잘못 만듦');
+    await user().type(screen.getByTestId('pdm-eco-cancel-confirm'), 'ECO-1');
+    await user().click(screen.getByTestId('pdm-eco-cancel-submit'));
+    // 창은 답을 기다리는 동안 닫히지 않는다. 브라우저의 뒤로 가기처럼 주소만 바뀐 경우를 목록의 행으로 대신한다.
+    await act(async () => screen.getByTestId('pdm-eco-row-eco-2').click());
+    await within(screen.getByTestId('pdm-eco-detail')).findByText('ECO-2');
+    gets.length = 0;
+    await write.release();
+    await waitFor(() => expect(gets).toContain('/ecos'));
+    expect(gets).toContain('/ecos/eco-2');
   });
 });

@@ -628,6 +628,10 @@ const ScopeMembersModal: React.FC<{
                         ownerId={scope.ownerId}
                         version={membersQuery.data.scopeVersion}
                         inline
+                        onLateScopeChange={() => {
+                          onChanged();
+                          void membersQuery.reload();
+                        }}
                         onChanged={async (saved) => {
                           if (saved) markSaved();
                           onChanged();

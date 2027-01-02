@@ -558,6 +558,7 @@ const EcoDetailPanel: React.FC<{
                   version={detailQuery.data.scopeVersion}
                   disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
                   onChanged={(saved) => (saved ? reloadAfterWrite() : reloadBoth())}
+                  onLateScopeChange={() => void reloadBoth()}
                 />
               )}
               {editable && !item.lastApprovalId && scoped.policies?.ecoCancellation && (
@@ -584,6 +585,7 @@ const EcoDetailPanel: React.FC<{
                   send={(input, version, ctx) => pdmApi.cancelEco(scoped.id, ecoId, input, version, ctx)}
                   onDone={reloadAfterWrite}
                   onRejected={reloadBoth}
+                  onLateScopeChange={() => void reloadBoth()}
                 />
               )}
               <Button

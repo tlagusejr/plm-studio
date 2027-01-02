@@ -520,6 +520,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
               version={detailQuery.data.scopeVersion}
               disabledReason={draft.dirty ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.' : undefined}
               onChanged={(saved) => (saved ? reloadAfterWrite() : reloadBoth())}
+              onLateScopeChange={() => void reloadBoth()}
             />
           )}
           {item.status === 'DRAFT' && (

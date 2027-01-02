@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PdmEcrPage } from '../../src/features/pdm/change/PdmEcrPage';
 import { apiErrorResponse, installMockFetch, jsonResponse, makeScope, renderWithProviders } from './testUtils';
@@ -143,4 +143,20 @@ describe('읽지 못한 것을 없다고 하지 않는다', () => {
     expect(await screen.findByText('등록된 ECR이 없습니다.')).toBeInTheDocument();
     expect(document.activeElement).not.toBe(document.body);
   });
+});
+
+it('창을 닫은 뒤 범위 소유자 변경이 저장되면 범위를 다시 읽는다', async () => {
+  const { gets, holdWrites, writes } = server();
+  let release!: () => void;
+  holdWrites(new Promise<void>((resolve) => { release = resolve; }));
+  const { user } = await openMembers();
+  await user.click(screen.getByTestId('pdm-owner-change-btn'));
+  await user.selectOptions(await screen.findByTestId('pdm-owner-change-select'), 'u-director');
+  await user.click(screen.getByTestId('pdm-owner-change-submit'));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  await user.keyboard('{Escape}');
+  gets.length = 0;
+  await act(async () => release());
+  await waitFor(() => expect(gets).toContain('/api/v1/pdm/scopes'));
+  expect(await screen.findByText('v6')).toBeInTheDocument();
 });
