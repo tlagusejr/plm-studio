@@ -93,6 +93,8 @@ export const enMessages: Record<MessageKey, string> = {
   'wbs.delete.open': 'Delete this task',
   'wbs.conflict.label': 'Task save conflict',
   'wbs.conflict.refusedLabel': 'Task save error',
+  'wbs.load.failedTitle': 'The tasks could not be loaded.',
+  'wbs.load.failedHint': 'This does not mean there are no tasks. Reload the list.',
   'wbs.reload.required': 'A change was refused and the list could not be reloaded. Editing is paused until it is reloaded and your access is checked.',
   'wbs.reload.action': 'Reload list',
   'wbs.late.failed': 'Saving the task "{title}" failed. Check the list, then enter your changes again.',

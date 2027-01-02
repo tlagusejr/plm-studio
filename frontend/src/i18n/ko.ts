@@ -92,6 +92,8 @@ export const koMessages = {
   'wbs.delete.open': '이 작업 삭제',
   'wbs.conflict.label': '작업 저장 충돌',
   'wbs.conflict.refusedLabel': '작업 저장 오류',
+  'wbs.load.failedTitle': '작업을 불러오지 못했습니다.',
+  'wbs.load.failedHint': '작업이 없다는 뜻은 아닙니다. 목록을 다시 불러오세요.',
   'wbs.reload.required': '변경이 거절된 뒤 목록을 새로 읽지 못했습니다. 다시 읽어 권한을 확인할 때까지 수정할 수 없습니다.',
   'wbs.reload.action': '목록 다시 불러오기',
   'wbs.late.failed': '"{title}" 작업을 저장하지 못했습니다. 목록을 확인하고 다시 입력하세요.',

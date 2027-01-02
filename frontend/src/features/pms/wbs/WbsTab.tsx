@@ -298,7 +298,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
     },
     onFailed: (failure) => {
-      setError(failure);
+      // 아직 읽은 목록이 없으면 그 실패는 목록 자리에 계속 보인다.
+      if (shown.current.wbs) setError(failure);
       if (isReadDenied(failure)) loseAccess(failure);
     },
   });
@@ -1244,6 +1245,14 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         </p>
       )}
 
+      {/* 첫 조회가 실패하면 보일 행이 없으므로 닫지 못하게 둔다. 다시 읽는 동안에도 같은 자리에 그려 단추와 초점을 지킨다. */}
+      <ErrorBanner
+        error={wbs || wbsError === null ? null : toBannerError(wbsError)}
+        onRetry={loadWbs}
+        retryLabel={t('wbs.reload.action')}
+        retryLang={locale}
+      />
+
       {loading ? (
         <LoadingState label="WBS 트리 및 간트 타임라인을 불러오는 중입니다..." />
       ) : filteredOut ? (
@@ -1258,7 +1267,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             }
           />
         </div>
-      ) : !wbs || visibleRows.length === 0 ? (
+      ) : !wbs ? (
+        <div lang={locale} data-testid="wbs-load-failed">
+          <EmptyState title={t('wbs.load.failedTitle')} description={t('wbs.load.failedHint')} />
+        </div>
+      ) : visibleRows.length === 0 ? (
         <EmptyState
           title="등록된 WBS 작업이 없습니다."
           description={isPm && !isReadOnly ? '상단의 작업 추가 버튼으로 WBS를 편성하세요.' : '표시할 작업이 없습니다.'}
