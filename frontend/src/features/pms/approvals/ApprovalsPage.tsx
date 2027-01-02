@@ -162,7 +162,9 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
   const detailRef = useRef(detail);
   const loadingDetailRef = useRef(loadingDetail);
   /** 이 화면에서 내가 결정한 결과. 그 때문에 목록에서 빠진 것을 남의 변경으로 알리지 않는다. */
-  const decidedRef = useRef(new Map<string, Approval>());
+  const decidedRef = useRef({ session, results: new Map<string, Approval>() });
+  // 앞선 사용자의 결정은 다음 사용자에게 남의 변경이다.
+  if (decidedRef.current.session !== session) decidedRef.current = { session, results: new Map() };
   const listSeqRef = useRef(0);
   // Counts applied lists, so a detail requested before one of them is known to be possibly older
   const listReadRef = useRef(0);
@@ -263,7 +265,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         const removed = inbox.reconcile(box, res.items, beforeRead, retainedMine);
         const terminal = selected && res.items.some((item) => item.id === selected && item.status !== 'PENDING');
         const shown = detailRef.current?.id === selected ? detailRef.current : null;
-        const decided = selected ? decidedRef.current.get(selected) : undefined;
+        const decided = selected ? decidedRef.current.results.get(selected) : undefined;
         const ownDecision =
           !!selected &&
           (inbox.pending.has(selected) ||
@@ -429,7 +431,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
     setBusyKeys(new Set(session.pending));
     session.onDecision = (requestBox, id, decision) => {
       setBusyKeys(new Set(session.pending));
-      if ('result' in decision) decidedRef.current.set(id, decision.result);
+      if ('result' in decision) decidedRef.current.results.set(id, decision.result);
       const selected = selectedIdRef.current === id;
       // A newer denied detail takes precedence over an older write response.
       if (selected && detailFailure?.id === id && ACCESS_LOST.has(detailFailure.status ?? 0)) return;
