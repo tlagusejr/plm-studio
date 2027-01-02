@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isAbortError, type ApiError, type RequestContext } from '../../../api/client';
 import { useScopedQuery, type ScopedQuery } from '../../../hooks';
+import { isReadDenied } from '../wbs/wbsConflict';
 import { toBannerError } from './bannerError';
 
 export interface ProjectQueryOptions<T> {
@@ -12,6 +13,8 @@ export interface ProjectQueryOptions<T> {
    * targetId와 함께 바뀌는 값은 넣지 않는다. 같은 조회를 두 번 보내게 된다.
    */
   reloadKey?: string | number;
+  /** 다시 읽기가 거절되면(401, 403, 404) 이미 받은 data도 버린다. 일시적인 실패에는 켜도 data가 남는다. */
+  dropDenied?: boolean;
   load: (ctx: RequestContext) => Promise<T>;
   /** 화면에 반영할 응답이 올 때마다 부른다. 취소됐거나 뒤의 조회에 밀린 응답은 알리지 않는다. */
   onLoaded?: (data: T) => void;
@@ -30,6 +33,7 @@ export function useProjectQuery<T>({
   targetId,
   enabled,
   reloadKey,
+  dropDenied = false,
   load,
   onLoaded,
   onFailed,
@@ -61,5 +65,11 @@ export function useProjectQuery<T>({
     void reload();
   }, [reloadKey, reload]);
 
-  return { ...query, loading: query.status === 'loading' || query.status === 'refreshing' };
+  // 거절된 뒤의 다시 읽기가 일시적으로 실패해도 되살아나지 않게, 버린 data를 기억한다.
+  const [dropped, setDropped] = useState<T | null>(null);
+  const denied = dropDenied && query.status === 'error' && isReadDenied(query.error);
+  if (denied && query.data !== null && query.data !== dropped) setDropped(() => query.data);
+  const data = denied || query.data === dropped ? null : query.data;
+
+  return { ...query, data, loading: query.status === 'loading' || query.status === 'refreshing' };
 }

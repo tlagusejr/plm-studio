@@ -7,7 +7,7 @@ import { LoadFailed } from '../../features/pms/common/readNotices';
 export const PdmLinkCard: React.FC<{
   links: ModuleLink[];
   loading: boolean;
-  /** 한 번도 읽지 못했다. */
+  /** 읽지 못해 보여 줄 것이 없다. */
   failed: boolean;
   error: unknown;
   onRetry: () => Promise<unknown>;

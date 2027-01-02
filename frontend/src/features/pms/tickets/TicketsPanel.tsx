@@ -25,6 +25,7 @@ import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
 import { useVanishedFocus } from '../wbs/useWbsVisit';
+import { isReadDenied } from '../wbs/wbsConflict';
 
 interface TicketsPanelProps {
   project: Project;
@@ -84,7 +85,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 저장의 기준으로 쓰지 않는다.
   const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
-  const [openedVersion] = useState<number>(project.projectVersion);
+  /** 마지막으로 읽은 목록의 버전. 화면의 행은 이 버전으로 저장해, 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경이 충돌로 거절되게 한다. */
+  const [rowsVersion, setRowsVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
   /** 목록을 읽지 못한 오류. 다시 읽는 버튼은 여기에만 붙인다. */
   const [readError, setReadError] = useState<ApiError | string | null>(null);
@@ -99,6 +101,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   // Create / Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
+  const [closedByDenial, setClosedByDenial] = useState(false);
   const [modalBaseVersion, setModalBaseVersion] = useState<number>(project.projectVersion);
   const [editing, setEditing] = useState<Ticket | null>(null);
   const [kind, setKind] = useState<TicketKind>('ISSUE');
@@ -150,6 +153,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     targetId: 'tickets',
     // 필터를 바꾼 조회가 실패하면 마지막 목록이 오류와 함께 남도록 targetId가 아니라 여기에 넣는다.
     reloadKey: JSON.stringify([project.projectVersion, activeFilter]),
+    dropDenied: true,
     load: (ctx) => {
       setError(null);
       setReadError(null);
@@ -158,13 +162,18 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     },
     onLoaded: (res) => {
       setTicketsVersion(res.projectVersion);
+      setRowsVersion(res.projectVersion);
       if (res.projectVersion > project.projectVersion) onRemoteVersionDetected?.(res.projectVersion);
     },
-    onFailed: setReadError,
+    onFailed: (failure) => {
+      setReadError(failure);
+      // 행을 지우므로 행의 내용을 담은 창도 닫는다. 새로 등록하던 내용은 남긴다.
+      if (!isReadDenied(failure) || !modalOpen || !editing) return;
+      setModalOpen(false);
+      setClosedByDenial(true);
+    },
   });
   const tickets = ticketList?.items ?? [];
-  // 화면의 행이 속한 버전으로 저장한다. 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경은 충돌로 거절돼야 한다.
-  const rowsVersion = ticketList?.projectVersion ?? openedVersion;
 
   const reloadTicketsAndProject = async () => {
     await loadTickets();
@@ -183,6 +192,13 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const panelRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLDivElement>(null);
   const focusRefresh = () => refreshRef.current?.querySelector('button')?.focus();
+
+  // 창을 연 행의 버튼이 없어져 초점이 돌아갈 곳이 없다.
+  useEffect(() => {
+    if (!closedByDenial) return;
+    setClosedByDenial(false);
+    if (document.activeElement === document.body) focusRefresh();
+  }, [closedByDenial]);
   const lostFocusRef = useRef<string[] | null>(null);
   const focusedRowRef = useRef<string | undefined>(undefined);
   const rowFocusWatch = useVanishedFocus((element) => {
