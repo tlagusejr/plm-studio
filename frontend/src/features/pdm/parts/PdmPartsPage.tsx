@@ -51,7 +51,7 @@ import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { usePdmPagedList } from '../common/usePdmPagedList';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
-import { PartAttachmentsSection } from './PartAttachmentsSection';
+import { PartAttachmentsSection, usePartAttachmentWrites } from './PartAttachmentsSection';
 
 interface PartFormValue {
   name: string;
@@ -552,6 +552,19 @@ const PartDetailPanel: React.FC<{
   const lockedReason = revisionLockedReason(permissions, item);
   const editable = lockedReason === null;
 
+  /** 다른 대상으로 옮긴 뒤 앞선 쓰기가 저장됐다. 범위 버전이 올랐으므로 지금 화면을 새로 읽는다. */
+  const onLateScopeChange = () => {
+    void detailQuery.reload();
+    void revisionsQuery.reload();
+    void listQuery.reload();
+  };
+  const attachmentWrites = usePartAttachmentWrites({
+    scopeId: scoped.id,
+    partId,
+    revisionId: item?.revision.revisionId ?? '',
+    onLateScopeChange,
+  });
+
   const editor = usePdmDraftSave<Part, PartFormValue, PartPut>({
     scopeId: scoped.id,
     targetId,
@@ -591,6 +604,7 @@ const PartDetailPanel: React.FC<{
     scopeId: scoped.id,
     targetId: `part-revision:${partId}`,
     send: (payload, version, ctx) => pdmApi.createPartRevision(scoped.id, partId, payload, version, ctx),
+    onLateScopeChange,
   });
   const canIterate = editable && isLatest && item?.revision.state === 'IN_WORK';
   const canRevise = !!item && permissions.canEditDraft(item.ownerId) && isLatest && item.revision.state === 'RELEASED';
@@ -819,6 +833,7 @@ const PartDetailPanel: React.FC<{
             revisionId={item.revision.revisionId}
             parentVersion={detailQuery.data.scopeVersion}
             writable={editable}
+            writes={attachmentWrites}
             blockedReason={
               draft.dirty || conflict
                 ? '저장하지 않은 초안을 먼저 저장하거나 버리세요.'

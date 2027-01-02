@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Download, Eye, Link2, RefreshCw, Unlink } from 'lucide-react';
 import { formatUtcDateTime, LIFECYCLE_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
@@ -33,6 +33,36 @@ function attachmentFormat(fileName: string): AttachmentFormat | null {
   return name.endsWith('.step') || name.endsWith('.stp') ? 'STEP' : null;
 }
 
+/**
+ * 첨부의 연결과 해제. 첨부 영역은 다른 품목을 열면 사라져 늦은 답을 모르므로, 계속 떠 있는 품목 상세에서 부른다.
+ * 떠난 뒤 저장됐으면 [onLateScopeChange]로 지금 화면의 버전을 새로 읽게 한다.
+ */
+export function usePartAttachmentWrites({
+  scopeId,
+  partId,
+  revisionId,
+  onLateScopeChange,
+}: {
+  scopeId: string;
+  partId: string;
+  revisionId: string;
+  onLateScopeChange: () => void;
+}) {
+  const unlink = useScopedMutation<string, PdmWriteResponse<PdmDeletedResult>>({
+    scopeId,
+    targetId: `part-attachment-unlink:${partId}:${revisionId}`,
+    send: (attachmentId, version, ctx) => pdmApi.unlinkPartAttachment(scopeId, partId, revisionId, attachmentId, version, ctx),
+    onLateScopeChange,
+  });
+  const link = useScopedMutation<PartAttachmentLink, PdmWriteResponse<PartAttachment>>({
+    scopeId,
+    targetId: `part-attachment-link:${partId}:${revisionId}`,
+    send: (payload, version, ctx) => pdmApi.linkPartAttachment(scopeId, partId, revisionId, payload, version, ctx),
+    onLateScopeChange,
+  });
+  return { unlink, link };
+}
+
 interface Props {
   scopeId: string;
   partId: string;
@@ -43,6 +73,7 @@ interface Props {
   writable: boolean;
   /** 저장하지 않은 초안이나 진행 중인 쓰기가 있어 첨부 변경을 잠시 막는 이유. */
   blockedReason: string | null;
+  writes: ReturnType<typeof usePartAttachmentWrites>;
   /** 범위 버전이 바뀌었을 수 있으므로 품목 상세와 목록을 다시 조회한다. */
   onChanged: () => Promise<void>;
 }
@@ -88,9 +119,13 @@ const Attachments: React.FC<Props> = ({
   parentVersion,
   writable,
   blockedReason,
+  writes: { unlink, link },
   onChanged,
 }) => {
   const { userDisplayName } = useSession();
+  const sectionRef = useRef<HTMLElement | null>(null);
+  /** 해제가 저장된 첨부와 그때의 버전. 그 버전 이상의 목록을 읽기 전까지 화면의 목록은 해제 전의 것이다. */
+  const [removed, setRemoved] = useState<{ id: string; version: number; readFailed: boolean } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -112,11 +147,6 @@ const Attachments: React.FC<Props> = ({
     if (listVersion !== undefined && listVersion < parentVersion) void reload();
   }, [parentVersion, listVersion, reload]);
 
-  const unlink = useScopedMutation<string, PdmWriteResponse<PdmDeletedResult>>({
-    scopeId,
-    targetId: `part-attachment-unlink:${partId}:${revisionId}`,
-    send: (attachmentId, version, ctx) => pdmApi.unlinkPartAttachment(scopeId, partId, revisionId, attachmentId, version, ctx),
-  });
   const content = useScopedMutation<{ attachmentId: string; format: AttachmentFormat; disposition: 'inline' | 'attachment' }, DocumentDownload>({
     scopeId,
     targetId: `part-attachment-content:${partId}:${revisionId}`,
@@ -132,17 +162,27 @@ const Attachments: React.FC<Props> = ({
       ),
   });
 
-  const attachments = query.data?.items ?? [];
+  const unconfirmed = removed !== null && (listVersion ?? 0) < removed.version ? removed : null;
+  if (unconfirmed && !unconfirmed.readFailed && query.status === 'error') setRemoved({ ...unconfirmed, readFailed: true });
+  const removedUnread = unconfirmed?.readFailed === true;
+  const attachments = (query.data?.items ?? []).filter((item) => item.id !== unconfirmed?.id);
 
   const afterWrite = async () => {
     await query.reload();
     await onChanged();
   };
 
-  const remove = async (attachmentId: string) => {
+  const remove = async (attachmentId: string, button: HTMLElement) => {
     setMessage(null);
     if (listVersion === undefined) return;
+    const pressed = document.activeElement === button;
     const outcome = await unlink.run(attachmentId, listVersion);
+    if (outcome.kind === 'applied') {
+      setRemoved({ id: attachmentId, version: outcome.result.scopeVersion, readFailed: false });
+      // 누른 단추는 첨부와 함께 사라진다. 그사이 사용자가 옮긴 초점은 건드리지 않는다.
+      const active = document.activeElement;
+      if (pressed && (!active || active === document.body || active === button)) sectionRef.current?.focus();
+    }
     // 실패해도 최신 상태만 다시 읽는다. 거절된 해제는 다시 보내지 않는다.
     if (outcome.kind === 'applied' || outcome.kind === 'failed') await afterWrite();
   };
@@ -168,7 +208,13 @@ const Attachments: React.FC<Props> = ({
   const actionError = unlink.error ?? content.error;
 
   return (
-    <section className="space-y-2" aria-label="PDF·STEP 첨부" data-testid="pdm-part-attachments">
+    <section
+      ref={sectionRef}
+      tabIndex={-1}
+      className="space-y-2 focus-visible:outline-2 focus-visible:outline-carbon-focus"
+      aria-label="PDF·STEP 첨부"
+      data-testid="pdm-part-attachments"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-carbon-ink">PDF·STEP 첨부</h3>
@@ -182,7 +228,15 @@ const Attachments: React.FC<Props> = ({
         </Button>
       </div>
 
-      <ErrorBanner error={toDisplayError(query.error)} onReload={() => void query.reload()} />
+      {removedUnread ? (
+        <RemovedUnread
+          busy={query.status === 'refreshing'}
+          onRetry={() => void query.reload()}
+          onFocusLost={() => sectionRef.current?.focus()}
+        />
+      ) : (
+        <ErrorBanner error={toDisplayError(query.error)} onReload={() => void query.reload()} />
+      )}
       <ErrorBanner
         error={toDisplayError(actionError)}
         onReload={() => {
@@ -203,7 +257,7 @@ const Attachments: React.FC<Props> = ({
 
       {query.status === 'loading' ? (
         <LoadingState label="첨부를 불러오는 중입니다..." />
-      ) : !query.data ? null : attachments.length === 0 ? (
+      ) : !query.data || (unconfirmed && attachments.length === 0) ? null : attachments.length === 0 ? (
         <EmptyState title="첨부한 PDF가 없습니다." description="문서 Vault의 PDF와 STEP 파일을 연결할 수 있습니다." />
       ) : (
         <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-part-attachment-list">
@@ -253,7 +307,7 @@ const Attachments: React.FC<Props> = ({
                         data-testid={`pdm-part-attachment-unlink-${attachment.id}`}
                         disabled={!!blockedReason || unlink.pending || query.status !== 'ready'}
                         disabledReason={blockedReason ?? undefined}
-                        onClick={() => void remove(attachment.id)}
+                        onClick={(event) => void remove(attachment.id, event.currentTarget)}
                       >
                         <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
                         연결 해제
@@ -277,11 +331,10 @@ const Attachments: React.FC<Props> = ({
       {writable && listVersion !== undefined && (
         <LinkForm
           scopeId={scopeId}
-          partId={partId}
-          revisionId={revisionId}
           version={listVersion}
           attached={attachments}
           blockedReason={blockedReason}
+          link={link}
           disabled={query.status !== 'ready'}
           onSettled={afterWrite}
         />
@@ -310,17 +363,57 @@ const Attachments: React.FC<Props> = ({
   );
 };
 
+/** 해제는 저장됐지만 목록을 읽지 못했다는 알림. 다시 읽는 동안에도 단추를 남겨 초점을 지킨다. */
+const RemovedUnread: React.FC<{
+  busy: boolean;
+  onRetry: () => void;
+  /** 초점이 안에 있는 채로 알림이 사라질 때 불린다. */
+  onFocusLost: () => void;
+}> = ({ busy, onRetry, onFocusLost }) => {
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  const lostRef = useRef(onFocusLost);
+  lostRef.current = onFocusLost;
+  useLayoutEffect(() => {
+    const notice = noticeRef.current;
+    return () => {
+      if (notice?.contains(document.activeElement)) lostRef.current();
+    };
+  }, []);
+  return (
+    <div
+      ref={noticeRef}
+      role="alert"
+      data-testid="pdm-part-attachment-removed-unread"
+      className="flex flex-wrap items-center justify-between gap-2 border border-carbon-hairline-strong border-l-4 border-l-carbon-error bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink"
+    >
+      <p>첨부 연결을 해제했지만 최신 첨부 목록을 불러오지 못했습니다.</p>
+      <Button
+        variant="tertiary"
+        size="sm"
+        data-testid="pdm-part-attachment-removed-retry"
+        aria-disabled={busy || undefined}
+        className={busy ? 'opacity-60 cursor-not-allowed' : ''}
+        onClick={() => {
+          if (!busy) onRetry();
+        }}
+      >
+        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+        첨부 다시 불러오기
+      </Button>
+    </div>
+  );
+};
+
 /** 문서와 PDF나 STEP 파일이 있는 개정을 골라 연결한다. 형식 검사는 서버가 최종 판단한다. */
 const LinkForm: React.FC<{
   scopeId: string;
-  partId: string;
-  revisionId: string;
   version: number;
   attached: PartAttachment[];
   blockedReason: string | null;
+  link: Props['writes']['link'];
   disabled: boolean;
   onSettled: () => Promise<void>;
-}> = ({ scopeId, partId, revisionId, version, attached, blockedReason, disabled, onSettled }) => {
+}> = ({ scopeId, version, attached, blockedReason, link, disabled, onSettled }) => {
   const [documentId, setDocumentId] = useState('');
   const [documentRevisionId, setDocumentRevisionId] = useState('');
 
@@ -334,11 +427,6 @@ const LinkForm: React.FC<{
     targetId: `part-attachment-versions:${documentId}`,
     enabled: documentId !== '',
     load: (ctx) => pdmApi.listDocumentVersions(scopeId, documentId, ctx),
-  });
-  const link = useScopedMutation<PartAttachmentLink, PdmWriteResponse<PartAttachment>>({
-    scopeId,
-    targetId: `part-attachment-link:${partId}:${revisionId}`,
-    send: (payload, baseVersion, ctx) => pdmApi.linkPartAttachment(scopeId, partId, revisionId, payload, baseVersion, ctx),
   });
 
   // 첨부 목록이 더 새 버전을 알게 되면 그사이의 체크인을 고를 수 있도록 문서와 개정도 다시 읽는다.
