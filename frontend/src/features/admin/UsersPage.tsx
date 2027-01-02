@@ -48,11 +48,9 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [resetConfirm, setResetConfirm] = useState('');
-  const reset = useScopedMutation<{ userId: string; newPassword: string }, void>({
-    scopeId: null,
-    targetId: resetTarget ? `admin-user-reset:${resetTarget.id}` : 'admin-user-reset:closed',
-    send: ({ userId, newPassword }, _version, ctx) => authApi.resetUserPassword(userId, { newPassword }, ctx),
-  });
+  /** 열린 초기화 창의 순번. 창이 닫혀 있으면 null이다. 같은 사용자의 창을 다시 열어도 앞선 창과 구별한다. */
+  const resetShownRef = useRef<number | null>(null);
+  const resetSeqRef = useRef(0);
   const [resetError, setResetError] = useState<ApiError | string | null>(null);
   const [latestWanted, setLatestWanted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -141,6 +139,18 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
     },
     onLateScopeChange: reloadUsers,
   });
+  const reset = useScopedMutation<{ target: AdminUser; newPassword: string }, void>({
+    scopeId: null,
+    targetId: resetTarget ? `admin-user-reset:${resetTarget.id}` : 'admin-user-reset:closed',
+    send: async ({ target, newPassword }, _version, ctx) => {
+      const seq = resetShownRef.current;
+      const epoch = epochRef.current;
+      const isShowing = () => resetShownRef.current === seq;
+      await sendWithLateError(isShowing, () => authApi.resetUserPassword(target.id, { newPassword }, ctx));
+      // 창을 먼저 닫았으면 공통 쓰기가 결과를 버린다. 관리자가 새 비밀번호를 전달할 수 있게 여기서 알린다.
+      if (mountedRef.current && epochRef.current === epoch && !isShowing()) setNotice(resetNotice(target));
+    },
+  });
   useForbidden(onForbidden, usersQuery.error, create.error, change.error);
 
   const users = useMemo(() => mergeSaved(usersQuery.data?.items ?? [], saved), [usersQuery.data, saved]);
@@ -180,9 +190,14 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
     clearChangeError();
   };
 
+  const resetNotice = (target: AdminUser) =>
+    `${target.displayName} (${target.login})의 비밀번호를 초기화했습니다. 기존 세션은 즉시 종료되었습니다. 다음 로그인 때 본인이 비밀번호를 변경하도록 안내해 주세요.${demoHint}`;
+
   const openResetPassword = (user: AdminUser) => {
     setNotice(null);
     setLateSaveError(null);
+    resetSeqRef.current += 1;
+    resetShownRef.current = resetSeqRef.current;
     setResetTarget(user);
     setResetPassword('');
     setResetConfirm('');
@@ -190,6 +205,7 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
   };
 
   const closeResetPassword = () => {
+    resetShownRef.current = null;
     setResetTarget(null);
     setResetPassword('');
     setResetConfirm('');
@@ -210,12 +226,10 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
     }
     setResetError(null);
     const target = resetTarget;
-    const outcome = await reset.run({ userId: target.id, newPassword: resetPassword }, 0);
+    const outcome = await reset.run({ target, newPassword: resetPassword }, 0);
     if (outcome.kind === 'applied') {
       closeResetPassword();
-      setNotice(
-        `${target.displayName} (${target.login})의 비밀번호를 초기화했습니다. 기존 세션은 즉시 종료되었습니다. 다음 로그인 때 본인이 비밀번호를 변경하도록 안내해 주세요.${demoHint}`,
-      );
+      setNotice(resetNotice(target));
     } else if (outcome.kind === 'failed') {
       if (outcome.error instanceof ApiError && outcome.error.status === 403) {
         closeResetPassword();
@@ -319,7 +333,8 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
       </div>
 
       <div ref={noticeRef} tabIndex={-1} role="status" data-testid="admin-user-notice">
-        {notice && (
+        {/* 늦게 온 초기화 결과는 다시 연 초기화 창의 결과로 읽히지 않게 그 창을 닫은 뒤에 보인다. */}
+        {notice && !resetTarget && (
           <p className="border border-carbon-success border-l-4 bg-carbon-canvas p-3 text-sm leading-6 text-carbon-ink [overflow-wrap:anywhere]">{notice}</p>
         )}
       </div>
