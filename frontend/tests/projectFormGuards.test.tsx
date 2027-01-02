@@ -92,6 +92,7 @@ const FORMS: Form[] = [
     save: 'save-dep-btn',
     method: 'POST',
     path: () => '/dependencies',
+    reportsLate: true,
     open: async (id, n) => {
       await click('open-add-dependency-btn');
       await user.selectOptions(screen.getByTestId('dep-pred-select'), `${id}-t${n}`);
