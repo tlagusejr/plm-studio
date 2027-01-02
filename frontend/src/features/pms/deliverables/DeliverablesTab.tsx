@@ -11,6 +11,7 @@ import type { Deliverable, Gate, Member, Project, Revision } from '../../../api/
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { ignoreHeldEnter } from '../common/heldEnter';
 import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useApproverSelection } from '../common/useApproverSelection';
 import { useProjectQuery } from '../common/useProjectQuery';
@@ -57,7 +58,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 }) => {
   const { currentUser, sessionEpoch, userDisplayName } = useSession();
 
-  // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 폼의 기준으로 쓰지 않는다.
+  // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 행을 바꾸는 폼의 기준으로 쓰지 않는다.
   const [listVersion, setListVersion] = useState<number>(project.projectVersion);
   /** 마지막으로 읽은 목록의 버전. 화면의 행은 이 버전으로 저장해, 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경이 충돌로 거절되게 한다. */
   const [rowsVersion, setRowsVersion] = useState<number>(project.projectVersion);
@@ -232,8 +233,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const openCreateSlot = () => {
     setEditingSlot(null);
-    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없다. 방금 저장한 목록을 읽는 동안에는 저장으로 안 버전을 써, 내 저장과 충돌하지 않게 한다.
-    setSlotBaseVersion(loading ? listVersion : rowsVersion);
+    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없어 가장 새 버전을 쓴다. 목록을 아직 읽지 못했어도 내 저장과 충돌하지 않는다.
+    setSlotBaseVersion(listVersion);
     setSlotGateId((gateFilter !== 'ALL' && openGates.some((g) => g.id === gateFilter) ? gateFilter : openGates[0]?.id) ?? '');
     setSlotTitle('');
     setSlotOwnerId(selectable(owners)[0]?.userId ?? currentUser?.id ?? '');
@@ -382,7 +383,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         </div>
 
         <div ref={refreshRef} className="flex items-center gap-2">
-          <Button variant="tertiary" size="sm" onClick={() => void loadDeliverables()}>
+          <Button variant="tertiary" size="sm" onKeyDown={ignoreHeldEnter} onClick={() => void loadDeliverables()}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
           </Button>

@@ -96,16 +96,20 @@ describe.each(TABS)('$name 저장 뒤 목록 조회 실패', (t) => {
     expect(within(screen.getByTestId(t.modal)).getByTestId('stale-version-banner')).toBeInTheDocument();
   });
 
-  it('새로 등록한 항목이 보이지 않아 다시 등록하면 거절되고, 하나만 남는다', async () => {
+  it('등록한 뒤 목록을 읽지 못해도 다른 항목을 이어서 등록할 수 있다', async () => {
     await click(t.create);
-    await setTitle('새 항목');
+    await setTitle('첫째');
     await saveAndLoseLists();
+    // 같은 항목을 다시 등록하지 않게 하는 것은 이 안내다.
+    expect(notice()).toHaveTextContent('다시 등록하지 말고');
     await click(t.create);
-    await setTitle('새 항목');
+    await setTitle('둘째');
     await click(t.save);
     await settle();
-    expect(titles().filter((title) => title === '새 항목')).toHaveLength(1);
-    expect(backend.writes().map((w) => w.ifMatch)).toEqual(['"5"', '"5"']);
+    expect(screen.queryByTestId(t.modal)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('stale-version-banner')).not.toBeInTheDocument();
+    expect(backend.writes().map((w) => w.ifMatch)).toEqual(['"5"', '"6"']);
+    expect(titles()).toEqual(expect.arrayContaining(['첫째', '둘째']));
   });
 
   it('저장은 됐고 목록만 읽지 못했다고 알리며, 다시 읽으면 저장한 행이 보인다', async () => {

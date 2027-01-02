@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { act, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { jsonResponse } from './httpMocks';
-import { FakeBackend, makeProjectState, renderApp, settle } from './lateWriteHarness';
+import { FakeBackend, fillRevision, makeProjectState, renderApp, settle } from './lateWriteHarness';
 
 /** 보던 목록을 더 볼 수 없게 되면 앞서 읽은 행을 남기지 않는다. 일시적인 실패에는 남긴다(failedReads). */
 
@@ -95,6 +95,28 @@ describe.each(LISTS)('$name', ({ at, read, root, row, edit, create, title, modal
     await held.fail(403, 'FORBIDDEN', '볼 수 없습니다');
     expect(screen.getByTestId(title)).toHaveValue('쓰던 제목');
   });
+});
+
+it.each(['개정 등록', '상신'])('산출물 목록이 거절되면 행에서 연 %s 창을 닫고 새로고침으로 초점을 옮긴다', async (kind) => {
+  renderApp('/projects/pa?tab=deliverables');
+  await user.click(await screen.findByTestId('new-revision-btn-pa-d1'));
+  if (kind === '상신') {
+    await fillRevision(user);
+    await user.click(screen.getByTestId('save-revision-btn'));
+    await settle();
+    await user.click(screen.getByTestId('submit-revision-btn-pa-d1'));
+  }
+  await settle();
+  const modal = kind === '상신' ? 'submit-revision-modal' : 'revision-create-modal';
+  expect(screen.getByTestId(modal)).toBeInTheDocument();
+  const refresh = within(screen.getByTestId('deliverables-tab')).getByText('새로고침').closest('button')!;
+  const held = backend.hold('GET', only('/projects/pa/deliverables'));
+  act(() => refresh.click());
+  await settle();
+  await held.fail(403, 'FORBIDDEN', '볼 수 없습니다');
+  await settle();
+  expect(screen.queryByTestId(modal)).not.toBeInTheDocument();
+  expect(refresh).toHaveFocus();
 });
 
 describe('개요', () => {
