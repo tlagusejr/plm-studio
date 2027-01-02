@@ -3,7 +3,7 @@ info:
   title: plm-studio PDM API
   version: 2.0.0
   description: |
-    2차 PDM HTTP 계약이다. Wave 1만 바꾸며 A·B·C는 같은 커밋을 기준으로 구현한다. 1차 PMS 계약은 docs/openapi.yaml 그대로다.
+    PDM의 HTTP 계약이다. PMS와 공통 결재함은 docs/openapi.yaml을 따른다.
 
     ## 공통 규칙
     - JSON camelCase, ID는 UUID 문자열, 시각은 UTC ISO-8601이다. 값이 없는 필드는 null로 내려간다. 모르는 필드는 무시한다.
@@ -13,8 +13,13 @@ info:
     - 수량은 정밀도를 지키는 10진 문자열이다(정수부 12자리, 소수부 6자리, 0 초과).
     - 고정 개정(revisionId)이 없으면 404다. 최신본으로 대체하지 않는다.
 
+    ## 인증
+    보호 경로는 `PLM_SESSION` 쿠키를 먼저 본다. 세션으로 쓰기를 보낼 때는 `PLM_CSRF` 쿠키의 값을 `X-CSRF-Token` 헤더로 함께 보내며, 빠지거나 다르면 403이다.
+    세션 쿠키가 없고 데모 모드가 켜져 있을 때만 `X-Demo-User`로 사용자를 고르며, 이때 CSRF 검사는 없다. 로그인과 쿠키 규칙은 docs/common/openapi.yaml을 따른다.
+    세션의 최종 접속 시각이 5분 넘게 지났으면 요청을 처리하기 전에 갱신한다. 그 잠금을 기다리다 시간이 초과되면 조회도 409 LOCK_CONFLICT다.
+
     ## 확인 순서
-    인증(401) → 입력 형식·If-Match(400) → 범위 존재(404)·활성 멤버(403) → 하위 소속(404) → 행위 권한(403) → 버전(409 STALE_VERSION) → 전이·불변식(400/409).
+    인증(401) → 세션 쓰기의 CSRF(403) → 입력 형식·If-Match(400) → 범위 존재(404)·활성 멤버(403) → 하위 소속(404) → 행위 권한(403) → 버전(409 STALE_VERSION) → 전이·불변식(400/409).
 
     ## 공통 결재함
     PDM 결재도 /approvals를 쓴다. 1차 호환을 위해 응답 필드 이름은 projectId, projectVersion 그대로이며 PDM에서는 각각 scopeId, scopeVersion이다.
@@ -22,6 +27,7 @@ info:
 servers:
   - url: /api/v1
 security:
+  - session: []
   - demoUser: []
 
 paths:
@@ -38,11 +44,16 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/PdmScopeList'}
         '401': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [scopes]
       operationId: createScope
       summary: 범위 생성
       description: '활성 사용자 누구나 만들고 소유 MANAGER가 된다. If-Match가 없다. code 중복은 409 DUPLICATE.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       requestBody:
         required: true
         content:
@@ -56,6 +67,7 @@ paths:
               schema: {$ref: '#/components/schemas/PdmScopeView'}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}:
     parameters:
@@ -73,6 +85,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/owner-change-rule:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -81,6 +94,10 @@ paths:
       operationId: putOwnerChangeRule
       summary: 소유자 변경 규칙 설정
       description: '그 범위의 MANAGER만 가능하다. 멤버가 아닌 ADMIN은 범위 조회의 ownerChangeRule을 읽기만 한다. rule이 없거나 모르는 값이면 400이다. 같은 값을 저장해도 scopeVersion은 1 오르지만 감사는 남기지 않는다. 값이 바뀌면 감사 PDM_OWNER_CHANGE_RULE_CHANGED에 이전·새 값을 남긴다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -115,6 +132,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/members/{userId}:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -124,6 +142,10 @@ paths:
       operationId: putScopeMember
       summary: 멤버 추가·역할 변경
       description: 'MANAGER만 가능하다. 범위 소유자·대기 결재자는 409 REFERENCE_IN_USE. 편집 권한 없는 역할로 바꿀 때는 DRAFT·IN_REVIEW ECO, 최신 개정이 IN_WORK·IN_REVIEW인 문서, 최신 개정이 IN_WORK인 품목·BOM을 소유하면 409 REFERENCE_IN_USE + MEMBER_HAS_DRAFTS, 본인 체크아웃이 남으면 + MEMBER_HAS_CHECKOUTS. 최신이 아닌 과거 개정은 보지 않는다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -147,6 +169,10 @@ paths:
       operationId: deleteScopeMember
       summary: 멤버 해제
       description: '조건은 편집 권한 없는 역할로 바꿀 때와 같다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       responses:
@@ -170,6 +196,10 @@ paths:
       operationId: putOwner
       summary: 소유자 변경
       description: 'MANAGER는 언제나 가능하고, 편집 역할인 현재 소유자는 범위의 ownerChangeRule이 MANAGER_AND_OWNER(기본값)일 때만 가능하며 MANAGER_ONLY면 403이다. entityType은 SCOPE·PART·BOM·DOCUMENT·ECO·ECR이며 그 밖의 값과 이 범위에 없는 대상은 404다. 새 소유자는 활성 MANAGER·EDITOR여야 하고(SCOPE는 MANAGER) 아니면 400이다. ECO·ECR은 DRAFT일 때만 바꾸며 아니면 409 INVALID_TRANSITION. 감사 PDM_OWNER_CHANGED에 이전·새 소유자를 남긴다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -205,6 +235,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/parts:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -227,11 +258,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [parts]
       operationId: createPart
       summary: 품목 생성
       description: '편집 역할만. 생성자가 소유자이고 A.1 IN_WORK가 함께 생긴다. 품번은 범위 내 유일하며 중복은 409 DUPLICATE.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -271,11 +307,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     put:
       tags: [parts]
       operationId: putPart
       summary: 초안 편집
       description: '소유자만 최신 IN_WORK 개정을 제자리에서 바꾼다. 그 밖의 상태는 409 INVALID_TRANSITION.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -312,11 +353,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [parts]
       operationId: createPartRevision
       summary: 새 반복·개정
       description: 'NEW_ITERATION은 최신이 IN_WORK일 때, NEW_REVISION은 최신이 RELEASED일 때만. 속성을 복사한다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -354,11 +400,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [parts]
       operationId: linkPartAttachment
       summary: Vault 문서의 PDF·STEP 개정 연결
       description: '품목 소유자이며 편집 역할인 사용자가 최신 IN_WORK 개정에만 연결한다. 파일을 새로 올리지 않고 문서 개정·파일·SHA-256을 고정한다. 같은 품목 개정에 같은 문서는 409 DUPLICATE. 형식은 파일 이름의 확장자로 정한다. PDF는 .pdf 이름, MIME(빈 값·application/pdf·application/octet-stream), %PDF- 시작을, STEP은 .step·.stp 이름, MIME(빈 값·model/step·application/step·application/x-step·application/octet-stream), ISO-10303-21; 시작을 만족하지 않으면 400 INVALID_INPUT + INVALID_FORMAT, 20MB 초과는 FILE_TOO_LARGE다. 범위 밖 문서, 다른 문서의 개정, 파일 없는 개정, 저장소 비활성은 404다. 형식 검사는 악성 코드 검사가 아니다. 문서의 발행 여부는 품목 발행 조건이 아니다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -388,6 +439,10 @@ paths:
       operationId: unlinkPartAttachment
       summary: PDF·STEP 연결 해제
       description: '연결과 같은 권한·상태 조건. 연결 행만 지우며 문서·개정·파일은 남는다. 저장소가 꺼져 있어도 된다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       responses:
@@ -426,6 +481,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/parts/{partId}/where-used:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -448,6 +504,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/boms:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -472,11 +529,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [boms]
       operationId: createBom
       summary: BOM 생성
       description: '편집 역할만. EBOM만 만든다. usage=MBOM은 400 INVALID_INPUT이며 MBOM은 createMbom으로 만든다. 같은 루트·용도는 409 DUPLICATE.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -503,6 +565,10 @@ paths:
       operationId: createMbom
       summary: 발행된 EBOM 개정을 원본으로 MBOM 생성
       description: '편집 역할만. 원본과 같은 루트 품목의 MBOM을 만들고 원본의 직접 라인을 새 lineKey로 복사해 1:1로 대응시킨다. 하위로 고정한 EBOM 개정은 그대로 둔다. 원본이 없거나 다른 범위면 404, EBOM이 아니면 400 COMPONENT_MISMATCH, 발행되지 않았으면 400 COMPONENT_NOT_RELEASED, 같은 루트의 MBOM이 있으면 409 DUPLICATE, 복사한 라인이 MBOM 순환을 만들면 409 BOM_CYCLE다. 실패하면 아무것도 저장하지 않는다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -542,11 +608,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     put:
       tags: [boms]
       operationId: putBom
       summary: 초안 라인 전체 저장
       description: '소유자만 최신 IN_WORK 개정을 바꾼다. 순환은 409 BOM_CYCLE + COMPONENT_CYCLE, 하위 참조와 품목 불일치, 하위로 고정한 MBOM은 400 + COMPONENT_MISMATCH. MBOM에는 쓸 수 없고 400 + OUT_OF_RANGE(field=usage)이며 putMbom을 쓴다. 실패하면 아무 라인도 바뀌지 않는다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -574,6 +645,10 @@ paths:
       operationId: putMbom
       summary: MBOM 초안의 라인과 원본 대응 전체 저장
       description: '소유자만 최신 IN_WORK MBOM 개정을 바꾼다. 라인과 대응을 함께 교체하며 실패하면 아무것도 바뀌지 않는다. 기존 라인은 lineKey, 새 라인은 clientLineId 중 하나만 갖는다. 라인 하나에 원본 라인 여럿, 원본 라인 하나에 라인 여럿을 대응시킬 수 있고 대응이 없어도 된다. 저장할 라인에 없는 대상과 원본 개정에 없는 라인은 400 REFERENCE_NOT_FOUND, 같은 대응이나 임시 ID를 두 번 보내면 400 DUPLICATE_VALUE, 발행되지 않은 EBOM을 하위로 고정하면 400 COMPONENT_NOT_RELEASED, EBOM이면 400 + OUT_OF_RANGE(field=usage)다. 순환은 409 BOM_CYCLE이며 이 개정을 고정한 상위 MBOM까지 본다. 원본 개정은 바꿀 수 없고 본문에 담아도 쓰지 않는다. 수량 차이와 대응이 없는 라인은 저장을 막지 않고 응답의 bom으로 알린다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -609,11 +684,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [boms]
       operationId: createBomRevision
       summary: 새 반복·개정
       description: '조건은 품목과 같다. 라인을 lineKey까지 복사하고 루트 개정은 본문 값으로 고정한다. MBOM은 원본 개정과 라인 대응도 복사하며 이전 개정의 대응은 바뀌지 않는다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -656,6 +736,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/boms/{bomId}/export:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -681,6 +762,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/boms/{bomId}/diff:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -703,6 +785,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/boms/{bomId}/source-revisions:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -712,6 +795,10 @@ paths:
       operationId: createMbomSourceRevision
       summary: Create an MBOM draft from the latest released MBOM and a reviewed later EBOM release
       description: 'Only the editing owner can confirm. Both EBOM revisions must belong to the same source and root part. Preserve manufacturing pins and require acknowledgment for any excluded links. Stale version, base or pin returns 409.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -739,6 +826,10 @@ paths:
       operationId: correctMbomDraftSource
       summary: Opt-in. Pin a later EBOM release on a new iteration of the latest IN_WORK MBOM
       description: 'Off by default (plm.pdm.bom.draft-source-correction-enabled). While off, an authorized current request returns 409 INVALID_TRANSITION. Only the editing owner can confirm. acknowledgeCorrection must be true, and acknowledgeLostLinks must be true when links are excluded. The corrected iteration, its pin and its links never change. Nothing is released. Stale version, base or pin returns 409.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -779,6 +870,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/boms/{bomId}/cad-comparison:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -788,6 +880,10 @@ paths:
       operationId: compareCadPartsList
       summary: CAD 부품 목록과 EBOM 개정 비교
       description: 'CAD에서 내보낸 한 단계 부품 목록을 지정한 EBOM 개정의 직접 라인과 비교한다. 본문이 필요해 POST지만 읽기만 한다. If-Match는 화면이 보여 준 scopeVersion이며 현재 버전과 다르면 409 STALE_VERSION이다. 성공해도 scopeVersion은 그대로이고 목록을 저장하거나 감사를 남기지 않는다. 읽기 권한과 404 규칙은 BOM 상세와 같고 개정은 상태와 관계없이 지정한 것만 쓴다. 없거나 다른 BOM의 개정은 404, MBOM은 400 OUT_OF_RANGE(field=usage)다. 잘못된 행이 하나라도 있으면 전체가 400이며 field=rows[순번].필드와 원본 행 번호가 든 문구를 준다. 품번은 PLM 품번처럼 앞뒤 공백을 떼고 대문자로 맞춰 묶고 원문은 각 행에 담는다. 묶음은 품번 순이다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -843,11 +939,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [documents]
       operationId: createDocument
       summary: 문서 생성
       description: '파일 없는 A.1 IN_WORK로 시작한다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -886,11 +987,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     put:
       tags: [documents]
       operationId: putDocument
       summary: 문서 정보 편집
       description: '소유자만.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -918,6 +1024,10 @@ paths:
       operationId: checkoutDocument
       summary: 체크아웃
       description: '편집 역할만. 이미 누군가 체크아웃했으면 409 CHECKOUT_CONFLICT. 최신이 IN_WORK가 아니면 409 INVALID_TRANSITION.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       responses:
@@ -940,6 +1050,10 @@ paths:
       operationId: cancelCheckout
       summary: 체크아웃 취소
       description: '편집 역할인 체크아웃 본인만. 아니면 403이며 MANAGER·ADMIN·문서 소유자의 강제 취소는 없다(따로 켠 범위의 recover-checkout은 별개다). 체크아웃 상태가 아니면 409 INVALID_TRANSITION.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       responses:
@@ -962,6 +1076,10 @@ paths:
       operationId: recoverCheckout
       summary: 다른 사용자의 체크아웃 풀기
       description: '기본은 꺼짐이며 서버 설정으로 켠 범위의 MANAGER만. 아니면 403이고 ADMIN도 멤버 역할을 따른다. 체크아웃 한 건만 풀고 개정·파일은 바꾸지 않는다. confirmNumber가 문서 번호와 다르거나 사유가 비거나 500자를 넘으면 400. holderId·baseRevisionId·checkedOutAt 가운데 하나라도 현재 체크아웃과 다르면 409 STALE_VERSION. 체크아웃이 없거나 본인의 체크아웃이면 409 INVALID_TRANSITION.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -989,6 +1107,10 @@ paths:
       operationId: checkinDocument
       summary: 체크인
       description: '체크아웃 본인만. 파일 없는 개정이면 그 개정에 붙이고, 있으면 새 반복을 만든 뒤 체크아웃을 푼다. 크기 초과는 400 FILE_TOO_LARGE. 실패하면 저장한 파일을 지운다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1029,11 +1151,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [documents]
       operationId: createDocumentRevision
       summary: 새 개정
       description: 'NEW_REVISION만 허용하고 최신이 RELEASED여야 한다. 반복은 체크인으로만 만든다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1071,6 +1198,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecos:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1093,11 +1221,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [changes]
       operationId: createEco
       summary: ECO 생성
       description: '편집 역할만. DRAFT로 시작한다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1133,11 +1266,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     put:
       tags: [changes]
       operationId: putEco
       summary: ECO 초안과 대상 전체 저장
       description: '소유자만, DRAFT에서만. 대상(entityId)이나 고정 개정(fromRevisionId·toRevisionId)이 없거나 다른 부모·다른 범위 소속이면 소유자·버전보다 먼저 이유를 구분하지 않는 같은 404 NOT_FOUND(violations 없음)다. 형식 오류와 중복 대상은 400 INVALID_INPUT이다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1165,6 +1303,10 @@ paths:
       operationId: submitEco
       summary: 결재 상신
       description: '소유자만. 대상을 동결하고 공통 결재를 만든다. 부적격 결재자는 400, 조건 미충족은 409 RELEASE_BLOCKED. 활성 체크아웃이 있는 문서가 대상이면 409 RELEASE_BLOCKED + MEMBER_HAS_CHECKOUTS(field=items, entityId=문서 ID)이며 최종 승인 때도 같다. 체크아웃 본인이 정리할 때까지 상신과 발행이 보류된다. 파일 필수를 켠 범위에서 체크인한 파일이 없는 문서 개정이 대상이면 상신과 최종 승인 모두 409 RELEASE_BLOCKED + DOCUMENT_FILE_REQUIRED(field=items, entityId=문서 ID)다. 발행된 적이 있는 대상의 fromRevisionId는 가장 최근에 발행된 개정이어야 한다. 비면 REQUIRED, 더 오래된 발행 개정이면 REVISION_NOT_LATEST다. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1192,6 +1334,10 @@ paths:
       operationId: cancelEco
       summary: 쓰지 않은 ECO 초안 취소
       description: '기본은 꺼짐이며 선택 마이그레이션을 적용하고 서버 설정으로 켠 범위의 초안 소유자만. 아니면 403. 한 번도 상신하지 않았고 대상이 없는 DRAFT만 취소하며 아니면 409 INVALID_TRANSITION, 다른 업무가 연결했으면 409 REFERENCE_IN_USE. ECO와 번호는 CANCELLED로 남고 연결된 ECR은 APPROVED 그대로 현재 연결만 비워 새 ECO를 만들 수 있다. 사유는 500자 이하로 필수다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1231,6 +1377,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecos/{ecoId}/approvals/{approvalId}/impact:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1252,6 +1399,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecns:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1268,6 +1416,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecns/{ecnId}:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1285,6 +1434,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecns/{ecnId}/source-history:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1303,6 +1453,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/ecrs:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1319,11 +1470,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     post:
       tags: [changes]
       operationId: createEcr
       summary: ECR(변경 요청) 생성
       description: '편집 역할만. 사유는 필수(1000자 이하)다. DRAFT, draftRevision 1, 대상 없음으로 시작한다. 번호는 범위 안에서 유일하다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1359,11 +1515,16 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
     put:
       tags: [changes]
       operationId: putEcr
       summary: ECR 초안과 대상 전체 저장
       description: '소유자만, DRAFT에서만. 대상은 이미 발행(RELEASED)된 개정이다. 대상이나 개정이 없거나 비표준 ID이거나 다른 부모·다른 범위 소속이면 소유자·버전보다 먼저 같은 404 NOT_FOUND(violations 없음)다. 발행되지 않은 개정(REFERENCE_NOT_FOUND)과 중복 대상(DUPLICATE_VALUE)은 400 INVALID_INPUT이다. 대상 개정의 상태는 바꾸지 않는다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1391,6 +1552,10 @@ paths:
       operationId: submitEcr
       summary: ECR 결재 상신
       description: '소유자만, DRAFT에서만. 대상이 비었으면 400 INVALID_INPUT(REQUIRED, field=items), 부적격 결재자와 자기결재는 400이다. 승인은 ECR만 APPROVED로 바꾸며 개정의 동결·발행과 ECN 생성이 없다. 반려·회수하면 DRAFT로 돌아가고 draftRevision이 1 오른다. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1418,6 +1583,10 @@ paths:
       operationId: createEcoFromEcr
       summary: 승인된 ECR에서 ECO 초안 생성
       description: '범위의 편집 역할이면 누구나 만들 수 있고 만든 사람이 ECO 소유자다. 제목·사유를 복사한 대상 없는 DRAFT ECO를 만들며 새 개정은 만들지 않는다. ECR당 한 건이다. 승인 전이거나 이미 연결됐으면 409 INVALID_TRANSITION, ECO 번호 중복은 409 DUPLICATE이며 전체가 롤백된다. 생성과 연결은 한 트랜잭션이고 scopeVersion은 1만 오른다. ECO의 진행은 ECR 상태를 바꾸지 않는다.'
+      security:
+        - session: []
+          csrf: []
+        - demoUser: []
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1439,6 +1608,8 @@ paths:
 
 components:
   securitySchemes:
+    session: {type: apiKey, in: cookie, name: PLM_SESSION}
+    csrf: {type: apiKey, in: header, name: X-CSRF-Token}
     demoUser: {type: apiKey, in: header, name: X-Demo-User}
   parameters:
     IfMatch:

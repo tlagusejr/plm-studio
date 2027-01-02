@@ -1,9 +1,11 @@
 package studio.plm.it.core
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import studio.plm.core.approval.ApprovalStatus
@@ -16,6 +18,7 @@ import studio.plm.core.link.ModuleLinkView
 import studio.plm.core.link.PinPolicy
 import studio.plm.core.user.SystemRole
 import studio.plm.core.user.UserView
+import studio.plm.it.common.ApiAccessContract
 import studio.plm.pms.api.ApprovalResponse
 import studio.plm.pms.api.DeliverableStatus
 import studio.plm.pms.api.GateStage
@@ -84,6 +87,20 @@ class OpenApiContractTest {
     }
 
     @Test
+    fun `인증 방식과 조회의 잠금 충돌은 실제 접근 규칙을 따른다`() {
+        val doc = mapper.valueToTree<ObjectNode>(spec)
+        ApiAccessContract.verifyProtected(doc, PUBLIC)
+        doc["paths"].properties().filter { (path, item) -> item.has("get") && "get $path" !in PUBLIC }.forEach { (path, _) ->
+            val copy = doc.deepCopy()
+            (copy["paths"][path]["get"]["responses"] as ObjectNode).remove("409")
+            assertThat(assertThrows<AssertionError> { ApiAccessContract.verifyProtected(copy, PUBLIC) }).hasMessageContaining("get $path")
+        }
+        val write = doc.deepCopy()
+        (write["paths"]["/projects"]["post"] as ObjectNode).remove("security")
+        assertThat(assertThrows<AssertionError> { ApiAccessContract.verifyProtected(write, PUBLIC) }).hasMessageContaining("post /projects")
+    }
+
+    @Test
     fun `모든 참조가 존재하고 값이 빠진 설명이 없다`() {
         val refs = mutableSetOf<String>()
         walk(spec) { key, value ->
@@ -134,6 +151,11 @@ class OpenApiContractTest {
         val fields = type.primaryConstructor!!.parameters.map { it.name!! }
         assertThat((schemas.getValue(schema)["properties"] as Map<String, Any?>).keys).describedAs(schema).containsExactlyInAnyOrderElementsOf(fields)
         assertThat(schemas.getValue(schema)["required"] as List<String>).describedAs(schema).containsExactlyInAnyOrderElementsOf(fields)
+    }
+
+    private companion object {
+        /** 데모 모드에서만 인증 없이 공개하는 조회. */
+        val PUBLIC = setOf("get /demo/users")
     }
 
     private data class Operation(val method: String, val path: String, val body: Map<String, Any?>)
