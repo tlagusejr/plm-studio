@@ -38,7 +38,7 @@ SQL 동결 커밋은 `migration-baselines.json`에 순서대로 있다. A·B·C�
 | 범위 안의 단건 | `{scopeVersion, item}` |
 | 쓰기 | `{scopeId, scopeVersion, result}` |
 
-- 기존 범위의 모든 쓰기는 `If-Match: "<scopeVersion>"`이 필수이고 성공할 때마다 정확히 1 오른다. `POST /pdm/scopes`만 예외다.
+- 기존 범위의 모든 쓰기는 `If-Match: "<scopeVersion>"`이 필수이고 성공할 때마다 정확히 1 오른다. `POST /pdm/scopes`만 예외다. `POST …/boms/{bomId}/cad-comparison`은 읽기지만 `If-Match`가 똑같이 필수이며, 버전을 올리지 않고 단건 읽기처럼 응답한다.
 - PUT은 편집 필드 전체를 교체한다. 소유자·상태·버전은 요청으로 받지 않는다.
 - 수량은 10진 문자열이다. 변환은 `PdmQuantity`, 번호 정규화는 `PdmNumbers`만 쓴다.
 - 고정 개정이 없으면 404다. 최신본으로 대체하지 않는다.
@@ -249,6 +249,16 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 - 수량과 누계는 `BigDecimal`의 `toPlainString` 문자열이며 단위를 환산하지 않는다. 문자열은 원문 그대로 inline text로 넣어 수식이 되지 않는다. XML에 넣을 수 없는 문자는 `_xHHHH_`로 쓴다.
 - 같은 데이터는 같은 바이트다. 작성 중인 고정 품목 개정을 고치면 그 개정을 쓰는 파일의 품명도 트리처럼 바뀐다.
 - 화면은 보이는 BOM 개정 ID를 지정해 받는다. 저장하지 않은 초안, 충돌, 재조회 실패 상태에서는 받지 않는다.
+
+**CAD 부품 목록 비교**: `POST …/boms/{bomId}/cad-comparison`은 CAD에서 내보낸 한 단계 부품 목록을 `bomRevisionId`로 지정한 EBOM 개정의 직접 라인과 비교한다. 형식과 예시는 openapi.yaml이 기준이다. SQL·의존성 추가는 없다.
+
+- 읽기만 한다. 목록을 저장하거나 로그에 남기지 않고 데이터·감사·scopeVersion을 바꾸지 않는다. 하위 BOM은 펼치지 않는다.
+- `If-Match`는 화면이 보여 준 scopeVersion이다. 빠지거나 형식이 틀리면 400, 현재 버전과 다르면 409 `STALE_VERSION`이다. 같은 읽기 시점의 버전과 비교만 하고 범위를 잠그지 않는다.
+- 읽기 권한과 소속(404) 규칙은 BOM 상세와 같다. 개정은 상태와 관계없이 지정한 것만 쓰고 최신본으로 대체하지 않는다. MBOM은 400 `OUT_OF_RANGE`(`field=usage`)다. 용도와 행 검사는 권한, 소속, 버전을 확인한 뒤에 한다.
+- 품번은 앞뒤 공백만 떼고 대소문자와 앞자리 0을 구분해 묶는다. 어느 한쪽에서라도 품번이 반복되면 그 묶음은 `DUPLICATE`이며 행을 짝짓거나 합치지 않는다. 한쪽에만 있으면 `CAD_ONLY`나 `EBOM_ONLY`다.
+- 일대일이면 단위를 먼저 본다. 양쪽에 단위가 있고 대소문자를 무시해도 다르면 `UNIT_DIFFERENCE`이며 환산하지 않는다. 그 밖에는 수량을 `BigDecimal`로 비교해 `QUANTITY_DIFFERENCE`나 `MATCH`다. CAD 단위가 없으면 수량만 비교하고 응답의 CAD `unit`이 null이다.
+- 묶음은 품번 순, 묶음 안은 CAD 행 번호순과 BOM의 행 순서다. 수량과 단위는 요청의 원문을 돌려준다.
+- CAD 행은 1~2,000개, 행 번호는 유일한 양수, 품번은 128자, 단위는 32자까지다. 수량은 정수부 18자리, 소수부 9자리 이하의 0보다 큰 10진수이며 부호·지수·천 단위 구분을 받지 않는다. 하나라도 어기면 전체가 400이고 일부 결과를 주지 않는다. `field`는 `rows[순번].필드`, 문구는 원본 행 번호를 담는다.
 
 **MBOM**: `pdm_mbom_source`(PK `mbom_revision_id`)와 `pdm_mbom_line_map`(PK `mbom_revision_id, mbom_line_key, ebom_line_key`)이 원본 EBOM 개정과 행 대응을 저장한다(`V202612230022`, 구조는 `bom-mbom-extension.sql`과 같다). 업무 규칙은 [mbom.md](mbom.md)에 있다.
 

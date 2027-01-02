@@ -32,6 +32,7 @@ import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUser
 import { BomRevisionRefresh, useBomRevisionRefresh, type BomRefreshTarget } from './useBomRevisionRefresh';
 import { BomContainer, type EbomImportState } from './BomContainer';
 import { BomRevisionOptions } from './BomRevisionOptions';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { PdmBulkImportModal, useSentImports } from './PdmBulkImportModal';
 
 const BOM_SELECTION_KEYS = ['bom', 'bomRev'] as const;
@@ -46,6 +47,7 @@ export interface PdmBomBrowserProps {
  */
 export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   const scopeState = usePdmScope();
+  const locale = useCurrentLocale();
   const { currentLogin, sessionEpoch } = useSession();
   const [params, setParams] = useSearchParams();
   const requested = params.get('scope');
@@ -108,7 +110,7 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
         description="다단계 EBOM 구조와 개정을 편집하고 발행된 EBOM으로 MBOM을 만들며, 경로별 전개·역조회·개정 diff를 제공합니다. 하위 BOM은 고정된 루트 개정과 자품목 개정이 일치해야 합니다."
       />
       {hideWorkspace ? null : blocked ? (
-        <p role="alert" data-testid="bom-error-state">BOM을 읽을 권한이 없습니다. 범위를 새로고침하세요.</p>
+        <p role="alert" data-testid="bom-error-state">{translate(locale, 'pdmBom.readDenied')}</p>
       ) : scopeState.scope ? (
         <BomRevisionRefresh.Provider value={refresh}>
           <BomWorkspace

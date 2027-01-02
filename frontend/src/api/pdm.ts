@@ -14,6 +14,8 @@ import type {
   BomSummary,
   BomTree,
   BomUsageFilter,
+  CadComparison,
+  CadComparisonRequest,
   MbomCreate,
   MbomPut,
   MbomSaveResult,
@@ -378,6 +380,19 @@ export const pdmApi = {
         toRevisionId,
       }),
       { ctx },
+    );
+  },
+  /** CAD 목록을 저장된 EBOM 개정의 직속 행과 비교한다. 읽기라서 버전은 오르지 않지만, 화면에서 본 범위 버전을 If-Match로 보내 낡은 화면의 비교를 409로 거절받는다. */
+  compareCadParts(
+    scopeId: string,
+    bomId: string,
+    payload: CadComparisonRequest,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmItemResponse<CadComparison>> {
+    return requestJson<PdmItemResponse<CadComparison>>(
+      `${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/cad-comparison`,
+      { method: 'POST', body: payload, ifMatchVersion: version, ctx },
     );
   },
 

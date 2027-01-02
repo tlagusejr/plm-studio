@@ -8,7 +8,7 @@ info:
     ## 공통 규칙
     - JSON camelCase, ID는 UUID 문자열, 시각은 UTC ISO-8601이다. 값이 없는 필드는 null로 내려간다. 모르는 필드는 무시한다.
     - 범위 내부 목록은 {scopeVersion, items}, 단건은 {scopeVersion, item}, 쓰기는 {scopeId, scopeVersion, result}다.
-    - 기존 범위의 모든 쓰기는 If-Match: "scopeVersion"이 필수이고 성공당 정확히 1 오른다. POST /pdm/scopes만 예외다.
+    - 기존 범위의 모든 쓰기는 If-Match: "scopeVersion"이 필수이고 성공당 정확히 1 오른다. POST /pdm/scopes만 예외다. POST cad-comparison은 읽기지만 If-Match가 똑같이 필수이며, 버전을 올리지 않고 단건 읽기처럼 응답한다.
     - PUT은 편집 필드 전체를 교체한다. 요청의 소유자·상태·버전 값은 계약에 없으며 보내도 무시한다.
     - 수량은 정밀도를 지키는 10진 문자열이다(정수부 12자리, 소수부 6자리, 0 초과).
     - 고정 개정(revisionId)이 없으면 404다. 최신본으로 대체하지 않는다.
@@ -746,6 +746,48 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/cad-comparison:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [boms]
+      operationId: compareCadPartsList
+      summary: CAD 부품 목록과 EBOM 개정 비교
+      description: 'CAD에서 내보낸 한 단계 부품 목록을 지정한 EBOM 개정의 직접 라인과 비교한다. 본문이 필요해 POST지만 읽기만 한다. If-Match는 화면이 보여 준 scopeVersion이며 현재 버전과 다르면 409 STALE_VERSION이다. 성공해도 scopeVersion은 그대로이고 목록을 저장하거나 감사를 남기지 않는다. 읽기 권한과 404 규칙은 BOM 상세와 같고 개정은 상태와 관계없이 지정한 것만 쓴다. 없거나 다른 BOM의 개정은 404, MBOM은 400 OUT_OF_RANGE(field=usage)다. 잘못된 행이 하나라도 있으면 전체가 400이며 field=rows[순번].필드와 원본 행 번호가 든 문구를 준다. 묶음은 품번 순이다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CadComparisonRequest'}
+            example:
+              bomRevisionId: 7d0c2f5e-3b1a-4c8e-9f60-2a5b8c1d4e7f
+              rows:
+                - {rowNumber: 2, partNumber: 'ACT-110', quantity: '1.0', unit: ea}
+                - {rowNumber: 3, partNumber: 'ACT-130', quantity: '4', unit: null}
+                - {rowNumber: 4, partNumber: '00120', quantity: '2', unit: EA}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/CadComparison'}}}
+              example:
+                scopeVersion: 12
+                item:
+                  bomId: 1f4e6a90-5c2d-4b7f-8a13-6d9e0b3c5f21
+                  bomRevisionId: 7d0c2f5e-3b1a-4c8e-9f60-2a5b8c1d4e7f
+                  rows:
+                    - {partNumber: '00120', status: CAD_ONLY, cad: [{rowNumber: 4, quantity: '2', unit: EA}], ebom: []}
+                    - {partNumber: 'ACT-110', status: MATCH, cad: [{rowNumber: 2, quantity: '1.0', unit: ea}], ebom: [{lineKey: c2a7e4d1-0b6f-4e39-8d52-7f1a3c9b6e04, quantity: '1', unit: EA}]}
+                    - {partNumber: 'ACT-130', status: QUANTITY_DIFFERENCE, cad: [{rowNumber: 3, quantity: '4', unit: null}], ebom: [{lineKey: e9b3d6f8-4a1c-4d75-b208-5c7e2f0a9d16, quantity: '2', unit: EA}]}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/documents:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1849,6 +1891,59 @@ components:
         target: {$ref: '#/components/schemas/MbomSourceView'}
         status: {$ref: '#/components/schemas/MbomSourceDiffStatus'}
         entries: {type: array, items: {$ref: '#/components/schemas/MbomSourceDiffEntry'}}
+    CadComparisonRowInput:
+      type: object
+      required: [rowNumber, partNumber, quantity]
+      properties:
+        rowNumber: {type: integer, format: int32, minimum: 1, description: '원본 파일의 행 번호. 요청 안에서 유일하다.'}
+        partNumber: {type: string, description: '앞뒤 공백을 떼고 1~128자. 대소문자와 앞자리 0을 구분한다.'}
+        quantity: {type: string, pattern: '^[0-9]{1,18}(\.[0-9]{1,9})?$', description: '0보다 큰 10진 문자열'}
+        unit: {nullable: true, type: string, description: '앞뒤 공백을 떼고 32자 이하. 없거나 비어 있으면 단위를 비교하지 않는다.'}
+    CadComparisonRequest:
+      type: object
+      required: [bomRevisionId, rows]
+      properties:
+        bomRevisionId: {type: string}
+        rows: {type: array, minItems: 1, maxItems: 2000, items: {$ref: '#/components/schemas/CadComparisonRowInput'}}
+    CadComparisonStatus:
+      type: string
+      description: 'DUPLICATE, CAD_ONLY·EBOM_ONLY, UNIT_DIFFERENCE, QUANTITY_DIFFERENCE, MATCH 순으로 판정한다. DUPLICATE는 어느 한쪽에서라도 품번이 반복된 묶음이다.'
+      enum:
+        - MATCH
+        - QUANTITY_DIFFERENCE
+        - UNIT_DIFFERENCE
+        - CAD_ONLY
+        - EBOM_ONLY
+        - DUPLICATE
+    CadComparisonCadRow:
+      type: object
+      required: [rowNumber, quantity, unit]
+      properties:
+        rowNumber: {type: integer, format: int32}
+        quantity: {type: string, description: '요청의 원문'}
+        unit: {nullable: true, type: string, description: '요청의 원문. null이면 단위를 확인하지 않았다.'}
+    CadComparisonEbomLine:
+      type: object
+      required: [lineKey, quantity, unit]
+      properties:
+        lineKey: {type: string}
+        quantity: {type: string}
+        unit: {nullable: true, type: string}
+    CadComparisonGroup:
+      type: object
+      required: [partNumber, status, cad, ebom]
+      properties:
+        partNumber: {type: string}
+        status: {$ref: '#/components/schemas/CadComparisonStatus'}
+        cad: {type: array, description: 'CAD 행 번호순', items: {$ref: '#/components/schemas/CadComparisonCadRow'}}
+        ebom: {type: array, description: 'BOM의 행 순서', items: {$ref: '#/components/schemas/CadComparisonEbomLine'}}
+    CadComparison:
+      type: object
+      required: [bomId, bomRevisionId, rows]
+      properties:
+        bomId: {type: string}
+        bomRevisionId: {type: string}
+        rows: {type: array, items: {$ref: '#/components/schemas/CadComparisonGroup'}}
     DocumentFileView:
       type: object
       required: [fileName, sizeBytes, sha256, mimeType]

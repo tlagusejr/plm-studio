@@ -842,6 +842,43 @@ export interface BomDiff {
   entries: BomDiffEntry[];
 }
 
+/** CAD에서 내보낸 단일 레벨 목록의 한 행. rowNumber는 원본 파일의 행 번호다. */
+export interface CadComparisonRow {
+  rowNumber: number;
+  partNumber: string;
+  quantity: string;
+  /** 파일에 단위가 없으면 null이며 단위는 비교하지 않는다. */
+  unit: string | null;
+}
+
+export interface CadComparisonRequest {
+  /** 비교할 저장된 EBOM 개정. 서버는 최신본으로 대체하지 않는다. */
+  bomRevisionId: string;
+  rows: CadComparisonRow[];
+}
+
+export type CadComparisonStatus =
+  | 'MATCH'
+  | 'QUANTITY_DIFFERENCE'
+  | 'UNIT_DIFFERENCE'
+  | 'CAD_ONLY'
+  | 'EBOM_ONLY'
+  | 'DUPLICATE';
+
+/** 품번 하나의 비교 결과. DUPLICATE는 양쪽의 원래 행을 짝짓거나 합치지 않고 모두 담는다. */
+export interface CadComparisonGroup {
+  partNumber: string;
+  status: CadComparisonStatus;
+  cad: Array<Omit<CadComparisonRow, 'partNumber'>>;
+  ebom: Array<{ lineKey: string; quantity: string; unit: string | null }>;
+}
+
+export interface CadComparison {
+  bomId: string;
+  bomRevisionId: string;
+  rows: CadComparisonGroup[];
+}
+
 export interface MbomSourceView {
   ebomBomId: string;
   ebomRevisionId: string;

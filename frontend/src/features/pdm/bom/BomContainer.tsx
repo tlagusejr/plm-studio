@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, History, RefreshCw } from 'lucide-react';
+import { Download, GitCompare, History, RefreshCw } from 'lucide-react';
 import { ApiError } from '../../../api/client';
 import { pdmApi, XLSX_TYPE } from '../../../api/pdm';
 import type {
@@ -72,6 +72,7 @@ import { isReadDenied } from './bomReadAccess';
 import { mergeEbom } from './mergeEbom';
 import { BomDiffPanel } from './BomDiffPanel';
 import { BomPartPickerModal } from './BomPartPickerModal';
+import { CadComparisonModal } from './CadComparisonModal';
 import { useBomRevisionRefresh } from './useBomRevisionRefresh';
 import { BomRootRevisionSelect } from './BomRootRevisionSelect';
 import { BomRevisionOptions } from './BomRevisionOptions';
@@ -406,6 +407,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   });
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   useEffect(() => setExportMessage(null), [contextKey, sessionEpoch, shownRevisionId]);
+
+  // 사용자·역할·범위·BOM·개정 중 하나라도 바뀌면 열어 둔 비교와 고른 파일을 함께 버린다.
+  const cadKey = JSON.stringify([contextKey, sessionEpoch, scoped.myRole, shownRevisionId]);
+  const [cadOpenKey, setCadOpenKey] = useState<string | null>(null);
+  // 떠난 대상으로 되돌아와도 창이 저절로 다시 열리지 않게 한다.
+  useEffect(() => setCadOpenKey(null), [cadKey]);
 
   const clientFieldErrors = useMemo(() => validateDraft(draft.value), [draft.value]);
   const fieldErrors = useMemo(() => {
@@ -842,6 +849,14 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         ? '최신 데이터를 확인한 뒤 내보내세요.'
         : undefined;
 
+  // 비교도 저장된 서버 개정을 쓴다. 초안은 그대로 두고 이유를 화면에 적는다.
+  const cadUnsaved = draft.dirty || !!conflict || save.pending;
+  const cadDisabledReason = cadUnsaved
+    ? translate(locale, 'cadCompare.unsaved')
+    : stale || dataQuery.status !== 'ready' || revisionMutation.pending
+      ? translate(locale, 'cadCompare.notReady')
+      : undefined;
+
   const onExport = async () => {
     setExportMessage(null);
     const outcome = await exportMutation.run(shownRevisionId, 0);
@@ -964,6 +979,21 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 {exportMutation.pending ? '내보내는 중...' : 'XLSX 내보내기'}
               </Button>
+              {detail.usage === 'EBOM' && (
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  data-testid="pdm-bom-cad-compare-btn"
+                  aria-haspopup="dialog"
+                  aria-describedby={cadUnsaved ? 'pdm-bom-cad-compare-note' : undefined}
+                  disabled={!!cadDisabledReason}
+                  disabledReason={cadDisabledReason}
+                  onClick={() => setCadOpenKey(cadKey)}
+                >
+                  <GitCompare className="w-3.5 h-3.5" aria-hidden="true" />
+                  {translate(locale, 'cadCompare.open')}
+                </Button>
+              )}
               <Button
                 variant="tertiary"
                 size="sm"
@@ -975,6 +1005,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
               </Button>
             </div>
           </div>
+          {detail.usage === 'EBOM' && cadUnsaved && (
+            <p id="pdm-bom-cad-compare-note" className="text-xs text-[#525252]" data-testid="pdm-bom-cad-compare-note">
+              {translate(locale, 'cadCompare.unsaved')}
+            </p>
+          )}
           {dataQuery.error ? (
             <ErrorBanner error={toDisplayError(dataQuery.error)} onReload={reloadAll} />
           ) : null}
@@ -1169,6 +1204,19 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           defaultSortNo={defaultSortNo}
           onClose={() => setPicker(null)}
           onSubmit={applyPicker}
+        />
+      )}
+
+      {data && detail?.usage === 'EBOM' && cadOpenKey === cadKey && !cadUnsaved && !unverified && (
+        <CadComparisonModal
+          key={cadKey}
+          scopeId={scoped.id}
+          detail={detail}
+          scopeVersion={data.detailScopeVersion}
+          bomStatus={dataQuery.status}
+          onReload={reloadAll}
+          onClose={() => setCadOpenKey(null)}
+          onReadDenied={onReadDenied}
         />
       )}
 

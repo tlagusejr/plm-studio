@@ -309,6 +309,39 @@ data class MbomSourceRevisionCreate(
     val acknowledgeLostLinks: Boolean = false,
 )
 
+/** CAD에서 내보낸 한 단계 부품 목록의 행. 저장하지 않는다. */
+data class CadComparisonRowInput(
+    /** 원본 파일의 행 번호. 요청 안에서 유일한 양수다. */
+    val rowNumber: Int,
+    val partNumber: String,
+    /** 지수와 부호가 없는 10진 문자열. */
+    val quantity: String,
+    /** 없거나 비어 있으면 단위를 비교하지 않는다. */
+    val unit: String? = null,
+)
+
+/** 비교할 EBOM 개정은 언제나 지정한다. JSON 배열의 null 행은 서비스가 400으로 거절한다. */
+data class CadComparisonRequest(val bomRevisionId: String, val rows: List<CadComparisonRowInput?>)
+
+/** DUPLICATE는 어느 한쪽에서라도 품번이 반복된 묶음이며 행을 짝짓거나 합치지 않는다. */
+enum class CadComparisonStatus { MATCH, QUANTITY_DIFFERENCE, UNIT_DIFFERENCE, CAD_ONLY, EBOM_ONLY, DUPLICATE }
+
+/** 수량과 단위는 요청의 원문이다. */
+data class CadComparisonCadRow(val rowNumber: Int, val quantity: String, val unit: String?)
+
+data class CadComparisonEbomLine(val lineKey: String, val quantity: String, val unit: String?)
+
+/** 앞뒤 공백을 뗀 품번 하나의 비교 결과. 대소문자와 앞자리 0을 구분한다. */
+data class CadComparisonGroup(
+    val partNumber: String,
+    val status: CadComparisonStatus,
+    val cad: List<CadComparisonCadRow>,
+    val ebom: List<CadComparisonEbomLine>,
+)
+
+/** CAD 부품 목록과 EBOM 개정의 직접 라인 비교. */
+data class CadComparison(val bomId: String, val bomRevisionId: String, val rows: List<CadComparisonGroup>)
+
 // ---- 문서 (B) ----
 
 /** 저장 경로(storageKey)는 노출하지 않는다. */

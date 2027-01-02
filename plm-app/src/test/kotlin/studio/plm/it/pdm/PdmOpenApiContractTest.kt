@@ -37,7 +37,7 @@ class PdmOpenApiContractTest {
             "get S/boms", "post S/boms", "post S/boms/mbom", "get S/boms/{bomId}", "put S/boms/{bomId}", "get S/boms/{bomId}/revisions",
             "put S/boms/{bomId}/mbom",
             "post S/boms/{bomId}/revisions", "get S/boms/{bomId}/tree", "get S/boms/{bomId}/diff", "get S/boms/{bomId}/export",
-            "get S/boms/{bomId}/source-diff", "post S/boms/{bomId}/source-revisions",
+            "get S/boms/{bomId}/source-diff", "post S/boms/{bomId}/source-revisions", "post S/boms/{bomId}/cad-comparison",
             "get S/documents", "post S/documents", "get S/documents/{documentId}", "put S/documents/{documentId}",
             "post S/documents/{documentId}/checkout", "post S/documents/{documentId}/checkin", "post S/documents/{documentId}/cancel-checkout",
             "get S/documents/{documentId}/revisions", "post S/documents/{documentId}/revisions",
@@ -89,6 +89,7 @@ class PdmOpenApiContractTest {
             "PdmOwnerChangeRule" to PdmOwnerChangeRule.entries, "EcoImpactStatus" to EcoImpactStatus.entries,
             "MbomQuantityState" to MbomQuantityState.entries,
             "MbomSourceDiffStatus" to MbomSourceDiffStatus.entries,
+            "CadComparisonStatus" to CadComparisonStatus.entries,
         ).forEach { (name, entries) -> assertThat(schemas.getValue(name)["enum"]).describedAs(name).isEqualTo(entries.map { it.name }) }
     }
 
@@ -102,6 +103,8 @@ class PdmOpenApiContractTest {
             MbomCreate::class, MbomSourceView::class, MbomLineMapping::class, MbomQuantityComparison::class,
             MbomPut::class, MbomLineInput::class, MbomMappingInput::class, MbomCreatedLine::class, MbomSaveResult::class,
             MbomSourceDiff::class, MbomSourceDiffEntry::class, MbomSourceRevisionCreate::class,
+            CadComparisonRowInput::class, CadComparisonRequest::class, CadComparisonCadRow::class, CadComparisonEbomLine::class,
+            CadComparisonGroup::class, CadComparison::class,
             BomTreeNode::class, BomTree::class, WhereUsedStep::class, WhereUsedPath::class, BomDiffEntry::class, BomDiff::class,
             DocumentFileView::class, DocumentCheckoutView::class, DocumentView::class, DocumentCreate::class, DocumentPut::class, DocumentVersionView::class,
             EcoItemInput::class, EcoRevisionRef::class, EcoItemView::class, EcoView::class, EcoCreate::class, EcoPut::class, EcoSubmit::class, EcnView::class,
