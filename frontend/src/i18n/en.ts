@@ -660,6 +660,7 @@ export const enMessages: Record<MessageKey, string> = {
   'pdmDoc.file.name': 'File name',
   'pdmDoc.file.size': 'Size',
   'pdmDoc.file.empty': 'This revision has no file yet. Check out the document, then check in a file to attach it.',
+  'pdmDoc.file.unread': 'The checked-in file has not been loaded yet.',
   'pdmDoc.file.kept': 'Files and checksums (SHA-256) of earlier revisions are kept after a check-in. Internal server storage paths are never shown in responses or on screen.',
   'pdmDoc.history.heading': 'Check-in history',
   'pdmDoc.history.refresh': 'Refresh history',

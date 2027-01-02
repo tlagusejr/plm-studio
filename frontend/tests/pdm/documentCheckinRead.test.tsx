@@ -37,7 +37,7 @@ async function send() {
       await state.writeGate;
       if (state.reject) return apiErrorResponse(409, 'CHECKOUT_CONFLICT', '체크아웃 상태가 바뀌었습니다.');
       state.version += 1;
-      doc = { ...doc, checkout: null };
+      doc = { ...doc, checkout: null, file: form && { fileName: '첫째.txt', sizeBytes: 5, sha256: 'a'.repeat(64), mimeType: 'text/plain' } };
       return jsonResponse({ scopeId: 'scope-1', scopeVersion: state.version, result: doc });
     }
     if (req.pathname === `${BASE}/documents`) return reply({ items: [doc] });
@@ -107,4 +107,23 @@ it('keeps the file and the reason, and reads nothing, when the check-in is refus
   expect(screen.getByTestId(SUBMIT)).toBeEnabled();
   expect(since()).toBe(0);
   expect(writes).toEqual([SENT]);
+});
+
+it('does not say that the revision has no file until the saved check-in has been read', async () => {
+  const { state, user, gate, release } = await send();
+  const releaseRead = gate('detailGate');
+  state.fail = true;
+  await release();
+  const text = /This revision has no file yet/;
+  await waitFor(() => expect(screen.queryByText(text)).not.toBeInTheDocument());
+  expect(screen.queryByTestId('pdm-doc-missing-file')).not.toBeInTheDocument();
+  await releaseRead();
+  await screen.findByTestId('pdm-doc-checkout-unconfirmed');
+  expect(screen.queryByText(text)).not.toBeInTheDocument();
+  expect(screen.queryByTestId('pdm-doc-missing-file')).not.toBeInTheDocument();
+  expect(screen.getByText('The checked-in file has not been loaded yet.')).toBeInTheDocument();
+  state.fail = false;
+  await user.click(screen.getByTestId('pdm-doc-checkout-retry'));
+  expect(await screen.findByTestId('pdm-doc-current-file')).toHaveTextContent('첫째.txt');
+  expect(screen.queryByText('The checked-in file has not been loaded yet.')).not.toBeInTheDocument();
 });
