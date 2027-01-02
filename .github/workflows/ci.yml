@@ -70,9 +70,13 @@ jobs:
         if: failure()
         run: |
           shopt -s nullglob
+          # 실행기가 이미 보여 준 ::error 줄을 로그가 다시 알리지 않게 명령 처리를 멈춘다.
+          token="gate-log-$(uuidgen)"
           for log in .local/gates/*/*.log; do
             echo "::group::$log"
+            echo "::stop-commands::$token"
             tail -n 200 "$log"
+            echo "::$token::"
             echo "::endgroup::"
           done
 
@@ -121,9 +125,13 @@ jobs:
         if: failure()
         run: |
           shopt -s nullglob
+          # 실행기가 이미 보여 준 ::error 줄을 로그가 다시 알리지 않게 명령 처리를 멈춘다.
+          token="gate-log-$(uuidgen)"
           for log in .local/gates/*/*.log; do
             echo "::group::$log"
+            echo "::stop-commands::$token"
             tail -n 200 "$log"
+            echo "::$token::"
             echo "::endgroup::"
           done
 
@@ -191,3 +199,7 @@ jobs:
           DB_USER: plm
           DB_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
         run: ./gradlew :plm-app:testMysql
+      # 작업 로그는 로그인해야 보인다. 실패한 테스트 이름을 공개되는 주석으로 남긴다.
+      - name: Annotate failed tests
+        if: failure()
+        run: python3 tools/gates/verify_results.py annotate --junit plm-app/build/test-results/testMysql

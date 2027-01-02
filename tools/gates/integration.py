@@ -31,6 +31,18 @@ NODE = shutil.which("node")
 # --part별로 판정할 결과 층. 합치면 verify_results.LAYERS 전체여야 한다.
 PART_LAYERS = {"server": ("junit", "vitest"), "e2e": ("e2e",)}
 
+# 실패하면 로그의 ::error 줄을 작업 출력으로 옮길 단계와 줄 수. GitHub는 한 단계의 오류 주석을 10개까지만 보여 주므로
+# 서버 테스트와 같은 단계에서 도는 vitest는 절반만 쓴다. 서버 테스트의 줄은 verify_results가 만든다.
+ANNOTATED_STEPS = {"vitest": 5, "e2e": 10}
+
+
+def in_github_actions():
+    return os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def playwright_reporters():
+    return "list,json,github" if in_github_actions() else "list,json"
+
 
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DB_", "SPRING_", "PLM_", "GRADLE_OPTS"))}
@@ -47,6 +59,9 @@ class Runner:
             code = subprocess.run([str(c) for c in command], cwd=cwd, env=env or clean_env(), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT).returncode
         self.steps.append({"name": name, "command": " ".join(map(str, command)), "exit": code, "seconds": round(time.time() - began, 1), "log": str(log)})
         print(f"[{'ok' if code == 0 else 'FAIL'}] {name} exit={code} {time.time() - began:.0f}s · {log}", flush=True)
+        if code and in_github_actions() and name in ANNOTATED_STEPS:
+            lines = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if line.startswith("::error")]
+            print("\n".join(lines[:ANNOTATED_STEPS[name]]), flush=True)
         return code == 0
 
 
@@ -94,7 +109,7 @@ def end_to_end(runner):
             process = subprocess.Popen([str(c) for c in command], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
             started.append((process, log))
             wait_http(url, process, 120)
-        return runner.step("e2e", [NODE, "node_modules/@playwright/test/cli.js", "test", "--reporter=list,json"], FRONTEND,
+        return runner.step("e2e", [NODE, "node_modules/@playwright/test/cli.js", "test", f"--reporter={playwright_reporters()}"], FRONTEND,
                            clean_env(PLAYWRIGHT_JSON_OUTPUT_NAME=str(runner.run_dir / "e2e.json")))
     except RuntimeError as error:
         print(f"[FAIL] e2e: {error}")
@@ -135,7 +150,7 @@ def main():
         # 앞 단계가 실패하면 뒤 단계의 결과는 의미가 없다.
         return (
             runner.step("npm-ci", [NPM, "ci"], FRONTEND)
-            and (args.part == "e2e" or runner.step("vitest", [NPM, "run", "test:run", "--", "--reporter=default", "--reporter=json", f"--outputFile.json={run / 'vitest.json'}"], FRONTEND))
+            and (args.part == "e2e" or runner.step("vitest", [NPM, "run", "test:run", "--", "--reporter=default", "--reporter=json", *(["--reporter=github-actions"] if in_github_actions() else []), f"--outputFile.json={run / 'vitest.json'}"], FRONTEND))
             and runner.step("frontend-build", [NPM, "run", "build"], FRONTEND)
         )
 

@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,28 @@ class IntegrationRunnerTest(unittest.TestCase):
         code, _, _ = self.run_gate("--stage", "integration", "--part", "e2e", fail=("e2e",))
         self.assertEqual(1, code)
         self.assertIn("실패 · integration · part=e2e · ", self.last_stdout.strip().splitlines()[-1])
+
+    def test_github_actions_adds_annotation_reporters(self):
+        for actions, expected in (("true", ["--reporter=default", "--reporter=json", "--reporter=github-actions"]), ("", ["--reporter=default", "--reporter=json"])):
+            with self.subTest(actions), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": actions}):
+                _, calls, _ = self.run_gate("--stage", "integration", "--part", "server")
+                self.assertEqual(expected, [c for c in dict(calls)["vitest"] if c.startswith("--reporter")])
+                self.assertEqual("list,json,github" if actions else "list,json", integration.playwright_reporters())
+
+    def test_failed_browser_and_screen_tests_are_shown_as_annotations(self):
+        """로그 파일에만 남는 ::error 줄을 작업 출력으로 옮긴다. 판정 단계의 출력은 main이 그대로 보여 주므로 옮기지 않는다."""
+        script = "import sys; [print(f'::error title=t::{i}') for i in range(12)]; print('::notice::n'); sys.exit(int(sys.argv[1]))"
+
+        def shown(name, code=1, actions="true"):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"GITHUB_ACTIONS": actions}), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                integration.Runner(Path(folder)).step(name, [sys.executable, "-c", script, code], folder)
+            return [line for line in out.getvalue().splitlines() if line.startswith("::")]
+
+        self.assertEqual([f"::error title=t::{i}" for i in range(10)], shown("e2e"))
+        self.assertEqual([f"::error title=t::{i}" for i in range(5)], shown("vitest"))
+        for quiet in (shown("e2e", code=0), shown("e2e", actions=""), shown("results-gate")):
+            self.assertEqual([], quiet)
 
 
 if __name__ == "__main__":

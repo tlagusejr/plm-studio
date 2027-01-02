@@ -245,6 +245,16 @@ class VerificationCommandsTest(unittest.TestCase):
             self.assertIn("!~/.gradle/caches/modules-2/**/*.lock", entries)
             self.assertIn("!~/.gradle/caches/modules-2/**/gc.properties", entries)
 
+    def test_log_tails_do_not_repeat_annotations(self):
+        """실행기가 이미 보여 준 ::error 줄을 로그 끝부분이 다시 알리지 않게 명령 처리를 멈춘다."""
+        for name in ("build-test", "e2e"):
+            with self.subTest(name):
+                job = mapping(mapping(WORKFLOW.split("\njobs:\n", 1)[1].splitlines(), 2)[name][1], 4)
+                scripts = [script_lines(*step["run"]) for step in steps_of(job) if "run" in step]
+                script = next(lines for lines in scripts if any("tail -n" in line for line in lines))
+                order = [script.index(line) for line in ('echo "::stop-commands::$token"', 'tail -n 200 "$log"', 'echo "::$token::"')]
+                self.assertEqual(sorted(order), order)
+
     def test_harmless_changes_pass(self):
         copies = {
             "액션 버전": self.edit(r"(uses: [\w/-]+)@[0-9a-f]{40} # v[\d.]+$", rf"\1@{'0' * 40} # v99.0.0"),
