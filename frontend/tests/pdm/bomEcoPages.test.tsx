@@ -153,6 +153,18 @@ describe('건수를 세지 않는 ECO 목록', () => {
 });
 
 describe('BOM 검색과 다른 쪽의 선택', () => {
+  it('찾을 수 있는 값으로 BOM ID도 안내하고 실제로 ID로 찾는다', async () => {
+    const { user } = open('boms');
+    await screen.findByTestId('pdm-bom-row-bom-0');
+    const filter = screen.getByRole('textbox', { name: /BOM ID/ });
+    expect(filter).toHaveAttribute('placeholder', expect.stringContaining('BOM ID'));
+    await user.type(filter, 'bom-115');
+    expect(await screen.findByTestId('pdm-bom-row-bom-115')).toBeInTheDocument();
+    await user.clear(filter);
+    await user.type(filter, '없는 BOM');
+    expect(await screen.findByText(/다른 .*BOM ID.*찾아보세요/)).toBeInTheDocument();
+  });
+
   it('필터는 입력이 멈춘 뒤 모든 쪽에서 찾도록 서버에 한 번 묻는다', async () => {
     const { lists, user } = open('boms');
     await screen.findByTestId('pdm-bom-row-bom-0');

@@ -274,7 +274,7 @@ const BomWorkspace: React.FC<{
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-carbon-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <label htmlFor="pdm-bom-filter" className="sr-only">
-              BOM 품번·이름 필터
+              BOM 품번·이름·BOM ID 필터
             </label>
             <input
               id="pdm-bom-filter"
@@ -282,7 +282,7 @@ const BomWorkspace: React.FC<{
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               className="w-full bg-carbon-canvas border border-carbon-hairline pl-8 pr-2 py-1.5 text-xs"
-              placeholder="목록 필터 (품번·이름)"
+              placeholder="목록 필터 (품번·이름·BOM ID)"
             />
           </div>
           <div className="flex items-center gap-2">
@@ -322,7 +322,7 @@ const BomWorkspace: React.FC<{
               }
               description={
                 q
-                  ? '다른 품번·이름으로 찾아보세요.'
+                  ? '다른 품번·이름·BOM ID로 찾아보세요.'
                   : usageFilter === 'MBOM'
                     ? '새 BOM에서 용도를 MBOM으로 고르고 발행된 EBOM을 원본으로 선택하세요.'
                     : '새 BOM으로 루트 품목과 EBOM을 만드세요.'
