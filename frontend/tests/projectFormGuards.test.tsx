@@ -57,7 +57,7 @@ interface Form {
   open: (id: string, n: number) => Promise<void>;
   /** 결재자를 고르는 폼은 결재자 본인으로 바꾸면 고를 사람이 없다. */
   needsApprover?: boolean;
-  /** 새 폼이 열린 뒤에 온 앞선 저장의 실패를 창 뒤의 탭에 알린다. 나머지 폼은 알리지 않는다. */
+  /** 새 폼이 열린 뒤에 온 앞선 저장의 실패를 창 뒤의 탭에 바로 알린다. 의존선은 창이 닫힌 뒤에 알리고, 나머지 폼은 알리지 않는다. */
   reportsLate?: boolean;
 }
 

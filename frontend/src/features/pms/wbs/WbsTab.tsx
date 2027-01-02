@@ -51,6 +51,12 @@ const ignoreHeldEnter = (e: React.KeyboardEvent) => {
   if (e.key === 'Enter' && e.repeat) e.preventDefault();
 };
 
+/** 다른 창에 가려 늦게 알리는 실패의 문구와 대상. */
+interface LateFailure {
+  message: 'wbs.late.failed' | 'wbs.late.linkFailed' | 'wbs.late.unlinkFailed';
+  params: Record<string, string>;
+}
+
 /** 상세와 목록이 새로 온 뒤에 이어 갈 동작. 창을 여는 데까지만 잇고 쓰기는 그 창에서 이용자가 확정한다. */
 interface WaitingAction {
   kind: keyof typeof WAITING_TITLE;
@@ -226,8 +232,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   // 마지막 거절 때 화면에 있던 상세와 목록. 둘 다 새로 읽어 서로 맞을 때까지 이 화면에서 새 편집을 시작하지 않는다.
   const [refused, setRefused] = useState<{ project: Project; wbs: Wbs | null; version: number } | null>(null);
 
-  // 다른 창이 열려 있는 사이에 온 작업 저장의 실패. 그 창의 저장이 목록을 다시 읽어도 남기고, 이용자가 닫거나 다음 창을 열면 지운다.
-  const [lateFailures, setLateFailures] = useState<Array<{ key: number; title: string; error: ApiError | string }>>([]);
+  // 다른 창이 열려 있는 사이에 온 작업 저장이나 의존선 추가·삭제의 실패. 그 창의 저장이 목록을 다시 읽어도 남기고, 이용자가 닫거나 다음 창을 열면 지운다.
+  const [lateFailures, setLateFailures] = useState<Array<LateFailure & { key: number; error: ApiError | string }>>([]);
   const lateFailureKey = useRef(0);
   const windowOpen = taskModalOpen || depModalOpen || deleting !== null;
   const windowOpenRef = useRef(windowOpen);
@@ -235,6 +241,13 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   useEffect(() => {
     if (windowOpen) setLateFailures([]);
   }, [windowOpen]);
+  const reportBehindWindow = (change: LateFailure, failure: unknown) => {
+    lateFailureKey.current += 1;
+    const entry = { ...change, key: lateFailureKey.current, error: toBannerError(failure) };
+    setLateFailures((prev) => [...prev, entry]);
+  };
+  // 마지막 행 동작이 의존선 삭제이면 그 의존선. 작업 삭제이면 null이다.
+  const removedDependency = useRef<LateFailure | null>(null);
   const dropLateFailure = (key: number) => setLateFailures((prev) => prev.filter((failure) => failure.key !== key));
 
   const stopChecking = () => {
@@ -396,6 +409,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     setError: (next) => {
       const taskId = dialogDelete.current;
       if (taskId !== null && taskFormRef.current && editingTaskRef.current?.id === taskId) showTaskError(next);
+      // 탭의 오류는 의존선 창에도 보이고, 열린 창을 저장하면 지워진다.
+      else if (next && removedDependency.current && windowOpenRef.current) reportBehindWindow(removedDependency.current, next);
       else setError(next);
     },
     reload: () => reloadAfterSave(dialogDelete.current !== null),
@@ -811,12 +826,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     submittedInput.current = active instanceof HTMLInputElement && active.form === e.currentTarget ? active : null;
     const submittedForm = e.currentTarget;
     const submittedSequence = editSequence.current;
-    const submittedTitle = editingTask?.title ?? title.trim();
-    const reportBehindWindow = (failure: unknown) => {
-      lateFailureKey.current += 1;
-      const entry = { key: lateFailureKey.current, title: submittedTitle, error: toBannerError(failure) };
-      setLateFailures((prev) => [...prev, entry]);
-    };
+    const change: LateFailure = { message: 'wbs.late.failed', params: { title: editingTask?.title ?? title.trim() } };
     void form.save(sendTask, {
       onSaved: ({ result, projectVersion }, isSameForm) => {
         if (!isSameForm) return;
@@ -838,12 +848,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         if (windowOpenRef.current) {
           // 삭제 확인이나 조회를 기다리는 창이 가렸다. 탭의 오류는 그 창이 이어 가며 지운다.
           setError(null);
-          reportBehindWindow(failure);
+          reportBehindWindow(change, failure);
         }
       },
       onLateFailure: (failure) => {
         if (!taskFormRef.current) markUnread(failure, taskBaseVersion);
-        reportBehindWindow(failure);
+        reportBehindWindow(change, failure);
       },
     });
   };
@@ -1012,6 +1022,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     const { task, version, fromDialog } = deleting;
     closeDelete();
     dialogDelete.current = fromDialog ? task.id : null;
+    removedDependency.current = null;
     void rowAction.save((ctx) => plmApi.deleteTask(project.id, task.id, version, ctx), {
       onSaved: () => {
         if (fromDialog && editingTaskRef.current?.id === task.id) closeTaskModal();
@@ -1064,6 +1075,11 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     }
   };
 
+  const dependencyNames = (predecessorId: string, successorId: string) => {
+    const nameOf = (id: string) => (formWbs?.tasks.find((row) => row.id === id) ?? taskById.get(id))?.title ?? t('wbs.value.unknownTask');
+    return { from: nameOf(predecessorId), to: nameOf(successorId) };
+  };
+
   const handleCreateDependency = (e: React.FormEvent) => {
     e.preventDefault();
     if (form.saving || depStale) return;
@@ -1072,6 +1088,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       setError('선행 작업과 후행 작업을 모두 선택하세요.');
       return;
     }
+    const change: LateFailure = { message: 'wbs.late.linkFailed', params: dependencyNames(predId, succId) };
     void form.save(
       (ctx) => plmApi.createDependency(project.id, { predecessorId: predId, successorId: succId }, depBaseVersion, ctx),
       {
@@ -1081,7 +1098,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           setPredId('');
           setSuccId('');
         },
-        onFailed: (failure) => markUnread(failure, depBaseVersion),
+        onFailed: (failure) => {
+          markUnread(failure, depBaseVersion);
+          if (!depFormRef.current && windowOpenRef.current) {
+            setError(null);
+            reportBehindWindow(change, failure);
+          }
+        },
+        onLateFailure: (failure) => {
+          if (!taskFormRef.current) markUnread(failure, depBaseVersion);
+          reportBehindWindow(change, failure);
+        },
       },
     );
   };
@@ -1089,6 +1116,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   const handleDeleteDependency = (dep: Dependency) => {
     if (rowAction.saving) return;
     dialogDelete.current = null;
+    removedDependency.current = { message: 'wbs.late.unlinkFailed', params: dependencyNames(dep.predecessorId, dep.successorId) };
     const version = snapshotVersion();
     return rowAction.save((ctx) => plmApi.deleteDependency(project.id, dep.id, version, ctx), {
       onFailed: (failure) => markUnread(failure, version),
@@ -1204,9 +1232,10 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         }}
       />
 
-      {lateFailures.map((failure) => (
+      {/* 의존선의 실패는 열린 창이 모두 닫힌 뒤에 보인다. */}
+      {lateFailures.filter((failure) => !windowOpen || failure.message === 'wbs.late.failed').map((failure) => (
         <div key={failure.key} data-testid="wbs-late-failure" className="space-y-1">
-          <p lang={locale} className="text-sm font-semibold text-carbon-ink break-words">{t('wbs.late.failed', { title: failure.title })}</p>
+          <p lang={locale} className="text-sm font-semibold text-carbon-ink break-words">{t(failure.message, failure.params)}</p>
           <ErrorBanner
             error={failure.error}
             onDismiss={() => dropLateFailure(failure.key)}
