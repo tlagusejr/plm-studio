@@ -175,7 +175,14 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
           <Button
             variant="primary"
             size="md"
-            disabled={mutation.pending || reloading || baseVersion === null || rechooseApprovers !== null}
+            disabled={
+              mutation.pending ||
+              reloading ||
+              baseVersion === null ||
+              rechooseApprovers !== null ||
+              // 고른 뒤 결재자 읽기가 거절돼 목록이 보이지 않는다.
+              (selected.length > 0 && membersQuery.data === null)
+            }
             data-testid={`pdm-${key}-submit-confirm`}
             onClick={() => void submit()}
           >

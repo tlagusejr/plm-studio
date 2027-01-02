@@ -327,6 +327,42 @@ describe('나중에 읽기를 거절당하면 앞서 받은 내용을 감춘다'
     expect(within(modal).queryByText(STALE)).toBeNull();
   });
 
+  it.each([ECO, ECR])('$name 상신 창에서 고른 뒤 결재자를 거절당하면 다시 읽을 때까지 보내지 않는다', async (target) => {
+    const { state, writes } = server();
+    open(target, `&${target.path}=${target.id}`);
+    const openModal = async () => {
+      await waitFor(() => expect(screen.getByTestId(`pdm-${target.path}-submit-btn`)).toBeEnabled());
+      await user().click(screen.getByTestId(`pdm-${target.path}-submit-btn`));
+      return screen.findByTestId(`pdm-${target.path}-approver-u-qa`);
+    };
+    const confirm = () => screen.getByTestId(`pdm-${target.path}-submit-confirm`);
+    await openModal();
+    await user().keyboard('{Escape}');
+
+    // 일시적인 실패에는 앞서 받은 결재자를 고르고 보낼 수 있다.
+    state.fail = /^\/members$/;
+    await user().click(await openModal());
+    const retry = await retryIn(screen.getByTestId(`pdm-${target.path}-submit-modal`));
+    expect(confirm()).toBeEnabled();
+
+    state.status = 403;
+    await user().click(retry);
+    await waitFor(() => expect(screen.queryByTestId(`pdm-${target.path}-approver-u-qa`)).toBeNull());
+    confirm().focus();
+    await user().keyboard('{Enter}');
+    expect(writes).toEqual([]);
+    await user().click(confirm());
+    expect(writes).toEqual([]);
+    expect(confirm()).toBeDisabled();
+    expect(screen.getByText(/^선택된 결재자: /)).toBeInTheDocument();
+
+    state.fail = null;
+    await user().click(screen.getByRole('button', { name: '취소' }));
+    await user().click(await openModal());
+    await user().click(confirm());
+    await waitFor(() => expect(writes).toEqual([`/${target.path}s/${target.id}/submit`]));
+  });
+
   it('소유자 변경 창의 멤버. 그 뒤의 일시적인 실패에도 되살리지 않고, 읽으면 다시 보인다', async () => {
     const { state } = server();
     open(ECO, '&eco=eco-1');
