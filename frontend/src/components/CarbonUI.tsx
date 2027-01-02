@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertOctagon,
@@ -144,14 +144,117 @@ export const RemoteUpdateBanner: React.FC<{
   );
 };
 
-export const ErrorBanner: React.FC<{
+/** 같은 요청을 다시 보내면 나을 수 있는 실패. 권한·검증·충돌은 다시 보내도 같으므로 뺀다. */
+export const isTemporaryFailure = (error: unknown): boolean =>
+  error instanceof ApiError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+
+/** 사라지는 단추의 초점을 받을 가장 가까운 영역. 창 안에서는 창이다. */
+const RETRY_AREA = '[tabindex], section, main';
+function focusRetryArea(from: Element | null | undefined) {
+  const area = from?.closest<HTMLElement>(RETRY_AREA);
+  if (!area) return;
+  if (!area.hasAttribute('tabindex')) area.tabIndex = -1;
+  area.focus();
+}
+
+/**
+ * 일시적인 읽기 실패를 다시 읽는 단추. 다시 읽는 동안에도 단추를 남겨 초점을 지킨다.
+ *
+ * 성공해 단추가 사라질 때 초점이 아직 그 위에 있으면 둘러싼 영역으로 옮기고, 그사이 사용자가 옮긴 초점은 건드리지 않는다.
+ */
+const RetryAction: React.FC<{
+  error: unknown;
+  onRetry: () => Promise<unknown>;
+  label: string;
+  lang?: string;
+  testId: string;
+}> = ({ error, onRetry, label, lang, testId }) => {
+  const [phase, setPhase] = useState<'idle' | 'reading' | 'settled'>('idle');
+  const slotRef = useRef<HTMLDivElement>(null);
+  const temporary = isTemporaryFailure(error);
+  const shown = temporary || phase !== 'idle';
+  const reading = phase === 'reading';
+
+  // 조회의 결과와 같은 렌더에서 판단하도록, 답이 온 뒤 한 번 더 그리고 나서 단추를 내린다.
+  useLayoutEffect(() => {
+    if (phase !== 'settled') return;
+    const slot = slotRef.current;
+    if (!temporary && slot?.contains(document.activeElement)) focusRetryArea(slot);
+    setPhase('idle');
+  }, [phase, temporary]);
+
+  // 화면이 오류 알림째 바뀌면 단추를 남길 수 없다. 초점이 그 위에 있었으면 남아 있는 가장 가까운 영역으로 옮긴다.
+  useLayoutEffect(() => {
+    const slot = slotRef.current;
+    return () => {
+      if (!slot?.contains(document.activeElement)) return;
+      const ancestors: Element[] = [];
+      for (let el = slot.parentElement; el; el = el.parentElement) ancestors.push(el);
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) focusRetryArea(ancestors.find((el) => el.isConnected));
+      });
+    };
+  }, [shown]);
+
+  if (!shown) return null;
+  return (
+    <div ref={slotRef} lang={lang} className="p-3">
+      <Button
+        variant="tertiary"
+        size="sm"
+        data-testid={testId}
+        aria-disabled={reading || undefined}
+        className={reading ? 'opacity-60 cursor-not-allowed' : ''}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        }}
+        onClick={() => {
+          if (reading) return;
+          setPhase('reading');
+          const settle = () => setPhase('settled');
+          onRetry().then(settle, settle);
+        }}
+      >
+        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+        {label}
+      </Button>
+    </div>
+  );
+};
+
+interface ErrorBannerProps {
   error: ApiError | string | null;
+  /** 버전 충돌에서 최신 데이터를 다시 불러온다. 거절된 쓰기에도 넘기므로 다른 오류에서는 단추를 보이지 않는다. */
   onReload?: () => void;
   onDismiss?: () => void;
   onViolationClick?: (v: Violation) => void;
   dismissLabel?: string;
   messageLang?: (message: string) => string | undefined;
-}> = ({ error, onReload, onDismiss, onViolationClick, messageLang, dismissLabel = '오류 닫기' }) => {
+}
+
+/**
+ * 오류 알림.
+ *
+ * [onRetry]는 실패한 읽기를 다시 한다. 일시적인 실패에만 단추를 보이고, 읽기가 끝나면 이행되는 Promise를 돌려줘야 한다.
+ * 다시 읽는 동안에도 단추와 초점이 남도록, 읽는 중이거나 오류가 없을 때도 이 부품을 같은 자리에 그려 둔다.
+ */
+export const ErrorBanner: React.FC<
+  ErrorBannerProps & { onRetry?: () => Promise<unknown>; retryLabel?: string; retryLang?: string; retryTestId?: string }
+> = ({ onRetry, retryLabel = '다시 시도', retryLang, retryTestId = 'error-retry-btn', ...banner }) => (
+  <>
+    <ErrorNotice {...banner} />
+    {onRetry && <RetryAction error={banner.error} onRetry={onRetry} label={retryLabel} lang={retryLang} testId={retryTestId} />}
+  </>
+);
+
+const ErrorNotice: React.FC<ErrorBannerProps> = ({
+  error,
+  onReload,
+  onDismiss,
+  onViolationClick,
+  messageLang,
+  dismissLabel = '오류 닫기',
+}) => {
   if (!error) return null;
 
   if (typeof error === 'string') {
