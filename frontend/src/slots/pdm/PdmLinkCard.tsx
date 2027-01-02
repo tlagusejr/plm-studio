@@ -7,10 +7,11 @@ import { LoadFailed } from '../../features/pms/common/readNotices';
 export const PdmLinkCard: React.FC<{
   links: ModuleLink[];
   loading: boolean;
-  /** 한 번도 읽지 못했다. */
+  /** 읽지 못해 보여 줄 것이 없다. */
   failed: boolean;
+  error: unknown;
   onRetry: () => Promise<unknown>;
-}> = ({ links, loading, failed, onRetry }) => {
+}> = ({ links, loading, failed, error, onRetry }) => {
   const sectionRef = useRef<HTMLElement>(null);
   return (
     <section ref={sectionRef} tabIndex={-1} className="border border-carbon-hairline bg-carbon-canvas p-5 space-y-3" aria-label="PDM 모듈 연결">
@@ -22,7 +23,7 @@ export const PdmLinkCard: React.FC<{
         <StatusBadge tone="info" label="PDM 연동" />
       </div>
 
-      <LoadFailed title="PDM 연결을 불러오지 못했습니다." show={failed} onRetry={onRetry} onDone={() => sectionRef.current?.focus()} />
+      <LoadFailed title="PDM 연결을 불러오지 못했습니다." show={failed} error={error} onRetry={onRetry} onDone={() => sectionRef.current?.focus()} />
       {loading ? (
         <p className="text-xs text-carbon-ink-muted">연결 정보를 조회하는 중입니다...</p>
       ) : failed ? null : links.length === 0 ? (

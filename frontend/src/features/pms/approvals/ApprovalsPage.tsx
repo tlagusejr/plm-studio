@@ -112,7 +112,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
   const [busyKeys, setBusyKeys] = useState(() => new Set(session.pending));
   const [listError, setListError] = useState<ApiError | string | null>(null);
   // Stays after the error banner is dismissed, so an unread list never looks like an empty one
-  const [listFailed, setListFailed] = useState(false);
+  const [listFailure, setListFailure] = useState<{ error: unknown } | null>(null);
   const [detailError, setDetailError] = useState<ApiError | string | null>(null);
   // Stays after the error banner is dismissed, so a failed detail never looks like a loading one
   const [detailFailure, setDetailFailure] = useState<{ id: string; status?: number } | null>(null);
@@ -131,7 +131,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
     setListError(null);
     setDetailError(null);
     setDetailFailure(null);
-    setListFailed(false);
+    setListFailure(null);
     setLoadingList(true);
   }
 
@@ -162,7 +162,9 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
   const detailRef = useRef(detail);
   const loadingDetailRef = useRef(loadingDetail);
   /** 이 화면에서 내가 결정한 결과. 그 때문에 목록에서 빠진 것을 남의 변경으로 알리지 않는다. */
-  const decidedRef = useRef(new Map<string, Approval>());
+  const decidedRef = useRef({ session, results: new Map<string, Approval>() });
+  // 앞선 사용자의 결정은 다음 사용자에게 남의 변경이다.
+  if (decidedRef.current.session !== session) decidedRef.current = { session, results: new Map() };
   const listSeqRef = useRef(0);
   // Counts applied lists, so a detail requested before one of them is known to be possibly older
   const listReadRef = useRef(0);
@@ -263,7 +265,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         const removed = inbox.reconcile(box, res.items, beforeRead, retainedMine);
         const terminal = selected && res.items.some((item) => item.id === selected && item.status !== 'PENDING');
         const shown = detailRef.current?.id === selected ? detailRef.current : null;
-        const decided = selected ? decidedRef.current.get(selected) : undefined;
+        const decided = selected ? decidedRef.current.results.get(selected) : undefined;
         const ownDecision =
           !!selected &&
           (inbox.pending.has(selected) ||
@@ -293,7 +295,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
           void loadDetail(selected);
         }
         setListError(null);
-        setListFailed(false);
+        setListFailure(null);
         setItems(res.items);
         if (preserveSelection) {
           // Keep the just-decided approval selected & displayed in detail panel;
@@ -324,7 +326,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
       } catch (err) {
         if (isAbortError(err) || !isCurrent()) return;
         setListError(err instanceof ApiError ? err : String(err));
-        setListFailed(true);
+        setListFailure({ error: err });
       } finally {
         cleanup();
         if (isCurrent()) setLoadingList(false);
@@ -429,7 +431,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
     setBusyKeys(new Set(session.pending));
     session.onDecision = (requestBox, id, decision) => {
       setBusyKeys(new Set(session.pending));
-      if ('result' in decision) decidedRef.current.set(id, decision.result);
+      if ('result' in decision) decidedRef.current.results.set(id, decision.result);
       const selected = selectedIdRef.current === id;
       // A newer denied detail takes precedence over an older write response.
       if (selected && detailFailure?.id === id && ACCESS_LOST.has(detailFailure.status ?? 0)) return;
@@ -514,7 +516,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
     [matchedDetail, selectedListItem, navigate],
   );
 
-  const unread = listFailed && items.length === 0;
+  const unread = listFailure !== null && items.length === 0;
   const retryList = () => loadList({ preserveSelection: selectedId !== null });
   const refreshRef = useRef<HTMLDivElement>(null);
 
@@ -608,6 +610,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
       <LoadFailed
         title="결재 목록을 불러오지 못했습니다."
         show={unread && !loadingList}
+        error={listFailure?.error}
         onRetry={retryList}
         onDone={() => refreshRef.current?.querySelector('button')?.focus()}
       />

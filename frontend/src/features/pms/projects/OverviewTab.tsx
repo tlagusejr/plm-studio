@@ -124,7 +124,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   }, [sessionEpoch]);
 
   // 둘을 따로 읽어 한쪽의 실패가 다른 쪽을 가리지 않게 한다.
-  // 다시 읽지 못하면 오류를 띄우지 않고 마지막 기록을 남긴다. 한 번도 읽지 못했을 때만 그 자리에서 알린다.
+  // 잠시 다시 읽지 못하면 오류를 띄우지 않고 마지막 기록을 남긴다. 한 번도 읽지 못했거나 거절됐을 때만 그 자리에서 알린다.
   const reloadKey = `${project.projectVersion}:${reloadToken}`;
   // Never silently overwrite editable snapshot projectVersion from auxiliary GETs!
   const onLoaded = (res: { projectVersion: number }) => {
@@ -134,6 +134,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     projectId: project.id,
     targetId: 'audit',
     reloadKey,
+    dropDenied: true,
     load: (ctx) => plmApi.listAudit(project.id, ctx),
     onLoaded,
   });
@@ -141,6 +142,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     projectId: project.id,
     targetId: 'links',
     reloadKey,
+    dropDenied: true,
     load: (ctx) => plmApi.listLinks(project.id, ctx),
     onLoaded,
   });
@@ -477,6 +479,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         links={linkQuery.data?.items ?? []}
         loading={linkQuery.loading}
         failed={linkQuery.status === 'error' && linkQuery.data === null}
+        error={linkQuery.error}
         onRetry={linkQuery.reload}
       />
 
@@ -490,6 +493,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         <LoadFailed
           title="감사 기록을 불러오지 못했습니다."
           show={auditFailed}
+          error={auditQuery.error}
           onRetry={auditQuery.reload}
           onDone={() => auditRef.current?.focus()}
         />

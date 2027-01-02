@@ -1,27 +1,30 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { Button } from '../../../components/CarbonUI';
+import { Button, isTemporaryFailure } from '../../../components/CarbonUI';
 
 interface ReadNoticeProps {
   show: boolean;
+  /** 읽지 못한 까닭. 다시 읽어 나을 수 있는 실패일 때만 버튼을 둔다. */
+  error: unknown;
   /** 다시 읽는다. 읽기가 끝나면 이행되는 Promise를 돌려준다. */
   onRetry: () => Promise<unknown>;
-  /** 다시 읽어 안내가 사라질 때 초점이 아직 버튼에 있으면 부른다. 남아 있는 곳으로 초점을 옮긴다. */
+  /** 다시 읽어 버튼이 사라질 때 초점이 아직 버튼에 있으면 부른다. 남아 있는 곳으로 초점을 옮긴다. */
   onDone: () => void;
 }
 
 /** 다시 읽는 동안에도 버튼을 남겨 초점을 지킨다. */
-function useRetry({ show, onRetry, onDone }: ReadNoticeProps) {
+function useRetry({ show, error, onRetry, onDone }: ReadNoticeProps) {
   const [phase, setPhase] = useState<'idle' | 'reading' | 'settled'>('idle');
   const boxRef = useRef<HTMLDivElement>(null);
   const reading = phase === 'reading';
+  const retryable = show && isTemporaryFailure(error);
 
-  // 조회의 결과까지 그린 다음에 안내를 내릴지 정한다.
+  // 조회의 결과까지 그린 다음에 버튼을 내릴지 정한다.
   useLayoutEffect(() => {
     if (phase !== 'settled') return;
-    if (!show && boxRef.current?.contains(document.activeElement)) onDone();
+    if (!retryable && boxRef.current?.contains(document.activeElement)) onDone();
     setPhase('idle');
-  }, [phase, show, onDone]);
+  }, [phase, retryable, onDone]);
 
   const retry = () => {
     if (reading) return;
@@ -32,7 +35,7 @@ function useRetry({ show, onRetry, onDone }: ReadNoticeProps) {
   return {
     boxRef,
     visible: show || phase !== 'idle',
-    button: (label: string, variant: 'primary' | 'tertiary') => (
+    button: (label: string, variant: 'primary' | 'tertiary') => (retryable || phase !== 'idle') && (
       <Button
         variant={variant}
         size="sm"
@@ -74,10 +77,11 @@ export const SavedUnreadNotice: React.FC<ReadNoticeProps> = (props) => {
 export const LoadFailed: React.FC<ReadNoticeProps & { title: string }> = ({ title, ...props }) => {
   const { boxRef, visible, button } = useRetry(props);
   if (!visible) return null;
+  const retry = button('다시 시도', 'tertiary');
   return (
     <div ref={boxRef} className="border border-carbon-hairline bg-carbon-surface-1 px-6 py-8 text-center space-y-2">
       {props.show && <p className="text-sm font-semibold text-carbon-ink">{title}</p>}
-      <div className="pt-2">{button('다시 시도', 'tertiary')}</div>
+      {retry && <div className="pt-2">{retry}</div>}
     </div>
   );
 };

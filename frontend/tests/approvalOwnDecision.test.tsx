@@ -32,18 +32,20 @@ describe('내 결재의 1차 승인', () => {
     const inner = globalThis.fetch;
     // 공용 가짜 서버는 한 단계 결재만 안다. 지금 차례를 기준으로 목록과 승인을 답하게 한다.
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const waiting = backend.approvals;
       const res = await inner(input, init);
       const url = String(input);
       const approved = /\/approvals\/(\w+)\/approve$/.exec(url)?.[1];
       if (approved && res.ok) {
-        const before = twoSteps(approved);
-        const result = toStep2(before);
+        const before = waiting.find((a) => a.id === approved)!;
+        const result: Approval = before.currentSeq === 1 ? toStep2(before) : { ...before, projectVersion: before.projectVersion + 1, status: 'APPROVED' };
         backend.approvals = backend.approvals.map((a) => (a.id === approved ? result : a));
         return jsonResponse({ projectId: 'pa', projectVersion: result.projectVersion, result });
       }
       if (MINE.test(url) && res.ok) {
-        const { items } = (await res.json()) as { items: Approval[] };
-        return jsonResponse({ items: items.filter((a) => a.steps.find((s) => s.seq === a.currentSeq)?.approverId === 'u-qa') });
+        const me = `u-${new Headers(init?.headers).get('X-Demo-User')}`;
+        const items = backend.approvals.filter((a) => a.status === 'PENDING' && a.steps.find((s) => s.seq === a.currentSeq)?.approverId === me);
+        return jsonResponse({ items });
       }
       return res;
     }) as typeof fetch;
@@ -105,5 +107,29 @@ describe('내 결재의 1차 승인', () => {
     backend.approvals = backend.approvals.map((a) => (a.id === 'B' ? { ...a, status: 'WITHDRAWN' } : a));
     await list.succeed();
     await waitFor(() => expect(notice()).toBeInTheDocument());
+  });
+
+  it('앞선 사용자가 승인한 결재를 다음 사용자가 보는 동안 남이 바꾸면 알린다', async () => {
+    await user.click(screen.getByTestId('approve-approval-btn'));
+    await settle();
+    backend.approvals = backend.approvals.map((a) => (a.id === 'C' ? toStep2(a) : a));
+    await user.selectOptions(screen.getByTestId('demo-user-select'), 'pm');
+    await settle();
+
+    // PM의 차례인 A와 C만 보인다. C를 승인한 답의 목록이 늦는 사이 A를 연다.
+    await user.click(screen.getByTestId('approval-item-C'));
+    await waitFor(() => detail().getByRole('heading', { name: '결재 C' }));
+    const list = backend.hold('GET', MINE);
+    await user.click(screen.getByTestId('approve-approval-btn'));
+    await waitFor(() => expect(list.arrived()).toBe(true));
+    await user.click(screen.getByTestId('approval-item-A'));
+    await waitFor(() => detail().getByRole('heading', { name: '결재 A' }));
+    expect(screen.getByTestId('approve-approval-btn')).toBeInTheDocument();
+
+    backend.approvals = backend.approvals.map((a) => (a.id === 'A' ? { ...a, status: 'WITHDRAWN' } : a));
+    await list.succeed();
+    await settle();
+    expect(notice()).toBeInTheDocument();
+    expect(screen.queryByTestId('approve-approval-btn')).not.toBeInTheDocument();
   });
 });

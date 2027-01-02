@@ -15,6 +15,7 @@ import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useApproverSelection } from '../common/useApproverSelection';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
+import { isReadDenied } from '../wbs/wbsConflict';
 
 interface DeliverablesTabProps {
   project: Project;
@@ -58,7 +59,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 폼의 기준으로 쓰지 않는다.
   const [listVersion, setListVersion] = useState<number>(project.projectVersion);
-  const [openedVersion] = useState<number>(project.projectVersion);
+  /** 마지막으로 읽은 목록의 버전. 화면의 행은 이 버전으로 저장해, 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경이 충돌로 거절되게 한다. */
+  const [rowsVersion, setRowsVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
   /** 목록을 읽지 못한 오류. 저장 오류와 달리 다시 읽는 버튼을 붙인다. */
   const [readError, setReadError] = useState<ApiError | string | null>(null);
@@ -86,6 +88,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   // Submit Revision Modal
   const [submitTarget, setSubmitTarget] = useState<{ deliverable: Deliverable; revision: Revision } | null>(null);
+  const [closedByDenial, setClosedByDenial] = useState(false);
   const [submitBaseVersion, setSubmitBaseVersion] = useState<number>(project.projectVersion);
   const { approverIds, setApproverIds, eligibleApprovers, toggleApprover, approverLabel, rechooseApprovers } =
     useApproverSelection(members, currentUser?.id);
@@ -121,12 +124,14 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const {
     data: list,
     status: listStatus,
+    error: listError,
     loading,
     reload: loadDeliverables,
   } = useProjectQuery({
     projectId: project.id,
     targetId: 'deliverables',
     reloadKey: project.projectVersion,
+    dropDenied: true,
     load: (ctx) => {
       setError(null);
       setReadError(null);
@@ -134,6 +139,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     },
     onLoaded: (res) => {
       setListVersion(res.projectVersion);
+      setRowsVersion(res.projectVersion);
       if (res.projectVersion > project.projectVersion) onRemoteVersionDetected(res.projectVersion);
       // Only keep a selectedDeliverableId that actually exists in loaded deliverables (prevents 404 on invalid/gateId highlight)
       setSelectedDeliverableId((prev) => {
@@ -141,11 +147,17 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         return res.items[0]?.id ?? null;
       });
     },
-    onFailed: setReadError,
+    onFailed: (failure) => {
+      setReadError(failure);
+      // 행을 지우므로 행의 내용을 담은 창도 닫는다. 새로 등록하던 내용은 남긴다.
+      if (!isReadDenied(failure) || !((slotModalOpen && editingSlot) || revModalDeliverable || submitTarget)) return;
+      if (editingSlot) setSlotModalOpen(false);
+      setRevModalDeliverable(null);
+      setSubmitTarget(null);
+      setClosedByDenial(true);
+    },
   });
   const deliverables = useMemo(() => list?.items ?? [], [list]);
-  // 폼은 화면의 행이 속한 버전으로 저장한다. 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 폼은 충돌로 거절돼야 한다.
-  const rowsVersion = list?.projectVersion ?? openedVersion;
 
   const selectedDeliverable = useMemo(
     () => deliverables.find((d) => d.id === selectedDeliverableId) ?? null,
@@ -184,6 +196,13 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const focusRefresh = () => refreshRef.current?.querySelector('button')?.focus();
 
+  // 창을 연 행의 버튼이 없어져 초점이 돌아갈 곳이 없다.
+  useEffect(() => {
+    if (!closedByDenial) return;
+    setClosedByDenial(false);
+    if (document.activeElement === document.body) focusRefresh();
+  }, [closedByDenial]);
+
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
     for (const g of gates) map.set(g.id, g);
@@ -213,7 +232,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const openCreateSlot = () => {
     setEditingSlot(null);
-    setSlotBaseVersion(rowsVersion);
+    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없다. 방금 저장한 목록을 읽는 동안에는 저장으로 안 버전을 써, 내 저장과 충돌하지 않게 한다.
+    setSlotBaseVersion(loading ? listVersion : rowsVersion);
     setSlotGateId((gateFilter !== 'ALL' && openGates.some((g) => g.id === gateFilter) ? gateFilter : openGates[0]?.id) ?? '');
     setSlotTitle('');
     setSlotOwnerId(selectable(owners)[0]?.userId ?? currentUser?.id ?? '');
@@ -408,12 +428,14 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
       <SavedUnreadNotice
         show={savedUnread}
+        error={listError}
         onRetry={loadDeliverables}
         onDone={focusRefresh}
       />
       <LoadFailed
         title="산출물 목록을 불러오지 못했습니다."
         show={unread && !savedUnread}
+        error={listError}
         onRetry={loadDeliverables}
         onDone={focusRefresh}
       />
@@ -561,6 +583,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
               <LoadFailed
                 title="개정 이력을 불러오지 못했습니다."
                 show={selectedDeliverable !== null && revisionsQuery.status === 'error'}
+                error={revisionsQuery.error}
                 onRetry={revisionsQuery.reload}
                 onDone={() => revisionsRef.current?.focus()}
               />
@@ -775,14 +798,15 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
           <div>
             <label htmlFor="rev-sha256-input" className="block text-xs font-semibold text-carbon-ink mb-1">
-              SHA-256 해시 * (소문자 16진수 64자리)
+              SHA-256 해시 * (16진수 64자리)
             </label>
             <input
               id="rev-sha256-input"
               data-testid="rev-sha256-input"
               type="text"
               required
-              pattern="[0-9a-f]{64}"
+              pattern="\s*[0-9a-fA-F]{64}\s*"
+              title="숫자와 a~f로 된 16진수 64자리를 입력하세요. 대문자도 됩니다."
               value={revSha256}
               onChange={(e) => setRevSha256(e.target.value)}
               className="carbon-input font-mono-num text-xs"

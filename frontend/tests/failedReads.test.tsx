@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
+import { apiErrorResponse, jsonResponse } from './httpMocks';
 import { FakeBackend, makeApproval, makeProjectState, renderApp, settle } from './lateWriteHarness';
 
 /** 읽지 못한 것을 없는 것으로 말하지 않고, 오류를 닫은 뒤에도 다시 읽을 수 있다. */
@@ -243,6 +244,21 @@ describe('티켓 메뉴의 프로젝트 조회', () => {
     expect(loading()).not.toBeInTheDocument();
   });
 
+  it('일시적인 실패가 먼저 와도 뒤이어 온 권한 없음을 놓치지 않는다', async () => {
+    renderApp('/tickets?projectId=pa');
+    await screen.findByTestId('ticket-row-pa-k1');
+    await settle();
+    // 읽는 순서로도 일시적인 실패가 앞선다.
+    const project = backend.hold('GET', only('/projects/pa'));
+    const members = backend.hold('GET', only('/projects/pa/members'));
+    await user.click(screen.getByTestId('resolve-ticket-btn-pa-k1'));
+    await settle();
+    await project.fail(503, ...down);
+    await members.fail(403, 'FORBIDDEN', '볼 권한이 없습니다');
+    expect(screen.queryByTestId('ticket-row-pa-k1')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('볼 권한이 없습니다');
+  });
+
   it('다른 프로젝트로 옮기면 앞선 프로젝트의 행과 오류를 지운다', async () => {
     const app = renderApp('/tickets?projectId=pa');
     await screen.findByTestId('ticket-row-pa-k1');
@@ -253,4 +269,24 @@ describe('티켓 메뉴의 프로젝트 조회', () => {
     expect(screen.queryByTestId('ticket-row-pa-k1')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
   });
+});
+
+it('사용자를 바꾼 뒤 대시보드를 읽지 못하면 앞선 사용자의 수를 남기지 않는다', async () => {
+  const inner = globalThis.fetch;
+  let fail = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).includes('/dashboard?')) return inner(input, init);
+    if (fail) return apiErrorResponse(503, ...down);
+    return jsonResponse({
+      activeCount: 41, overdueTaskCount: 42, blockingCount: 43, pendingMyCount: 44,
+      page: 0, size: 50, totalProjects: 0, totalPages: 0, projects: [],
+    });
+  }) as typeof fetch;
+  renderApp('/');
+  expect(await screen.findByText('41')).toBeInTheDocument();
+  fail = true;
+  await user.selectOptions(screen.getByTestId('demo-user-select'), 'qa');
+  await settle();
+  expect(screen.queryByText('41')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
 });
