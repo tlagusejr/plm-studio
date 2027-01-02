@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { BomSummary, Eco } from '../../src/api/types';
 import { PdmBomPage } from '../../src/features/pdm/bom/PdmBomPage';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
 import {
   apiErrorResponse, installMockFetch, jsonResponse, makeBomDetail, makeBomTree, makePart,
-  makeScope, makeTreeNode, renderWithProviders,
+  makeScope, makeTreeNode, renderWithProviders, typeAndCheckSearchDelay,
 } from './testUtils';
 
 const BASE = '/api/v1/pdm/scopes/scope-1';
@@ -158,7 +158,9 @@ describe('BOM 검색과 다른 쪽의 선택', () => {
     await screen.findByTestId('pdm-bom-row-bom-0');
     await user.click(await readyNext());
     await screen.findByTestId('pdm-bom-row-bom-50');
-    await user.type(screen.getByTestId('pdm-bom-filter-input'), ' n-115 ');
+    const filter = screen.getByTestId('pdm-bom-filter-input');
+    await user.click(filter);
+    await typeAndCheckSearchDelay(filter, ' n-115 ', () => lists.filter((params) => params.has('q')).length);
     expect(await screen.findByTestId('pdm-bom-row-bom-115')).toBeInTheDocument();
     const searches = lists.filter((params) => params.has('q'));
     expect(searches.map((params) => [params.get('q'), params.get('page'), params.get('usage')])).toEqual([['n-115', '0', 'EBOM']]);
@@ -166,9 +168,9 @@ describe('BOM 검색과 다른 쪽의 선택', () => {
   });
 
   it('검색을 모르는 이전 서버에서는 받은 전체를 화면에서 거른다', async () => {
-    open('boms', '', true);
+    const { lists } = open('boms', '', true);
     await screen.findByTestId('pdm-bom-row-bom-0');
-    fireEvent.change(screen.getByTestId('pdm-bom-filter-input'), { target: { value: '이름 11' } });
+    await typeAndCheckSearchDelay(screen.getByTestId('pdm-bom-filter-input'), '이름 11', () => lists.filter((params) => params.has('q')).length);
     await waitFor(() => expect(screen.queryByTestId('pdm-bom-row-bom-0')).not.toBeInTheDocument());
     expect(await screen.findByTestId('pdm-bom-row-bom-119')).toBeInTheDocument();
     expect(screen.getByTestId('pdm-bom-row-bom-11')).toBeInTheDocument();
