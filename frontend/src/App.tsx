@@ -30,7 +30,7 @@ const AppContent: React.FC = () => {
 
   if (!authModeReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f4f4f4] p-4">
+      <div className="min-h-screen flex items-center justify-center bg-carbon-surface-1 p-4">
         <LoadingState label={t('app.loadingAuthMode')} />
       </div>
     );
@@ -39,7 +39,7 @@ const AppContent: React.FC = () => {
   if (!demoAvailable) {
     if (meLoading) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[#f4f4f4] p-4">
+        <div className="min-h-screen flex items-center justify-center bg-carbon-surface-1 p-4">
           <LoadingState label={t('app.loadingSession')} />
         </div>
       );

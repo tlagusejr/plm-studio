@@ -235,7 +235,7 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
       testId="cad-compare-modal"
     >
       {denied ? (
-        <p role="alert" data-testid="cad-compare-denied" className="border-l-4 border-[#da1e28] p-3 text-sm">
+        <p role="alert" data-testid="cad-compare-denied" className="border-l-4 border-carbon-error p-3 text-sm">
           {t('cadCompare.denied')}
         </p>
       ) : (
@@ -243,9 +243,9 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
           <section
             aria-label={t('cadCompare.target')}
             data-testid="cad-compare-target"
-            className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-1.5"
+            className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-1.5"
           >
-            <p className="text-xs text-[#525252]">{t('cadCompare.target')}</p>
+            <p className="text-xs text-carbon-ink-muted">{t('cadCompare.target')}</p>
             <p className="text-sm font-semibold [overflow-wrap:anywhere]">
               <span className="font-mono-num">{detail.rootPartNumber}</span> {detail.rootPartName}
             </p>
@@ -258,11 +258,11 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
               <span>{t('cadCompare.lines', { count: detail.lines.length })}</span>
             </div>
           </section>
-          <p className="text-xs text-[#525252]">{t('cadCompare.readOnly')}</p>
+          <p className="text-xs text-carbon-ink-muted">{t('cadCompare.readOnly')}</p>
 
           <section className="space-y-2" aria-labelledby="cad-compare-file-heading">
             <h3 id="cad-compare-file-heading" className="text-sm font-semibold">{t('cadCompare.fileStep')}</h3>
-            <p id="cad-compare-file-guide" className="text-xs text-[#525252]">{t('cadCompare.fileGuide')}</p>
+            <p id="cad-compare-file-guide" className="text-xs text-carbon-ink-muted">{t('cadCompare.fileGuide')}</p>
             <input
               ref={inputRef}
               type="file"
@@ -301,7 +301,7 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
             <section className="space-y-3" aria-labelledby="cad-compare-column-heading" data-testid="cad-compare-columns">
               <div>
                 <h3 id="cad-compare-column-heading" className="text-sm font-semibold">{t('cadCompare.columnStep')}</h3>
-                <p className="text-xs text-[#525252]">{t('cadCompare.columnGuide')}</p>
+                <p className="text-xs text-carbon-ink-muted">{t('cadCompare.columnGuide')}</p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {(['partNumber', 'quantity', 'unit'] as const).map((field) => (
@@ -352,15 +352,15 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
             data-testid="cad-compare-outcome"
           >
             {problem && problemText && (
-              <div role="alert" data-testid="cad-compare-problem" className="border border-[#da1e28] border-l-4 p-3 text-sm space-y-1">
-                <p className="font-medium text-[#da1e28]">
+              <div role="alert" data-testid="cad-compare-problem" className="border border-carbon-error border-l-4 p-3 text-sm space-y-1">
+                <p className="font-medium text-carbon-error">
                   {problem.rowNumber ? t('cadCompare.atRow', { row: problem.rowNumber, message: problemText }) : problemText}
                 </p>
                 <p className="text-xs">{t('cadCompare.fixFile')}</p>
               </div>
             )}
             {outdated && (
-              <p role="status" data-testid="cad-compare-outdated" className="border-l-4 border-[#f1c21b] bg-[#f4f4f4] p-3 text-sm">
+              <p role="status" data-testid="cad-compare-outdated" className="border-l-4 border-carbon-warning bg-carbon-surface-1 p-3 text-sm">
                 {t('cadCompare.outdated')}
               </p>
             )}
@@ -373,7 +373,7 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
               <div
                 role="alert"
                 data-testid="cad-compare-stale"
-                className="border-l-4 border-[#f1c21b] bg-[#f4f4f4] p-3 text-sm space-y-2"
+                className="border-l-4 border-carbon-warning bg-carbon-surface-1 p-3 text-sm space-y-2"
               >
                 {stale && <p>{t('cadCompare.stale', { version: scopeVersion })}</p>}
                 {bomStatus === 'error' && <p>{t('cadCompare.reloadFailed')}</p>}
@@ -406,13 +406,13 @@ const FilePreview: React.FC<{ parsed: ParsedList; mapping: CadColumnMapping; loc
   const columns = parsed.headers.map((_, index) => index).filter((index) => index < PREVIEW_COLUMNS || mapped.includes(index));
   const rows = parsed.rows.slice(0, PREVIEW_ROWS);
   const cellClass = (index: number) =>
-    `p-2 align-top min-w-[6rem] max-w-[18rem] [overflow-wrap:anywhere] ${mapped.includes(index) ? 'bg-[#edf5ff] font-semibold' : ''}`;
+    `p-2 align-top min-w-[6rem] max-w-[18rem] [overflow-wrap:anywhere] ${mapped.includes(index) ? 'bg-carbon-selected font-semibold' : ''}`;
   return (
     <div className="space-y-1" data-testid="cad-compare-preview">
-      <TableScroll label={translate(locale, 'cadCompare.preview')} className="max-h-64 overflow-y-auto border border-[#e0e0e0]">
+      <TableScroll label={translate(locale, 'cadCompare.preview')} className="max-h-64 overflow-y-auto border border-carbon-hairline">
         <table className="w-full text-xs">
           <caption className="sr-only">{translate(locale, 'cadCompare.preview')}</caption>
-          <thead className="bg-[#e0e0e0] text-left">
+          <thead className="bg-carbon-surface-2 text-left">
             <tr>
               <th scope="col" className="p-2">{translate(locale, 'cadCompare.row')}</th>
               {columns.map((index) => (
@@ -422,7 +422,7 @@ const FilePreview: React.FC<{ parsed: ParsedList; mapping: CadColumnMapping; loc
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#e0e0e0]">
+          <tbody className="divide-y divide-carbon-hairline">
             {rows.map((row) => (
               <tr key={row.rowNumber}>
                 <th scope="row" className="p-2 text-left align-top font-normal font-mono-num">{row.rowNumber}</th>
@@ -434,7 +434,7 @@ const FilePreview: React.FC<{ parsed: ParsedList; mapping: CadColumnMapping; loc
           </tbody>
         </table>
       </TableScroll>
-      <p className="text-xs text-[#525252]">
+      <p className="text-xs text-carbon-ink-muted">
         {translate(locale, 'cadCompare.previewCount', {
           rows: rows.length,
           total: parsed.rows.length,
@@ -484,8 +484,8 @@ const Failure: React.FC<{ error: unknown; rows: CadComparisonRow[]; locale: Loca
     });
   };
   return (
-    <div role="alert" data-testid="cad-compare-failure" className="border border-[#da1e28] border-l-4 p-3 text-sm space-y-2">
-      <p className="font-medium text-[#da1e28]">{translate(locale, key)}</p>
+    <div role="alert" data-testid="cad-compare-failure" className="border border-carbon-error border-l-4 p-3 text-sm space-y-2">
+      <p className="font-medium text-carbon-error">{translate(locale, key)}</p>
       {rejected && api && violations.length === 0 && <p lang={authMessageLang(api.message)}>{api.message}</p>}
       {violations.length > 0 && (
         <ul className="list-disc pl-5 text-xs space-y-1">
@@ -498,7 +498,7 @@ const Failure: React.FC<{ error: unknown; rows: CadComparisonRow[]; locale: Loca
           )}
         </ul>
       )}
-      {api?.traceId && <p className="text-xs text-[#525252] font-mono-num">traceId: {api.traceId}</p>}
+      {api?.traceId && <p className="text-xs text-carbon-ink-muted font-mono-num">traceId: {api.traceId}</p>}
       {!rejected && (
         <Button variant="tertiary" size="sm" data-testid="cad-compare-retry" onClick={onRetry}>
           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -552,7 +552,7 @@ const ComparisonResult: React.FC<{ comparison: CadComparison; lines: BomLineView
         </p>
       </div>
       {unchecked > 0 && (
-        <p data-testid="cad-compare-unit-caution" className="border-l-4 border-[#f1c21b] bg-[#f4f4f4] p-3 text-sm">
+        <p data-testid="cad-compare-unit-caution" className="border-l-4 border-carbon-warning bg-carbon-surface-1 p-3 text-sm">
           {t('cadCompare.unchecked', { count: unchecked })}
         </p>
       )}
@@ -606,7 +606,7 @@ const ComparisonResult: React.FC<{ comparison: CadComparison; lines: BomLineView
           }
         />
       ) : (
-        <ul ref={listRef} className="border border-[#e0e0e0] divide-y divide-[#e0e0e0]" data-testid="cad-compare-groups">
+        <ul ref={listRef} className="border border-carbon-hairline divide-y divide-carbon-hairline" data-testid="cad-compare-groups">
           {visible.map((group) => (
             <ComparisonGroup key={group.partNumber} group={group} lineByKey={lineByKey} locale={locale} />
           ))}
@@ -626,7 +626,7 @@ const MoreRows: React.FC<{
 }> = ({ total, shown, locale, onMore, testId }) =>
   total <= shown ? null : (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-xs text-[#525252]">{translate(locale, 'cadCompare.shown', { total, shown })}</p>
+      <p className="text-xs text-carbon-ink-muted">{translate(locale, 'cadCompare.shown', { total, shown })}</p>
       <Button variant="tertiary" size="sm" data-testid={testId} onClick={onMore}>
         {translate(locale, 'cadCompare.more', { count: total - shown })}
       </Button>
@@ -647,12 +647,12 @@ const ComparisonGroup: React.FC<{
       tabIndex={-1}
       data-testid="cad-compare-group"
       data-status={status}
-      className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] grid grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 p-3 text-xs"
+      className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-carbon-focus grid grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 p-3 text-xs"
     >
       <div className="min-w-0 space-y-1.5">
         <p className="[overflow-wrap:anywhere]">
           <span className="font-mono-num text-sm font-semibold whitespace-pre-wrap">{partNumber}</span>
-          {name && <span className="block text-[#525252]">{name}</span>}
+          {name && <span className="block text-carbon-ink-muted">{name}</span>}
         </p>
         <div className="flex flex-wrap gap-1.5">
           <StatusBadge tone={STATUS_TONES[status]} label={translate(locale, `cadCompare.status.${status}`)} />
@@ -695,15 +695,15 @@ const SourceRows: React.FC<{
   const { listRef, visibleCount, showMore } = useVisibleRows<HTMLUListElement>();
   const visible = rows.slice(0, visibleCount);
   return (
-    <div className="min-w-0 border border-[#e0e0e0] bg-[#f4f4f4] p-2 space-y-1">
-      <p className="text-[#525252]">{title}</p>
+    <div className="min-w-0 border border-carbon-hairline bg-carbon-surface-1 p-2 space-y-1">
+      <p className="text-carbon-ink-muted">{title}</p>
       {rows.length === 0 ? (
         <p>{translate(locale, 'cadCompare.absent')}</p>
       ) : (
         <ul ref={listRef} aria-label={title} className="space-y-1">
           {visible.map((row, index) => (
             <li key={index} tabIndex={-1} className="flex flex-wrap justify-between gap-x-3 [overflow-wrap:anywhere]">
-              <span className="text-[#525252] min-w-0">{row.reference}</span>
+              <span className="text-carbon-ink-muted min-w-0">{row.reference}</span>
               <span className="font-mono-num font-semibold min-w-0">
                 {row.quantity} {row.unit ?? '—'}
               </span>

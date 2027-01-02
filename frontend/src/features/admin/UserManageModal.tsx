@@ -82,20 +82,20 @@ export const UserManageModal: React.FC<{
         {latestError !== null && <ErrorBanner error={toDisplayError(latestError)} />}
         {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
         {latestLoaded && (
-          <p role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616]" data-testid="user-manage-latest">
+          <p role="status" className="border border-carbon-hairline bg-carbon-surface-1 p-3 text-xs text-carbon-ink" data-testid="user-manage-latest">
             최신 상태를 불러왔습니다. 고른 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.
           </p>
         )}
       </div>
       {isSelf && (
-        <p className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616]" data-testid="user-manage-self">
+        <p className="border border-carbon-hairline bg-carbon-surface-1 p-3 text-xs text-carbon-ink" data-testid="user-manage-self">
           {SELF_REASON}
         </p>
       )}
 
       <section aria-label="역할" className="space-y-3">
         <div>
-          <label htmlFor="admin-user-role" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="admin-user-role" className="block text-xs font-semibold text-carbon-ink mb-1">
             시스템 역할
           </label>
           <select
@@ -112,7 +112,7 @@ export const UserManageModal: React.FC<{
               </option>
             ))}
           </select>
-          <p className="mt-1 text-xs text-[#525252]" data-testid="admin-user-current-role">
+          <p className="mt-1 text-xs text-carbon-ink-muted" data-testid="admin-user-current-role">
             지금 역할: {SYSTEM_ROLE_LABELS[user.systemRole]}
           </p>
         </div>
@@ -129,22 +129,22 @@ export const UserManageModal: React.FC<{
         </div>
       </section>
 
-      <section aria-label="활성 상태" className="space-y-3 border-t border-[#e0e0e0] pt-4">
+      <section aria-label="활성 상태" className="space-y-3 border-t border-carbon-hairline pt-4">
         <div className="flex items-center gap-2">
-          <h3 className="text-xs font-semibold text-[#161616]">상태</h3>
+          <h3 className="text-xs font-semibold text-carbon-ink">상태</h3>
           <ActiveBadge active={user.active} />
         </div>
         {user.active ? (
           <>
             {canDeactivate && (
               <div className="space-y-2">
-                <h4 className="text-xs font-semibold text-[#161616]">비활성화하기 전에 볼 남은 일</h4>
+                <h4 className="text-xs font-semibold text-carbon-ink">비활성화하기 전에 볼 남은 일</h4>
                 {work ? (
                   <UserWorkSummary work={work} />
                 ) : workQuery.status === 'error' ? (
                   <div className="space-y-2" data-testid="user-work-error">
                     <ErrorBanner error={toDisplayError(workQuery.error)} />
-                    <p className="text-xs text-[#525252]">남은 일을 확인하지 못해 비활성화할 수 없습니다.</p>
+                    <p className="text-xs text-carbon-ink-muted">남은 일을 확인하지 못해 비활성화할 수 없습니다.</p>
                     <Button variant="tertiary" size="sm" onClick={() => void workQuery.reload()} data-testid="user-work-retry">
                       남은 일 다시 읽기
                     </Button>
@@ -168,7 +168,7 @@ export const UserManageModal: React.FC<{
           </>
         ) : (
           <>
-            <p className="text-xs text-[#525252]">
+            <p className="text-xs text-carbon-ink-muted">
               재활성화하면 같은 login과 역할, 멤버 자격으로 돌아옵니다. 역할을 낮추려면 먼저 위에서 저장하세요.
             </p>
             <div className="flex flex-col sm:flex-row sm:justify-end">

@@ -50,10 +50,10 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-6" data-testid="dashboard-page">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e0e0] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-carbon-hairline pb-4">
         <div>
-          <p className="text-xs text-[#525252]">PLM 홈</p>
-          <h1 className="text-xl font-semibold text-[#161616] mt-0.5">
+          <p className="text-xs text-carbon-ink-muted">PLM 홈</p>
+          <h1 className="text-xl font-semibold text-carbon-ink mt-0.5">
             내 대시보드{currentUser ? ` — ${currentUser.displayName}` : ''}
           </h1>
         </div>
@@ -64,7 +64,7 @@ export const DashboardPage: React.FC = () => {
           </Button>
           <Link
             to="/projects"
-            className="inline-flex items-center gap-1.5 bg-[#0f62fe] text-white px-3.5 py-1.5 text-xs hover:bg-[#0050e6]"
+            className="inline-flex items-center gap-1.5 bg-carbon-primary text-carbon-on-fill px-3.5 py-1.5 text-xs hover:bg-carbon-primary-hover"
           >
             프로젝트 목록
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -84,15 +84,15 @@ export const DashboardPage: React.FC = () => {
               type="button"
               data-testid="kpi-active-projects"
               onClick={() => navigate('/projects?status=ACTIVE')}
-              className="text-left border border-[#e0e0e0] bg-white hover:bg-[#f4f4f4] p-5 transition-colors flex flex-col justify-between gap-3"
+              className="text-left border border-carbon-hairline bg-carbon-canvas hover:bg-carbon-hover p-5 transition-colors flex flex-col justify-between gap-3"
             >
-              <div className="flex items-center justify-between text-[#525252]">
+              <div className="flex items-center justify-between text-carbon-ink-muted">
                 <span className="text-xs font-semibold">진행 중 프로젝트</span>
-                <FolderKanban className="w-4 h-4 text-[#0f62fe]" aria-hidden="true" />
+                <FolderKanban className="w-4 h-4 text-carbon-accent" aria-hidden="true" />
               </div>
               <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-semibold font-mono-num text-[#161616]">{data.activeCount}</span>
-                <span className="text-xs text-[#0f62fe] inline-flex items-center gap-1">
+                <span className="text-2xl font-semibold font-mono-num text-carbon-ink">{data.activeCount}</span>
+                <span className="text-xs text-carbon-accent inline-flex items-center gap-1">
                   목록 보기 <ArrowRight className="w-3 h-3" aria-hidden="true" />
                 </span>
               </div>
@@ -108,21 +108,21 @@ export const DashboardPage: React.FC = () => {
                     : '/projects?status=ACTIVE',
                 )
               }
-              className="text-left border border-[#e0e0e0] bg-white hover:bg-[#f4f4f4] p-5 transition-colors flex flex-col justify-between gap-3"
+              className="text-left border border-carbon-hairline bg-carbon-canvas hover:bg-carbon-hover p-5 transition-colors flex flex-col justify-between gap-3"
             >
-              <div className="flex items-center justify-between text-[#525252]">
+              <div className="flex items-center justify-between text-carbon-ink-muted">
                 <span className="text-xs font-semibold">지연 리프 작업</span>
-                <Clock className="w-4 h-4 text-[#161616]" aria-hidden="true" />
+                <Clock className="w-4 h-4 text-carbon-ink" aria-hidden="true" />
               </div>
               <div className="flex items-baseline justify-between">
                 <span
                   className={`text-2xl font-semibold font-mono-num ${
-                    data.overdueTaskCount > 0 ? 'text-[#da1e28]' : 'text-[#161616]'
+                    data.overdueTaskCount > 0 ? 'text-carbon-error' : 'text-carbon-ink'
                   }`}
                 >
                   {data.overdueTaskCount}
                 </span>
-                <span className="text-xs text-[#0f62fe] inline-flex items-center gap-1">
+                <span className="text-xs text-carbon-accent inline-flex items-center gap-1">
                   WBS 확인 <ArrowRight className="w-3 h-3" aria-hidden="true" />
                 </span>
               </div>
@@ -138,21 +138,21 @@ export const DashboardPage: React.FC = () => {
                     : '/tickets?blocking=true',
                 )
               }
-              className="text-left border border-[#e0e0e0] bg-white hover:bg-[#f4f4f4] p-5 transition-colors flex flex-col justify-between gap-3"
+              className="text-left border border-carbon-hairline bg-carbon-canvas hover:bg-carbon-hover p-5 transition-colors flex flex-col justify-between gap-3"
             >
-              <div className="flex items-center justify-between text-[#525252]">
+              <div className="flex items-center justify-between text-carbon-ink-muted">
                 <span className="text-xs font-semibold">미해결 차단 티켓</span>
-                <ShieldAlert className="w-4 h-4 text-[#da1e28]" aria-hidden="true" />
+                <ShieldAlert className="w-4 h-4 text-carbon-error" aria-hidden="true" />
               </div>
               <div className="flex items-baseline justify-between">
                 <span
                   className={`text-2xl font-semibold font-mono-num ${
-                    data.blockingCount > 0 ? 'text-[#da1e28]' : 'text-[#161616]'
+                    data.blockingCount > 0 ? 'text-carbon-error' : 'text-carbon-ink'
                   }`}
                 >
                   {data.blockingCount}
                 </span>
-                <span className="text-xs text-[#0f62fe] inline-flex items-center gap-1">
+                <span className="text-xs text-carbon-accent inline-flex items-center gap-1">
                   차단 필터 <ArrowRight className="w-3 h-3" aria-hidden="true" />
                 </span>
               </div>
@@ -162,15 +162,15 @@ export const DashboardPage: React.FC = () => {
               type="button"
               data-testid="kpi-pending-approvals"
               onClick={() => navigate('/approvals?box=mine')}
-              className="text-left border border-[#e0e0e0] bg-white hover:bg-[#f4f4f4] p-5 transition-colors flex flex-col justify-between gap-3"
+              className="text-left border border-carbon-hairline bg-carbon-canvas hover:bg-carbon-hover p-5 transition-colors flex flex-col justify-between gap-3"
             >
-              <div className="flex items-center justify-between text-[#525252]">
+              <div className="flex items-center justify-between text-carbon-ink-muted">
                 <span className="text-xs font-semibold">내 결재 대기</span>
-                <CheckSquare className="w-4 h-4 text-[#0f62fe]" aria-hidden="true" />
+                <CheckSquare className="w-4 h-4 text-carbon-accent" aria-hidden="true" />
               </div>
               <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-semibold font-mono-num text-[#161616]">{data.pendingMyCount}</span>
-                <span className="text-xs text-[#0f62fe] inline-flex items-center gap-1">
+                <span className="text-2xl font-semibold font-mono-num text-carbon-ink">{data.pendingMyCount}</span>
+                <span className="text-xs text-carbon-accent inline-flex items-center gap-1">
                   결재함 이동 <ArrowRight className="w-3 h-3" aria-hidden="true" />
                 </span>
               </div>
@@ -178,10 +178,10 @@ export const DashboardPage: React.FC = () => {
           </section>
 
           {/* My Projects Table */}
-          <section aria-label="내 프로젝트 목록" className="border border-[#e0e0e0] bg-white">
-            <div className="px-5 py-3.5 bg-[#f4f4f4] border-b border-[#e0e0e0] flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#161616]">내 프로젝트 ({data.projects.length})</h2>
-              <span className="text-xs text-[#525252]">접근 가능한 프로젝트 현황</span>
+          <section aria-label="내 프로젝트 목록" className="border border-carbon-hairline bg-carbon-canvas">
+            <div className="px-5 py-3.5 bg-carbon-surface-1 border-b border-carbon-hairline flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-carbon-ink">내 프로젝트 ({data.projects.length})</h2>
+              <span className="text-xs text-carbon-ink-muted">접근 가능한 프로젝트 현황</span>
             </div>
 
             {data.projects.length === 0 ? (
@@ -195,7 +195,7 @@ export const DashboardPage: React.FC = () => {
               <TableScroll label="프로젝트 현황 표">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
-                    <tr className="border-b border-[#e0e0e0] bg-[#f4f4f4] text-xs text-[#525252]">
+                    <tr className="border-b border-carbon-hairline bg-carbon-surface-1 text-xs text-carbon-ink-muted">
                       <th className="py-2.5 px-4 font-semibold">코드</th>
                       <th className="py-2.5 px-4 font-semibold">프로젝트명</th>
                       <th className="py-2.5 px-4 font-semibold">상태</th>
@@ -210,18 +210,18 @@ export const DashboardPage: React.FC = () => {
                     {data.projects.map((p) => (
                       <tr
                         key={p.id}
-                        className="border-b border-[#e0e0e0] hover:bg-[#f4f4f4] transition-colors"
+                        className="border-b border-carbon-hairline hover:bg-carbon-hover transition-colors"
                       >
                         <td className="py-3 px-4 font-mono-num font-medium whitespace-nowrap">
                           <Link
                             to={`/projects/${p.id}`}
-                            className="text-[#0f62fe] hover:underline"
+                            className="text-carbon-accent hover:underline"
                           >
                             {p.code}
                           </Link>
                         </td>
-                        <td className="cell-name py-3 px-4 font-medium text-[#161616]">
-                          <Link to={`/projects/${p.id}`} className="hover:text-[#0f62fe]">
+                        <td className="cell-name py-3 px-4 font-medium text-carbon-ink">
+                          <Link to={`/projects/${p.id}`} className="hover:text-carbon-accent">
                             {p.name}
                           </Link>
                         </td>
@@ -241,14 +241,14 @@ export const DashboardPage: React.FC = () => {
                           {p.currentStage ? (
                             <StatusBadge tone="neutral" label={`${STAGE_SHORT[p.currentStage]} (${p.currentStage})`} />
                           ) : (
-                            <span className="text-xs text-[#525252]">—</span>
+                            <span className="text-xs text-carbon-ink-muted">—</span>
                           )}
                         </td>
                         <td className="py-3 px-4 font-mono-num whitespace-nowrap">
                           <div className="flex items-center gap-2">
-                            <div className="w-16 h-2 bg-[#e0e0e0] overflow-hidden" aria-hidden="true">
+                            <div className="w-16 h-2 bg-carbon-surface-2 overflow-hidden" aria-hidden="true">
                               <div
-                                className="h-full bg-[#0f62fe]"
+                                className="h-full bg-carbon-accent"
                                 style={{ width: `${Math.min(100, Math.max(0, p.progress))}%` }}
                               />
                             </div>
@@ -256,11 +256,11 @@ export const DashboardPage: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3 px-4 font-mono-num whitespace-nowrap text-xs">
-                          <span className={p.overdueTaskCount > 0 ? 'text-[#da1e28] font-semibold' : 'text-[#525252]'}>
+                          <span className={p.overdueTaskCount > 0 ? 'text-carbon-error font-semibold' : 'text-carbon-ink-muted'}>
                             지연 {p.overdueTaskCount}
                           </span>
-                          <span className="mx-1.5 text-[#c6c6c6]">/</span>
-                          <span className={p.blockingCount > 0 ? 'text-[#da1e28] font-semibold' : 'text-[#525252]'}>
+                          <span className="mx-1.5 text-carbon-separator">/</span>
+                          <span className={p.blockingCount > 0 ? 'text-carbon-error font-semibold' : 'text-carbon-ink-muted'}>
                             차단 {p.blockingCount}
                           </span>
                         </td>
@@ -270,7 +270,7 @@ export const DashboardPage: React.FC = () => {
                             label={p.myRole ? ROLE_LABELS[p.myRole] : 'ADMIN'}
                           />
                         </td>
-                        <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">
                           {p.startDate} ~ {p.endDate}
                         </td>
                       </tr>

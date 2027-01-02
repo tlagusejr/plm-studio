@@ -128,27 +128,27 @@ export const MbomLineMapEditor: React.FC<{
 
   return (
     <section
-      className="border border-[#e0e0e0] bg-white p-4 space-y-3"
+      className="border border-carbon-hairline bg-carbon-canvas p-4 space-y-3"
       aria-label="원본 EBOM 대응"
       data-testid="pdm-mbom-line-map"
     >
       <div className="space-y-1">
-        <h3 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-[#161616]">
+        <h3 ref={headingRef} tabIndex={-1} className="text-sm font-semibold text-carbon-ink">
           원본 EBOM 대응
         </h3>
-        <p className="text-xs text-[#161616]">
+        <p className="text-xs text-carbon-ink">
           고정한 원본{' '}
           <Link
             to={bomUrl(scopeId, source.ebomBomId, source.ebomRevisionId)}
-            className="text-[#0f62fe] hover:underline font-mono-num"
+            className="text-carbon-accent hover:underline font-mono-num"
             data-testid="pdm-mbom-source-link"
           >
             EBOM {formatPdmRevisionLabel(source.revisionLabel, source.iteration)}
           </Link>
-          <span className="text-[#525252]"> · 원본의 새 개정이 발행돼도 바뀌지 않습니다.</span>
+          <span className="text-carbon-ink-muted"> · 원본의 새 개정이 발행돼도 바뀌지 않습니다.</span>
         </p>
         {sourceDetail && sourceDetail.rootPartRevisionId !== rootPartRevisionId && (
-          <p className="text-xs text-[#161616]">이 MBOM과 원본의 루트 품목 개정이 다릅니다.</p>
+          <p className="text-xs text-carbon-ink">이 MBOM과 원본의 루트 품목 개정이 다릅니다.</p>
         )}
       </div>
 
@@ -160,20 +160,20 @@ export const MbomLineMapEditor: React.FC<{
           <p role="status" className="sr-only">
             {message}
           </p>
-          <div className="border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] p-2.5 text-xs text-[#161616] space-y-1" data-testid="pdm-mbom-map-summary">
+          <div className="border-l-4 border-l-carbon-warning bg-carbon-surface-1 p-2.5 text-xs text-carbon-ink space-y-1" data-testid="pdm-mbom-map-summary">
             <p>
               원본 없음 {unmappedCount}행 · 수량 차이 {differentCount}행 · 연결되지 않은 원본 {unmappedSources.length}행
             </p>
-            <p className="text-[11px] text-[#525252]">확인할 점을 알릴 뿐이며 저장과 발행을 막지 않습니다.</p>
+            <p className="text-[11px] text-carbon-ink-muted">확인할 점을 알릴 뿐이며 저장과 발행을 막지 않습니다.</p>
           </div>
 
           {unmappedSources.length > 0 && (
             <div className="space-y-1">
-              <h4 className="text-xs font-semibold text-[#161616]">MBOM에 연결되지 않은 원본 행</h4>
+              <h4 className="text-xs font-semibold text-carbon-ink">MBOM에 연결되지 않은 원본 행</h4>
               <ul
                 tabIndex={0}
                 aria-label="MBOM에 연결되지 않은 원본 행"
-                className="max-h-40 overflow-y-auto border border-[#e0e0e0] divide-y divide-[#e0e0e0] text-xs font-mono-num"
+                className="max-h-40 overflow-y-auto border border-carbon-hairline divide-y divide-carbon-hairline text-xs font-mono-num"
                 data-testid="pdm-mbom-unmapped-sources"
               >
                 {unmappedSources.map((item) => (
@@ -186,9 +186,9 @@ export const MbomLineMapEditor: React.FC<{
           )}
 
           <div className="flex flex-wrap items-end justify-between gap-2">
-            <h4 className="text-xs font-semibold text-[#161616]">MBOM 행 {lines.length}개</h4>
+            <h4 className="text-xs font-semibold text-carbon-ink">MBOM 행 {lines.length}개</h4>
             <div className="flex items-center gap-2">
-              <label htmlFor="pdm-mbom-map-filter" className="text-[11px] text-[#525252]">
+              <label htmlFor="pdm-mbom-map-filter" className="text-[11px] text-carbon-ink-muted">
                 보기
               </label>
               <select
@@ -196,7 +196,7 @@ export const MbomLineMapEditor: React.FC<{
                 data-testid="pdm-mbom-map-filter"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value as RowFilter)}
-                className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+                className="h-8 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
               >
                 <option value="ALL">모든 행</option>
                 <option value="UNMAPPED">원본 없음</option>
@@ -208,7 +208,7 @@ export const MbomLineMapEditor: React.FC<{
             ref={listRef}
             tabIndex={0}
             aria-label="MBOM 행의 원본 대응"
-            className="relative max-h-[40rem] overflow-y-auto border border-[#e0e0e0] divide-y divide-[#e0e0e0]"
+            className="relative max-h-[40rem] overflow-y-auto border border-carbon-hairline divide-y divide-carbon-hairline"
             data-testid="pdm-mbom-map-rows"
           >
             {lines.map((line, index) => {
@@ -232,7 +232,7 @@ export const MbomLineMapEditor: React.FC<{
                 />
               );
             })}
-            {lines.every((line) => !matches(line)) && <li className="p-3 text-xs text-[#525252]">해당하는 행이 없습니다.</li>}
+            {lines.every((line) => !matches(line)) && <li className="p-3 text-xs text-carbon-ink-muted">해당하는 행이 없습니다.</li>}
           </ul>
         </>
       )}
@@ -276,19 +276,19 @@ const LineRow = React.memo<LineRowProps>(
     }, [open]);
 
     return (
-      <li ref={rowRef} className={`p-2.5 text-xs space-y-2 ${open ? 'bg-[#edf5ff]' : 'bg-white'}`} data-testid={`pdm-mbom-map-row-${line.lineKey}`}>
+      <li ref={rowRef} className={`p-2.5 text-xs space-y-2 ${open ? 'bg-carbon-selected' : 'bg-carbon-canvas'}`} data-testid={`pdm-mbom-map-row-${line.lineKey}`}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1 basis-56 space-y-1">
-            <p className="font-mono-num text-[#161616] [overflow-wrap:anywhere]">
+            <p className="font-mono-num text-carbon-ink [overflow-wrap:anywhere]">
               #{no} {partText(line)} · {line.quantity} {line.unit}
             </p>
             {line.childBomRevisionId && line.childBomUsage && (
-              <p className="text-[11px] text-[#525252]">
+              <p className="text-[11px] text-carbon-ink-muted">
                 하위 BOM: {line.childBomUsage === 'EBOM' ? '발행된 EBOM 개정 고정' : 'MBOM 개정 고정'}
               </p>
             )}
             {links.length > 0 && (
-              <ul className="text-[#525252] font-mono-num [overflow-wrap:anywhere]" aria-label="연결된 원본 행">
+              <ul className="text-carbon-ink-muted font-mono-num [overflow-wrap:anywhere]" aria-label="연결된 원본 행">
                 {links.map((key) => {
                   const item = sourceByKey.get(key);
                   return <li key={key}>← 원본 {item ? sourceText(item) : key}</li>;
@@ -352,10 +352,10 @@ const LinePanel: React.FC<
   const linked = new Set(links);
 
   return (
-    <div id={id} className="border border-[#0f62fe] bg-white p-3 space-y-3" data-testid="pdm-mbom-map-panel">
+    <div id={id} className="border border-carbon-accent bg-carbon-canvas p-3 space-y-3" data-testid="pdm-mbom-map-panel">
       <div className="flex flex-wrap items-end gap-3">
         <div>
-          <label htmlFor={`${id}-quantity`} className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor={`${id}-quantity`} className="block text-[11px] text-carbon-ink-muted mb-1">
             이 행의 수량 ({line.unit})
           </label>
           <input
@@ -366,7 +366,7 @@ const LinePanel: React.FC<
             onChange={(e) => actions.quantity(line.lineKey, e.target.value)}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? `${id}-quantity-error` : undefined}
-            className="h-8 w-32 bg-white border border-[#8d8d8d] px-2 text-xs font-mono-num"
+            className="h-8 w-32 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs font-mono-num"
             inputMode="decimal"
             autoComplete="off"
           />
@@ -381,12 +381,12 @@ const LinePanel: React.FC<
         </Button>
       </div>
       {error && (
-        <p id={`${id}-quantity-error`} role="alert" className="text-[11px] text-[#da1e28]">
+        <p id={`${id}-quantity-error`} role="alert" className="text-[11px] text-carbon-error">
           {error}
         </p>
       )}
       <div>
-        <label htmlFor={`${id}-search`} className="block text-[11px] text-[#525252] mb-1">
+        <label htmlFor={`${id}-search`} className="block text-[11px] text-carbon-ink-muted mb-1">
           원본 행 찾기 (품번·이름)
         </label>
         <input
@@ -397,18 +397,18 @@ const LinePanel: React.FC<
             setSearch(e.target.value);
             setLimit(OPTION_PAGE);
           }}
-          className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+          className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           autoComplete="off"
         />
       </div>
       <fieldset>
-        <legend className="text-[11px] text-[#525252] mb-1">#{no} 행에 연결할 원본 행 (여러 개 선택 가능)</legend>
-        <div className="max-h-64 overflow-y-auto border border-[#e0e0e0] divide-y divide-[#e0e0e0]">
+        <legend className="text-[11px] text-carbon-ink-muted mb-1">#{no} 행에 연결할 원본 행 (여러 개 선택 가능)</legend>
+        <div className="max-h-64 overflow-y-auto border border-carbon-hairline divide-y divide-carbon-hairline">
           {found.slice(0, limit).map((item) => {
             const key = item.line.lineKey;
             const used = linesBySource.get(key)?.length ?? 0;
             return (
-              <label key={key} className="flex items-start gap-2 p-2 cursor-pointer hover:bg-[#f4f4f4]">
+              <label key={key} className="flex items-start gap-2 p-2 cursor-pointer hover:bg-carbon-hover">
                 <input
                   type="checkbox"
                   className="mt-0.5"
@@ -417,14 +417,14 @@ const LinePanel: React.FC<
                   onChange={(e) => actions.link(line.lineKey, key, e.target.checked)}
                 />
                 <span className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className="font-mono-num text-[#161616]">{sourceText(item)}</span>{' '}
-                  <span className="text-[#525252]">{used === 0 ? '연결 안 됨' : `MBOM 행 ${used}개와 연결됨`}</span>
+                  <span className="font-mono-num text-carbon-ink">{sourceText(item)}</span>{' '}
+                  <span className="text-carbon-ink-muted">{used === 0 ? '연결 안 됨' : `MBOM 행 ${used}개와 연결됨`}</span>
                 </span>
               </label>
             );
           })}
           {found.length === 0 && (
-            <p className="p-2 text-[#525252]">{sources.length === 0 ? '원본에 행이 없습니다.' : '찾는 원본 행이 없습니다.'}</p>
+            <p className="p-2 text-carbon-ink-muted">{sources.length === 0 ? '원본에 행이 없습니다.' : '찾는 원본 행이 없습니다.'}</p>
           )}
         </div>
         {found.length > limit && (

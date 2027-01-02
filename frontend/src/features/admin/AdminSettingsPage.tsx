@@ -127,24 +127,24 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
     'aria-describedby': `${VISIBILITY_ID} ${key}-effect ${key}-hint`,
     value: draft.value ?? '',
     readOnly: mutation.pending,
-    className: 'block min-w-0 border-b border-[#8d8d8d] bg-[#f4f4f4] px-3 py-2 text-sm focus:outline-2 focus:outline-[#0f62fe]',
+    className: 'block min-w-0 border-b border-carbon-hairline-control bg-carbon-surface-1 px-3 py-2 text-sm focus:outline-2 focus:outline-carbon-focus',
   };
 
   return (
     <form onSubmit={save} className="grid items-start gap-3 py-5 lg:grid-cols-[15rem_minmax(0,1fr)]">
       <div>
-        <label htmlFor={key} className="block text-sm font-semibold text-[#161616]">{description}</label>
-        <p className="mt-1 font-mono text-xs text-[#525252]">{key}</p>
+        <label htmlFor={key} className="block text-sm font-semibold text-carbon-ink">{description}</label>
+        <p className="mt-1 font-mono text-xs text-carbon-ink-muted">{key}</p>
       </div>
       <div className="min-w-0 space-y-3">
-        <p id={`${key}-effect`} className="text-sm leading-5 text-[#161616]">{EFFECTS[key]}</p>
+        <p id={`${key}-effect`} className="text-sm leading-5 text-carbon-ink">{EFFECTS[key]}</p>
         {numeric ? (
           <input {...inputProps} type="number" min={10} max={100} step={1} required onChange={(e) => edit(e.target.value)} onBlur={() => draft.edit(canonicalSize)} />
         ) : (
           <textarea {...inputProps} className={`${inputProps.className} w-full resize-y`} rows={2} maxLength={limit} onChange={(e) => edit(e.target.value)} />
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p id={`${key}-hint`} className="text-xs leading-5 text-[#525252]">
+          <p id={`${key}-hint`} className="text-xs leading-5 text-carbon-ink-muted">
             {numeric ? '10~100 사이의 정수' : (
               <>
                 {banner && '빈 값으로 저장하면 공지가 사라집니다. '}
@@ -153,14 +153,14 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
             )}
           </p>
           <div className="ml-auto flex items-center gap-3">
-            {message && <span role="status" className="text-xs text-[#198038]">{message}</span>}
+            {message && <span role="status" className="text-xs text-carbon-success">{message}</span>}
             <Button type="submit" size="sm" aria-label={`${description} 저장`} disabled={!draft.dirty || mutation.pending || stale || !!draft.remote}>
               {mutation.pending ? '저장 중…' : '저장'}
             </Button>
           </div>
         </div>
         {choosing && draft.remote ? (
-          <div ref={conflictRef} role="alert" tabIndex={-1} className="space-y-2 border-l-4 border-[#f1c21b] bg-[#f4f4f4] p-3 text-sm focus:outline-2 focus:outline-[#0f62fe]">
+          <div ref={conflictRef} role="alert" tabIndex={-1} className="space-y-2 border-l-4 border-carbon-warning bg-carbon-surface-1 p-3 text-sm focus:outline-2 focus:outline-carbon-focus">
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">서버에 저장된 값은 “{draft.remote.value || '빈 값'}”입니다.</p>
             <p>내가 입력한 값은 위 입력칸에 그대로 있습니다. 내 변경을 유지해도 저장을 누르기 전에는 반영되지 않습니다.</p>
             <div className="flex flex-wrap gap-2">
@@ -172,7 +172,7 @@ function SettingEditor({ setting, onForbidden, refreshing, reload }: EditorProps
           <>
             <ErrorBanner error={toApiError(mutation.error)} onReload={() => void rereadLatest()} />
             {stale && reread && !refreshing && (
-              <p role="status" className="text-sm text-[#161616]">아직 최신 값을 확인하지 못했습니다. 입력한 값은 그대로 있으니 최신 데이터를 다시 불러오세요.</p>
+              <p role="status" className="text-sm text-carbon-ink">아직 최신 값을 확인하지 못했습니다. 입력한 값은 그대로 있으니 최신 데이터를 다시 불러오세요.</p>
             )}
           </>
         )}
@@ -188,7 +188,7 @@ export const AdminSettingsPage: React.FC<{ onForbidden: () => void }> = ({ onFor
   return (
     <section data-testid="admin-settings-page" className="max-w-5xl space-y-4">
       <h2 className="text-lg font-semibold">시스템 설정</h2>
-      <div role="note" className="flex items-start gap-3 border-l-4 border-[#f1c21b] bg-[#f4f4f4] p-4 text-sm text-[#161616]">
+      <div role="note" className="flex items-start gap-3 border-l-4 border-carbon-warning bg-carbon-surface-1 p-4 text-sm text-carbon-ink">
         <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
         <p id={VISIBILITY_ID} className="min-w-0 leading-5">
           <strong>여기에 저장한 값은 로그인한 모든 사용자가 볼 수 있습니다.</strong>{' '}
@@ -203,7 +203,7 @@ export const AdminSettingsPage: React.FC<{ onForbidden: () => void }> = ({ onFor
         </div>
       )}
       {query.status === 'loading' && <LoadingState label="시스템 설정을 불러오는 중입니다..." />}
-      <div className="divide-y divide-[#e0e0e0] border-y border-[#e0e0e0]">
+      <div className="divide-y divide-carbon-hairline border-y border-carbon-hairline">
         {query.data?.items.map((setting) => (
           <SettingEditor key={setting.key} setting={setting} onForbidden={onForbidden} refreshing={query.status === 'refreshing'} reload={query.reload} />
         ))}

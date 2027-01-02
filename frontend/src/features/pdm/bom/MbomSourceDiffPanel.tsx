@@ -133,11 +133,11 @@ export const MbomSourceDiffPanel: React.FC<{
   const lineByKey = new Map(lines.map((line) => [line.lineKey, line]));
 
   return (
-    <section className="border border-[#e0e0e0] bg-white p-4 space-y-3" aria-label={translate(locale, 'mbomSwitch.compare')} data-testid="pdm-mbom-source-diff-panel">
+    <section className="border border-carbon-hairline bg-carbon-canvas p-4 space-y-3" aria-label={translate(locale, 'mbomSwitch.compare')} data-testid="pdm-mbom-source-diff-panel">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-[#161616]">{translate(locale, 'mbomSwitch.compare')}</h3>
-          <p className="text-[11px] text-[#525252]">
+          <h3 className="text-sm font-semibold text-carbon-ink">{translate(locale, 'mbomSwitch.compare')}</h3>
+          <p className="text-[11px] text-carbon-ink-muted">
             {translate(locale, 'mbomSwitch.intro')}
           </p>
         </div>
@@ -155,7 +155,7 @@ export const MbomSourceDiffPanel: React.FC<{
 
       {(candidates.length > 0 || missingTarget) && (
         <div>
-          <label htmlFor="pdm-mbom-source-diff-target" className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor="pdm-mbom-source-diff-target" className="block text-[11px] text-carbon-ink-muted mb-1">
             {en ? 'Released EBOM revision to compare' : '비교할 EBOM 발행 개정'}
           </label>
           <select
@@ -168,7 +168,7 @@ export const MbomSourceDiffPanel: React.FC<{
               setTarget(e.target.value);
               reset();
             }}
-            className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             <option value="">{en ? 'Latest released revision' : '최신 발행본'}</option>
             {missingTarget && (
@@ -195,7 +195,7 @@ export const MbomSourceDiffPanel: React.FC<{
           diff={reviewable} review={review} version={scopeVersion} lines={lineByKey} />
       )}
       {(automaticFailed || (target && review && history.status === 'error')) && (
-        <div role="alert" className="border-l-4 border-[#da1e28] p-3 text-sm">
+        <div role="alert" className="border-l-4 border-carbon-error p-3 text-sm">
           <p>{translate(locale, automaticFailed ? 'mbomSwitch.automaticFailed' : 'mbomSwitch.historyFailed')}</p>
           <Button variant="tertiary" size="sm" disabled={pending}
             data-testid={automaticFailed ? 'mbom-automatic-retry' : 'mbom-history-retry'}
@@ -213,7 +213,7 @@ export const MbomSourceDiffPanel: React.FC<{
         <LoadingState label="원본 차이를 계산하는 중입니다..." />
       ) : shown ? (
         <div className="space-y-2" data-testid="pdm-mbom-source-diff-result">
-          <p className="text-xs text-[#161616] font-mono-num" data-testid="pdm-mbom-source-diff-versions">
+          <p className="text-xs text-carbon-ink font-mono-num" data-testid="pdm-mbom-source-diff-versions">
             {translate(locale, 'mbomSwitch.pinned')} {label(shown.source)}
             {shown.status !== 'NO_NEW_REVISION' && ` ${uncertain ? '·' : '→'} ${translate(locale, 'mbomSwitch.target')} ${label(shown.target)}`}
           </p>
@@ -226,7 +226,7 @@ export const MbomSourceDiffPanel: React.FC<{
           )}
           {older && (
             <p
-              className="border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] p-2 text-xs text-[#161616]"
+              className="border-l-4 border-l-carbon-warning bg-carbon-surface-1 p-2 text-xs text-carbon-ink"
               data-testid="pdm-mbom-source-diff-older"
             >
               {en
@@ -240,14 +240,14 @@ export const MbomSourceDiffPanel: React.FC<{
             <EmptyState title={translate(locale, 'mbomSwitch.equal')} description={translate(locale, 'mbomSwitch.sameRows')} />
           ) : (
             <div className="space-y-2">
-              <ul ref={listRef} className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]">
+              <ul ref={listRef} className="divide-y divide-carbon-hairline border border-carbon-hairline">
                 {visibleEntries.map((entry) => (
                   <SourceChange key={entry.sourceLineKey} entry={entry} older={uncertain ? null : older} en={en} lineByKey={lineByKey} />
                 ))}
               </ul>
               {remainingCount > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] text-[#525252]" data-testid="pdm-mbom-source-diff-pagination-summary">
+                  <p className="text-[11px] text-carbon-ink-muted" data-testid="pdm-mbom-source-diff-pagination-summary">
                     {visibleEntries.length} / {shown.entries.length}건 표시 중
                   </p>
                   <Button
@@ -284,9 +284,9 @@ const SourceChange: React.FC<{
   const { before, after, lineKeys } = entry;
   if (older === null) {
     return (
-      <li tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 text-xs" data-testid={`pdm-mbom-source-diff-entry-${entry.sourceLineKey}`}>
-        <Side en={en} title={en ? 'Pinned source' : '원본 (고정)'} line={before} background="bg-[#f4f4f4]" />
-        <Side en={en} title={en ? 'Comparison target' : '비교 대상'} line={after} background="bg-white" />
+      <li tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-carbon-focus grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 text-xs" data-testid={`pdm-mbom-source-diff-entry-${entry.sourceLineKey}`}>
+        <Side en={en} title={en ? 'Pinned source' : '원본 (고정)'} line={before} background="bg-carbon-surface-1" />
+        <Side en={en} title={en ? 'Comparison target' : '비교 대상'} line={after} background="bg-carbon-canvas" />
       </li>
     );
   }
@@ -296,7 +296,7 @@ const SourceChange: React.FC<{
   const noteChanged = !!before && !!after && before.note !== after.note;
   const orderChanged = !!before && !!after && before.sortNo !== after.sortNo;
   return (
-    <li tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] p-2.5 space-y-1.5 text-xs" data-testid={`pdm-mbom-source-diff-entry-${entry.sourceLineKey}`}>
+    <li tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-carbon-focus p-2.5 space-y-1.5 text-xs" data-testid={`pdm-mbom-source-diff-entry-${entry.sourceLineKey}`}>
       <div className="flex flex-wrap items-center gap-2">
         {entry.kinds.map((kind) => (
           <StatusBadge
@@ -307,35 +307,35 @@ const SourceChange: React.FC<{
         ))}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <Side en={en} title={en ? 'Pinned source' : '원본 (고정)'} line={before} background="bg-[#f4f4f4]" />
-        <Side en={en} title={en ? 'Comparison target' : older ? '비교 대상 (이전 개정)' : '비교 대상'} line={after} background="bg-white" />
+        <Side en={en} title={en ? 'Pinned source' : '원본 (고정)'} line={before} background="bg-carbon-surface-1" />
+        <Side en={en} title={en ? 'Comparison target' : older ? '비교 대상 (이전 개정)' : '비교 대상'} line={after} background="bg-carbon-canvas" />
       </div>
       {childBomChanged && (
-        <p className="text-[#525252]">
+        <p className="text-carbon-ink-muted">
           {older ? '하위 BOM의 고정 개정이 다릅니다.' : '하위 BOM의 고정 개정이 바뀌었습니다.'}
         </p>
       )}
       {noteChanged && (
-        <p className="text-[#525252] break-all">
+        <p className="text-carbon-ink-muted break-all">
           비고: <Change older={older} before={before.note ?? '없음'} after={after.note ?? '없음'} />
         </p>
       )}
       {orderChanged && (
-        <p className="text-[#525252]">
+        <p className="text-carbon-ink-muted">
           정렬 번호: <Change older={older} before={before.sortNo} after={after.sortNo} />
         </p>
       )}
       {added ? (
-        <p className="text-[#161616]">
+        <p className="text-carbon-ink">
           {older
             ? en ? 'This line exists only in the earlier revision.' : '이전 개정에만 있던 행입니다. 고정한 원본에는 없어 대응도 없습니다.'
             : '대응 없음: 새 원본 행입니다. MBOM에 자동으로 추가하지 않습니다.'}
         </p>
       ) : lineKeys.length === 0 ? (
-        <p className="text-[#161616]">대응된 MBOM 행이 없습니다.</p>
+        <p className="text-carbon-ink">대응된 MBOM 행이 없습니다.</p>
       ) : (
         <div>
-          <p className="text-[#161616]">
+          <p className="text-carbon-ink">
             {older ? '이 원본 행에 대응된 MBOM 행' : removed ? '사라진 원본 행에 대응된 MBOM 행' : '영향받는 MBOM 행'}
           </p>
           <ul className="list-disc pl-5 font-mono-num break-all">
@@ -373,9 +373,9 @@ const Change: React.FC<{ older: boolean; before: React.ReactNode; after: React.R
   );
 
 const Side: React.FC<{ en: boolean; title: string; line: BomLineView | null; background: string }> = ({ en, title, line, background }) => (
-  <div className={`border border-[#e0e0e0] p-2 ${background}`}>
-    <p className="text-[11px] text-[#525252] mb-0.5">{title}</p>
-    {line ? <p className="text-[#161616] font-mono-num break-all">{lineText(line)}</p> : <p className="text-[#525252]">{en ? 'None' : '없음'}</p>}
+  <div className={`border border-carbon-hairline p-2 ${background}`}>
+    <p className="text-[11px] text-carbon-ink-muted mb-0.5">{title}</p>
+    {line ? <p className="text-carbon-ink font-mono-num break-all">{lineText(line)}</p> : <p className="text-carbon-ink-muted">{en ? 'None' : '없음'}</p>}
   </div>
 );
 
@@ -402,11 +402,11 @@ function SwitchReview({ diff, review, version, lines }: {
   return (
     <div className="space-y-2 text-xs break-words">
       <button type="button" ref={trigger} aria-expanded={open} data-testid="mbom-switch-review"
-        className="text-[#0f62fe] underline py-2" onClick={() => open ? close() : setOpen(true)}>
+        className="text-carbon-accent underline py-2" onClick={() => open ? close() : setOpen(true)}>
         {translate(locale, 'mbomSwitch.review')}
       </button>
       {open && (
-        <section className="border-l-4 border-[#0f62fe] bg-[#f4f4f4] p-3 space-y-3"
+        <section className="border-l-4 border-carbon-accent bg-carbon-surface-1 p-3 space-y-3"
           onKeyDown={(event) => { if (event.key === 'Escape') close(); }}>
           <h4 tabIndex={-1} ref={heading} className="font-semibold">{translate(locale, 'mbomSwitch.title')}</h4>
           <div data-testid="mbom-switch-summary">
@@ -416,7 +416,7 @@ function SwitchReview({ diff, review, version, lines }: {
           </div>
           <p>{translate(locale, 'mbomSwitch.policy')}</p>
           {ambiguous && <p className="font-semibold">{translate(locale, 'mbomSwitch.ambiguous')}</p>}
-          <ul className="divide-y divide-[#c6c6c6]">
+          <ul className="divide-y divide-carbon-hairline-medium">
             {diff.entries.map((entry) => (
               <li key={entry.sourceLineKey} className="py-2">
                 <strong>{entry.sourceLineKey}</strong> · {translate(locale,

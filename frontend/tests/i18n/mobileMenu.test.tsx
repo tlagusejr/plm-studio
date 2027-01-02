@@ -8,6 +8,7 @@ import { SessionProvider } from '../../src/context/SessionContext';
 import { UnsavedChangesProvider, useUnsavedGuard } from '../../src/context/UnsavedChangesContext';
 import { I18nProvider } from '../../src/i18n/I18nContext';
 import { AppShell } from '../../src/shell/AppShell';
+import { THEME_STORAGE_KEY } from '../../src/theme/theme';
 import { stubFetch } from '../httpMocks';
 
 const LABELS = {
@@ -22,6 +23,8 @@ beforeEach(() => {
 
 afterEach(() => {
   localStorage.removeItem('plm_studio_locale');
+  localStorage.removeItem(THEME_STORAGE_KEY);
+  delete document.documentElement.dataset.theme;
   vi.unstubAllGlobals();
   document.documentElement.lang = 'ko';
 });
@@ -73,7 +76,8 @@ describe.each(['ko', 'en'] as const)('모바일 메뉴 키보드 조작 (%s)', (
     expect(last).toHaveFocus();
     await user.tab();
     expect(close).toHaveFocus();
-    const count = within(drawer).getAllByRole('link').length + 1;
+    // 링크와 닫기 버튼, 다크 모드 스위치
+    const count = within(drawer).getAllByRole('link').length + 2;
     for (let i = 0; i < count; i += 1) {
       await user.tab();
       expect(drawer).toContainElement(document.activeElement as HTMLElement);
@@ -86,6 +90,23 @@ describe.each(['ko', 'en'] as const)('모바일 메뉴 키보드 조작 (%s)', (
     }
     expect(screen.getByText('본문 버튼').closest('[inert]')).not.toBeNull();
     expect(document.documentElement.lang).toBe(locale);
+  });
+
+  it('닫기 버튼 다음의 스위치로 테마를 바꿔도 메뉴와 초점을 유지하고, 가려진 머리글 스위치는 조작할 수 없다', async () => {
+    const { user, drawer } = await openMenu(locale);
+    const name = locale === 'ko' ? '다크 모드' : 'Dark mode';
+    const toggle = within(drawer).getByRole('switch', { name });
+    await user.tab();
+    expect(toggle).toHaveFocus();
+    await user.keyboard(' ');
+    expect(toggle).toBeChecked();
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(toggle).toHaveFocus();
+    expect(screen.getByTestId('mobile-nav-drawer')).toBe(drawer);
+    const others = screen.getAllByTestId('theme-toggle').filter((el) => el !== toggle);
+    expect(others).toHaveLength(1);
+    expect(others[0].closest('[inert]')).not.toBeNull();
   });
 
   it('초점이 메뉴 밖으로 빠져도 Tab을 누르면 메뉴로 돌아온다', async () => {

@@ -29,21 +29,21 @@ export const BomDiffPanel: React.FC<{
   });
 
   return (
-    <section className="border border-[#e0e0e0] bg-white p-4 space-y-3" aria-label="BOM 개정 비교" data-testid="pdm-bom-diff-panel">
+    <section className="border border-carbon-hairline bg-carbon-canvas p-4 space-y-3" aria-label="BOM 개정 비교" data-testid="pdm-bom-diff-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-[#161616]">개정 비교 (diff)</h3>
-          <p className="text-[11px] text-[#525252]">lineKey로 대응시킨 추가·삭제·수량·개정·속성 변경을 보여줍니다.</p>
+          <h3 className="text-sm font-semibold text-carbon-ink">개정 비교 (diff)</h3>
+          <p className="text-[11px] text-carbon-ink-muted">lineKey로 대응시킨 추가·삭제·수량·개정·속성 변경을 보여줍니다.</p>
         </div>
       </div>
       {revisions.length < 2 ? (
-        <p className="text-xs text-[#525252]" data-testid="pdm-bom-diff-empty">
+        <p className="text-xs text-carbon-ink-muted" data-testid="pdm-bom-diff-empty">
           비교할 개정이 두 개 이상 있어야 합니다. 새 반복을 만들어 라인을 바꾼 뒤 비교하세요.
         </p>
       ) : (
         <div className="flex flex-wrap items-end gap-2">
           <div>
-            <label htmlFor="pdm-bom-diff-from" className="block text-[11px] text-[#525252] mb-1">
+            <label htmlFor="pdm-bom-diff-from" className="block text-[11px] text-carbon-ink-muted mb-1">
               이전 개정
             </label>
             <select
@@ -54,13 +54,13 @@ export const BomDiffPanel: React.FC<{
                 setDiffFrom(e.target.value);
                 setDiffValidation(null);
               }}
-              className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+              className="h-8 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
             >
               <BomRevisionOptions revisions={revisions} />
             </select>
           </div>
           <div>
-            <label htmlFor="pdm-bom-diff-to" className="block text-[11px] text-[#525252] mb-1">
+            <label htmlFor="pdm-bom-diff-to" className="block text-[11px] text-carbon-ink-muted mb-1">
               이후 개정
             </label>
             <select
@@ -71,7 +71,7 @@ export const BomDiffPanel: React.FC<{
                 setDiffTo(e.target.value);
                 setDiffValidation(null);
               }}
-              className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+              className="h-8 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
             >
               <BomRevisionOptions revisions={revisions} />
             </select>
@@ -99,7 +99,7 @@ export const BomDiffPanel: React.FC<{
         </div>
       )}
       {diffValidation && (
-        <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-bom-diff-validation">
+        <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-bom-diff-validation">
           {diffValidation}
         </p>
       )}
@@ -112,18 +112,18 @@ export const BomDiffPanel: React.FC<{
             diffQuery.data.item.entries.length === 0 ? (
               <EmptyState title="변경된 라인이 없습니다." description="두 개정의 라인이 lineKey 기준으로 동일합니다." />
             ) : (
-              <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]">
+              <ul className="divide-y divide-carbon-hairline border border-carbon-hairline">
                 {diffQuery.data.item.entries.map((entry, index) => (
                   <li key={`${entry.lineKey}:${index}`} className="p-2.5 space-y-1 text-xs" data-testid={`pdm-bom-diff-entry-${entry.lineKey}-${index}`}>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono-num text-[11px] text-[#525252]">{entry.lineKey}</span>
+                      <span className="font-mono-num text-[11px] text-carbon-ink-muted">{entry.lineKey}</span>
                       {entry.kinds.map((kind) => (
                         <StatusBadge key={kind} tone={kind === 'ADDED' ? 'success' : kind === 'REMOVED' ? 'error' : 'warning'} label={BOM_DIFF_KIND_LABELS[kind]} />
                       ))}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <DiffSide title="이전" line={entry.before} background="bg-[#f4f4f4]" />
-                      <DiffSide title="이후" line={entry.after} background="bg-white" />
+                      <DiffSide title="이전" line={entry.before} background="bg-carbon-surface-1" />
+                      <DiffSide title="이후" line={entry.after} background="bg-carbon-canvas" />
                     </div>
                   </li>
                 ))}
@@ -137,14 +137,14 @@ export const BomDiffPanel: React.FC<{
 };
 
 const DiffSide: React.FC<{ title: string; line: BomLineView | null; background: string }> = ({ title, line, background }) => (
-  <div className={`border border-[#e0e0e0] p-2 ${background}`}>
-    <p className="text-[11px] text-[#525252] mb-0.5">{title}</p>
+  <div className={`border border-carbon-hairline p-2 ${background}`}>
+    <p className="text-[11px] text-carbon-ink-muted mb-0.5">{title}</p>
     {line ? (
-      <p className="text-[#161616] font-mono-num break-all">
+      <p className="text-carbon-ink font-mono-num break-all">
         {line.childPartNumber} {line.childPartName} · {line.quantity} {line.unit} · {formatPdmRevisionLabel(line.childPartRevisionLabel, line.childPartIteration)}
       </p>
     ) : (
-      <p className="text-[#525252]">없음</p>
+      <p className="text-carbon-ink-muted">없음</p>
     )}
   </div>
 );

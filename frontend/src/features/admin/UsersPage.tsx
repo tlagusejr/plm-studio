@@ -271,9 +271,9 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
 
   return (
     <div className="space-y-4" data-testid="admin-users-page">
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-[#f4f4f4] border border-[#e0e0e0] p-3">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-carbon-surface-1 border border-carbon-hairline p-3">
         <div className="relative sm:flex-1">
-          <Search className="w-4 h-4 text-[#525252] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+          <Search className="w-4 h-4 text-carbon-ink-muted absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
           <label htmlFor="admin-user-search" className="sr-only">
             이름이나 login 검색
           </label>
@@ -284,7 +284,7 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="이름이나 login 검색..."
-            className="w-full bg-white border border-[#e0e0e0] pl-9 pr-3 py-2 text-sm text-[#161616]"
+            className="w-full bg-carbon-canvas border border-carbon-hairline pl-9 pr-3 py-2 text-sm text-carbon-ink"
           />
         </div>
         <div className="flex items-center gap-1" role="group" aria-label="상태 필터">
@@ -296,8 +296,8 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
               onClick={() => setStatusFilter(value)}
               className={`flex-1 sm:flex-none px-3 py-2 text-xs border ${
                 statusFilter === value
-                  ? 'bg-[#161616] text-white border-[#161616]'
-                  : 'bg-white text-[#161616] border-[#e0e0e0] hover:bg-[#e8e8e8]'
+                  ? 'bg-carbon-secondary text-carbon-on-fill border-carbon-secondary'
+                  : 'bg-carbon-canvas text-carbon-ink border-carbon-hairline hover:bg-carbon-hover-strong'
               }`}
             >
               {label}
@@ -320,7 +320,7 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
 
       <div ref={noticeRef} tabIndex={-1} role="status" data-testid="admin-user-notice">
         {notice && (
-          <p className="border border-[#198038] border-l-4 bg-white p-3 text-sm leading-6 text-[#161616] [overflow-wrap:anywhere]">{notice}</p>
+          <p className="border border-carbon-success border-l-4 bg-carbon-canvas p-3 text-sm leading-6 text-carbon-ink [overflow-wrap:anywhere]">{notice}</p>
         )}
       </div>
 
@@ -348,10 +348,10 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
         visible.length === 0 ? (
           <EmptyState title="조건에 맞는 사용자가 없습니다." description="검색어나 상태 선택을 바꿔 보세요." />
         ) : (
-          <TableScroll label="사용자 표" className="border border-[#e0e0e0] bg-white">
+          <TableScroll label="사용자 표" className="border border-carbon-hairline bg-carbon-canvas">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+                <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted">
                   <th className="py-2.5 px-4 font-semibold">이름</th>
                   <th className="py-2.5 px-4 font-semibold">역할</th>
                   <th className="py-2.5 px-4 font-semibold">상태</th>
@@ -360,13 +360,13 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
               </thead>
               <tbody>
                 {visible.map((u) => (
-                  <tr key={u.id} className="border-b border-[#e0e0e0] hover:bg-[#f4f4f4]" data-testid={`admin-user-row-${u.login}`}>
+                  <tr key={u.id} className="border-b border-carbon-hairline hover:bg-carbon-hover" data-testid={`admin-user-row-${u.login}`}>
                     <td className="cell-name py-3 px-4">
-                      <div className="font-medium text-[#161616]">
+                      <div className="font-medium text-carbon-ink">
                         {u.displayName}
-                        {u.id === me.id && <span className="ml-2 text-[11px] text-[#0f62fe] border border-[#0f62fe] px-1">나</span>}
+                        {u.id === me.id && <span className="ml-2 text-[11px] text-carbon-accent border border-carbon-accent px-1">나</span>}
                       </div>
-                      <div className="font-mono-num text-xs text-[#525252]">{u.login}</div>
+                      <div className="font-mono-num text-xs text-carbon-ink-muted">{u.login}</div>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">{SYSTEM_ROLE_LABELS[u.systemRole]}</td>
                     <td className="py-3 px-4">
@@ -447,7 +447,7 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
           <form onSubmit={(e) => void submitResetPassword(e)} className="space-y-4" noValidate>
             <ErrorBanner error={resetError} onDismiss={() => setResetError(null)} />
             <div>
-              <label htmlFor="admin-reset-password-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="admin-reset-password-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 새 비밀번호 *
               </label>
               <input
@@ -461,12 +461,12 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
                 aria-describedby="admin-reset-password-help"
                 className="carbon-input"
               />
-              <p id="admin-reset-password-help" className="mt-2 text-xs leading-5 text-[#525252]">
+              <p id="admin-reset-password-help" className="mt-2 text-xs leading-5 text-carbon-ink-muted">
                 {PASSWORD_POLICY_HELP}로 설정하세요. 다음 로그인 때 본인이 비밀번호를 변경하도록 안내합니다.{demoHint}
               </p>
             </div>
             <div>
-              <label htmlFor="admin-reset-password-confirm" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="admin-reset-password-confirm" className="block text-xs font-semibold text-carbon-ink mb-1">
                 새 비밀번호 확인 *
               </label>
               <input
@@ -481,7 +481,7 @@ export const UsersPage: React.FC<{ me: User; onForbidden: () => void }> = ({ me,
                 className="carbon-input"
               />
             </div>
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-carbon-hairline">
               <Button variant="tertiary" size="sm" onClick={closeResetPassword} disabled={reset.pending}>
                 취소
               </Button>

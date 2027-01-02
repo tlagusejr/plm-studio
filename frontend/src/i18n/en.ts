@@ -45,6 +45,7 @@ export const enMessages: Record<MessageKey, string> = {
   'lang.groupLabel': 'Language',
   'lang.koLabel': 'Korean',
   'lang.enLabel': 'English',
+  'theme.dark': 'Dark mode',
 
   // Navigation & Sidebar
   'nav.mainMenu': 'Main navigation',

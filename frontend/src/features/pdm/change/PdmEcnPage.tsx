@@ -94,9 +94,9 @@ const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scop
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="ECN 목록">
-        <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#161616]">ECN 목록</h2>
+      <section className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0" aria-label="ECN 목록">
+        <div className="p-3 border-b border-carbon-hairline bg-carbon-surface-1 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-carbon-ink">ECN 목록</h2>
           <Button variant="tertiary" size="sm" data-testid="pdm-ecn-refresh-btn" onClick={() => void listQuery.reload()}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
@@ -115,7 +115,7 @@ const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scop
             />
           </div>
         ) : (
-          <ul className="divide-y divide-[#e0e0e0]" data-testid="pdm-ecn-list">
+          <ul className="divide-y divide-carbon-hairline" data-testid="pdm-ecn-list">
             {ecns.map((ecn) => {
               const selected = ecn.id === ecnParam;
               return (
@@ -126,15 +126,15 @@ const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scop
                     aria-current={selected ? 'true' : undefined}
                     onClick={() => selectEcn(ecn.id)}
                     className={`w-full text-left p-3 space-y-1 transition-colors ${
-                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                      selected ? 'bg-carbon-selected border-l-4 border-l-carbon-accent' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{ecn.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{ecn.number}</span>
                       <StatusBadge tone="success" label="발행됨" />
                     </div>
-                    <p className="text-xs text-[#161616]">{ecn.title}</p>
-                    <p className="text-[11px] text-[#525252]">
+                    <p className="text-xs text-carbon-ink">{ecn.title}</p>
+                    <p className="text-[11px] text-carbon-ink-muted">
                       ECO <span className="font-mono-num">{ecn.ecoNumber}</span> · 대상 {ecn.items.length}건
                     </p>
                   </button>
@@ -145,7 +145,7 @@ const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scop
         )}
       </section>
 
-      <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="ECN 상세">
+      <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="ECN 상세">
         {ecnParam ? (
           <EcnDetail
             historyEnabled={scopeReady && listQuery.status === 'ready'}
@@ -184,14 +184,14 @@ const EcnDetail: React.FC<{
         <LoadingState label="ECN 상세를 불러오는 중입니다..." />
       ) : ecn ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{ecn.number}</span>
+                <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{ecn.number}</span>
                 <StatusBadge tone="success" label="발행됨 · 변경 불가" />
               </div>
-              <h2 className="text-lg font-semibold text-[#161616] mt-1">{ecn.title}</h2>
-              <p className="text-xs text-[#525252] mt-1">
+              <h2 className="text-lg font-semibold text-carbon-ink mt-1">{ecn.title}</h2>
+              <p className="text-xs text-carbon-ink-muted mt-1">
                 ECO <span className="font-mono-num">{ecn.ecoNumber}</span> · 발행자 {userDisplayName(ecn.issuedBy)} · 발행 시각{' '}
                 <span className="font-mono-num">{formatUtcDateTime(ecn.issuedAt)}</span>
               </p>
@@ -203,7 +203,7 @@ const EcnDetail: React.FC<{
               </Button>
               <Link
                 to={ecoUrl(scope.id, ecn.ecoId)}
-                className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                className="text-xs text-carbon-accent hover:underline inline-flex items-center gap-1"
                 data-testid="pdm-ecn-eco-link"
               >
                 ECO 열기
@@ -211,10 +211,10 @@ const EcnDetail: React.FC<{
               </Link>
             </div>
           </div>
-          <TableScroll label="ECN 대상 표" className="border border-[#e0e0e0]" data-testid="pdm-ecn-items">
+          <TableScroll label="ECN 대상 표" className="border border-carbon-hairline" data-testid="pdm-ecn-items">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+                <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-carbon-ink-muted">
                   <th className="py-2 px-3 font-semibold">유형</th>
                   <th className="py-2 px-3 font-semibold">번호</th>
                   <th className="py-2 px-3 font-semibold">이름</th>
@@ -224,7 +224,7 @@ const EcnDetail: React.FC<{
               </thead>
               <tbody>
                 {ecn.items.map((entry) => (
-                  <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
+                  <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-carbon-hairline">
                     <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
                     <td className="cell-number py-2 px-3 font-mono-num">{entry.number}</td>
                     <td className="cell-name py-2 px-3">{entry.name}</td>
@@ -241,7 +241,7 @@ const EcnDetail: React.FC<{
               </tbody>
             </table>
           </TableScroll>
-          <p className="text-[11px] text-[#525252]">
+          <p className="text-[11px] text-carbon-ink-muted">
             ECN은 ECO당 한 건만 생성되며 발행된 개정과 ECN 내용은 이후 바뀌지 않습니다.
           </p>
           {historyEnabled && detailQuery.status === 'ready' && ecn.items.some((item) => item.usage === 'MBOM') && (

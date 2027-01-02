@@ -28,8 +28,8 @@ const FIELD_LABELS: Record<Exclude<PdmImportField, 'number' | 'parentNumber' | '
 };
 
 /** 표 안에서만 세로로 움직인다. 행이 많아도 확인 선택과 반영 버튼이 가까이 남는다. */
-const TABLE_CLASS = 'max-h-72 overflow-y-auto border border-[#e0e0e0]';
-const HEAD_CLASS = 'sticky top-0 z-10 bg-[#e0e0e0] text-left text-[#161616]';
+const TABLE_CLASS = 'max-h-72 overflow-y-auto border border-carbon-hairline';
+const HEAD_CLASS = 'sticky top-0 z-10 bg-carbon-surface-2 text-left text-carbon-ink';
 
 /** 서버로 보낸 반영 한 번. 저장된다면 반드시 [base] 바로 다음 버전이 된다. */
 interface SentImport {
@@ -272,9 +272,9 @@ export const PdmBulkImportModal: React.FC<{
       maxWidthClass="max-w-4xl"
       testId="pdm-import-modal"
     >
-      <ul className="list-disc pl-5 text-xs text-[#525252] space-y-1">
+      <ul className="list-disc pl-5 text-xs text-carbon-ink-muted space-y-1">
         <li>
-          <strong className="text-[#161616]">파일에 없는 항목은 바뀌지 않습니다.</strong> 품목과 EBOM만 등록·변경하며 삭제하지 않습니다.
+          <strong className="text-carbon-ink">파일에 없는 항목은 바뀌지 않습니다.</strong> 품목과 EBOM만 등록·변경하며 삭제하지 않습니다.
         </li>
         <li>두 시트의 데이터는 합계 2,000행까지입니다. 오류가 하나라도 있으면 아무것도 저장하지 않습니다.</li>
       </ul>
@@ -327,11 +327,11 @@ export const PdmBulkImportModal: React.FC<{
               {previewRequest.pending ? '확인하는 중...' : preview || commitError ? '다시 미리보기' : '미리보기'}
             </Button>
           </div>
-          <p className="text-xs text-[#161616] [overflow-wrap:anywhere]" data-testid="pdm-import-file-name" aria-live="polite">
+          <p className="text-xs text-carbon-ink [overflow-wrap:anywhere]" data-testid="pdm-import-file-name" aria-live="polite">
             {file ? `선택한 파일: ${file.name} (${formatFileSize(file.size)})` : '선택한 파일이 없습니다.'}
           </p>
           {(fileError ?? templateError) && (
-            <p role="alert" className="text-xs text-[#da1e28]">
+            <p role="alert" className="text-xs text-carbon-error">
               {fileError ?? templateError}
             </p>
           )}
@@ -345,16 +345,16 @@ export const PdmBulkImportModal: React.FC<{
           <div
             role="alert"
             data-testid="pdm-import-stale"
-            className="border border-[#161616] border-l-4 border-l-[#da1e28] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1"
+            className="border border-carbon-hairline-strong border-l-4 border-l-carbon-error bg-carbon-surface-1 p-3 text-xs text-carbon-ink space-y-1"
           >
-            <p className="font-semibold text-[#da1e28]">반영하지 않았습니다. 미리보기 뒤에 이 범위가 바뀌었습니다.</p>
+            <p className="font-semibold text-carbon-error">반영하지 않았습니다. 미리보기 뒤에 이 범위가 바뀌었습니다.</p>
             <p>고른 파일은 그대로 있습니다. 다시 미리보기해서 최신 값과 비교한 뒤 반영하세요.</p>
           </div>
         ) : (
           commitError && (
             <>
               <ErrorBanner error={commitError} />
-              <p className="text-xs text-[#161616]" data-testid="pdm-import-retry-note">
+              <p className="text-xs text-carbon-ink" data-testid="pdm-import-retry-note">
                 {!isRejected(commitError)
                   ? '저장됐는지 확인하지 못했습니다. 다시 미리보기하면 이미 저장된 행은 변경 없음으로 나옵니다. 이 파일이 바꾸는 EBOM은 최신 내용을 다시 조회한 뒤 편집할 수 있습니다. 창을 닫아도 고른 파일은 유지됩니다.'
                   : '저장하지 않았습니다. 고른 파일은 그대로 있으니 다시 미리보기하세요.'}
@@ -363,12 +363,12 @@ export const PdmBulkImportModal: React.FC<{
           )
         )}
         {connectionLost && (
-          <p className="text-xs text-[#525252]">파일을 고른 뒤 엑셀에서 고쳐 저장했다면 파일을 다시 선택하세요.</p>
+          <p className="text-xs text-carbon-ink-muted">파일을 고른 뒤 엑셀에서 고쳐 저장했다면 파일을 다시 선택하세요.</p>
         )}
 
         {result ? (
-          <div role="status" className="border border-[#198038] border-l-4 p-3 space-y-2" data-testid="pdm-import-result">
-            <p className="text-sm font-semibold text-[#198038]">반영했습니다.</p>
+          <div role="status" className="border border-carbon-success border-l-4 p-3 space-y-2" data-testid="pdm-import-result">
+            <p className="text-sm font-semibold text-carbon-success">반영했습니다.</p>
             <SummaryTable summary={result.summary} />
           </div>
         ) : (
@@ -379,13 +379,13 @@ export const PdmBulkImportModal: React.FC<{
       </div>
 
       {!result && blockedRoot && (
-        <p role="alert" data-testid="pdm-import-draft" className="border-l-4 border-[#f1c21b] bg-[#fff8e1] p-3 text-sm [overflow-wrap:anywhere]">
+        <p role="alert" data-testid="pdm-import-draft" className="border-l-4 border-carbon-warning bg-carbon-warning-surface p-3 text-sm [overflow-wrap:anywhere]">
           {blockedRoot} BOM의 편집 내용과 겹쳐 반영할 수 없습니다. 창을 닫고 초안을 저장하거나 직접 버리세요.
           저장·조회가 끝나면 이 창을 다시 열고 미리보기하세요. 선택한 파일은 유지됩니다.
         </p>
       )}
       {!result && preview?.valid && updates.length > 0 && (
-        <label className="flex items-start gap-2 text-sm text-[#161616]">
+        <label className="flex items-start gap-2 text-sm text-carbon-ink">
           <input
             type="checkbox"
             className="mt-1"
@@ -400,7 +400,7 @@ export const PdmBulkImportModal: React.FC<{
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         {commitRequest.pending && (
-          <p role="status" className="text-xs text-[#525252]">
+          <p role="status" className="text-xs text-carbon-ink-muted">
             반영하는 중에는 창을 닫을 수 없습니다.
           </p>
         )}
@@ -426,7 +426,7 @@ const PreviewDetails: React.FC<{
   <div className="space-y-4" data-testid="pdm-import-preview">
     {preview.errors.length > 0 && (
       <section className="space-y-2" aria-label="오류">
-        <p role="alert" className="text-sm font-semibold text-[#da1e28]">
+        <p role="alert" className="text-sm font-semibold text-carbon-error">
           오류 {preview.errors.length.toLocaleString('ko-KR')}건 — 엑셀에서 고친 뒤 파일을 다시 선택하세요.
         </p>
         <TableScroll label="행별 오류" className={TABLE_CLASS} data-testid="pdm-import-errors">
@@ -438,7 +438,7 @@ const PreviewDetails: React.FC<{
                 <th scope="col" className="p-2">내용</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#e0e0e0]">
+            <tbody className="divide-y divide-carbon-hairline">
               {preview.errors.map((error, index) => (
                 <tr key={index}>
                   <td className="p-2 whitespace-nowrap align-top">{`${error.sheet} ${error.row}행`}</td>
@@ -453,16 +453,16 @@ const PreviewDetails: React.FC<{
     )}
 
     <SummaryTable summary={preview.summary} />
-    {preview.errors.length > 0 && <p className="text-xs text-[#525252]">오류가 있는 행은 위 건수와 아래 표에서 뺐습니다.</p>}
+    {preview.errors.length > 0 && <p className="text-xs text-carbon-ink-muted">오류가 있는 행은 위 건수와 아래 표에서 뺐습니다.</p>}
     {nothingToSave && (
-      <p role="status" className="text-sm text-[#161616]" data-testid="pdm-import-nothing">
+      <p role="status" className="text-sm text-carbon-ink" data-testid="pdm-import-nothing">
         새로 등록하거나 바꿀 내용이 없습니다.
       </p>
     )}
 
     {updates.length > 0 && (
       <section className="space-y-2">
-        <h3 className="text-sm font-semibold text-[#161616]">변경 {updates.length.toLocaleString('ko-KR')}건</h3>
+        <h3 className="text-sm font-semibold text-carbon-ink">변경 {updates.length.toLocaleString('ko-KR')}건</h3>
         <TableScroll label="변경되는 기존 자료" className={TABLE_CLASS} data-testid="pdm-import-updates">
           <table className="w-full text-xs max-sm:block">
             <thead className={`${HEAD_CLASS} max-sm:sr-only`}>
@@ -473,14 +473,14 @@ const PreviewDetails: React.FC<{
                 <th scope="col" className="p-2">변경 후</th>
               </tr>
             </thead>
-            <tbody className="max-sm:block divide-y divide-[#e0e0e0]">
+            <tbody className="max-sm:block divide-y divide-carbon-hairline">
               {updates.map((row) => (
                 <tr className="max-sm:grid max-sm:grid-cols-2" key={`${row.sheet}:${row.row}`}>
                   <RowPosition row={row} />
-                  <td className="p-2 align-top sm:min-w-[9rem] [overflow-wrap:anywhere] max-sm:before:block max-sm:before:font-normal max-sm:before:text-[#525252] max-sm:before:content-[attr(data-label)]" data-label="변경 전">
+                  <td className="p-2 align-top sm:min-w-[9rem] [overflow-wrap:anywhere] max-sm:before:block max-sm:before:font-normal max-sm:before:text-carbon-ink-muted max-sm:before:content-[attr(data-label)]" data-label="변경 전">
                     <Values values={row.before ?? {}} />
                   </td>
-                  <td className="p-2 align-top sm:min-w-[9rem] [overflow-wrap:anywhere] font-semibold max-sm:before:block max-sm:before:font-normal max-sm:before:text-[#525252] max-sm:before:content-[attr(data-label)]" data-label="변경 후">
+                  <td className="p-2 align-top sm:min-w-[9rem] [overflow-wrap:anywhere] font-semibold max-sm:before:block max-sm:before:font-normal max-sm:before:text-carbon-ink-muted max-sm:before:content-[attr(data-label)]" data-label="변경 후">
                     <Values values={row.after} />
                   </td>
                 </tr>
@@ -493,9 +493,9 @@ const PreviewDetails: React.FC<{
 
     {additions.length > 0 && (
       <section className="space-y-2">
-        <h3 className="text-sm font-semibold text-[#161616]">신규 {additions.length.toLocaleString('ko-KR')}건</h3>
+        <h3 className="text-sm font-semibold text-carbon-ink">신규 {additions.length.toLocaleString('ko-KR')}건</h3>
         {additions.some((row) => row.sheet === 'BOM') && (
-          <p className="text-xs text-[#525252]" data-testid="pdm-import-child-bom-note">
+          <p className="text-xs text-carbon-ink-muted" data-testid="pdm-import-child-bom-note">
             새 BOM 라인에는 자품목의 EBOM이 자품목의 최신 개정을 루트로 쓸 때만 하위 BOM이 연결됩니다. 이전 개정이 루트이면 하위 BOM
             없이 등록됩니다. 연결 여부는 이 표에 나오지 않으니 반영한 뒤 BOM 화면에서 확인하세요.
           </p>
@@ -509,7 +509,7 @@ const PreviewDetails: React.FC<{
                 <th scope="col" className="p-2">내용</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#e0e0e0]">
+            <tbody className="divide-y divide-carbon-hairline">
               {additions.map((row) => (
                 <tr key={`${row.sheet}:${row.row}`}>
                   <RowPosition row={row} />
@@ -540,16 +540,16 @@ const Values: React.FC<{ values: PdmImportValues; skipEmpty?: boolean }> = ({ va
       .filter((field) => field in values && !(skipEmpty && !values[field]))
       .map((field) => (
         <span key={field} className="block">
-          <span className="text-[#525252] font-normal">{FIELD_LABELS[field]}</span> {values[field] || '(없음)'}
+          <span className="text-carbon-ink-muted font-normal">{FIELD_LABELS[field]}</span> {values[field] || '(없음)'}
         </span>
       ))}
   </>
 );
 
 const SummaryTable: React.FC<{ summary: PdmImportSummary }> = ({ summary }) => (
-  <table className="w-full max-w-md text-xs border border-[#e0e0e0]" data-testid="pdm-import-summary">
+  <table className="w-full max-w-md text-xs border border-carbon-hairline" data-testid="pdm-import-summary">
     <caption className="sr-only">종류별 건수</caption>
-    <thead className="bg-[#f4f4f4] text-[#161616]">
+    <thead className="bg-carbon-surface-1 text-carbon-ink">
       <tr>
         <th scope="col" className="p-2 text-left">구분</th>
         <th scope="col" className="p-2 text-right">신규</th>
@@ -557,7 +557,7 @@ const SummaryTable: React.FC<{ summary: PdmImportSummary }> = ({ summary }) => (
         <th scope="col" className="p-2 text-right">변경 없음</th>
       </tr>
     </thead>
-    <tbody className="divide-y divide-[#e0e0e0]">
+    <tbody className="divide-y divide-carbon-hairline">
       {(
         [
           ['품목', summary.parts],

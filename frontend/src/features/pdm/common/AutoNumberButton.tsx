@@ -70,15 +70,15 @@ export const AutoNumberButton: React.FC<{
         >
           {translate(locale, request.pending ? 'numbering.auto.pending' : 'numbering.auto.button')}
         </Button>
-        <p id={helpId} className="min-w-0 flex-1 basis-48 text-[11px] text-[#525252]">
+        <p id={helpId} className="min-w-0 flex-1 basis-48 text-[11px] text-carbon-ink-muted">
           {translate(locale, 'numbering.auto.help')}
         </p>
       </div>
-      <p role="status" data-testid={`${testId}-status`} className="text-xs text-[#161616] [overflow-wrap:anywhere] empty:hidden">
+      <p role="status" data-testid={`${testId}-status`} className="text-xs text-carbon-ink [overflow-wrap:anywhere] empty:hidden">
         {issued && translate(locale, issued.kept ? 'numbering.auto.kept' : 'numbering.auto.filled', { number: issued.number })}
       </p>
       {error !== null && (
-        <p role="alert" data-testid={`${testId}-error`} className="text-xs text-[#da1e28] [overflow-wrap:anywhere]">
+        <p role="alert" data-testid={`${testId}-error`} className="text-xs text-carbon-error [overflow-wrap:anywhere]">
           {translate(locale, failureKey(error))}
           {error instanceof ApiError && error.traceId && failureKey(error) === 'numbering.auto.failed' && (
             <span className="ml-1 font-mono-num">traceId: {error.traceId}</span>

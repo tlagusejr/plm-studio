@@ -3,6 +3,7 @@ import { Lock } from 'lucide-react';
 import { ApiError, toApiError } from '../../api/client';
 import { Button, ErrorBanner } from '../../components/CarbonUI';
 import { LanguageToggle } from '../../components/LanguageToggle';
+import { ThemeToggle } from '../../components/ThemeToggle';
 import { useSession } from '../../context/SessionContext';
 import { authMessageLang, localizedAuthError, useI18n, type MessageKey } from '../../i18n/I18nContext';
 import { koMessages } from '../../i18n/ko';
@@ -45,20 +46,21 @@ export const LoginPage: React.FC = () => {
   return (
     <div
       data-testid="login-page"
-      className="min-h-screen flex flex-col items-center justify-center bg-[#f4f4f4] px-4 py-8 text-[#161616]"
+      className="min-h-screen flex flex-col items-center justify-center bg-carbon-surface-1 px-4 py-8 text-carbon-ink"
     >
-      <div className="w-full max-w-md bg-white border border-[#161616]">
-        <div className="bg-[#161616] text-white px-6 py-5 flex items-center justify-between gap-3">
+      <div className="w-full max-w-md bg-carbon-canvas border border-carbon-hairline-strong">
+        <div className="bg-carbon-inverse text-carbon-on-fill px-6 py-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-3 h-3 bg-[#0f62fe] inline-block shrink-0" aria-hidden="true" />
+            <span className="w-3 h-3 bg-carbon-accent inline-block shrink-0" aria-hidden="true" />
             <div className="min-w-0">
               <h1 className="text-base font-semibold tracking-tight">PLM Studio</h1>
-              <p className="text-xs text-[#c6c6c6] mt-0.5">{t('login.subtitle')}</p>
+              <p className="text-xs text-carbon-inverse-muted mt-0.5">{t('login.subtitle')}</p>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <LanguageToggle tone="dark" />
-            <Lock className="w-4 h-4 text-[#c6c6c6] shrink-0" aria-hidden="true" />
+            <ThemeToggle tone="dark" />
+            <Lock className="w-4 h-4 text-carbon-inverse-muted shrink-0" aria-hidden="true" />
           </div>
         </div>
 
@@ -67,7 +69,7 @@ export const LoginPage: React.FC = () => {
             <div
               role="status"
               data-testid="auth-expired-notice"
-              className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3.5 py-2.5 text-xs text-[#161616]"
+              className="border border-carbon-hairline-strong border-l-4 border-l-carbon-warning bg-carbon-surface-1 px-3.5 py-2.5 text-xs text-carbon-ink"
             >
               {resolvedAuthNotice}
             </div>
@@ -80,7 +82,7 @@ export const LoginPage: React.FC = () => {
           />
 
           <div className="space-y-1.5">
-            <label htmlFor="login-username" className="block text-xs font-semibold text-[#161616]">
+            <label htmlFor="login-username" className="block text-xs font-semibold text-carbon-ink">
               {t('login.usernameLabel')}
             </label>
             <input
@@ -95,12 +97,12 @@ export const LoginPage: React.FC = () => {
               value={login}
               onChange={(e) => setLogin(e.target.value)}
               placeholder={t('login.usernamePlaceholder')}
-              className="w-full h-10 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-sm text-[#161616] focus:outline-none focus:ring-2 focus:ring-[#0f62fe]"
+              className="w-full h-10 bg-carbon-surface-1 border-b border-carbon-hairline-control px-3 text-sm text-carbon-ink focus:outline-none focus:ring-2 focus:ring-carbon-focus"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="login-password" className="block text-xs font-semibold text-[#161616]">
+            <label htmlFor="login-password" className="block text-xs font-semibold text-carbon-ink">
               {t('login.passwordLabel')}
             </label>
             <input
@@ -114,7 +116,7 @@ export const LoginPage: React.FC = () => {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t('login.passwordPlaceholder')}
-              className="w-full h-10 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-sm text-[#161616] focus:outline-none focus:ring-2 focus:ring-[#0f62fe]"
+              className="w-full h-10 bg-carbon-surface-1 border-b border-carbon-hairline-control px-3 text-sm text-carbon-ink focus:outline-none focus:ring-2 focus:ring-carbon-focus"
             />
           </div>
 

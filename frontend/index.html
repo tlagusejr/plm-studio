@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PLM Studio — 통합 제품수명주기 관리</title>
+    <script>
+      // 첫 화면부터 저장한 테마로 그린다. 키와 값은 src/theme/theme.ts와 같다.
+      try {
+        if (localStorage.getItem('plm_studio_theme') === 'dark') document.documentElement.dataset.theme = 'dark';
+      } catch {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -11,7 +17,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-white text-[#161616] antialiased">
+  <body class="bg-carbon-canvas text-carbon-ink antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

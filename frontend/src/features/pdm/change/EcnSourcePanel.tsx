@@ -32,7 +32,7 @@ export function EcnSourcePanel({ scopeId, ecnId }: { scopeId: string; ecnId: str
       const revision = `${type} ${formatPdmRevisionLabel(label, iteration)}`;
       return (
         <Link
-          className="block w-fit py-1 text-[#0f62fe] underline focus-visible:outline-2"
+          className="block w-fit py-1 text-carbon-accent underline focus-visible:outline-2"
           aria-label={translate(locale, 'ecn.source.link', { part: row.number ?? row.mbomId, side: title, revision })}
           to={bomUrl(scopeId, bomId, id)}
         >
@@ -43,7 +43,7 @@ export function EcnSourcePanel({ scopeId, ecnId }: { scopeId: string; ecnId: str
     const source = data?.source;
     return (
       <div className="min-w-0">
-        <dt className="text-[#525252]">{title}</dt>
+        <dt className="text-carbon-ink-muted">{title}</dt>
         <dd className="font-mono-num">
           {data ? link('MBOM', row.mbomId, data.revision.revisionId, data.revision.revisionLabel, data.revision.iteration)
             : <span>MBOM · {t('ecn.source.missing')}</span>}
@@ -65,12 +65,12 @@ export function EcnSourcePanel({ scopeId, ecnId }: { scopeId: string; ecnId: str
       ) : query.status !== 'ready' ? (
         <p role="status">{t('ecn.source.loading')}</p>
       ) : query.data?.items.length ? (
-        <ul className="divide-y border border-[#e0e0e0]">
+        <ul className="divide-y border border-carbon-hairline">
           {query.data.items.map((row) => (
             <li key={row.mbomId} className="space-y-2 p-3">
               <div className="flex flex-wrap justify-between gap-2">
                 <h4 className="font-semibold">{row.number} {row.name ?? t('ecn.source.missing')}</h4>
-                <span className="text-xs text-[#525252]">{t(status(row))}</span>
+                <span className="text-xs text-carbon-ink-muted">{t(status(row))}</span>
               </div>
               <dl className="grid gap-3 sm:grid-cols-2">
                 {row.firstRelease ? (

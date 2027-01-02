@@ -19,8 +19,8 @@ export const AdminPermissionsPage: React.FC<{ onForbidden: () => void }> = ({ on
   return (
     <div className="space-y-6" data-testid="admin-permissions-page">
       <div className="space-y-1">
-        <h2 className="text-base font-semibold text-[#161616]">권한 매트릭스</h2>
-        <p className="text-xs text-[#525252]">
+        <h2 className="text-base font-semibold text-carbon-ink">권한 매트릭스</h2>
+        <p className="text-xs text-carbon-ink-muted">
           서버가 역할마다 적용하는 권한입니다. 조회만 할 수 있습니다. 시스템 역할은 사용자 화면에서, 프로젝트·PDM 역할은 각 멤버 관리에서 바꿉니다.
         </p>
       </div>
@@ -35,13 +35,13 @@ export const AdminPermissionsPage: React.FC<{ onForbidden: () => void }> = ({ on
       {query.status === 'loading' && <LoadingState label="권한 매트릭스를 불러오는 중입니다..." />}
       {query.data?.tables.map((table) => (
         <section key={table.key} aria-labelledby={`permissions-${table.key}`} className="space-y-2">
-          <h3 id={`permissions-${table.key}`} className="text-sm font-semibold text-[#161616]">
+          <h3 id={`permissions-${table.key}`} className="text-sm font-semibold text-carbon-ink">
             {table.title}
           </h3>
-          <TableScroll label={`${table.title} 권한 표`} className="border border-[#e0e0e0] bg-white">
+          <TableScroll label={`${table.title} 권한 표`} className="border border-carbon-hairline bg-carbon-canvas">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+                <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted">
                   <th scope="col" className="py-2.5 px-4 font-semibold min-w-[12rem]">행위</th>
                   {table.roles.map((role) => (
                     <th key={role} scope="col" className="py-2.5 px-4 font-semibold min-w-[9rem]">{role}</th>
@@ -50,12 +50,12 @@ export const AdminPermissionsPage: React.FC<{ onForbidden: () => void }> = ({ on
               </thead>
               <tbody>
                 {table.rows.map((row) => (
-                  <tr key={row.key} data-testid={`permission-row-${row.key}`} className="border-b border-[#e0e0e0] align-top">
-                    <th scope="row" className="py-3 px-4 font-normal text-[#161616]">{row.action}</th>
+                  <tr key={row.key} data-testid={`permission-row-${row.key}`} className="border-b border-carbon-hairline align-top">
+                    <th scope="row" className="py-3 px-4 font-normal text-carbon-ink">{row.action}</th>
                     {row.cells.map((cell) => (
                       <td key={cell.role} className="py-3 px-4">
                         <StatusBadge {...DECISIONS[cell.decision]} />
-                        {cell.condition && <p className="mt-1 text-xs text-[#525252]">{cell.condition}</p>}
+                        {cell.condition && <p className="mt-1 text-xs text-carbon-ink-muted">{cell.condition}</p>}
                       </td>
                     ))}
                   </tr>

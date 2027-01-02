@@ -296,8 +296,8 @@ const UnsavedChangesModal: React.FC<{ open: boolean; checking: boolean; onStay: 
         lang={locale}
         testId="unsaved-changes-modal"
       >
-        <p className="text-sm text-[#161616]">{t('unsaved.body')}</p>
-        {checking && <p role="status" className="text-xs text-[#525252]">{t('unsaved.checking')}</p>}
+        <p className="text-sm text-carbon-ink">{t('unsaved.body')}</p>
+        {checking && <p role="status" className="text-xs text-carbon-ink-muted">{t('unsaved.checking')}</p>}
         <div ref={actionsRef} className="flex flex-wrap justify-end gap-2">
           <Button variant="tertiary" size="md" data-testid="unsaved-stay-btn" onClick={onStay}>
             {t('unsaved.stay')}

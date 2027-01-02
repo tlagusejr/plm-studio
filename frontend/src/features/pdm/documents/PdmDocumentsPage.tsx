@@ -108,10 +108,10 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="문서 목록">
-        <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] space-y-2">
+      <section className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0" aria-label="문서 목록">
+        <div className="p-3 border-b border-carbon-hairline bg-carbon-surface-1 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#161616]">문서 목록</h2>
+            <h2 className="text-sm font-semibold text-carbon-ink">문서 목록</h2>
             <Button
               variant="primary"
               size="sm"
@@ -143,7 +143,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             className="flex items-center gap-2"
           >
             <div className="relative flex-1 min-w-0">
-              <Search className="w-3.5 h-3.5 text-[#525252] absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <Search className="w-3.5 h-3.5 text-carbon-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
               <label htmlFor="pdm-doc-search" className="sr-only">
                 문서번호·제목 검색
               </label>
@@ -152,7 +152,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                 data-testid="pdm-doc-search-input"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                className="w-full bg-white border border-[#e0e0e0] pl-8 pr-2 py-1.5 text-xs text-[#161616]"
+                className="w-full bg-carbon-canvas border border-carbon-hairline pl-8 pr-2 py-1.5 text-xs text-carbon-ink"
                 placeholder="문서번호·제목 검색"
               />
             </div>
@@ -161,7 +161,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             </Button>
           </form>
           {!permissions.canEdit && (
-            <p className="text-[11px] text-[#525252]" data-testid="pdm-doc-readonly-note">
+            <p className="text-[11px] text-carbon-ink-muted" data-testid="pdm-doc-readonly-note">
               현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. 문서 생성·체크아웃은 EDITOR·MANAGER만 할 수 있습니다.
             </p>
           )}
@@ -172,13 +172,13 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             role="status"
             aria-live="polite"
             data-testid="pdm-doc-created-notice"
-            className="mx-3 mt-3 flex items-start justify-between gap-2 border border-[#e0e0e0] border-l-4 border-l-[#0f62fe] bg-[#edf5ff] px-3 py-2 text-xs text-[#161616]"
+            className="mx-3 mt-3 flex items-start justify-between gap-2 border border-carbon-hairline border-l-4 border-l-carbon-accent bg-carbon-selected px-3 py-2 text-xs text-carbon-ink"
           >
             <span>{createdNotice}</span>
             <button
               type="button"
               onClick={() => setCreatedNotice(null)}
-              className="shrink-0 text-[#0f62fe] hover:underline"
+              className="shrink-0 text-carbon-accent hover:underline"
               aria-label="생성 안내 닫기"
             >
               닫기
@@ -200,7 +200,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             />
           </div>
         ) : (
-          <ul className="divide-y divide-[#e0e0e0]" data-testid="pdm-doc-list">
+          <ul className="divide-y divide-carbon-hairline" data-testid="pdm-doc-list">
             {documents.map((doc) => {
               const selected = doc.id === docParam;
               return (
@@ -211,15 +211,15 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                     aria-current={selected ? 'true' : undefined}
                     onClick={() => selectDoc(doc.id)}
                     className={`w-full text-left p-3 space-y-1 transition-colors ${
-                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                      selected ? 'bg-carbon-selected border-l-4 border-l-carbon-accent' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{doc.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{doc.number}</span>
                       <PdmRevisionBadge revision={doc.revision} />
                     </div>
-                    <p className="text-xs text-[#161616]">{doc.title}</p>
-                    <p className="text-[11px] text-[#525252]">
+                    <p className="text-xs text-carbon-ink">{doc.title}</p>
+                    <p className="text-[11px] text-carbon-ink-muted">
                       소유자 {userDisplayName(doc.ownerId)}
                       {doc.checkout ? ` · 체크아웃: ${userDisplayName(doc.checkout.userId)}` : ' · 체크아웃 없음'}
                     </p>
@@ -231,7 +231,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         )}
       </section>
 
-      <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="문서 상세">
+      <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="문서 상세">
         {docParam ? (
           <DocumentDetailPanel
             scoped={scope}
@@ -331,12 +331,12 @@ const CreateDocumentModal: React.FC<{
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <ErrorBanner error={toDisplayError(create.error || listQuery.error)} onReload={reloadLatest} />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-doc-error">
+          <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-doc-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-doc-number-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-doc-number-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             문서번호
           </label>
           <input
@@ -357,7 +357,7 @@ const CreateDocumentModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="pdm-doc-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-doc-title-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             제목
           </label>
           <input
@@ -370,7 +370,7 @@ const CreateDocumentModal: React.FC<{
             autoComplete="off"
           />
         </div>
-        <p className="text-xs text-[#525252]">파일 없는 A.1 IN_WORK 개정으로 시작하며 첫 체크인에서 파일을 붙입니다.</p>
+        <p className="text-xs text-carbon-ink-muted">파일 없는 A.1 IN_WORK 개정으로 시작하며 첫 체크인에서 파일을 붙입니다.</p>
         <div className="flex justify-end gap-2">
           <Button variant="tertiary" size="md" onClick={onClose}>
             취소
@@ -614,16 +614,16 @@ const DocumentDetailPanel: React.FC<{
         <LoadingState label="문서 상세를 불러오는 중입니다..." />
       ) : detailQuery.data && item ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{item.number}</span>
+                <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{item.number}</span>
                 <PdmRevisionBadge revision={item.revision} />
                 {!isLatest && <StatusBadge tone="neutral" label="과거 개정" />}
                 {item.checkout && <StatusBadge tone="warning" label="체크아웃됨" />}
               </div>
-              <h2 className="text-lg font-semibold text-[#161616] mt-1">{item.title}</h2>
-              <p className="text-xs text-[#525252] mt-1">
+              <h2 className="text-lg font-semibold text-carbon-ink mt-1">{item.title}</h2>
+              <p className="text-xs text-carbon-ink-muted mt-1">
                 소유자 {userDisplayName(item.ownerId)} · 개정 시작{' '}
                 <span className="font-mono-num">{formatUtcDateTime(item.revision.createdAt)}</span>
               </p>
@@ -673,7 +673,7 @@ const DocumentDetailPanel: React.FC<{
 
           {lockedReason && (
             <p
-              className="border border-[#e0e0e0] border-l-4 border-l-[#8d8d8d] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]"
+              className="border border-carbon-hairline border-l-4 border-l-carbon-hairline-control bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink"
               data-testid="pdm-doc-readonly-reason"
             >
               정보 편집 읽기 전용 — {PDM_READONLY_REASON_LABELS[lockedReason] ?? lockedReason}
@@ -694,14 +694,14 @@ const DocumentDetailPanel: React.FC<{
             />
           )}
           {downloadMessage && (
-            <p role="status" data-testid="pdm-doc-download-status" className="text-xs text-[#161616] bg-[#f4f4f4] border border-[#e0e0e0] px-3 py-2">
+            <p role="status" data-testid="pdm-doc-download-status" className="text-xs text-carbon-ink bg-carbon-surface-1 border border-carbon-hairline px-3 py-2">
               {downloadMessage}
             </p>
           )}
 
           {editable && draft.value && draft.baseVersion !== null && (
             <form
-              className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
+              className="border border-carbon-hairline p-3 space-y-3 bg-carbon-surface-subtle"
               onSubmit={(e) => {
                 e.preventDefault();
                 void editor.submit();
@@ -709,8 +709,8 @@ const DocumentDetailPanel: React.FC<{
               data-testid="pdm-doc-edit-form"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#161616]">문서 정보 편집</h3>
-                <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
+                <h3 className="text-sm font-semibold text-carbon-ink">문서 정보 편집</h3>
+                <div className="flex items-center gap-2 text-xs text-carbon-ink-muted" role="status" aria-live="polite">
                   {draft.dirty && <span data-testid="pdm-doc-dirty-indicator">수정됨</span>}
                   {editor.pending && <span>저장 중...</span>}
                   <span className="font-mono-num">기준 v{draft.baseVersion}</span>
@@ -718,7 +718,7 @@ const DocumentDetailPanel: React.FC<{
               </div>
               <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
               <div>
-                <label htmlFor="pdm-doc-edit-title" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="pdm-doc-edit-title" className="block text-xs font-semibold text-carbon-ink mb-1">
                   제목
                 </label>
                 <input
@@ -757,23 +757,23 @@ const DocumentDetailPanel: React.FC<{
           )}
 
           {/* Checkout & Checkin */}
-          <section className="border border-[#e0e0e0] p-3 space-y-3" aria-label="체크아웃과 체크인">
+          <section className="border border-carbon-hairline p-3 space-y-3" aria-label="체크아웃과 체크인">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[#161616]">체크아웃 · 체크인</h3>
+              <h3 className="text-sm font-semibold text-carbon-ink">체크아웃 · 체크인</h3>
               {item.checkout ? (
                 <div className="flex flex-wrap items-center gap-2" data-testid="pdm-doc-checkout-info">
-                  <span className="text-xs text-[#161616]">
+                  <span className="text-xs text-carbon-ink">
                     체크아웃 사용자: {userDisplayName(item.checkout.userId)}
                   </span>
-                  <span className="text-xs text-[#525252] font-mono-num">
+                  <span className="text-xs text-carbon-ink-muted font-mono-num">
                     {formatUtcDateTime(item.checkout.checkedOutAt)}
                   </span>
-                  <span className="text-xs text-[#525252] font-mono-num">
+                  <span className="text-xs text-carbon-ink-muted font-mono-num">
                     기준 개정 {checkoutBaseLabel}
                   </span>
                 </div>
               ) : (
-                <span className="text-xs text-[#525252]">현재 체크아웃 없음</span>
+                <span className="text-xs text-carbon-ink-muted">현재 체크아웃 없음</span>
               )}
             </div>
 
@@ -788,14 +788,14 @@ const DocumentDetailPanel: React.FC<{
                 >
                   {checkoutMutation.pending ? '체크아웃 중...' : '체크아웃'}
                 </Button>
-                <p className="text-[11px] text-[#525252]">
+                <p className="text-[11px] text-carbon-ink-muted">
                   편집 역할이면 누구나 체크아웃할 수 있으며, 다른 사용자가 먼저 체크아웃하면 요청이 거절됩니다.
                 </p>
               </div>
             )}
 
             {checkoutByMe && (
-              <div className="space-y-3 border-t border-[#e0e0e0] pt-3">
+              <div className="space-y-3 border-t border-carbon-hairline pt-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="tertiary"
@@ -806,20 +806,20 @@ const DocumentDetailPanel: React.FC<{
                   >
                     {cancelMutation.pending ? '취소 중...' : '체크아웃 취소'}
                   </Button>
-                  <span className="text-[11px] text-[#525252]">체크아웃 본인만 취소·체크인할 수 있습니다.</span>
+                  <span className="text-[11px] text-carbon-ink-muted">체크아웃 본인만 취소·체크인할 수 있습니다.</span>
                 </div>
                 {canCheckin ? (
                   <form
-                    className="space-y-3 border border-[#e0e0e0] bg-[#f4f4f4] p-3"
+                    className="space-y-3 border border-carbon-hairline bg-carbon-surface-1 p-3"
                     onSubmit={(e) => {
                       e.preventDefault();
                       void submitCheckin();
                     }}
                     data-testid="pdm-doc-checkin-form"
                   >
-                    <p className="text-xs font-semibold text-[#161616]">체크인 파일 업로드</p>
+                    <p className="text-xs font-semibold text-carbon-ink">체크인 파일 업로드</p>
                     <div>
-                      <label htmlFor={fileInputId} className="block text-xs text-[#525252] mb-1">
+                      <label htmlFor={fileInputId} className="block text-xs text-carbon-ink-muted mb-1">
                         파일 (최대 20MB)
                       </label>
                       <input
@@ -830,21 +830,21 @@ const DocumentDetailPanel: React.FC<{
                         aria-describedby={uploadNotice ? `${fileInputId}-notice` : undefined}
                         data-testid="pdm-doc-checkin-file"
                         onChange={(e) => setCheckinFile(e.target.files?.[0] ?? null)}
-                        className="block w-full text-xs text-[#161616]"
+                        className="block w-full text-xs text-carbon-ink"
                       />
                       {uploadNotice && (
-                        <p id={`${fileInputId}-notice`} className="mt-2 whitespace-pre-wrap text-xs leading-5 text-[#525252] [overflow-wrap:anywhere]">
+                        <p id={`${fileInputId}-notice`} className="mt-2 whitespace-pre-wrap text-xs leading-5 text-carbon-ink-muted [overflow-wrap:anywhere]">
                           {uploadNotice}
                         </p>
                       )}
                       {checkinFile && (
-                        <p className="text-[11px] text-[#525252] mt-1">
+                        <p className="text-[11px] text-carbon-ink-muted mt-1">
                           선택: {checkinFile.name} ({formatFileSize(checkinFile.size)})
                         </p>
                       )}
                     </div>
                     <div>
-                      <label htmlFor="pdm-doc-checkin-note" className="block text-xs text-[#525252] mb-1">
+                      <label htmlFor="pdm-doc-checkin-note" className="block text-xs text-carbon-ink-muted mb-1">
                         메모 (선택, 1000자 이하)
                       </label>
                       <textarea
@@ -857,7 +857,7 @@ const DocumentDetailPanel: React.FC<{
                       />
                     </div>
                     {checkinValidationError && (
-                      <p role="alert" data-testid="pdm-doc-validation-error" className="text-xs text-[#da1e28]">
+                      <p role="alert" data-testid="pdm-doc-validation-error" className="text-xs text-carbon-error">
                         {checkinValidationError}
                       </p>
                     )}
@@ -876,7 +876,7 @@ const DocumentDetailPanel: React.FC<{
                   <p
                     role="status"
                     data-testid="pdm-doc-checkin-blocked"
-                    className="text-xs text-[#161616] bg-[#f4f4f4] border border-[#e0e0e0] px-3 py-2"
+                    className="text-xs text-carbon-ink bg-carbon-surface-1 border border-carbon-hairline px-3 py-2"
                   >
                     {!isLatest
                       ? '과거 개정에서는 체크인할 수 없습니다. 최신 작성 중 개정에서 체크인하세요.'
@@ -889,50 +889,50 @@ const DocumentDetailPanel: React.FC<{
             )}
 
             {item.checkout && item.checkout.userId !== currentUser?.id && (
-              <p className="text-xs text-[#161616] bg-[#f4f4f4] border border-[#e0e0e0] px-3 py-2" data-testid="pdm-doc-other-checkout">
+              <p className="text-xs text-carbon-ink bg-carbon-surface-1 border border-carbon-hairline px-3 py-2" data-testid="pdm-doc-other-checkout">
                 {userDisplayName(item.checkout.userId)}님이 체크아웃했습니다. 그 사용자가 취소하거나 체크인할 때까지 다른 사용자는 체크아웃·체크인할 수 없습니다.
               </p>
             )}
             {!item.checkout && permissions.canEdit && isLatest && item.revision.state !== 'IN_WORK' && (
-              <p className="text-xs text-[#525252]">최신 개정이 작성 중(IN_WORK)일 때만 체크아웃할 수 있습니다.</p>
+              <p className="text-xs text-carbon-ink-muted">최신 개정이 작성 중(IN_WORK)일 때만 체크아웃할 수 있습니다.</p>
             )}
             {!permissions.canEdit && (
-              <p className="text-xs text-[#525252]">현재 역할({permissions.role ?? '비멤버'})은 체크아웃·체크인을 할 수 없습니다.</p>
+              <p className="text-xs text-carbon-ink-muted">현재 역할({permissions.role ?? '비멤버'})은 체크아웃·체크인을 할 수 없습니다.</p>
             )}
           </section>
 
           <section className="space-y-2" aria-label="문서 파일과 체크인 이력">
-            <h3 className="text-sm font-semibold text-[#161616]">현재 개정 파일</h3>
+            <h3 className="text-sm font-semibold text-carbon-ink">현재 개정 파일</h3>
             {item.file ? (
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs border border-[#e0e0e0] p-3 bg-[#fcfcfc]" data-testid="pdm-doc-current-file">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs border border-carbon-hairline p-3 bg-carbon-surface-subtle" data-testid="pdm-doc-current-file">
                 <div>
-                  <dt className="text-[#525252]">파일명</dt>
-                  <dd className="text-[#161616] break-all">{item.file.fileName}</dd>
+                  <dt className="text-carbon-ink-muted">파일명</dt>
+                  <dd className="text-carbon-ink break-all">{item.file.fileName}</dd>
                 </div>
                 <div>
-                  <dt className="text-[#525252]">크기</dt>
-                  <dd className="text-[#161616] font-mono-num">{formatFileSize(item.file.sizeBytes)} ({item.file.sizeBytes.toLocaleString()} bytes)</dd>
+                  <dt className="text-carbon-ink-muted">크기</dt>
+                  <dd className="text-carbon-ink font-mono-num">{formatFileSize(item.file.sizeBytes)} ({item.file.sizeBytes.toLocaleString()} bytes)</dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <dt className="text-[#525252]">SHA-256</dt>
-                  <dd className="text-[#161616] font-mono-num break-all">{item.file.sha256}</dd>
+                  <dt className="text-carbon-ink-muted">SHA-256</dt>
+                  <dd className="text-carbon-ink font-mono-num break-all">{item.file.sha256}</dd>
                 </div>
                 <div>
-                  <dt className="text-[#525252]">MIME</dt>
-                  <dd className="text-[#161616]">{item.file.mimeType ?? '—'}</dd>
+                  <dt className="text-carbon-ink-muted">MIME</dt>
+                  <dd className="text-carbon-ink">{item.file.mimeType ?? '—'}</dd>
                 </div>
               </dl>
             ) : (
-              <p className="text-xs text-[#525252] border border-[#e0e0e0] p-3 bg-[#f4f4f4]">
+              <p className="text-xs text-carbon-ink-muted border border-carbon-hairline p-3 bg-carbon-surface-1">
                 이 개정에는 아직 파일이 없습니다. 체크아웃 후 체크인하면 첨부됩니다.
               </p>
             )}
-            <p className="text-[11px] text-[#525252]">
+            <p className="text-[11px] text-carbon-ink-muted">
               이전 개정의 파일과 검증 값(SHA-256)은 체크인 뒤에도 그대로 보존됩니다. 서버 내부 저장 경로는 응답·화면에 표시하지 않습니다.
             </p>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-              <h3 className="text-sm font-semibold text-[#161616]">체크인 이력</h3>
+              <h3 className="text-sm font-semibold text-carbon-ink">체크인 이력</h3>
               <Button variant="tertiary" size="sm" data-testid="pdm-doc-versions-refresh" onClick={() => void versionsQuery.reload()}>
                 이력 새로고침
               </Button>
@@ -943,21 +943,21 @@ const DocumentDetailPanel: React.FC<{
             ) : (versionsQuery.data?.items.length ?? 0) === 0 ? (
               <EmptyState title="체크인 이력이 없습니다." />
             ) : (
-              <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-doc-versions-list">
+              <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-doc-versions-list">
                 {versionsQuery.data?.items.map((version) => {
                   const rev = version.revision;
                   const isCurrent = rev.revisionId === item.revision.revisionId;
                   const isLatestRev = rev.revisionId === item.latestRevisionId;
                   return (
-                    <li key={rev.revisionId} className={`p-2.5 space-y-1.5 ${isCurrent ? 'bg-[#edf5ff]' : ''}`}>
+                    <li key={rev.revisionId} className={`p-2.5 space-y-1.5 ${isCurrent ? 'bg-carbon-selected' : ''}`}>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono-num text-xs font-semibold">
                             {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)}
                           </span>
                           <StatusBadge tone={lifecycleTone(rev.state)} label={LIFECYCLE_LABELS[rev.state]} />
-                          {isLatestRev && <span className="text-[11px] text-[#525252]">최신</span>}
-                          {isCurrent && <span className="text-[11px] text-[#525252]">현재 보는 개정</span>}
+                          {isLatestRev && <span className="text-[11px] text-carbon-ink-muted">최신</span>}
+                          {isCurrent && <span className="text-[11px] text-carbon-ink-muted">현재 보는 개정</span>}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <Button
@@ -995,20 +995,20 @@ const DocumentDetailPanel: React.FC<{
                           )}
                         </div>
                       </div>
-                      <p className="text-[11px] text-[#525252]">
+                      <p className="text-[11px] text-carbon-ink-muted">
                         {formatUtcDateTime(rev.createdAt)}
                         {rev.note ? ` · ${rev.note}` : ''}
                       </p>
                       {version.file ? (
-                        <div className="text-[11px] text-[#161616] space-y-0.5">
+                        <div className="text-[11px] text-carbon-ink space-y-0.5">
                           <p>
                             {version.file.fileName} · {formatFileSize(version.file.sizeBytes)} ({version.file.sizeBytes.toLocaleString()} bytes) ·{' '}
                             {version.file.mimeType ?? '—'}
                           </p>
-                          <p className="font-mono-num break-all text-[#525252]">SHA-256 {version.file.sha256}</p>
+                          <p className="font-mono-num break-all text-carbon-ink-muted">SHA-256 {version.file.sha256}</p>
                         </div>
                       ) : (
-                        <p className="text-[11px] text-[#525252]">파일 없음</p>
+                        <p className="text-[11px] text-carbon-ink-muted">파일 없음</p>
                       )}
                     </li>
                   );
@@ -1024,10 +1024,10 @@ const DocumentDetailPanel: React.FC<{
             <p
               role="alert"
               data-testid="pdm-doc-fixed-revision-error"
-              className="border border-[#da1e28] bg-white p-3 text-sm text-[#161616]"
+              className="border border-carbon-error bg-carbon-canvas p-3 text-sm text-carbon-ink"
             >
               요청한 고정 개정을 찾을 수 없습니다. 최신 개정으로 대체하지 않습니다.
-              {revisionParam && <span className="block text-xs text-[#525252] mt-1 font-mono-num">revisionId: {revisionParam}</span>}
+              {revisionParam && <span className="block text-xs text-carbon-ink-muted mt-1 font-mono-num">revisionId: {revisionParam}</span>}
             </p>
           )}
           {revisionParam && (
@@ -1072,17 +1072,17 @@ const DocumentDetailPanel: React.FC<{
         >
           <ErrorBanner error={toDisplayError(revisionMutation.error)} />
           {revisionBlocked && (
-            <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-doc-revision-blocked">
+            <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-doc-revision-blocked">
               그 사이 문서의 개정이나 상태가 바뀌어(
               {item ? `현재 ${formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}` : '상태 변경'}
               ) 이 창에서는 만들 수 없습니다. 창을 닫고 지금 상태를 확인하세요.
             </p>
           )}
-          <p className="text-xs text-[#525252]">
+          <p className="text-xs text-carbon-ink-muted">
             발행된 최신 개정 다음 번호(B.1 등)를 만들고, 반복은 체크인으로만 만듭니다.
           </p>
           <div>
-            <label htmlFor="pdm-doc-revision-note" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-doc-revision-note" className="block text-xs font-semibold text-carbon-ink mb-1">
               메모 (선택)
             </label>
             <textarea

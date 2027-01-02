@@ -41,7 +41,8 @@ for (const locale of ['ko', 'en'] as const) {
 
     await trigger.press('Enter');
     await expect(close).toBeFocused();
-    const stops = (await drawer.getByRole('link').count()) + 1;
+    // 링크와 닫기 버튼, 다크 모드 스위치
+    const stops = (await drawer.getByRole('link').count()) + 2;
     for (const key of ['Tab', 'Shift+Tab']) {
       for (let i = 0; i < stops; i += 1) {
         await page.keyboard.press(key);

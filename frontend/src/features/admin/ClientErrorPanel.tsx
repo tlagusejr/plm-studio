@@ -38,17 +38,17 @@ export function ClientErrorPanel({ open, toggle, query }: Props) {
           <LoadingState label={t('client.loading')} />
         ) : data && (
           <>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#525252]" role="status">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-carbon-ink-muted" role="status">
               <StatusBadge tone={data.storage === 'FAILED' ? 'error' : 'info'} label={t(`client.${data.storage}`)} />
               {t('client.count', { count: data.items.length })}
             </div>
             {data.items.length === 0 ? <EmptyState title={t('client.empty')} /> : (
-              <ol className="border border-[#e0e0e0] divide-y divide-[#e0e0e0] bg-white max-h-[32rem] overflow-auto"
+              <ol className="border border-carbon-hairline divide-y divide-carbon-hairline bg-carbon-canvas max-h-[32rem] overflow-auto"
                   tabIndex={0} aria-label={t('client.list')}>
                 {data.items.map(({ report, receiptTraceId, receivedAt }) => (
-                  <li key={receiptTraceId} className="grid lg:grid-cols-2 gap-3 p-4 text-xs text-[#525252]">
+                  <li key={receiptTraceId} className="grid lg:grid-cols-2 gap-3 p-4 text-xs text-carbon-ink-muted">
                     <div className="space-y-1.5">
-                      <p className="font-semibold text-sm text-[#161616]">{t(kinds[report.kind])} · {report.name}</p>
+                      <p className="font-semibold text-sm text-carbon-ink">{t(kinds[report.kind])} · {report.name}</p>
                       <p>{formatUtcDateTime(receivedAt)} · {report.screen} · {t('client.version')} {report.version}</p>
                       {report.bundle && <p>{t('client.bundle')} {report.bundle}{report.line && ` · ${t('client.line', { n: report.line })}`}{report.column && ` ${t('client.column', { n: report.column })}`}</p>}
                     </div>

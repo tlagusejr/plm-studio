@@ -119,14 +119,14 @@ export const TicketsPage: React.FC = () => {
 
   return (
     <div className="space-y-5" data-testid="tickets-page">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e0e0] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-carbon-hairline pb-4">
         <div>
-          <p className="text-xs text-[#525252]">PMS</p>
-          <h1 className="text-xl font-semibold text-[#161616] mt-0.5">이슈 / 리스크 관리</h1>
+          <p className="text-xs text-carbon-ink-muted">PMS</p>
+          <h1 className="text-xl font-semibold text-carbon-ink mt-0.5">이슈 / 리스크 관리</h1>
         </div>
 
         <div className="flex items-center gap-2 min-w-0 max-w-full">
-          <label htmlFor="tickets-project-select" className="text-xs font-semibold text-[#525252] shrink-0">
+          <label htmlFor="tickets-project-select" className="text-xs font-semibold text-carbon-ink-muted shrink-0">
             대상 프로젝트
           </label>
           <select
@@ -138,7 +138,7 @@ export const TicketsPage: React.FC = () => {
               next.set('projectId', e.target.value);
               setSearchParams(next);
             }}
-            className="min-w-0 bg-[#f4f4f4] border border-[#161616] px-3 py-1.5 text-xs text-[#161616]"
+            className="min-w-0 bg-carbon-surface-1 border border-carbon-hairline-strong px-3 py-1.5 text-xs text-carbon-ink"
           >
             {projects.length === 0 ? (
               <option value="">접근 가능한 프로젝트 없음</option>

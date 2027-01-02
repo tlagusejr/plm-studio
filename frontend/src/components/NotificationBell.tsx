@@ -473,14 +473,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
         aria-expanded={open}
         disabled={!ready}
         onClick={() => onOpenChange(true)}
-        className="h-9 w-8 shrink-0 inline-flex flex-col gap-px items-center justify-center text-[#161616] hover:bg-[#f4f4f4] disabled:opacity-50"
+        className="h-9 w-8 shrink-0 inline-flex flex-col gap-px items-center justify-center text-carbon-ink hover:bg-carbon-hover disabled:opacity-50"
       >
         <Bell className="w-4 h-4" aria-hidden="true" />
         {unread > 0 && (
           <span
             data-testid="notification-badge"
             aria-hidden="true"
-            className="min-w-4 h-4 px-1 bg-[#da1e28] text-white text-[10px] leading-4 font-semibold text-center"
+            className="min-w-4 h-4 px-1 bg-carbon-danger text-carbon-on-fill text-[10px] leading-4 font-semibold text-center"
           >
             {badge}
           </span>
@@ -492,7 +492,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
             role="alert"
             lang={locale}
             data-testid="notification-canceled"
-            className="fixed right-2.5 top-14 z-30 flex w-96 max-w-[calc(100vw-1.25rem)] items-start gap-2 border border-[#e0e0e0] border-l-[3px] border-l-[#da1e28] bg-white px-4 py-3 text-xs text-[#161616]"
+            className="fixed right-2.5 top-14 z-30 flex w-96 max-w-[calc(100vw-1.25rem)] items-start gap-2 border border-carbon-hairline border-l-[3px] border-l-carbon-error bg-carbon-canvas px-4 py-3 text-xs text-carbon-ink"
           >
             <p className="min-w-0 flex-1 break-words">{t('notifications.moveCanceled')}</p>
             <button
@@ -502,7 +502,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                 bellRef.current?.focus();
                 setCanceled(false);
               }}
-              className="shrink-0 p-1 hover:bg-[#e0e0e0]"
+              className="shrink-0 p-1 hover:bg-carbon-surface-2"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -518,25 +518,25 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
             aria-label={t('notifications.title')}
             lang={locale}
             data-testid="notification-drawer"
-            className="fixed inset-0 z-40 flex justify-end text-[#161616]"
+            className="fixed inset-0 z-40 flex justify-end text-carbon-ink"
           >
-            <div className="flex-1 bg-black/40" aria-hidden="true" onClick={close} />
+            <div className="flex-1 bg-carbon-scrim" aria-hidden="true" onClick={close} />
             <div
               ref={panelRef}
               tabIndex={-1}
               onFocus={(e) => {
                 focusedRef.current = { element: e.target, row: e.target.closest('li') };
               }}
-              className="w-96 max-w-[90vw] h-full bg-white border-l border-[#161616] flex flex-col focus:outline-none"
+              className="w-96 max-w-[90vw] h-full bg-carbon-canvas border-l border-carbon-hairline-strong flex flex-col focus:outline-none"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-[#e0e0e0] bg-[#f4f4f4] px-4 py-3">
+              <div className="flex items-center justify-between gap-2 border-b border-carbon-hairline bg-carbon-surface-1 px-4 py-3">
                 <h2 className="text-base font-semibold">{t('notifications.title')}</h2>
-                <button type="button" aria-label={t('notifications.close')} onClick={close} className="p-1.5 hover:bg-[#e0e0e0]">
+                <button type="button" aria-label={t('notifications.close')} onClick={close} className="p-1.5 hover:bg-carbon-surface-2">
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
-              <div className="flex items-center justify-between gap-2 border-b border-[#e0e0e0] px-4 py-2">
-                <p role="status" className="text-xs text-[#525252]">
+              <div className="flex items-center justify-between gap-2 border-b border-carbon-hairline px-4 py-2">
+                <p role="status" className="text-xs text-carbon-ink-muted">
                   {countLabel}
                 </p>
                 <Button
@@ -554,7 +554,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                 </Button>
               </div>
               {slow && (
-                <div role="status" className="flex items-center justify-between gap-2 border-b border-[#e0e0e0] px-4 py-2 text-xs text-[#525252]">
+                <div role="status" className="flex items-center justify-between gap-2 border-b border-carbon-hairline px-4 py-2 text-xs text-carbon-ink-muted">
                   <span>{t('notifications.opening')}</span>
                   <button
                     type="button"
@@ -563,20 +563,20 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                       panelRef.current?.focus();
                       cancelMove();
                     }}
-                    className="shrink-0 text-[#0f62fe] hover:underline"
+                    className="shrink-0 text-carbon-accent hover:underline"
                   >
                     {t('notifications.cancelOpen')}
                   </button>
                 </div>
               )}
               {failure && (
-                <p role="alert" className="border-b border-[#e0e0e0] px-4 py-2 text-xs text-[#da1e28]">
+                <p role="alert" className="border-b border-carbon-hairline px-4 py-2 text-xs text-carbon-error">
                   {t(failure)}
                 </p>
               )}
               <div className="flex-1 overflow-y-auto">
                 {(listFailed || countFailed) && (
-                  <div className="px-4 py-8 text-center text-sm text-[#525252]">
+                  <div className="px-4 py-8 text-center text-sm text-carbon-ink-muted">
                     <p role="alert">{t(listFailed ? 'notifications.loadFailed' : 'notifications.countFailed')}</p>
                     <Button
                       variant="tertiary"
@@ -599,7 +599,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                   </div>
                 )}
                 {hideList ? null : items.length === 0 ? (
-                  <p className="px-4 py-8 text-center text-sm text-[#525252]">
+                  <p className="px-4 py-8 text-center text-sm text-carbon-ink-muted">
                     {t(refreshing ? 'notifications.loading' : 'notifications.empty')}
                   </p>
                 ) : (
@@ -614,7 +614,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                           tabIndex={-1}
                           data-testid="notification-item"
                           data-unread={fresh}
-                          className={`flex items-start gap-1 border-b border-[#e0e0e0] border-l-[3px] ${fresh ? 'border-l-[#0f62fe] bg-[#edf5ff]' : 'border-l-transparent'}`}
+                          className={`flex items-start gap-1 border-b border-carbon-hairline border-l-[3px] ${fresh ? 'border-l-carbon-accent bg-carbon-selected' : 'border-l-transparent'}`}
                         >
                           {/* 대기 중에는 행 순서가 달라질 수 있어 읽은 표시만 남긴다. */}
                           {refreshing ? (
@@ -622,13 +622,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                               {categoryKey ? t(categoryKey) : n.title}
                             </span>
                           ) : (
-                            <button type="button" disabled={actionsBlocked} onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-[#e8e8e8]">
+                            <button type="button" disabled={actionsBlocked} onClick={() => void openTarget(n)} className="flex-1 min-w-0 px-3 py-3 text-left hover:bg-carbon-hover-strong">
                               {fresh && <span className="sr-only">{t('notifications.unread')} </span>}
                               {/* 화면이 모르는 분류는 서버의 한국어 문구를 그대로 보여 준다. */}
                               <span lang={categoryKey ? undefined : 'ko'} className={`block text-sm break-words ${fresh ? 'font-semibold' : ''}`}>
                                 {categoryKey ? t(categoryKey) : n.title}
                               </span>
-                              <span className="mt-0.5 block text-xs text-[#525252]">
+                              <span className="mt-0.5 block text-xs text-carbon-ink-muted">
                                 {targetKey && `${t(targetKey)} · `}
                                 <time dateTime={n.createdAt}>{formatUtcDateTime(n.createdAt)}</time>
                               </span>
@@ -644,7 +644,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ open, onOpen
                                 e.currentTarget.closest('li')?.focus();
                                 void readOne(n.id);
                               }}
-                              className="shrink-0 px-2 py-3 text-xs text-[#0f62fe] hover:underline"
+                              className="shrink-0 px-2 py-3 text-xs text-carbon-accent hover:underline"
                             >
                               {t('notifications.read')}
                             </button>

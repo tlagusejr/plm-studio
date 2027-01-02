@@ -147,7 +147,7 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold text-[#161616]">캐시 관리</h2>
+            <h2 className="text-base font-semibold text-carbon-ink">캐시 관리</h2>
             {stats && (
               <>
                 <StatusBadge
@@ -163,7 +163,7 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
               </>
             )}
           </div>
-          <p className="text-xs text-[#525252]">
+          <p className="text-xs text-carbon-ink-muted">
             캐시 슬롯별 적재 크기, 히트율, 방출 수, 마지막 워밍업 상태를 확인하고 수동 초기화 또는 워밍업을 실행합니다.
             {stats && (
               <span className="ml-2 font-mono-num">기준 시각: {formatUtcDateTime(stats.generatedAt)}</span>
@@ -211,8 +211,8 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
         <div
           role={warning ? 'alert' : 'status'}
           data-testid="cache-action-notice"
-          className={`border border-l-4 p-3 text-sm text-[#161616] [overflow-wrap:anywhere] ${
-            warning ? 'border-[#161616] border-l-[#f1c21b] bg-[#fff8e1]' : 'border-[#198038] bg-white'
+          className={`border border-l-4 p-3 text-sm text-carbon-ink [overflow-wrap:anywhere] ${
+            warning ? 'border-carbon-hairline-strong border-l-carbon-warning bg-carbon-warning-surface' : 'border-carbon-success bg-carbon-canvas'
           }`}
         >
           {buildActionNotice(notice)}
@@ -236,7 +236,7 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
         <div
           role="status"
           data-testid="cache-disabled-notice"
-          className="border border-[#c6c6c6] border-l-4 border-l-[#525252] bg-[#f4f4f4] px-4 py-3 text-xs text-[#161616]"
+          className="border border-carbon-hairline-medium border-l-4 border-l-carbon-neutral bg-carbon-surface-1 px-4 py-3 text-xs text-carbon-ink"
         >
           현재 캐시 프로바이더가 <strong className="font-mono-num">none</strong>으로 설정되어 캐시가 비활성 상태입니다.
           운영·로컬 환경에서는 <code className="font-mono-num">plm.cache.provider=caffeine</code>을 사용하세요.
@@ -250,36 +250,36 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
         totals && (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" data-testid="cache-summary-cards">
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-1.5" data-testid="cache-card-size">
-                <p className="text-xs text-[#525252]">총 캐시 항목</p>
-                <p className="text-lg font-semibold font-mono-num text-[#161616]">
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-1.5" data-testid="cache-card-size">
+                <p className="text-xs text-carbon-ink-muted">총 캐시 항목</p>
+                <p className="text-lg font-semibold font-mono-num text-carbon-ink">
                   {totals.size.toLocaleString()}건
                 </p>
-                <p className="text-xs text-[#525252] font-mono-num">등록 슬롯 {stats.caches.length}개</p>
+                <p className="text-xs text-carbon-ink-muted font-mono-num">등록 슬롯 {stats.caches.length}개</p>
               </div>
 
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-1.5" data-testid="cache-card-hit-rate">
-                <p className="text-xs text-[#525252]">전체 히트율</p>
-                <p className="text-lg font-semibold font-mono-num text-[#161616]">{formatPercent(overallHitRate)}</p>
-                <p className="text-xs text-[#525252] font-mono-num">
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-1.5" data-testid="cache-card-hit-rate">
+                <p className="text-xs text-carbon-ink-muted">전체 히트율</p>
+                <p className="text-lg font-semibold font-mono-num text-carbon-ink">{formatPercent(overallHitRate)}</p>
+                <p className="text-xs text-carbon-ink-muted font-mono-num">
                   히트 {totals.hits.toLocaleString()} · 미스 {totals.misses.toLocaleString()}
                 </p>
               </div>
 
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-1.5" data-testid="cache-card-evictions">
-                <p className="text-xs text-[#525252]">누적 방출 수</p>
-                <p className="text-lg font-semibold font-mono-num text-[#161616]">
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-1.5" data-testid="cache-card-evictions">
+                <p className="text-xs text-carbon-ink-muted">누적 방출 수</p>
+                <p className="text-lg font-semibold font-mono-num text-carbon-ink">
                   {totals.evictions.toLocaleString()}건
                 </p>
-                <p className="text-xs text-[#525252]">TTL 만료·크기 제한 방출 누적</p>
+                <p className="text-xs text-carbon-ink-muted">TTL 만료·크기 제한 방출 누적</p>
               </div>
 
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-1.5" data-testid="cache-card-warmup">
-                <p className="text-xs text-[#525252]">워밍업 성공 슬롯</p>
-                <p className="text-lg font-semibold font-mono-num text-[#161616]">
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-1.5" data-testid="cache-card-warmup">
+                <p className="text-xs text-carbon-ink-muted">워밍업 성공 슬롯</p>
+                <p className="text-lg font-semibold font-mono-num text-carbon-ink">
                   {stats.caches.filter((c) => c.warmupStatus === 'SUCCEEDED').length} / {stats.caches.length}
                 </p>
-                <p className="text-xs text-[#525252] font-mono-num">
+                <p className="text-xs text-carbon-ink-muted font-mono-num">
                   실패 {stats.caches.filter((c) => c.warmupStatus === 'FAILED').length}개
                 </p>
               </div>
@@ -288,10 +288,10 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
             {stats.caches.length === 0 ? (
               <EmptyState title="등록된 캐시 슬롯이 없습니다." />
             ) : (
-              <TableScroll label="캐시 현황 표" className="border border-[#e0e0e0] bg-white">
+              <TableScroll label="캐시 현황 표" className="border border-carbon-hairline bg-carbon-canvas">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
-                    <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+                    <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted">
                       <th className="py-2.5 px-4 font-semibold">캐시 슬롯</th>
                       <th className="py-2.5 px-4 font-semibold">항목 / 한도</th>
                       <th className="py-2.5 px-4 font-semibold">히트 / 미스</th>
@@ -307,42 +307,42 @@ export const AdminCachePage: React.FC<{ onForbidden: () => void }> = ({ onForbid
                       return (
                         <tr
                           key={entry.name}
-                          className="border-b border-[#e0e0e0] hover:bg-[#f4f4f4]"
+                          className="border-b border-carbon-hairline hover:bg-carbon-hover"
                           data-testid={`cache-row-${entry.name}`}
                         >
                           <td className="cell-name py-3 px-4">
-                            <div className="font-mono-num text-xs font-semibold text-[#161616]">{entry.name}</div>
-                            <div className="text-xs text-[#525252] mt-0.5">{entry.description}</div>
+                            <div className="font-mono-num text-xs font-semibold text-carbon-ink">{entry.name}</div>
+                            <div className="text-xs text-carbon-ink-muted mt-0.5">{entry.description}</div>
                           </td>
-                          <td className="py-3 px-4 font-mono-num text-xs text-[#161616] whitespace-nowrap">
+                          <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink whitespace-nowrap">
                             <div>
                               {entry.estimatedSize.toLocaleString()} / {entry.maxSize.toLocaleString()}
                             </div>
-                            <div className="text-[#525252]">TTL {formatTtl(entry.ttlSeconds)}</div>
+                            <div className="text-carbon-ink-muted">TTL {formatTtl(entry.ttlSeconds)}</div>
                           </td>
-                          <td className="py-3 px-4 font-mono-num text-xs text-[#161616] whitespace-nowrap">
+                          <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink whitespace-nowrap">
                             {entry.hitCount.toLocaleString()} / {entry.missCount.toLocaleString()}
                           </td>
-                          <td className="py-3 px-4 font-mono-num text-xs font-semibold text-[#161616] whitespace-nowrap">
+                          <td className="py-3 px-4 font-mono-num text-xs font-semibold text-carbon-ink whitespace-nowrap">
                             {formatPercent(entry.hitRate)}
                           </td>
-                          <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">
+                          <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">
                             {entry.evictionCount.toLocaleString()}
                           </td>
                           <td className="py-3 px-4 text-xs whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <StatusBadge tone={warmup.tone} label={warmup.label} />
                               {entry.warmupStatus === 'SUCCEEDED' && (
-                                <span className="font-mono-num text-[#525252]">
+                                <span className="font-mono-num text-carbon-ink-muted">
                                   {entry.lastWarmupLoadedCount}건 ({entry.lastWarmupDurationMs}ms)
                                 </span>
                               )}
                               {entry.warmupStatus === 'FAILED' && entry.lastWarmupError && (
-                                <span className="font-mono-num text-[#da1e28]">{entry.lastWarmupError}</span>
+                                <span className="font-mono-num text-carbon-error">{entry.lastWarmupError}</span>
                               )}
                             </div>
                             {entry.lastWarmedAt && (
-                              <div className="font-mono-num text-[#525252] mt-1">
+                              <div className="font-mono-num text-carbon-ink-muted mt-1">
                                 {formatUtcDateTime(entry.lastWarmedAt)}
                               </div>
                             )}

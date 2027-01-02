@@ -292,8 +292,8 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     <div className="space-y-4" data-testid="admin-codes-page">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5 min-w-0">
-          <h2 className="text-base font-semibold text-[#161616]">공통 코드</h2>
-          <p className="text-xs text-[#525252] [overflow-wrap:anywhere]">
+          <h2 className="text-base font-semibold text-carbon-ink">공통 코드</h2>
+          <p className="text-xs text-carbon-ink-muted [overflow-wrap:anywhere]">
             새 품목 창에서는 측정 단위(UNIT_OF_MEASURE) 그룹의 활성 코드 중 16자 이하만 추천합니다.
             공통 코드는 대문자로 저장됩니다. mm, kg처럼 소문자가 필요하면 품목에 직접 입력하세요.
           </p>
@@ -305,7 +305,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
       </div>
 
       <div role="status" data-testid="code-notice">
-        {notice && <p className="border border-[#198038] border-l-4 bg-white p-3 text-sm text-[#161616]">{notice}</p>}
+        {notice && <p className="border border-carbon-success border-l-4 bg-carbon-canvas p-3 text-sm text-carbon-ink">{notice}</p>}
       </div>
       {!editor && (
         <ErrorBanner
@@ -338,10 +338,10 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
         <div className="grid grid-cols-1 lg:grid-cols-[18rem_minmax(0,1fr)] gap-4 items-start">
           <ul
             aria-label="코드 그룹 목록"
-            className="border border-[#e0e0e0] bg-white max-h-64 lg:max-h-[70vh] overflow-y-auto"
+            className="border border-carbon-hairline bg-carbon-canvas max-h-64 lg:max-h-[70vh] overflow-y-auto"
           >
             {groups.map((g) => (
-              <li key={g.code} className="border-b border-[#e0e0e0] last:border-b-0">
+              <li key={g.code} className="border-b border-carbon-hairline last:border-b-0">
                 <button
                   type="button"
                   aria-current={g.code === groupCode ? 'true' : undefined}
@@ -350,15 +350,15 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
                     setPicked(g.code);
                     setNotice(null);
                   }}
-                  className={`w-full text-left px-3 py-2.5 border-l-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] ${
-                    g.code === groupCode ? 'border-l-[#0f62fe] bg-[#edf5ff]' : 'border-l-transparent hover:bg-[#f4f4f4]'
+                  className={`w-full text-left px-3 py-2.5 border-l-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-carbon-focus ${
+                    g.code === groupCode ? 'border-l-carbon-accent bg-carbon-selected' : 'border-l-transparent hover:bg-carbon-hover'
                   }`}
                 >
                   <span className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 text-sm font-medium text-[#161616] [overflow-wrap:anywhere]">{g.nameKo}</span>
+                    <span className="min-w-0 text-sm font-medium text-carbon-ink [overflow-wrap:anywhere]">{g.nameKo}</span>
                     {!g.active && <ActiveBadge active={false} />}
                   </span>
-                  <span className="block font-mono-num text-xs text-[#525252] [overflow-wrap:anywhere]">{g.code}</span>
+                  <span className="block font-mono-num text-xs text-carbon-ink-muted [overflow-wrap:anywhere]">{g.code}</span>
                 </button>
               </li>
             ))}
@@ -366,23 +366,23 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
 
           <section aria-label="선택한 코드 그룹" className="min-w-0 space-y-3">
             {group && (
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-3" data-testid="code-group-detail">
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-3" data-testid="code-group-detail">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="min-w-0 text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">
-                      {group.nameKo} <span className="font-normal text-[#525252]">({group.nameEn})</span>
+                    <h3 className="min-w-0 text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">
+                      {group.nameKo} <span className="font-normal text-carbon-ink-muted">({group.nameEn})</span>
                     </h3>
                     <ActiveBadge active={group.active} />
                     {group.systemLocked && (
-                      <span className="inline-flex items-center gap-1 text-xs text-[#525252]" title={LOCKED_REASON}>
+                      <span className="inline-flex items-center gap-1 text-xs text-carbon-ink-muted" title={LOCKED_REASON}>
                         <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                         시스템 그룹
                       </span>
                     )}
                   </div>
-                  <p className="font-mono-num text-xs text-[#525252] [overflow-wrap:anywhere]">{group.code}</p>
+                  <p className="font-mono-num text-xs text-carbon-ink-muted [overflow-wrap:anywhere]">{group.code}</p>
                   {group.description && (
-                    <p className="text-xs text-[#161616] whitespace-pre-line [overflow-wrap:anywhere]">{group.description}</p>
+                    <p className="text-xs text-carbon-ink whitespace-pre-line [overflow-wrap:anywhere]">{group.description}</p>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -418,7 +418,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
                   </Button>
                 </div>
                 {!group.active && (
-                  <p className="text-xs text-[#525252]">비활성 그룹의 코드는 다른 화면에서 조회되지 않습니다.</p>
+                  <p className="text-xs text-carbon-ink-muted">비활성 그룹의 코드는 다른 화면에서 조회되지 않습니다.</p>
                 )}
               </div>
             )}
@@ -436,10 +436,10 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
             ) : items.length === 0 ? (
               <EmptyState title="등록된 코드 항목이 없습니다." />
             ) : (
-              <TableScroll label="코드 항목 표" className="border border-[#e0e0e0] bg-white">
+              <TableScroll label="코드 항목 표" className="border border-carbon-hairline bg-carbon-canvas">
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
-                    <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252] whitespace-nowrap">
+                    <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted whitespace-nowrap">
                       <th className="py-2.5 px-4 font-semibold">순서</th>
                       <th className="py-2.5 px-4 font-semibold">코드</th>
                       <th className="py-2.5 px-4 font-semibold">이름</th>
@@ -449,13 +449,13 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
                   </thead>
                   <tbody>
                     {items.map((item) => (
-                      <tr key={item.id} className="border-b border-[#e0e0e0] hover:bg-[#f4f4f4]" data-testid={`code-item-row-${item.code}`}>
+                      <tr key={item.id} className="border-b border-carbon-hairline hover:bg-carbon-hover" data-testid={`code-item-row-${item.code}`}>
                         <td className="py-3 px-4 font-mono-num text-xs">{item.sortOrder}</td>
                         <td className="cell-number py-3 px-4 font-mono-num text-xs font-semibold">{item.code}</td>
                         <td className="cell-name py-3 px-4">
-                          <div className="text-[#161616]">{item.nameKo}</div>
-                          <div className="text-xs text-[#525252]">{item.nameEn}</div>
-                          {item.extraJson && <div className="font-mono-num text-xs text-[#525252] mt-0.5">{item.extraJson}</div>}
+                          <div className="text-carbon-ink">{item.nameKo}</div>
+                          <div className="text-xs text-carbon-ink-muted">{item.nameEn}</div>
+                          {item.extraJson && <div className="font-mono-num text-xs text-carbon-ink-muted mt-0.5">{item.extraJson}</div>}
                         </td>
                         <td className="py-3 px-4">
                           <ActiveBadge active={item.active} />
@@ -591,7 +591,7 @@ function SubmittedNames({ value }: { value: GroupInput | ItemInput }) {
       {(['nameKo', 'nameEn'] as const).map((field) => (
         <label key={field} className="min-w-0 text-xs font-semibold">
           {FIELD_LABELS[field]}
-          <input className="carbon-input mt-1 font-normal read-only:bg-white read-only:border read-only:border-[#c6c6c6]" readOnly value={value[field]} />
+          <input className="carbon-input mt-1 font-normal read-only:bg-carbon-canvas read-only:border read-only:border-carbon-hairline-medium" readOnly value={value[field]} />
         </label>
       ))}
     </div>
@@ -719,7 +719,7 @@ const CodeEditorModal: React.FC<{
         {latestError !== null && <ErrorBanner error={typeof latestError === 'string' ? latestError : toDisplayError(latestError)} />}
         {loadingLatest && <LoadingState label="최신 상태를 불러오는 중입니다..." />}
         {latestLoaded && !pending && (
-          <div role="status" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1" data-testid="code-editor-latest">
+          <div role="status" className="border border-carbon-hairline bg-carbon-surface-1 p-3 text-xs text-carbon-ink space-y-1" data-testid="code-editor-latest">
             <p>최신 상태를 불러왔습니다. 직접 고친 값은 그대로 두었습니다. 확인한 뒤 다시 저장하세요.</p>
             {overlapping.map((f) => (
               <p key={f} className="[overflow-wrap:anywhere]">
@@ -758,7 +758,7 @@ const CodeEditorModal: React.FC<{
             };
             return (
               <div key={field}>
-                <label htmlFor={id} className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor={id} className="block text-xs font-semibold text-carbon-ink mb-1">
                   {FIELD_LABELS[field]}
                   {required && ' *'}
                 </label>
@@ -779,12 +779,12 @@ const CodeEditorModal: React.FC<{
                   <textarea rows={3} className={`carbon-input ${field === 'extraJson' ? 'font-mono-num' : ''}`} {...props} />
                 )}
                 {field === 'code' && (
-                  <p id={`${id}-help`} className="mt-1 text-xs text-[#525252]">
+                  <p id={`${id}-help`} className="mt-1 text-xs text-carbon-ink-muted">
                     {fixed ? '그룹 코드는 바꿀 수 없습니다.' : '영문, 숫자, . _ - 로 입력하면 대문자로 저장합니다.'}
                   </p>
                 )}
                 {field === 'sortOrder' && (
-                  <p id={`${id}-help`} className="mt-1 text-xs text-[#525252]">
+                  <p id={`${id}-help`} className="mt-1 text-xs text-carbon-ink-muted">
                     작은 수가 먼저 나오고, 같으면 코드 순서로 나옵니다.
                   </p>
                 )}

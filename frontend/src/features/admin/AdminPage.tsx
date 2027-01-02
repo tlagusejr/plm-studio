@@ -65,7 +65,7 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
         <EmptyState
           title={t('admin.deniedTitle')}
           action={
-            <Link to="/dashboard" className="text-sm text-[#0f62fe] underline">
+            <Link to="/dashboard" className="text-sm text-carbon-accent underline">
               {t('admin.goDashboard')}
             </Link>
           }
@@ -75,7 +75,7 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
   } else if (me) {
     content = (
       <>
-        <nav aria-label={t('admin.tabsAriaLabel')} className="flex flex-wrap border-b border-[#e0e0e0]">
+        <nav aria-label={t('admin.tabsAriaLabel')} className="flex flex-wrap border-b border-carbon-hairline">
           {TABS.map((item) => (
             <NavLink
               key={item.to}
@@ -83,8 +83,8 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
               className={({ isActive }) =>
                 `whitespace-nowrap px-3 sm:px-4 py-2.5 text-sm border-b-2 ${
                   isActive
-                    ? 'border-[#0f62fe] text-[#161616] font-semibold'
-                    : 'border-transparent text-[#525252] hover:text-[#161616] hover:bg-[#f4f4f4]'
+                    ? 'border-carbon-accent text-carbon-ink font-semibold'
+                    : 'border-transparent text-carbon-ink-muted hover:text-carbon-ink hover:bg-carbon-hover'
                 }`
               }
             >
@@ -132,9 +132,9 @@ export const AdminPage: React.FC<{ tab: 'users' | 'audit' | 'monitoring' | 'cach
 
   return (
     <div lang={locale} className="space-y-6" data-testid="admin-page">
-      <div className="border-b border-[#e0e0e0] pb-4">
-        <p className="text-xs text-[#525252]">{t('admin.eyebrow')}</p>
-        <h1 className="text-xl font-semibold text-[#161616] mt-0.5">{t('admin.title')}</h1>
+      <div className="border-b border-carbon-hairline pb-4">
+        <p className="text-xs text-carbon-ink-muted">{t('admin.eyebrow')}</p>
+        <h1 className="text-xl font-semibold text-carbon-ink mt-0.5">{t('admin.title')}</h1>
       </div>
       {content}
     </div>

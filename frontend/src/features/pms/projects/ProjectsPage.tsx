@@ -128,10 +128,10 @@ export const ProjectsPage: React.FC = () => {
 
   return (
     <div className="space-y-6" data-testid="projects-page">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e0e0] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-carbon-hairline pb-4">
         <div>
-          <p className="text-xs text-[#525252]">PMS</p>
-          <h1 className="text-xl font-semibold text-[#161616] mt-0.5">프로젝트</h1>
+          <p className="text-xs text-carbon-ink-muted">PMS</p>
+          <h1 className="text-xl font-semibold text-carbon-ink mt-0.5">프로젝트</h1>
         </div>
         <Button
           variant="primary"
@@ -147,9 +147,9 @@ export const ProjectsPage: React.FC = () => {
       <ErrorBanner error={error} onReload={() => void loadProjects()} />
 
       {/* Search & Status Filter */}
-      <div className="flex flex-wrap items-center gap-3 bg-[#f4f4f4] border border-[#e0e0e0] p-3">
+      <div className="flex flex-wrap items-center gap-3 bg-carbon-surface-1 border border-carbon-hairline p-3">
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-[#525252] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+          <Search className="w-4 h-4 text-carbon-ink-muted absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
           <label htmlFor="project-search" className="sr-only">
             프로젝트 검색
           </label>
@@ -159,7 +159,7 @@ export const ProjectsPage: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="코드 또는 프로젝트명 검색..."
-            className="w-full bg-white border border-[#e0e0e0] pl-9 pr-3 py-2 text-sm text-[#161616]"
+            className="w-full bg-carbon-canvas border border-carbon-hairline pl-9 pr-3 py-2 text-sm text-carbon-ink"
           />
         </div>
 
@@ -181,8 +181,8 @@ export const ProjectsPage: React.FC = () => {
                 }}
                 className={`px-3 py-2 text-xs border ${
                   active
-                    ? 'bg-[#161616] text-white border-[#161616]'
-                    : 'bg-white text-[#161616] border-[#e0e0e0] hover:bg-[#e8e8e8]'
+                    ? 'bg-carbon-secondary text-carbon-on-fill border-carbon-secondary'
+                    : 'bg-carbon-canvas text-carbon-ink border-carbon-hairline hover:bg-carbon-hover-strong'
                 }`}
               >
                 {label}
@@ -200,10 +200,10 @@ export const ProjectsPage: React.FC = () => {
           description="검색 조건을 바꾸거나 새 프로젝트를 생성해 시작하세요."
         />
       ) : (
-        <TableScroll label="프로젝트 표" className="border border-[#e0e0e0] bg-white">
+        <TableScroll label="프로젝트 표" className="border border-carbon-hairline bg-carbon-canvas">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+              <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted">
                 <th className="py-2.5 px-4 font-semibold">코드</th>
                 <th className="py-2.5 px-4 font-semibold">프로젝트명</th>
                 <th className="py-2.5 px-4 font-semibold">상태</th>
@@ -216,14 +216,14 @@ export const ProjectsPage: React.FC = () => {
             </thead>
             <tbody>
               {filteredProjects.map((p) => (
-                <tr key={p.id} className="border-b border-[#e0e0e0] hover:bg-[#f4f4f4]">
+                <tr key={p.id} className="border-b border-carbon-hairline hover:bg-carbon-hover">
                   <td className="py-3 px-4 font-mono-num font-medium whitespace-nowrap">
-                    <Link to={`/projects/${p.id}`} className="text-[#0f62fe] hover:underline">
+                    <Link to={`/projects/${p.id}`} className="text-carbon-accent hover:underline">
                       {p.code}
                     </Link>
                   </td>
                   <td className="cell-name py-3 px-4 font-medium">
-                    <Link to={`/projects/${p.id}`} className="text-[#161616] hover:text-[#0f62fe]">
+                    <Link to={`/projects/${p.id}`} className="text-carbon-ink hover:text-carbon-accent">
                       {p.name}
                     </Link>
                   </td>
@@ -237,11 +237,11 @@ export const ProjectsPage: React.FC = () => {
                     {p.currentStage ? (
                       <StatusBadge tone="neutral" label={`${STAGE_SHORT[p.currentStage]} (${p.currentStage})`} />
                     ) : (
-                      <span className="text-xs text-[#525252]">—</span>
+                      <span className="text-xs text-carbon-ink-muted">—</span>
                     )}
                   </td>
                   <td className="py-3 px-4 font-mono-num">{formatPercent(p.progress)}</td>
-                  <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">
+                  <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">
                     {p.startDate} ~ {p.endDate}
                   </td>
                   <td className="py-3 px-4">
@@ -250,7 +250,7 @@ export const ProjectsPage: React.FC = () => {
                       label={p.myRole ? ROLE_LABELS[p.myRole] : 'ADMIN'}
                     />
                   </td>
-                  <td className="py-3 px-4 font-mono-num text-xs text-[#525252]">v{p.projectVersion}</td>
+                  <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted">v{p.projectVersion}</td>
                 </tr>
               ))}
             </tbody>
@@ -271,7 +271,7 @@ export const ProjectsPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="create-project-code" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="create-project-code" className="block text-xs font-semibold text-carbon-ink mb-1">
                 프로젝트 코드 * (영숫자·하이픈 2~32자)
               </label>
               <input
@@ -286,7 +286,7 @@ export const ProjectsPage: React.FC = () => {
               />
             </div>
             <div>
-              <label htmlFor="create-project-name" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="create-project-name" className="block text-xs font-semibold text-carbon-ink mb-1">
                 프로젝트명 *
               </label>
               <input
@@ -304,7 +304,7 @@ export const ProjectsPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="create-project-start" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="create-project-start" className="block text-xs font-semibold text-carbon-ink mb-1">
                 시작일 *
               </label>
               <input
@@ -318,7 +318,7 @@ export const ProjectsPage: React.FC = () => {
               />
             </div>
             <div>
-              <label htmlFor="create-project-end" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="create-project-end" className="block text-xs font-semibold text-carbon-ink mb-1">
                 종료일 *
               </label>
               <input
@@ -333,8 +333,8 @@ export const ProjectsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="border-t border-[#e0e0e0] pt-4 space-y-2.5">
-            <p className="text-xs font-semibold text-[#161616]">초기 멤버 지정 (선택)</p>
+          <div className="border-t border-carbon-hairline pt-4 space-y-2.5">
+            <p className="text-xs font-semibold text-carbon-ink">초기 멤버 지정 (선택)</p>
             <div className="flex flex-wrap gap-2">
               <select
                 aria-label="추가할 사용자"
@@ -374,11 +374,11 @@ export const ProjectsPage: React.FC = () => {
             </div>
 
             {members.length > 0 && (
-              <ul className="border border-[#e0e0e0] divide-y divide-[#e0e0e0] text-xs">
+              <ul className="border border-carbon-hairline divide-y divide-carbon-hairline text-xs">
                 {members.map((m) => {
                   const user = demoUsers.find((u) => u.id === m.userId);
                   return (
-                    <li key={m.userId} className="flex items-center justify-between px-3 py-2 bg-[#f4f4f4]">
+                    <li key={m.userId} className="flex items-center justify-between px-3 py-2 bg-carbon-surface-1">
                       <span>
                         {user ? `${user.displayName} (${user.login})` : m.userId} —{' '}
                         <strong>{ROLE_LABELS[m.role]}</strong>
@@ -387,7 +387,7 @@ export const ProjectsPage: React.FC = () => {
                         type="button"
                         aria-label="멤버 제거"
                         onClick={() => setMembers((prev) => prev.filter((item) => item.userId !== m.userId))}
-                        className="text-[#da1e28] hover:underline inline-flex items-center gap-1"
+                        className="text-carbon-error hover:underline inline-flex items-center gap-1"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> 제거
                       </button>
@@ -398,7 +398,7 @@ export const ProjectsPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={() => setCreateForm(false)}>
               취소
             </Button>

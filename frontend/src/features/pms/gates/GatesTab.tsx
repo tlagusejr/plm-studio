@@ -221,8 +221,8 @@ export const GatesTab: React.FC<GatesTabProps> = ({
     <div className="space-y-5" data-testid="gates-tab">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-[#161616]">단계별 게이트 보드 (PLAN → DESIGN → VERIFY → LAUNCH)</h2>
-          <p className="text-xs text-[#525252] mt-0.5">
+          <h2 className="text-base font-semibold text-carbon-ink">단계별 게이트 보드 (PLAN → DESIGN → VERIFY → LAUNCH)</h2>
+          <p className="text-xs text-carbon-ink-muted mt-0.5">
             필수 산출물 승인 및 차단 티켓 해소가 완료되어야 게이트 상신 및 통과가 가능합니다. 위반 항목을 클릭하면 해당 화면으로 이동합니다.
           </p>
         </div>
@@ -249,21 +249,21 @@ export const GatesTab: React.FC<GatesTabProps> = ({
             <article
               key={gate.id}
               data-testid={`gate-card-${gate.stage}`}
-              className={`border flex flex-col justify-between bg-white ${
+              className={`border flex flex-col justify-between bg-carbon-canvas ${
                 gate.status === 'OPEN'
-                  ? 'border-[#0f62fe] border-t-4'
+                  ? 'border-carbon-accent border-t-4'
                   : gate.status === 'PASSED'
-                    ? 'border-[#198038] border-t-4'
+                    ? 'border-carbon-success border-t-4'
                     : gate.status === 'IN_REVIEW'
-                      ? 'border-[#161616] border-t-4 border-t-[#f1c21b]'
-                      : 'border-[#e0e0e0] bg-[#f4f4f4]'
+                      ? 'border-carbon-hairline-strong border-t-4 border-t-carbon-warning'
+                      : 'border-carbon-hairline'
               }`}
             >
               <div className="p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-xs font-mono-num text-[#525252]">GATE {gate.seq}</p>
-                    <h3 className="text-base font-semibold text-[#161616]">{STAGE_LABELS[gate.stage]}</h3>
+                    <p className="text-xs font-mono-num text-carbon-ink-muted">GATE {gate.seq}</p>
+                    <h3 className="text-base font-semibold text-carbon-ink">{STAGE_LABELS[gate.stage]}</h3>
                   </div>
                   <StatusBadge
                     tone={gateTone(gate.status)}
@@ -272,11 +272,11 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                   />
                 </div>
 
-                <div className="text-xs space-y-1 border-t border-[#e0e0e0] pt-2.5 text-[#525252]">
+                <div className="text-xs space-y-1 border-t border-carbon-hairline pt-2.5 text-carbon-ink-muted">
                   <div className="flex items-center justify-between gap-2">
                     <span>예정일</span>
                     <span className="flex items-center gap-2">
-                      <span className="font-mono-num text-[#161616]">{gate.dueDate}</span>
+                      <span className="font-mono-num text-carbon-ink">{gate.dueDate}</span>
                       {!dueDateRestriction(gate) && (
                         <button
                           type="button"
@@ -287,7 +287,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                             setDueDate(gate.dueDate);
                             setDueDateForm({ gate, baseVersion: gatesVersion });
                           }}
-                          className="px-1.5 py-0.5 text-[#0f62fe] hover:underline"
+                          className="px-1.5 py-0.5 text-carbon-accent hover:underline"
                         >
                           변경
                         </button>
@@ -297,7 +297,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                   {gate.passedAt && (
                     <div className="flex justify-between">
                       <span>통과 시각</span>
-                      <span className="font-mono-num text-[#198038]">{formatUtcDateTime(gate.passedAt)}</span>
+                      <span className="font-mono-num text-carbon-success">{formatUtcDateTime(gate.passedAt)}</span>
                     </div>
                   )}
                 </div>
@@ -306,13 +306,13 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                 {gate.status === 'PASSED' && gate.baselineId && (
                   <div
                     data-testid={`gate-baseline-${gate.stage}`}
-                    className="border border-[#198038] bg-[#f4f4f4] p-2.5 text-xs space-y-1"
+                    className="border border-carbon-success bg-carbon-surface-1 p-2.5 text-xs space-y-1"
                   >
-                    <div className="flex items-center gap-1.5 text-[#198038] font-semibold">
+                    <div className="flex items-center gap-1.5 text-carbon-success font-semibold">
                       <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
                       불변 베이스라인 스냅샷 확정
                     </div>
-                    <p className="font-mono-num text-[#161616] break-all">
+                    <p className="font-mono-num text-carbon-ink break-all">
                       baselineId: {gate.baselineId}
                     </p>
                     <GateBaselinePanel
@@ -327,11 +327,11 @@ export const GatesTab: React.FC<GatesTabProps> = ({
 
                 {/* Active Approval Request */}
                 {gate.activeRequestId && (
-                  <div className="bg-[#f4f4f4] border border-[#e0e0e0] p-2.5 text-xs flex items-center justify-between gap-2">
-                    <span className="text-[#161616] font-medium">결재 진행 중</span>
+                  <div className="bg-carbon-surface-1 border border-carbon-hairline p-2.5 text-xs flex items-center justify-between gap-2">
+                    <span className="text-carbon-ink font-medium">결재 진행 중</span>
                     <Link
                       to={`/approvals?box=sent&id=${encodeURIComponent(gate.activeRequestId)}`}
-                      className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                      className="text-carbon-accent hover:underline inline-flex items-center gap-1"
                     >
                       결재 보기 <ArrowRight className="w-3 h-3" />
                     </Link>
@@ -352,16 +352,16 @@ export const GatesTab: React.FC<GatesTabProps> = ({
 
                 {/* Violations / Readiness */}
                 {isCurrent && (
-                  <div className="border-t border-[#e0e0e0] pt-3 space-y-2">
+                  <div className="border-t border-carbon-hairline pt-3 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#161616]">통과 조건 점검</span>
+                      <span className="text-xs font-semibold text-carbon-ink">통과 조건 점검</span>
                       {violations.length === 0 ? (
-                        <span className="text-xs text-[#198038] font-semibold inline-flex items-center gap-1">
+                        <span className="text-xs text-carbon-success font-semibold inline-flex items-center gap-1">
                           <CheckCircle className="w-3.5 h-3.5" aria-hidden="true" />
                           통과 가능
                         </span>
                       ) : (
-                        <span className="text-xs text-[#da1e28] font-semibold inline-flex items-center gap-1">
+                        <span className="text-xs text-carbon-error font-semibold inline-flex items-center gap-1">
                           <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
                           미충족 {violations.length}건
                         </span>
@@ -371,17 +371,17 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                     {violations.length > 0 && (
                       <ul className="space-y-1.5" data-testid={`gate-violations-${gate.stage}`}>
                         {violations.map((v, idx) => (
-                          <li key={`${v.code}-${v.entityId ?? idx}`} className="border border-[#da1e28] bg-white p-2 text-xs">
-                            <p className="font-mono-num text-[11px] font-semibold text-[#da1e28]">
+                          <li key={`${v.code}-${v.entityId ?? idx}`} className="border border-carbon-error bg-carbon-canvas p-2 text-xs">
+                            <p className="font-mono-num text-[11px] font-semibold text-carbon-error">
                               {VIOLATION_LABELS[v.code] ?? v.code}
                             </p>
-                            <p className="text-[#161616] mt-0.5">{v.message}</p>
+                            <p className="text-carbon-ink mt-0.5">{v.message}</p>
                             {isNavigableViolation(v) && (
                               <button
                                 type="button"
                                 data-testid={`violation-deeplink-${v.code}${v.entityId ? `-${v.entityId}` : ''}`}
                                 onClick={() => onNavigateViolation(v)}
-                                className="mt-1.5 text-[#0f62fe] hover:underline inline-flex items-center gap-1 font-medium"
+                                className="mt-1.5 text-carbon-accent hover:underline inline-flex items-center gap-1 font-medium"
                               >
                                 해당 항목으로 이동 <ArrowRight className="w-3 h-3" aria-hidden="true" />
                               </button>
@@ -396,7 +396,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
 
               {/* Card Actions */}
               {isCurrent && (
-                <div className="border-t border-[#e0e0e0] p-3 bg-[#f4f4f4] flex flex-wrap gap-2">
+                <div className="border-t border-carbon-hairline p-3 bg-carbon-surface-1 flex flex-wrap gap-2">
                   <Button
                     variant="tertiary"
                     size="sm"
@@ -439,10 +439,10 @@ export const GatesTab: React.FC<GatesTabProps> = ({
       >
         <form onSubmit={handleSaveDueDate} className="space-y-4">
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
-          {restriction && <p role="alert" className="text-sm text-[#da1e28]">{restriction}</p>}
+          {restriction && <p role="alert" className="text-sm text-carbon-error">{restriction}</p>}
           {form.saving && <p role="status" className="text-xs">예정일을 저장 중입니다.</p>}
           <div>
-            <label htmlFor="gate-due-date-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="gate-due-date-input" className="block text-xs font-semibold text-carbon-ink mb-1">
               예정일 *
             </label>
             <input
@@ -467,11 +467,11 @@ export const GatesTab: React.FC<GatesTabProps> = ({
               aria-describedby="gate-due-date-range"
               className="carbon-input font-mono-num"
             />
-            <p id="gate-due-date-range" className="mt-1 text-xs text-[#525252]">
+            <p id="gate-due-date-range" className="mt-1 text-xs text-carbon-ink-muted">
               프로젝트 기간 {project.startDate} ~ {project.endDate} 안에서 고르세요.
             </p>
           </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={closeDueDateForm}>
               취소
             </Button>
@@ -495,13 +495,13 @@ export const GatesTab: React.FC<GatesTabProps> = ({
           <ErrorBanner error={rechooseApprovers} />
 
           {eligibleApprovers.length === 0 ? (
-            <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 text-xs text-[#525252]">
+            <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 text-xs text-carbon-ink-muted">
               선택 가능한 활성 APPROVER 멤버가 없습니다. 프로젝트 개요 탭에서 결재자(APPROVER)를 먼저 추가하세요.
             </div>
           ) : (
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-[#161616]">결재자 선택 (클릭 순서가 결재 순번입니다 · 최대 3명)</p>
-              <div className="border border-[#e0e0e0] divide-y divide-[#e0e0e0]">
+              <p className="text-xs font-semibold text-carbon-ink">결재자 선택 (클릭 순서가 결재 순번입니다 · 최대 3명)</p>
+              <div className="border border-carbon-hairline divide-y divide-carbon-hairline">
                 {eligibleApprovers.map((m) => {
                   const idx = selectedApprovers.indexOf(m.userId);
                   const checked = idx >= 0;
@@ -509,7 +509,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                     <label
                       key={m.userId}
                       className={`flex items-center justify-between px-3 py-2.5 cursor-pointer text-sm ${
-                        checked ? 'bg-[#edf5ff]' : 'bg-white hover:bg-[#f4f4f4]'
+                        checked ? 'bg-carbon-selected' : 'bg-carbon-canvas hover:bg-carbon-hover'
                       }`}
                     >
                       <span className="flex items-center gap-2.5">
@@ -519,12 +519,12 @@ export const GatesTab: React.FC<GatesTabProps> = ({
                           onChange={() => toggleApprover(m.userId)}
                           data-testid={`gate-approver-checkbox-${m.userId}`}
                         />
-                        <span className="font-medium text-[#161616]">{approverLabel(m)}</span>
+                        <span className="font-medium text-carbon-ink">{approverLabel(m)}</span>
                       </span>
                       {checked ? (
                         <StatusBadge tone="info" label={`${idx + 1}차 결재`} />
                       ) : (
-                        <span className="text-xs text-[#525252]">APPROVER</span>
+                        <span className="text-xs text-carbon-ink-muted">APPROVER</span>
                       )}
                     </label>
                   );
@@ -533,7 +533,7 @@ export const GatesTab: React.FC<GatesTabProps> = ({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={() => setSubmitGate(null)}>
               취소
             </Button>

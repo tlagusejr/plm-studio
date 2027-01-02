@@ -66,7 +66,7 @@ export function PdmDiscardDraftModal<Value>({
   const close = () => editor.setDiscardOpen(false);
   return (
     <Modal open={editor.discardOpen} title="변경 내용을 버릴까요?" onClose={close} testId={`${testIdPrefix}-discard-modal`}>
-      <p className="text-sm text-[#161616]">{children}</p>
+      <p className="text-sm text-carbon-ink">{children}</p>
       <div className="flex justify-end gap-2">
         <Button variant="tertiary" size="md" onClick={close}>
           취소

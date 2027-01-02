@@ -207,10 +207,10 @@ const BomWorkspace: React.FC<{
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="BOM 목록">
-        <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] space-y-2">
+      <section className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0" aria-label="BOM 목록">
+        <div className="p-3 border-b border-carbon-hairline bg-carbon-surface-1 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-[#161616] mr-auto">BOM 목록</h2>
+            <h2 className="text-sm font-semibold text-carbon-ink mr-auto">BOM 목록</h2>
             {permissions.canEdit && (
               <Button variant="tertiary" size="sm" data-testid="pdm-open-import-btn" onClick={() => setImportOpen(true)}>
                 <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
@@ -234,7 +234,7 @@ const BomWorkspace: React.FC<{
             </Button>
           </div>
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#525252] absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <Search className="w-3.5 h-3.5 text-carbon-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <label htmlFor="pdm-bom-filter" className="sr-only">
               BOM 품번·이름 필터
             </label>
@@ -243,12 +243,12 @@ const BomWorkspace: React.FC<{
               data-testid="pdm-bom-filter-input"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
-              className="w-full bg-white border border-[#e0e0e0] pl-8 pr-2 py-1.5 text-xs"
+              className="w-full bg-carbon-canvas border border-carbon-hairline pl-8 pr-2 py-1.5 text-xs"
               placeholder="목록 필터 (품번·이름)"
             />
           </div>
           <div className="flex items-center gap-2">
-            <label htmlFor="pdm-bom-usage-filter" className="text-xs text-[#525252]">
+            <label htmlFor="pdm-bom-usage-filter" className="text-xs text-carbon-ink-muted">
               용도
             </label>
             <select
@@ -256,7 +256,7 @@ const BomWorkspace: React.FC<{
               data-testid="pdm-bom-usage-filter"
               value={usageFilter}
               onChange={(e) => setUsageFilter(e.target.value as BomUsageFilter)}
-              className="h-8 flex-1 bg-white border border-[#8d8d8d] px-2 text-xs"
+              className="h-8 flex-1 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
             >
               <option value="EBOM">EBOM</option>
               <option value="MBOM">MBOM</option>
@@ -264,7 +264,7 @@ const BomWorkspace: React.FC<{
             </select>
           </div>
           {!permissions.canEdit && (
-            <p className="text-[11px] text-[#525252]" data-testid="pdm-bom-readonly-note">
+            <p className="text-[11px] text-carbon-ink-muted" data-testid="pdm-bom-readonly-note">
               현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. BOM 생성·편집은 EDITOR·MANAGER가 소유자일 때만 할 수 있습니다.
             </p>
           )}
@@ -292,7 +292,7 @@ const BomWorkspace: React.FC<{
             />
           </div>
         ) : (
-          <ul className="divide-y divide-[#e0e0e0]" data-testid="pdm-bom-list">
+          <ul className="divide-y divide-carbon-hairline" data-testid="pdm-bom-list">
             {visibleBoms.map((bom) => {
               const selected = bom.id === bomParam;
               return (
@@ -303,25 +303,25 @@ const BomWorkspace: React.FC<{
                     aria-current={selected ? 'true' : undefined}
                     onClick={() => selectBom(bom.id)}
                     className={`w-full text-left p-3 space-y-1 transition-colors ${
-                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                      selected ? 'bg-carbon-selected border-l-4 border-l-carbon-accent' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">
+                      <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">
                         {bom.rootPartNumber}
                       </span>
                       <PdmRevisionBadge revision={bom.revision} />
                     </div>
-                    <p className="text-xs text-[#161616]">
+                    <p className="text-xs text-carbon-ink">
                       {bom.rootPartName} · {bom.usage}
                     </p>
                     {bom.usage === 'MBOM' && (
-                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#525252]">
+                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-carbon-ink-muted">
                         <StatusBadge tone="info" label="MBOM" />
                         {bom.source && `원본 EBOM ${formatPdmRevisionLabel(bom.source.revisionLabel, bom.source.iteration)}`}
                       </p>
                     )}
-                    <p className="text-[11px] text-[#525252]">소유자 {userDisplayName(bom.ownerId)}</p>
+                    <p className="text-[11px] text-carbon-ink-muted">소유자 {userDisplayName(bom.ownerId)}</p>
                   </button>
                 </li>
               );
@@ -330,7 +330,7 @@ const BomWorkspace: React.FC<{
         )}
       </section>
 
-      <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="BOM 상세">
+      <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="BOM 상세">
         {bomParam ? (
           <BomContainer
             key={`${scope.id}:${bomParam}`}
@@ -497,12 +497,12 @@ const CreateBomModal: React.FC<{
           onReload={reloadLatest}
         />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-bom-error">
+          <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-bom-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-bom-create-usage" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-bom-create-usage" className="block text-xs font-semibold text-carbon-ink mb-1">
             용도
           </label>
           <select
@@ -523,7 +523,7 @@ const CreateBomModal: React.FC<{
         {usage === 'MBOM' ? (
           <>
             <div>
-              <label htmlFor="pdm-mbom-create-source" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="pdm-mbom-create-source" className="block text-xs font-semibold text-carbon-ink mb-1">
                 원본 EBOM
               </label>
               <select
@@ -553,7 +553,7 @@ const CreateBomModal: React.FC<{
               </select>
             </div>
             <div>
-              <label htmlFor="pdm-mbom-create-revision" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="pdm-mbom-create-revision" className="block text-xs font-semibold text-carbon-ink mb-1">
                 발행된 원본 개정
               </label>
               <select
@@ -575,14 +575,14 @@ const CreateBomModal: React.FC<{
                 )}
                 <BomRevisionOptions revisions={releasedRevisions} />
               </select>
-              <p className="text-[11px] text-[#525252] mt-1">
+              <p className="text-[11px] text-carbon-ink-muted mt-1">
                 원본의 직접 행을 복사해 1:1로 연결합니다. 만든 뒤에는 원본 개정을 바꿀 수 없습니다.
               </p>
             </div>
           </>
         ) : (
           <div>
-            <label htmlFor="pdm-bom-create-part" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-bom-create-part" className="block text-xs font-semibold text-carbon-ink mb-1">
               루트 품목
             </label>
             <select
@@ -608,7 +608,7 @@ const CreateBomModal: React.FC<{
               ))}
             </select>
             {selectedPart && (
-              <p className="text-[11px] text-[#525252] mt-1">
+              <p className="text-[11px] text-carbon-ink-muted mt-1">
                 루트 개정{' '}
                 <span className="font-mono-num">
                   {formatPdmRevisionLabel(selectedPart.revision.revisionLabel, selectedPart.revision.iteration)}

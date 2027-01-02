@@ -311,6 +311,14 @@ The system reaches for color rarely — IBM Blue marks links, primary CTAs, and 
 - **Error Red** ({colors.semantic-error}): Carbon red-60 — error states; danger button background.
 - **Info Blue** ({colors.semantic-info}): Identical to primary — informational badges.
 
+### Product themes
+
+The product UI has a light theme (default) and a dark theme. Color values live only in `frontend/src/styles/theme.css`; `frontend/tailwind.config.js` exposes them as `carbon-*` colors.
+
+- Screens use role names such as `bg-carbon-canvas`, `text-carbon-ink-muted` and `border-carbon-hairline`, never hex values or Tailwind palette colors.
+- A new role needs a value in both themes and an entry in the Tailwind config.
+- `<html data-theme="dark">` selects the dark theme, so content rendered through portals follows it. Print always uses the light values.
+
 ## Typography
 
 ### Font Family

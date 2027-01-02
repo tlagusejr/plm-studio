@@ -79,7 +79,7 @@ export const ChangePasswordModal: React.FC<{
         />
 
         <div className="space-y-1.5">
-          <label htmlFor="current-password" className="block text-xs font-semibold text-[#161616]">
+          <label htmlFor="current-password" className="block text-xs font-semibold text-carbon-ink">
             {t('passwordModal.currentLabel')}
           </label>
           <input
@@ -91,12 +91,12 @@ export const ChangePasswordModal: React.FC<{
             data-testid="current-password-input"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
-            className="w-full h-10 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-sm text-[#161616] focus:outline-none focus:ring-2 focus:ring-[#0f62fe]"
+            className="w-full h-10 bg-carbon-surface-1 border-b border-carbon-hairline-control px-3 text-sm text-carbon-ink focus:outline-none focus:ring-2 focus:ring-carbon-focus"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="new-password" className="block text-xs font-semibold text-[#161616]">
+          <label htmlFor="new-password" className="block text-xs font-semibold text-carbon-ink">
             {t('passwordModal.newLabel')}
           </label>
           <input
@@ -108,12 +108,12 @@ export const ChangePasswordModal: React.FC<{
             data-testid="new-password-input"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            className="w-full h-10 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-sm text-[#161616] focus:outline-none focus:ring-2 focus:ring-[#0f62fe]"
+            className="w-full h-10 bg-carbon-surface-1 border-b border-carbon-hairline-control px-3 text-sm text-carbon-ink focus:outline-none focus:ring-2 focus:ring-carbon-focus"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="confirm-password" className="block text-xs font-semibold text-[#161616]">
+          <label htmlFor="confirm-password" className="block text-xs font-semibold text-carbon-ink">
             {t('passwordModal.confirmLabel')}
           </label>
           <input
@@ -125,11 +125,11 @@ export const ChangePasswordModal: React.FC<{
             data-testid="confirm-password-input"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
-            className="w-full h-10 bg-[#f4f4f4] border-b border-[#8d8d8d] px-3 text-sm text-[#161616] focus:outline-none focus:ring-2 focus:ring-[#0f62fe]"
+            className="w-full h-10 bg-carbon-surface-1 border-b border-carbon-hairline-control px-3 text-sm text-carbon-ink focus:outline-none focus:ring-2 focus:ring-carbon-focus"
           />
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+        <div className="flex items-center justify-end gap-2 pt-2 border-t border-carbon-hairline">
           <Button variant="tertiary" size="sm" onClick={onClose} disabled={submitting}>
             {t('passwordModal.cancel')}
           </Button>

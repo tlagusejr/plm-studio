@@ -161,14 +161,14 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
       ref={sectionRef}
       aria-label={`${gateLabel} PDM 대상`}
       data-testid={`gate-pdm-targets-${gate.stage}`}
-      className="border-t border-[#e0e0e0] pt-3 space-y-2 text-xs"
+      className="border-t border-carbon-hairline pt-3 space-y-2 text-xs"
     >
-      {hasTargets && <h4 className="font-semibold text-[#161616]">PDM 대상</h4>}
+      {hasTargets && <h4 className="font-semibold text-carbon-ink">PDM 대상</h4>}
 
       {conflict && (
-        <div role="alert" className="border border-[#161616] border-l-4 border-l-[#da1e28] bg-[#f4f4f4] p-2 space-y-1.5">
-          <p className="text-[#161616]">{conflict.message}</p>
-          <p className="text-[#525252]">자동으로 다시 보내지 않았습니다. 최신 목록을 확인한 뒤 다시 시도하세요.</p>
+        <div role="alert" className="border border-carbon-hairline-strong border-l-4 border-l-carbon-error bg-carbon-surface-1 p-2 space-y-1.5">
+          <p className="text-carbon-ink">{conflict.message}</p>
+          <p className="text-carbon-ink-muted">자동으로 다시 보내지 않았습니다. 최신 목록을 확인한 뒤 다시 시도하세요.</p>
           <Button variant="tertiary" size="sm" onClick={() => setConflict(null)}>
             닫기
           </Button>
@@ -177,7 +177,7 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
       {list.error !== null && (
         <div role="alert" className="space-y-1.5">
-          <p className="text-[#da1e28]">PDM 대상을 불러오지 못했습니다. {toApiError(list.error).message}</p>
+          <p className="text-carbon-error">PDM 대상을 불러오지 못했습니다. {toApiError(list.error).message}</p>
           <Button variant="tertiary" size="sm" onClick={() => void list.reload()}>
             다시 시도
           </Button>
@@ -189,23 +189,23 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
           {items.map((target) => {
             const blocked = violations.some((v) => isPdmTargetViolation(v) && v.entityId === target.ref.entityId);
             return (
-              <li key={target.id} className="border border-[#e0e0e0] bg-white p-2 space-y-1">
+              <li key={target.id} className="border border-carbon-hairline bg-carbon-canvas p-2 space-y-1">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-[11px] text-[#525252]">{pdmTargetTypeLabel(target)}</p>
+                  <p className="text-[11px] text-carbon-ink-muted">{pdmTargetTypeLabel(target)}</p>
                   {blocked && <StatusBadge tone="warning" label="확인 필요" />}
                 </div>
-                <Link to={pdmTargetUrl(target)} className="block text-[#0f62fe] hover:underline break-all">
+                <Link to={pdmTargetUrl(target)} className="block text-carbon-accent hover:underline break-all">
                   {target.number} {target.name}
                 </Link>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-num text-[11px] text-[#525252] break-all">지정 개정 {target.revisionLabel}</span>
+                  <span className="font-mono-num text-[11px] text-carbon-ink-muted break-all">지정 개정 {target.revisionLabel}</span>
                   {canEdit && (
                     <button
                       type="button"
                       aria-label={`${pdmTargetTypeLabel(target)} ${target.number} 제거`}
                       disabled={busy}
                       onClick={() => void remove(target)}
-                      className="shrink-0 px-1.5 py-0.5 text-[#da1e28] hover:underline disabled:text-[#525252] disabled:no-underline"
+                      className="shrink-0 px-1.5 py-0.5 text-carbon-error hover:underline disabled:text-carbon-disabled-ink disabled:no-underline"
                     >
                       제거
                     </button>
@@ -216,7 +216,7 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
           })}
         </ul>
       )}
-      {restricted && <p className="text-[#525252]">{RESTRICTED_ITEMS_TEXT}</p>}
+      {restricted && <p className="text-carbon-ink-muted">{RESTRICTED_ITEMS_TEXT}</p>}
 
       {canAdd && (
         <div ref={addButtonRef}>
@@ -256,8 +256,8 @@ interface Candidate {
   usage: BomUsage | null;
 }
 
-const FIELD_CLASS = 'h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm';
-const LABEL_CLASS = 'block text-xs font-semibold text-[#161616] mb-1';
+const FIELD_CLASS = 'h-9 w-full bg-carbon-surface-1 border-b border-carbon-hairline-control px-2 text-sm';
+const LABEL_CLASS = 'block text-xs font-semibold text-carbon-ink mb-1';
 
 /** 멤버인 PDM 범위에서 품목이나 BOM을 고른다. 개정은 고르지 않고 서버가 받는 하나뿐인 값, 최신 발행본으로 정해진다. */
 const AddTargetModal: React.FC<{
@@ -437,7 +437,7 @@ const AddTargetModal: React.FC<{
               </option>
             ))}
           </select>
-          <p className="text-xs text-[#525252] mt-1.5" role="status">
+          <p className="text-xs text-carbon-ink-muted mt-1.5" role="status">
             {entityId !== '' &&
               (revisionsQuery.status === 'loading'
                 ? '개정을 확인하는 중입니다...'
@@ -447,7 +447,7 @@ const AddTargetModal: React.FC<{
           </p>
         </div>
 
-        <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+        <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
           <Button variant="tertiary" onClick={onClose}>
             취소
           </Button>

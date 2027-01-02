@@ -25,8 +25,8 @@ export function BomRootRevisionSelect({
   const latest = revisions[0]; // 개정 이력은 생성 순번 내림차순이다.
   const unavailable = status === 'error' || !latest;
   return (
-    <div className="space-y-1 text-xs text-[#525252]">
-      <label className="block font-semibold text-[#161616]" htmlFor="pdm-bom-root-revision">
+    <div className="space-y-1 text-xs text-carbon-ink-muted">
+      <label className="block font-semibold text-carbon-ink" htmlFor="pdm-bom-root-revision">
         루트 품목 개정
       </label>
       <select
@@ -68,7 +68,7 @@ export function BomRootRevisionSelect({
           <p>발행된 루트 개정을 선택하거나 최신 작성 중 개정을 선택해 BOM과 같은 ECO에 넣으세요.</p>
         )}
         {!loading && invalid && selected && (
-          <p className="text-[#da1e28]">
+          <p className="text-carbon-error">
             선택한 {label(selected)} 개정을 확인할 수 없습니다. 다시 조회하거나 다른 개정을 선택하세요.
           </p>
         )}

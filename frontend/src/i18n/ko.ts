@@ -44,6 +44,7 @@ export const koMessages = {
   'lang.groupLabel': '언어 전환',
   'lang.koLabel': '한국어',
   'lang.enLabel': '영어',
+  'theme.dark': '다크 모드',
 
   // Navigation & Sidebar
   'nav.mainMenu': '주 메뉴',

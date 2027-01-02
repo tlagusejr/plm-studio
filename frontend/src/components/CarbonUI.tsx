@@ -19,17 +19,13 @@ import { isNavigableViolation } from '../api/violations';
 
 export type BadgeTone = 'success' | 'warning' | 'error' | 'info' | 'neutral';
 
+// 글자와 배경의 대비는 두 테마 모두 WCAG AA(4.5:1) 이상이다. 색 값은 styles/theme.css에 있다.
 const TONE_STYLES: Record<BadgeTone, string> = {
-  // WCAG AA: #198038 on #ffffff (5.02:1)
-  success: 'bg-white text-[#198038] border border-[#198038]',
-  // WCAG AA: #161616 text on #f1c21b background (12.4:1)
-  warning: 'bg-[#f1c21b] text-[#161616] border border-[#161616]',
-  // WCAG AA: #da1e28 on #ffffff (5.39:1)
-  error: 'bg-white text-[#da1e28] border border-[#da1e28]',
-  // WCAG AA: #0f62fe on #ffffff (5.17:1)
-  info: 'bg-white text-[#0f62fe] border border-[#0f62fe]',
-  // Neutral on surface-1
-  neutral: 'bg-[#f4f4f4] text-[#161616] border border-[#c6c6c6]',
+  success: 'bg-carbon-canvas text-carbon-success border border-carbon-success',
+  warning: 'bg-carbon-warning text-carbon-on-warning border border-carbon-warning-edge',
+  error: 'bg-carbon-canvas text-carbon-error border border-carbon-error',
+  info: 'bg-carbon-canvas text-carbon-accent border border-carbon-accent',
+  neutral: 'bg-carbon-surface-1 text-carbon-ink border border-carbon-hairline-medium',
 };
 
 function renderBadgeIcon(tone: BadgeTone, iconType?: 'lock' | 'minus' | 'clock' | 'info') {
@@ -72,11 +68,11 @@ export type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'ghost' | 'da
 export type ButtonSize = 'sm' | 'md';
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-[#0f62fe] text-white border border-[#0f62fe] hover:bg-[#0050e6] active:bg-[#002d9c]',
-  secondary: 'bg-[#161616] text-white border border-[#161616] hover:bg-[#393939]',
-  tertiary: 'bg-white text-[#0f62fe] border border-[#0f62fe] hover:bg-[#edf5ff]',
-  ghost: 'bg-white text-[#0f62fe] border border-transparent hover:bg-[#f4f4f4]',
-  danger: 'bg-[#da1e28] text-white border border-[#da1e28] hover:bg-[#ba1b23]',
+  primary: 'bg-carbon-primary text-carbon-on-fill border border-carbon-primary hover:bg-carbon-primary-hover active:bg-carbon-primary-active',
+  secondary: 'bg-carbon-secondary text-carbon-on-fill border border-carbon-secondary hover:bg-carbon-secondary-hover',
+  tertiary: 'bg-carbon-canvas text-carbon-accent border border-carbon-accent hover:bg-carbon-selected',
+  ghost: 'bg-carbon-canvas text-carbon-accent border border-transparent hover:bg-carbon-hover',
+  danger: 'bg-carbon-danger text-carbon-on-fill border border-carbon-danger hover:bg-carbon-danger-hover',
 };
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
@@ -105,7 +101,7 @@ export const Button: React.FC<ButtonProps> = ({
     type={type}
     disabled={disabled}
     title={disabled && disabledReason ? disabledReason : title}
-    className={`inline-flex items-center justify-center gap-1.5 font-normal tracking-[0.16px] transition-colors whitespace-nowrap disabled:bg-[#e0e0e0] disabled:text-[#525252] disabled:border-[#c6c6c6] disabled:cursor-not-allowed ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className}`}
+    className={`inline-flex items-center justify-center gap-1.5 font-normal tracking-[0.16px] transition-colors whitespace-nowrap disabled:bg-carbon-disabled disabled:text-carbon-disabled-ink disabled:border-carbon-disabled-line disabled:cursor-not-allowed ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]} ${className}`}
     {...rest}
   >
     {children}
@@ -123,10 +119,10 @@ export const RemoteUpdateBanner: React.FC<{
     <div
       role="status"
       data-testid="remote-update-banner"
-      className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-4 py-3 text-xs text-[#161616] flex flex-wrap items-center justify-between gap-3"
+      className="border border-carbon-hairline-strong border-l-4 border-l-carbon-warning bg-carbon-surface-1 px-4 py-3 text-xs text-carbon-ink flex flex-wrap items-center justify-between gap-3"
     >
       <div className="flex items-center gap-2">
-        <Info className="w-4 h-4 text-[#161616] shrink-0" aria-hidden="true" />
+        <Info className="w-4 h-4 text-carbon-ink shrink-0" aria-hidden="true" />
         <span>
           다른 변경이 감지되었습니다 (현재 화면 <strong className="font-mono-num">v{currentVersion}</strong> · 서버{' '}
           <strong className="font-mono-num">v{detectedVersion}</strong>). 편집 중인 값은 유지되며, 최신 상태를 보려면
@@ -162,18 +158,18 @@ export const ErrorBanner: React.FC<{
     return (
       <div
         role="alert"
-        className="border border-[#da1e28] border-l-4 bg-white p-3.5 text-sm text-[#161616] flex items-start justify-between gap-3"
+        className="border border-carbon-error border-l-4 bg-carbon-canvas p-3.5 text-sm text-carbon-ink flex items-start justify-between gap-3"
       >
         <div className="flex items-start gap-2.5">
-          <AlertOctagon className="w-4 h-4 text-[#da1e28] shrink-0 mt-0.5" aria-hidden="true" />
-          <p className="text-[#da1e28] font-medium">{error}</p>
+          <AlertOctagon className="w-4 h-4 text-carbon-error shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="text-carbon-error font-medium">{error}</p>
         </div>
         {onDismiss && (
           <button
             type="button"
             aria-label={dismissLabel}
             onClick={onDismiss}
-            className="text-[#525252] hover:text-[#161616] p-1"
+            className="text-carbon-ink-muted hover:text-carbon-ink p-1"
           >
             <X className="w-4 h-4" />
           </button>
@@ -187,18 +183,18 @@ export const ErrorBanner: React.FC<{
       <div
         role="alert"
         data-testid="stale-version-banner"
-        className="border border-[#161616] border-l-4 border-l-[#da1e28] bg-[#f4f4f4] p-4 text-sm text-[#161616]"
+        className="border border-carbon-hairline-strong border-l-4 border-l-carbon-error bg-carbon-surface-1 p-4 text-sm text-carbon-ink"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-[#da1e28] shrink-0" aria-hidden="true" />
-              <span className="font-semibold text-[#da1e28]">버전 충돌 (409 STALE_VERSION)</span>
+              <AlertTriangle className="w-4 h-4 text-carbon-error shrink-0" aria-hidden="true" />
+              <span className="font-semibold text-carbon-error">버전 충돌 (409 STALE_VERSION)</span>
             </div>
-            <p lang={messageLang?.(error.message)} className="text-[#161616]">
+            <p lang={messageLang?.(error.message)} className="text-carbon-ink">
               {error.message || '다른 사용자가 먼저 변경했습니다. 자동 재시도하지 않았습니다.'}
             </p>
-            <p className="text-xs text-[#525252]">
+            <p className="text-xs text-carbon-ink-muted">
               최신 데이터를 다시 불러온 뒤 변경 사항을 확인하고 다시 저장하세요.
               {error.traceId && (
                 <span className="ml-2 font-mono-num">traceId: {error.traceId}</span>
@@ -233,35 +229,35 @@ export const ErrorBanner: React.FC<{
     <div
       role="alert"
       data-testid="api-error-banner"
-      className="border border-[#da1e28] border-l-4 bg-white p-3.5 text-sm text-[#161616]"
+      className="border border-carbon-error border-l-4 bg-carbon-canvas p-3.5 text-sm text-carbon-ink"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <AlertOctagon className="w-4 h-4 text-[#da1e28] shrink-0" aria-hidden="true" />
+            <AlertOctagon className="w-4 h-4 text-carbon-error shrink-0" aria-hidden="true" />
             {/* 응답을 받지 못한 오류(status 0)에는 서버가 준 코드가 없다. */}
-            {error.status > 0 && <span className="font-mono-num text-xs font-semibold text-[#da1e28]">{error.code}</span>}
+            {error.status > 0 && <span className="font-mono-num text-xs font-semibold text-carbon-error">{error.code}</span>}
             {collapseSingleViolation && singleViolation.code && String(singleViolation.code) !== String(error.code) && (
-              <span className="font-mono-num text-xs text-[#da1e28]">{singleViolation.code}</span>
+              <span className="font-mono-num text-xs text-carbon-error">{singleViolation.code}</span>
             )}
             {collapseSingleViolation && singleViolation.field && (
-              <span className="font-mono-num text-xs text-[#525252]">[{singleViolation.field}]</span>
+              <span className="font-mono-num text-xs text-carbon-ink-muted">[{singleViolation.field}]</span>
             )}
-            <span lang={messageLang?.(error.message)} className="font-medium text-[#161616]">{error.message}</span>
+            <span lang={messageLang?.(error.message)} className="font-medium text-carbon-ink">{error.message}</span>
           </div>
           {error.violations.length > 0 && !collapseSingleViolation && (
-            <ul className="space-y-1 pl-6 list-disc text-xs text-[#161616]">
+            <ul className="space-y-1 pl-6 list-disc text-xs text-carbon-ink">
               {error.violations.map((v, idx) => (
                 <li key={`${v.code}-${v.entityId ?? idx}`}>
-                  <span className="font-mono-num text-[#da1e28] mr-1.5">{v.code}</span>
-                  {v.field && <span className="font-mono-num text-[#525252] mr-1.5">[{v.field}]</span>}
+                  <span className="font-mono-num text-carbon-error mr-1.5">{v.code}</span>
+                  {v.field && <span className="font-mono-num text-carbon-ink-muted mr-1.5">[{v.field}]</span>}
                   {onViolationClick && isNavigableViolation(v) ? (
                     <button
                       type="button"
                       lang={messageLang?.(v.message)}
                       data-testid={`banner-violation-link-${v.code}${v.entityId ? `-${v.entityId}` : ''}`}
                       onClick={() => onViolationClick(v)}
-                      className="text-[#0f62fe] underline hover:text-[#0043ce] text-left"
+                      className="text-carbon-accent underline hover:text-carbon-accent-hover text-left"
                     >
                       {v.message}
                     </button>
@@ -273,7 +269,7 @@ export const ErrorBanner: React.FC<{
             </ul>
           )}
           {error.traceId && (
-            <p className="text-xs text-[#525252] pl-6 font-mono-num">traceId: {error.traceId}</p>
+            <p className="text-xs text-carbon-ink-muted pl-6 font-mono-num">traceId: {error.traceId}</p>
           )}
         </div>
         {onDismiss && (
@@ -281,7 +277,7 @@ export const ErrorBanner: React.FC<{
             type="button"
             aria-label={dismissLabel}
             onClick={onDismiss}
-            className="text-[#525252] hover:text-[#161616] p-1 shrink-0"
+            className="text-carbon-ink-muted hover:text-carbon-ink p-1 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -467,7 +463,7 @@ export const Modal: React.FC<{
   const modalNode = (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-carbon-scrim-strong p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -480,18 +476,18 @@ export const Modal: React.FC<{
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`w-full ${maxWidthClass} bg-white border border-[#161616] max-h-[90vh] flex flex-col focus:outline-none`}
+        className={`w-full ${maxWidthClass} bg-carbon-canvas border border-carbon-hairline-strong max-h-[90vh] flex flex-col focus:outline-none`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-[#e0e0e0] px-5 py-4 bg-[#f4f4f4]">
+        <div className="flex items-start justify-between gap-4 border-b border-carbon-hairline px-5 py-4 bg-carbon-surface-1">
           <div>
-            <h2 className="text-base font-semibold text-[#161616]">{title}</h2>
-            {subtitle && <p className="text-xs text-[#525252] mt-0.5">{subtitle}</p>}
+            <h2 className="text-base font-semibold text-carbon-ink">{title}</h2>
+            {subtitle && <p className="text-xs text-carbon-ink-muted mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             aria-label={closeLabel}
             onClick={() => onCloseRef.current()}
-            className="p-1 text-[#161616] hover:bg-[#e0e0e0]"
+            className="p-1 text-carbon-ink hover:bg-carbon-surface-2"
           >
             <X className="w-4 h-4" />
           </button>
@@ -516,7 +512,7 @@ export const TableScroll: React.FC<{ label: string } & React.HTMLAttributes<HTML
 }) => <div role="region" aria-label={label} tabIndex={0} className={`table-scroll relative overflow-x-auto ${className}`} {...rest} />;
 
 export const LoadingState: React.FC<{ label?: string }> = ({ label = '데이터를 불러오는 중입니다...' }) => (
-  <div className="border border-[#e0e0e0] bg-[#f4f4f4] px-4 py-8 text-center text-sm text-[#525252]" role="status">
+  <div className="border border-carbon-hairline bg-carbon-surface-1 px-4 py-8 text-center text-sm text-carbon-ink-muted" role="status">
     {label}
   </div>
 );
@@ -526,9 +522,9 @@ export const EmptyState: React.FC<{
   description?: string;
   action?: React.ReactNode;
 }> = ({ title, description, action }) => (
-  <div className="border border-[#e0e0e0] bg-[#f4f4f4] px-6 py-8 text-center space-y-2">
-    <p className="text-sm font-semibold text-[#161616]">{title}</p>
-    {description && <p className="text-xs text-[#525252]">{description}</p>}
+  <div className="border border-carbon-hairline bg-carbon-surface-1 px-6 py-8 text-center space-y-2">
+    <p className="text-sm font-semibold text-carbon-ink">{title}</p>
+    {description && <p className="text-xs text-carbon-ink-muted">{description}</p>}
     {action && <div className="pt-2">{action}</div>}
   </div>
 );

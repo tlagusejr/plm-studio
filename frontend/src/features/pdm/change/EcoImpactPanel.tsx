@@ -27,7 +27,7 @@ export const IMPACT_MORE_ROWS = 50;
 export const IMPACT_COLLAPSE_TARGETS = 3;
 export const IMPACT_COLLAPSE_ROWS = 4;
 
-export const LINK = 'text-[#0f62fe] underline underline-offset-2';
+export const LINK = 'text-carbon-accent underline underline-offset-2';
 /** 긴 번호·이름은 칸 안에서 줄을 바꾼다. */
 export const WRAP = 'min-w-0 [overflow-wrap:anywhere]';
 
@@ -126,11 +126,11 @@ export const EcoImpactPanel: React.FC<{
   const stale = impact !== null && impact === staleImpact;
 
   return (
-    <section className="border border-[#e0e0e0] p-3 space-y-3 min-w-0" aria-label="변경 영향" data-testid="pdm-eco-impact">
+    <section className="border border-carbon-hairline p-3 space-y-3 min-w-0" aria-label="변경 영향" data-testid="pdm-eco-impact">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-[#161616]">변경 영향</h3>
-          <p className="text-[11px] text-[#525252]">저장된 대상을 기준으로 계산합니다. 상위 경로는 직속 상위부터 보여 줍니다.</p>
+          <h3 className="text-sm font-semibold text-carbon-ink">변경 영향</h3>
+          <p className="text-[11px] text-carbon-ink-muted">저장된 대상을 기준으로 계산합니다. 상위 경로는 직속 상위부터 보여 줍니다.</p>
         </div>
         <Button
           id={reloadBtnId}
@@ -149,7 +149,7 @@ export const EcoImpactPanel: React.FC<{
       </div>
 
       {dirty && (
-        <p role="status" className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
+        <p role="status" className="border border-carbon-hairline-strong border-l-4 border-l-carbon-warning bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink">
           저장하지 않은 변경이 있습니다. 아래 영향은 마지막으로 저장한 내용 기준입니다.
         </p>
       )}
@@ -161,14 +161,14 @@ export const EcoImpactPanel: React.FC<{
       {/* 낭독기가 놓치지 않도록 영역은 늘 두고 글만 넣는다. 비었을 때는 자리를 차지하지 않는다. */}
       <div role="status" className="!mt-0" data-testid="pdm-eco-impact-stale">
         {stale && (
-          <p className="mt-3 border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
+          <p className="mt-3 border border-carbon-hairline-strong border-l-4 border-l-carbon-warning bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink">
             아래는 이전 계산 결과입니다. 지금의 영향과 다를 수 있습니다.
           </p>
         )}
       </div>
 
       {!impact ? (
-        query.status === 'error' && <p className="text-xs text-[#525252]">영향을 확인하지 못했습니다. 영향이 없다는 뜻이 아닙니다.</p>
+        query.status === 'error' && <p className="text-xs text-carbon-ink-muted">영향을 확인하지 못했습니다. 영향이 없다는 뜻이 아닙니다.</p>
       ) : (
         <EcoImpactResult scopeId={scopeId} impact={impact} />
       )}
@@ -197,12 +197,12 @@ export const EcoImpactResult: React.FC<{
 }> = ({ scopeId, impact, rootPartNames = null, collapsible = false }) => (
   <>
     {impact.partial && (
-      <p role="status" className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]">
+      <p role="status" className="border border-carbon-hairline-strong border-l-4 border-l-carbon-warning bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink">
         전개·경로 상한을 넘어 일부만 계산했습니다. 여기에 없는 상위 조립품도 영향을 받을 수 있습니다.
       </p>
     )}
     {impact.items.length === 0 ? (
-      <p className="text-xs text-[#525252]">저장된 변경 대상이 없어 계산할 영향이 없습니다.</p>
+      <p className="text-xs text-carbon-ink-muted">저장된 변경 대상이 없어 계산할 영향이 없습니다.</p>
     ) : collapsible && shouldCollapse(impact.items) ? (
       <CollapsedTargets scopeId={scopeId} items={impact.items} rootPartNames={rootPartNames} />
     ) : (
@@ -217,7 +217,7 @@ export const EcoImpactResult: React.FC<{
 
 type PartNames = Record<string, string> | null;
 
-const TARGET_BODY = 'p-2.5 space-y-2 text-xs text-[#161616]';
+const TARGET_BODY = 'p-2.5 space-y-2 text-xs text-carbon-ink';
 
 const TargetRevisions: React.FC<{ scopeId: string; target: EcoItem }> = ({ scopeId, target }) => (
   <p className="flex flex-wrap gap-x-3 gap-y-1">
@@ -274,7 +274,7 @@ const CollapsedTargets: React.FC<{ scopeId: string; items: EcoImpactItem[]; root
     .filter(({ count }) => count > 0);
   return (
     <>
-      <p className="text-xs text-[#161616]" data-testid="eco-impact-totals">
+      <p className="text-xs text-carbon-ink" data-testid="eco-impact-totals">
         <span className="font-semibold">대상 {items.length}개</span>
         {totals.map(({ label, count }) => ` · ${label} ${count}개`).join('')}
       </p>
@@ -297,14 +297,14 @@ const CollapsedTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPart
   const count = countText(item);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <li tabIndex={-1} className="border border-[#e0e0e0] min-w-0" aria-label={`${type} ${target.number} 영향`}>
+    <li tabIndex={-1} className="border border-carbon-hairline min-w-0" aria-label={`${type} ${target.number} 영향`}>
       <h4>
         <button
           type="button"
           aria-expanded={open}
           aria-controls={open ? bodyId : undefined}
           onClick={() => setOpen(!open)}
-          className="w-full flex items-start gap-2 bg-[#f4f4f4] hover:bg-[#e8e8e8] p-2 text-left text-xs text-[#161616]"
+          className="w-full flex items-start gap-2 bg-carbon-surface-1 hover:bg-carbon-hover-strong p-2 text-left text-xs text-carbon-ink"
         >
           <Chevron className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span className="flex flex-1 flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
@@ -313,7 +313,7 @@ const CollapsedTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPart
             </span>{' '}
             <StatusBadge tone={badge.tone} label={badge.label} />{' '}
             {usesSuperseded(item) && <StatusBadge tone="warning" label="이전 개정을 통해 사용 중" />}{' '}
-            {count && <span className="text-[#525252]">{count}</span>}
+            {count && <span className="text-carbon-ink-muted">{count}</span>}
           </span>
         </button>
       </h4>
@@ -333,11 +333,11 @@ const ImpactTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPartNam
   const badge = STATE_BADGES[state];
   const type = typeLabel(target);
   return (
-    <li className="border border-[#e0e0e0] min-w-0" aria-label={`${type} ${target.number} 영향`}>
-      <div className="bg-[#f4f4f4] p-2.5 space-y-1 text-xs">
+    <li className="border border-carbon-hairline min-w-0" aria-label={`${type} ${target.number} 영향`}>
+      <div className="bg-carbon-surface-1 p-2.5 space-y-1 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge tone={badge.tone} label={badge.label} />
-          <h4 className={`font-semibold text-[#161616] ${WRAP}`}>
+          <h4 className={`font-semibold text-carbon-ink ${WRAP}`}>
             {type} <span className="font-mono-num">{target.number}</span> {target.name}
           </h4>
         </div>
@@ -390,11 +390,11 @@ const ImpactPaths: React.FC<{ scopeId: string; paths: WhereUsedPath[]; supersede
       <p className="font-semibold">상위 경로 {sorted.length}건</p>
       <ol ref={listRef} className="space-y-2" aria-label="상위 경로">
         {sorted.slice(0, limit).map((path, index) => (
-          <li key={index} tabIndex={-1} className="border border-[#e0e0e0] p-2">
-            <p className="text-[11px] text-[#525252] mb-1">경로 {index + 1}</p>
+          <li key={index} tabIndex={-1} className="border border-carbon-hairline p-2">
+            <p className="text-[11px] text-carbon-ink-muted mb-1">경로 {index + 1}</p>
             <ol className="space-y-1.5">
               {path.steps.map((step, depth) => (
-                <li key={`${step.bomRevisionId}:${step.lineKey}:${depth}`} className={`border-l-2 border-[#c6c6c6] pl-2 space-y-0.5 ${WRAP}`}>
+                <li key={`${step.bomRevisionId}:${step.lineKey}:${depth}`} className={`border-l-2 border-carbon-hairline-medium pl-2 space-y-0.5 ${WRAP}`}>
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <Link className={`${LINK} font-mono-num`} to={partUrl(scopeId, step.rootPartId, step.rootPartRevisionId)}>
                       품목 {step.rootPartNumber}
@@ -404,7 +404,7 @@ const ImpactPaths: React.FC<{ scopeId: string; paths: WhereUsedPath[]; supersede
                       BOM {formatPdmRevisionLabel(step.revisionLabel, step.iteration)}
                       <span className="sr-only"> ({step.rootPartNumber})</span>
                     </Link>
-                    <span className="text-[#525252]">
+                    <span className="text-carbon-ink-muted">
                       수량 {step.quantity} · 행{' '}
                       <span className="font-mono-num" title={step.lineKey}>
                         {shortLineKey(step.lineKey)}
@@ -430,9 +430,9 @@ const ImpactLines: React.FC<{ scopeId: string; entries: BomDiffEntry[] }> = ({ s
       <p className="font-semibold">BOM 행 차이 {entries.length}건</p>
       <ol ref={listRef} className="space-y-2" aria-label="BOM 행 차이">
         {entries.slice(0, limit).map((entry, index) => (
-          <li key={`${entry.lineKey}:${index}`} tabIndex={-1} className="border border-[#e0e0e0] p-2 space-y-1">
+          <li key={`${entry.lineKey}:${index}`} tabIndex={-1} className="border border-carbon-hairline p-2 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`font-mono-num text-[11px] text-[#525252] ${WRAP}`} title={entry.lineKey}>
+              <span className={`font-mono-num text-[11px] text-carbon-ink-muted ${WRAP}`} title={entry.lineKey}>
                 행 {shortLineKey(entry.lineKey)}
               </span>
               {entry.kinds.map((kind) => (
@@ -456,8 +456,8 @@ const ImpactLines: React.FC<{ scopeId: string; entries: BomDiffEntry[] }> = ({ s
 };
 
 const LineSide: React.FC<{ scopeId: string; title: string; line: BomLineView | null }> = ({ scopeId, title, line }) => (
-  <div className={`border border-[#e0e0e0] bg-[#f4f4f4] p-2 space-y-0.5 ${WRAP}`}>
-    <p className="text-[11px] text-[#525252]">{title}</p>
+  <div className={`border border-carbon-hairline bg-carbon-surface-1 p-2 space-y-0.5 ${WRAP}`}>
+    <p className="text-[11px] text-carbon-ink-muted">{title}</p>
     {line ? (
       <>
         <p>
@@ -483,7 +483,7 @@ const LineSide: React.FC<{ scopeId: string; title: string; line: BomLineView | n
         {line.note && <p>비고: {line.note}</p>}
       </>
     ) : (
-      <p className="text-[#525252]">없음</p>
+      <p className="text-carbon-ink-muted">없음</p>
     )}
   </div>
 );

@@ -244,7 +244,7 @@ export const BomDetailPanel: React.FC<BomDetailPanelProps> = ({
                 data-testid="bom-row-level-error"
               >
                 <div className="bom-view__banner-body">
-                  <AlertOctagon className="w-4 h-4 shrink-0 text-[#da1e28]" aria-hidden="true" />
+                  <AlertOctagon className="w-4 h-4 shrink-0 text-carbon-error" aria-hidden="true" />
                   <div className="bom-view__banner-content">
                     <p className="bom-view__banner-title bom-view__banner-title--error">행 오류</p>
                     <p className="bom-view__banner-text">{rowErrors.row}</p>

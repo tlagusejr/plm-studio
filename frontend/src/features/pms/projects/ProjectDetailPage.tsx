@@ -340,13 +340,13 @@ export const ProjectDetailPage: React.FC = () => {
   if (error && !project) {
     return (
       <div className="space-y-4" data-testid="project-detail-error">
-        <Link ref={listLinkRef} to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
+        <Link ref={listLinkRef} to="/projects" className="text-xs text-carbon-accent hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           프로젝트 목록으로 돌아가기
         </Link>
         <ErrorBanner error={error} onReload={() => void loadAll({ explicit: true })} />
         {currentDraft && activeTab === 'gates' && (
-          <button type="button" className="text-sm text-[#0f62fe] underline" onClick={() => void loadAll()}>
+          <button type="button" className="text-sm text-carbon-accent underline" onClick={() => void loadAll()}>
             프로젝트 다시 불러오기
           </button>
         )}
@@ -370,8 +370,8 @@ export const ProjectDetailPage: React.FC = () => {
     <ProjectWriteSyncContext.Provider value={writeSyncScope}>
       <div className="space-y-5" data-testid="project-detail-page">
       {/* Header */}
-      <div className="border-b border-[#e0e0e0] pb-4 space-y-3" {...headerFocusWatch}>
-        <Link to="/projects" className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1">
+      <div className="border-b border-carbon-hairline pb-4 space-y-3" {...headerFocusWatch}>
+        <Link to="/projects" className="text-xs text-carbon-accent hover:underline inline-flex items-center gap-1">
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           프로젝트 목록
         </Link>
@@ -379,7 +379,7 @@ export const ProjectDetailPage: React.FC = () => {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono-num text-xs font-semibold bg-[#f4f4f4] border border-[#161616] px-2 py-0.5">
+              <span className="font-mono-num text-xs font-semibold bg-carbon-surface-1 border border-carbon-hairline-strong px-2 py-0.5">
                 {project.code}
               </span>
               <StatusBadge
@@ -394,25 +394,25 @@ export const ProjectDetailPage: React.FC = () => {
                 label={project.myRole ? `내 역할: ${ROLE_LABELS[project.myRole]}` : 'ADMIN 조회'}
               />
             </div>
-            <h1 className="text-xl font-semibold text-[#161616] mt-2">{project.name}</h1>
+            <h1 className="text-xl font-semibold text-carbon-ink mt-2">{project.name}</h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs bg-[#f4f4f4] border border-[#e0e0e0] px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-4 text-xs bg-carbon-surface-1 border border-carbon-hairline px-4 py-2.5">
             <div>
-              <span className="text-[#525252] block">기간</span>
-              <span className="font-mono-num font-semibold text-[#161616]">
+              <span className="text-carbon-ink-muted block">기간</span>
+              <span className="font-mono-num font-semibold text-carbon-ink">
                 {project.startDate} ~ {project.endDate}
               </span>
             </div>
-            <div className="border-l border-[#e0e0e0] pl-4">
-              <span className="text-[#525252] block">전체 진척</span>
-              <span className="font-mono-num font-semibold text-[#161616]" data-testid="project-header-progress">
+            <div className="border-l border-carbon-hairline pl-4">
+              <span className="text-carbon-ink-muted block">전체 진척</span>
+              <span className="font-mono-num font-semibold text-carbon-ink" data-testid="project-header-progress">
                 {formatPercent(project.progress)}
               </span>
             </div>
-            <div className="border-l border-[#e0e0e0] pl-4">
-              <span className="text-[#525252] block">버전</span>
-              <span className="font-mono-num font-semibold text-[#161616]" data-testid="project-header-version">
+            <div className="border-l border-carbon-hairline pl-4">
+              <span className="text-carbon-ink-muted block">버전</span>
+              <span className="font-mono-num font-semibold text-carbon-ink" data-testid="project-header-version">
                 v{Math.max(project.projectVersion, wbsWriteVersion ?? 0)}
               </span>
             </div>
@@ -432,7 +432,7 @@ export const ProjectDetailPage: React.FC = () => {
         {isReadOnly && (
           <div
             data-testid="project-readonly-banner"
-            className="border border-[#161616] bg-[#f4f4f4] px-3.5 py-2 text-xs text-[#161616] flex items-center gap-2"
+            className="border border-carbon-hairline-strong bg-carbon-surface-1 px-3.5 py-2 text-xs text-carbon-ink flex items-center gap-2"
           >
             <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>
@@ -444,7 +444,7 @@ export const ProjectDetailPage: React.FC = () => {
       </div>
 
       {/* Carbon Horizontal Tabs */}
-      <div className="border-b border-[#e0e0e0] flex overflow-x-auto" role="tablist" aria-label="프로젝트 하위 탭">
+      <div className="border-b border-carbon-hairline flex overflow-x-auto" role="tablist" aria-label="프로젝트 하위 탭">
         {VALID_TABS.map((tabKey) => {
           const selected = activeTab === tabKey;
           return (
@@ -458,8 +458,8 @@ export const ProjectDetailPage: React.FC = () => {
               onClick={() => handleTabChange(tabKey)}
               className={`px-4 sm:px-5 py-3 text-sm whitespace-nowrap border-b-2 transition-colors ${
                 selected
-                  ? 'border-b-[#0f62fe] text-[#161616] font-semibold bg-white'
-                  : 'border-b-transparent text-[#525252] hover:text-[#161616] hover:bg-[#f4f4f4]'
+                  ? 'border-b-carbon-accent text-carbon-ink font-semibold bg-carbon-canvas'
+                  : 'border-b-transparent text-carbon-ink-muted hover:text-carbon-ink hover:bg-carbon-hover'
               }`}
             >
               {TAB_LABELS[tabKey]}

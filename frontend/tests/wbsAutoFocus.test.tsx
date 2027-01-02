@@ -221,7 +221,7 @@ it('PM이 의존선 추가로 옮긴 뒤 상세를 읽는 동안 초점은 남�
   // 실제 브라우저는 disabled가 된 버튼의 초점을 해제한다. jsdom은 해제하지 않으므로 속성으로 확인한다.
   expect(addDep()).toBeEnabled();
   expect(addDep()).toHaveAttribute('aria-disabled', 'true');
-  expect(addDep()).toHaveClass('aria-disabled:bg-[#e0e0e0]', 'aria-disabled:cursor-not-allowed');
+  expect(addDep()).toHaveClass('aria-disabled:bg-carbon-disabled', 'aria-disabled:cursor-not-allowed');
   await t.user.keyboard('{Enter}');
   await t.user.keyboard(' ');
   await t.user.click(addDep());
@@ -245,7 +245,7 @@ it('PM이 연결 삭제로 옮긴 뒤 상세를 읽는 동안 삭제를 막고 �
   expect(remove()).toBeEnabled();
   expect(remove()).toHaveFocus();
   expect(remove()).toHaveAttribute('aria-disabled', 'true');
-  expect(remove()).toHaveClass('aria-disabled:bg-[#e0e0e0]', 'aria-disabled:cursor-not-allowed');
+  expect(remove()).toHaveClass('aria-disabled:bg-carbon-disabled', 'aria-disabled:cursor-not-allowed');
   await t.user.keyboard('{Enter}');
   await t.user.keyboard(' ');
   await t.user.click(remove());

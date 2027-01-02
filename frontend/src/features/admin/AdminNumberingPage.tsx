@@ -231,10 +231,10 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
     <div lang={locale} className="space-y-4" data-testid="admin-numbering-page">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5 min-w-0 max-w-3xl">
-          <h2 className="text-base font-semibold text-[#161616]">{t('numbering.title')}</h2>
-          <p className="text-xs text-[#525252]">{t('numbering.intro')}</p>
+          <h2 className="text-base font-semibold text-carbon-ink">{t('numbering.title')}</h2>
+          <p className="text-xs text-carbon-ink-muted">{t('numbering.intro')}</p>
           {rulesQuery.data && (
-            <p className="text-xs text-[#525252]">{t('numbering.today', { date: rulesQuery.data.businessDate })}</p>
+            <p className="text-xs text-carbon-ink-muted">{t('numbering.today', { date: rulesQuery.data.businessDate })}</p>
           )}
         </div>
         <Button size="sm" data-testid="numbering-create-btn" disabled={!rules} onClick={() => open(null)}>
@@ -244,7 +244,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
       </div>
 
       <div role="status" data-testid="numbering-notice">
-        {notice && <p className="border border-[#198038] border-l-4 bg-white p-3 text-sm text-[#161616]">{t(notice)}</p>}
+        {notice && <p className="border border-carbon-success border-l-4 bg-carbon-canvas p-3 text-sm text-carbon-ink">{t(notice)}</p>}
       </div>
       {!editor && <ErrorBanner error={errorText(writeError, t, true)} onDismiss={dismissError} dismissLabel={t('numbering.dismiss')} />}
       {(rulesQuery.error !== null || (notSent && !editor)) && (
@@ -265,7 +265,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
       )}
       {scopesQuery.error !== null && (
         <div className="space-y-2">
-          <p className="text-xs text-[#161616]">{t('numbering.scopesFailed')}</p>
+          <p className="text-xs text-carbon-ink">{t('numbering.scopesFailed')}</p>
           <Button variant="tertiary" size="sm" data-testid="numbering-scopes-retry" onClick={() => void scopesQuery.reload()}>
             {t('numbering.scopesReload')}
           </Button>
@@ -277,10 +277,10 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
       ) : rules.length === 0 ? (
         <EmptyState title={t('numbering.empty')} description={t('numbering.emptyHelp')} />
       ) : (
-        <TableScroll label={t('numbering.table')} className="border border-[#e0e0e0] bg-white">
+        <TableScroll label={t('numbering.table')} className="border border-carbon-hairline bg-carbon-canvas">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252] whitespace-nowrap">
+              <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted whitespace-nowrap">
                 <th className="py-2.5 px-4 font-semibold">{t('numbering.target')}</th>
                 <th className="py-2.5 px-4 font-semibold">{t('numbering.scope')}</th>
                 <th className="py-2.5 px-4 font-semibold">{t('numbering.next')}</th>
@@ -293,11 +293,11 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
               {rules.map((rule) => {
                 const toggleLabel = t(rule.active ? 'numbering.deactivate' : 'numbering.activate');
                 return (
-                  <tr key={rule.id} className="border-b border-[#e0e0e0]" data-testid={`numbering-row-${rule.id}`}>
+                  <tr key={rule.id} className="border-b border-carbon-hairline" data-testid={`numbering-row-${rule.id}`}>
                     <td className="py-3 px-4 whitespace-nowrap">{t(`numbering.target.${rule.targetType}`)}</td>
                     <td className="cell-name py-3 px-4">{scopeName(rule.scopeId)}</td>
                     <td className="cell-number py-3 px-4 font-mono-num text-xs">
-                      {rule.nextNumber ?? <span className="font-sans text-[#da1e28]">{t('numbering.exhausted')}</span>}
+                      {rule.nextNumber ?? <span className="font-sans text-carbon-error">{t('numbering.exhausted')}</span>}
                     </td>
                     <td className="py-3 px-4 font-mono-num text-xs">{rule.startValue}</td>
                     <td className="py-3 px-4 whitespace-nowrap">{t(rule.active ? 'numbering.active' : 'numbering.inactive')}</td>
@@ -440,12 +440,12 @@ const RuleEditorModal: React.FC<{
   };
 
   const label = (field: string, key: MessageKey) => (
-    <label htmlFor={`numbering-${field}`} className="block text-xs font-semibold text-[#161616] mb-1">
+    <label htmlFor={`numbering-${field}`} className="block text-xs font-semibold text-carbon-ink mb-1">
       {t(key)}
     </label>
   );
   const help = (field: string, key: MessageKey) => (
-    <p id={`numbering-${field}-help`} className="mt-1 text-xs text-[#525252]">
+    <p id={`numbering-${field}-help`} className="mt-1 text-xs text-carbon-ink-muted">
       {t(key)}
     </p>
   );
@@ -483,7 +483,7 @@ const RuleEditorModal: React.FC<{
         )}
         {loadingLatest && <LoadingState label={t('numbering.loadingLatest')} />}
         {latestLoaded && (
-          <div role="status" data-testid="numbering-latest" className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 text-xs text-[#161616] space-y-1">
+          <div role="status" data-testid="numbering-latest" className="border border-carbon-hairline bg-carbon-surface-1 p-3 text-xs text-carbon-ink space-y-1">
             <p>{t('numbering.latest')}</p>
             {overlapping.map((f) => (
               <p key={f} className="[overflow-wrap:anywhere]">
@@ -498,11 +498,11 @@ const RuleEditorModal: React.FC<{
         <form onSubmit={submit} className="space-y-4" noValidate>
           <fieldset disabled={pending} className="space-y-4 min-w-0">
             {base ? (
-              <div className="text-sm text-[#161616] [overflow-wrap:anywhere]" data-testid="numbering-identity">
+              <div className="text-sm text-carbon-ink [overflow-wrap:anywhere]" data-testid="numbering-identity">
                 <p>
                   {t(`numbering.target.${base.targetType}`)} · {scopeName(base.scopeId)}
                 </p>
-                <p className="text-xs text-[#525252]">{t('numbering.fixed')}</p>
+                <p className="text-xs text-carbon-ink-muted">{t('numbering.fixed')}</p>
               </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
@@ -587,7 +587,7 @@ const RuleEditorModal: React.FC<{
               </div>
             </div>
             <div>
-              <label className="inline-flex items-center gap-2 text-sm text-[#161616]">
+              <label className="inline-flex items-center gap-2 text-sm text-carbon-ink">
                 <input
                   type="checkbox"
                   data-testid="numbering-active"
@@ -600,12 +600,12 @@ const RuleEditorModal: React.FC<{
               {help('active', 'numbering.activeHelp')}
             </div>
           </fieldset>
-          <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-1">
-            <p className="text-xs font-semibold text-[#161616]">{t('numbering.preview')}</p>
-            <p className="font-mono-num text-sm text-[#161616] [overflow-wrap:anywhere]" data-testid="numbering-preview">
+          <div className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-1">
+            <p className="text-xs font-semibold text-carbon-ink">{t('numbering.preview')}</p>
+            <p className="font-mono-num text-sm text-carbon-ink [overflow-wrap:anywhere]" data-testid="numbering-preview">
               {preview ?? t(typeof parsed === 'string' ? 'numbering.previewInvalid' : 'numbering.exhausted')}
             </p>
-            <p className="text-xs text-[#525252]">
+            <p className="text-xs text-carbon-ink-muted">
               {t('numbering.today', { date: businessDate })} · {t('numbering.previewHelp')}
             </p>
           </div>

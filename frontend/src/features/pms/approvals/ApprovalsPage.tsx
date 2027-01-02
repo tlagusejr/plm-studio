@@ -387,10 +387,10 @@ export const ApprovalsPage: React.FC = () => {
 
   return (
     <div className="space-y-5" data-testid="approvals-page">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e0e0] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-carbon-hairline pb-4">
         <div>
-          <p className="text-xs text-[#525252]">공통 결재 엔진 · PMS / PDM</p>
-          <h1 className="text-xl font-semibold text-[#161616] mt-0.5">결재함</h1>
+          <p className="text-xs text-carbon-ink-muted">공통 결재 엔진 · PMS / PDM</p>
+          <h1 className="text-xl font-semibold text-carbon-ink mt-0.5">결재함</h1>
         </div>
         <Button
           variant="tertiary"
@@ -406,7 +406,7 @@ export const ApprovalsPage: React.FC = () => {
       </div>
 
       {/* Tabs: mine / sent */}
-      <div className="border-b border-[#e0e0e0] flex" role="tablist" aria-label="결재함 구분">
+      <div className="border-b border-carbon-hairline flex" role="tablist" aria-label="결재함 구분">
         {(
           [
             { key: 'mine', label: '내 결재 (대기)' },
@@ -424,8 +424,8 @@ export const ApprovalsPage: React.FC = () => {
               onClick={() => setSearchParams({ box: t.key })}
               className={`px-5 py-3 text-sm border-b-2 transition-colors ${
                 active
-                  ? 'border-b-[#0f62fe] text-[#161616] font-semibold bg-white'
-                  : 'border-b-transparent text-[#525252] hover:text-[#161616] hover:bg-[#f4f4f4]'
+                  ? 'border-b-carbon-accent text-carbon-ink font-semibold bg-carbon-canvas'
+                  : 'border-b-transparent text-carbon-ink-muted hover:text-carbon-ink hover:bg-carbon-hover'
               }`}
             >
               {t.label}
@@ -444,7 +444,7 @@ export const ApprovalsPage: React.FC = () => {
       />
 
       {!loadingList && items.length > 0 && (
-        <p className="lg:hidden text-xs text-[#525252]" data-testid="approval-list-summary">
+        <p className="lg:hidden text-xs text-carbon-ink-muted" data-testid="approval-list-summary">
           전체 {items.length}건
           {selectedId && selectedIndex < 0 && ' · 지금 고른 결재는 목록에 없고 아래 상세에 있습니다.'}
         </p>
@@ -460,7 +460,7 @@ export const ApprovalsPage: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Approval List */}
-          <div ref={listRef} className="lg:col-span-5 min-w-0 border border-[#e0e0e0] bg-white divide-y divide-[#e0e0e0]">
+          <div ref={listRef} className="lg:col-span-5 min-w-0 border border-carbon-hairline bg-carbon-canvas divide-y divide-carbon-hairline">
             {items.length === 0 ? (
               <div className="p-4">
                 <EmptyState
@@ -486,24 +486,24 @@ export const ApprovalsPage: React.FC = () => {
                       if (listExpanded) foldList(e.currentTarget);
                     }}
                     className={`${!listExpanded && isFolded(index) ? 'hidden lg:inline-block ' : ''}w-full text-left p-4 transition-colors space-y-1.5 ${
-                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                      selected ? 'bg-carbon-selected border-l-4 border-l-carbon-accent' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-semibold text-sm text-[#161616] min-w-0 break-words">{a.subjectTitle}</span>
+                      <span className="font-semibold text-sm text-carbon-ink min-w-0 break-words">{a.subjectTitle}</span>
                       <StatusBadge
                         tone={approvalTone(a.status)}
                         label={APPROVAL_STATUS_LABELS[a.status]}
                         className="shrink-0"
                       />
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525252]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-carbon-ink-muted">
                       <span className="font-mono-num inline-flex flex-wrap items-center gap-1.5">
                         <span
                           className={`px-1.5 py-0.5 border text-[11px] ${
                             a.subjectRef.module === 'PDM'
-                              ? 'border-[#0f62fe] text-[#0f62fe] bg-white'
-                              : 'border-[#8d8d8d] text-[#525252] bg-white'
+                              ? 'border-carbon-accent text-carbon-accent bg-carbon-canvas'
+                              : 'border-carbon-hairline-control text-carbon-ink-muted bg-carbon-canvas'
                           }`}
                           data-testid={`approval-module-${a.id}`}
                         >
@@ -513,7 +513,7 @@ export const ApprovalsPage: React.FC = () => {
                       </span>
                       <span className="font-mono-num">{formatUtcDateTime(a.submittedAt)}</span>
                     </div>
-                    <p className="text-xs text-[#525252]">상신자: {userDisplayName(a.requesterId)}</p>
+                    <p className="text-xs text-carbon-ink-muted">상신자: {userDisplayName(a.requesterId)}</p>
                   </button>
                 );
               })
@@ -533,7 +533,7 @@ export const ApprovalsPage: React.FC = () => {
           </div>
 
           {/* Approval Detail & Decision */}
-          <section className="lg:col-span-7 min-w-0 border border-[#e0e0e0] bg-white p-5 space-y-5" data-testid="approval-detail">
+          <section className="lg:col-span-7 min-w-0 border border-carbon-hairline bg-carbon-canvas p-5 space-y-5" data-testid="approval-detail">
             <ErrorBanner
               error={detailError}
               onDismiss={() => setDetailError(null)}
@@ -549,20 +549,20 @@ export const ApprovalsPage: React.FC = () => {
               <LoadingState label="결재 상세 정보를 불러오는 중입니다..." />
             ) : matchedDetail ? (
               <>
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-4">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-4">
                   <div className="min-w-0 max-w-full">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         data-testid="approval-detail-module"
                         className={`font-mono-num text-xs px-1.5 py-0.5 border ${
                           matchedDetail.subjectRef.module === 'PDM'
-                            ? 'border-[#0f62fe] text-[#0f62fe] bg-white'
-                            : 'border-[#8d8d8d] text-[#525252] bg-[#f4f4f4]'
+                            ? 'border-carbon-accent text-carbon-accent bg-carbon-canvas'
+                            : 'border-carbon-hairline-control text-carbon-ink-muted bg-carbon-surface-1'
                         }`}
                       >
                         {matchedDetail.subjectRef.module === 'PDM' ? 'PDM' : 'PMS'}
                       </span>
-                      <span className="font-mono-num text-xs bg-[#f4f4f4] border border-[#e0e0e0] px-1.5 py-0.5 text-[#161616]">
+                      <span className="font-mono-num text-xs bg-carbon-surface-1 border border-carbon-hairline px-1.5 py-0.5 text-carbon-ink">
                         {matchedDetail.subjectRef.entityType}
                       </span>
                       <StatusBadge
@@ -570,8 +570,8 @@ export const ApprovalsPage: React.FC = () => {
                         label={APPROVAL_STATUS_LABELS[matchedDetail.status]}
                       />
                     </div>
-                    <h2 className="text-lg font-semibold text-[#161616] mt-1.5 break-words">{matchedDetail.subjectTitle}</h2>
-                    <p className="text-xs text-[#525252] mt-1">
+                    <h2 className="text-lg font-semibold text-carbon-ink mt-1.5 break-words">{matchedDetail.subjectTitle}</h2>
+                    <p className="text-xs text-carbon-ink-muted mt-1">
                       상신자: {userDisplayName(matchedDetail.requesterId)} · 상신 시각:{' '}
                       <span className="font-mono-num">{formatUtcDateTime(matchedDetail.submittedAt)}</span> · 버전:{' '}
                       <span className="font-mono-num">v{matchedDetail.projectVersion}</span>
@@ -580,7 +580,7 @@ export const ApprovalsPage: React.FC = () => {
 
                   <Link
                     to={subjectLink(matchedDetail)}
-                    className="text-xs text-[#0f62fe] hover:underline inline-flex items-center gap-1 shrink-0"
+                    className="text-xs text-carbon-accent hover:underline inline-flex items-center gap-1 shrink-0"
                   >
                     대상 화면 이동 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </Link>
@@ -588,7 +588,7 @@ export const ApprovalsPage: React.FC = () => {
 
                 {/* Sequential Steps */}
                 <div className="space-y-2.5">
-                  <h3 className="text-xs font-semibold text-[#161616]">순차 결재선 ({matchedDetail.steps.length}단계)</h3>
+                  <h3 className="text-xs font-semibold text-carbon-ink">순차 결재선 ({matchedDetail.steps.length}단계)</h3>
                   <ol className="space-y-2" data-testid="approval-steps-list">
                     {[...matchedDetail.steps]
                       .sort((a, b) => a.seq - b.seq)
@@ -598,17 +598,17 @@ export const ApprovalsPage: React.FC = () => {
                           data-testid={`approval-step-${step.seq}`}
                           className={`border p-3 text-xs flex flex-wrap items-start justify-between gap-2 ${
                             step.status === 'PENDING'
-                              ? 'border-[#161616] bg-[#fcf4d6]/40'
-                              : 'border-[#e0e0e0] bg-[#f4f4f4]'
+                              ? 'border-carbon-hairline-strong bg-carbon-warning-tint'
+                              : 'border-carbon-hairline bg-carbon-surface-1'
                           }`}
                         >
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              <span className="font-mono-num font-semibold text-[#161616]">{step.seq}차 결재</span>
-                              <span className="font-medium text-[#161616]">{userDisplayName(step.approverId)}</span>
+                              <span className="font-mono-num font-semibold text-carbon-ink">{step.seq}차 결재</span>
+                              <span className="font-medium text-carbon-ink">{userDisplayName(step.approverId)}</span>
                             </div>
                             {step.comment && (
-                              <p className="text-[#161616] bg-white border border-[#e0e0e0] px-2.5 py-1.5">
+                              <p className="text-carbon-ink bg-carbon-canvas border border-carbon-hairline px-2.5 py-1.5">
                                 의견: {step.comment}
                               </p>
                             )}
@@ -616,7 +616,7 @@ export const ApprovalsPage: React.FC = () => {
                           <div className="text-right space-y-1">
                             <StatusBadge tone={stepTone(step.status)} label={STEP_STATUS_LABELS[step.status]} />
                             {step.decidedAt && (
-                              <p className="font-mono-num text-[11px] text-[#525252]">
+                              <p className="font-mono-num text-[11px] text-carbon-ink-muted">
                                 {formatUtcDateTime(step.decidedAt)}
                               </p>
                             )}
@@ -631,9 +631,9 @@ export const ApprovalsPage: React.FC = () => {
 
                 {/* Decision / Withdraw Box — ONLY active when matchedDetail.id === selectedId */}
                 {(canDecide || canWithdraw) && (
-                  <div className="border-t border-[#e0e0e0] pt-4 space-y-3">
+                  <div className="border-t border-carbon-hairline pt-4 space-y-3">
                     <div>
-                      <label htmlFor="approval-comment-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                      <label htmlFor="approval-comment-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                         결재 의견 / 사유 (반려 시 필수)
                       </label>
                       <textarea
@@ -649,7 +649,7 @@ export const ApprovalsPage: React.FC = () => {
                         className={`carbon-input ${validationMsg ? 'carbon-input-error' : ''}`}
                       />
                       {validationMsg && (
-                        <p role="alert" data-testid="reject-validation-error" className="text-xs text-[#da1e28] mt-1 font-medium">
+                        <p role="alert" data-testid="reject-validation-error" className="text-xs text-carbon-error mt-1 font-medium">
                           {validationMsg}
                         </p>
                       )}

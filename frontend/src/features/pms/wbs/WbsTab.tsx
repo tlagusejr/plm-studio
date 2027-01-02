@@ -23,7 +23,7 @@ import { useVanishedFocus, useWbsVisit } from './useWbsVisit';
 const ROW_HEIGHT = 44;
 // 조회 중에는 disabled 대신 aria-disabled로 막아 초점을 지킨다. 모양은 공용 버튼의 disabled와 같다.
 const BLOCKED_STYLE =
-  'aria-disabled:bg-[#e0e0e0] aria-disabled:text-[#525252] aria-disabled:border-[#c6c6c6] aria-disabled:cursor-not-allowed';
+  'aria-disabled:bg-carbon-disabled aria-disabled:text-carbon-disabled-ink aria-disabled:border-carbon-disabled-line aria-disabled:cursor-not-allowed';
 
 interface VisibleWbsRow {
   task: Task;
@@ -593,15 +593,15 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   return (
     <div ref={tabRef} className="space-y-4" data-testid="wbs-tab" {...focusWatch}>
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#f4f4f4] border border-[#e0e0e0] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-carbon-surface-1 border border-carbon-hairline px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <div>
-            <span className="text-xs text-[#525252] block">프로젝트 가중 진척률</span>
-            <span className="text-lg font-semibold font-mono-num text-[#161616]" data-testid="wbs-project-progress">
+            <span className="text-xs text-carbon-ink-muted block">프로젝트 가중 진척률</span>
+            <span className="text-lg font-semibold font-mono-num text-carbon-ink" data-testid="wbs-project-progress">
               {formatPercent(wbs?.progress ?? project.progress)}
             </span>
           </div>
-          <label className="inline-flex items-center gap-1.5 text-xs text-[#161616] bg-white border border-[#e0e0e0] px-2.5 py-1.5 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-xs text-carbon-ink bg-carbon-canvas border border-carbon-hairline px-2.5 py-1.5 cursor-pointer">
             <input
               ref={overdueFilter}
               type="checkbox"
@@ -674,15 +674,15 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       ) : (
         <>
           {/* Synchronized Split WBS Tree + Read-Only Gantt Timeline */}
-          <div className="border border-[#e0e0e0] bg-white flex w-full overflow-hidden" data-testid="wbs-gantt-split">
+          <div className="border border-carbon-hairline bg-carbon-canvas flex w-full overflow-hidden" data-testid="wbs-gantt-split">
             {/* Left WBS Tree Pane */}
             <div
-              className={`${showEditColumn ? 'w-[min(75%,280px)]' : 'w-[180px]'} sm:w-[320px] lg:w-[490px] xl:w-[540px] shrink-0 border-r border-[#161616] bg-white overflow-hidden`}
+              className={`${showEditColumn ? 'w-[min(75%,280px)]' : 'w-[180px]'} sm:w-[320px] lg:w-[490px] xl:w-[540px] shrink-0 border-r border-carbon-hairline-strong bg-carbon-canvas overflow-hidden`}
               data-testid="wbs-tree-pane"
             >
               {/* Fixed 44px Header */}
               <div
-                className="flex items-center bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs font-semibold text-[#525252] px-2"
+                className="flex items-center bg-carbon-surface-1 border-b border-carbon-hairline text-xs font-semibold text-carbon-ink-muted px-2"
                 style={{ height: `${ROW_HEIGHT}px` }}
               >
                 <div className="flex-1 min-w-0 truncate">작업명</div>
@@ -704,12 +704,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                       data-testid={`wbs-tree-row-${task.id}`}
                       data-row-task-id={task.id}
                       style={{ height: `${ROW_HEIGHT}px` }}
-                      className={`flex items-center border-b border-[#e0e0e0] px-2 text-xs ${
+                      className={`flex items-center border-b border-carbon-hairline px-2 text-xs ${
                         isHighlighted
-                          ? 'bg-[#edf5ff]'
+                          ? 'bg-carbon-selected'
                           : !task.isLeaf
-                            ? 'bg-[#f4f4f4] font-semibold'
-                            : 'bg-white hover:bg-[#f4f4f4]'
+                            ? 'bg-carbon-surface-1 font-semibold'
+                            : 'bg-carbon-canvas hover:bg-carbon-hover'
                       }`}
                     >
                       <div
@@ -723,7 +723,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                             data-wbs-action={`toggle-${task.id}`}
                             data-testid={`wbs-toggle-${task.id}`}
                             onClick={() => toggleCollapse(task.id)}
-                            className="p-0.5 text-[#161616] hover:bg-[#e0e0e0] shrink-0"
+                            className="p-0.5 text-carbon-ink hover:bg-carbon-surface-2 shrink-0"
                           >
                             {isCollapsed ? (
                               <ChevronRight className="w-3.5 h-3.5" />
@@ -734,21 +734,21 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                         ) : (
                           <span className="w-4 shrink-0 inline-block" aria-hidden="true" />
                         )}
-                        <span className="truncate text-[#161616]" title={task.title}>
+                        <span className="truncate text-carbon-ink" title={task.title}>
                           {task.title}
                         </span>
                       </div>
 
-                      <div className="hidden lg:block w-20 text-center truncate text-[#525252] px-1 shrink-0">
+                      <div className="hidden lg:block w-20 text-center truncate text-carbon-ink-muted px-1 shrink-0">
                         {memberName(task.assigneeId)}
                       </div>
 
-                      <div className="hidden xl:block w-14 text-right font-mono-num text-[#525252] shrink-0">
+                      <div className="hidden xl:block w-14 text-right font-mono-num text-carbon-ink-muted shrink-0">
                         {Number(task.weight).toFixed(2)}
                       </div>
 
                       <div
-                        className="w-16 text-right font-mono-num text-[#161616] pr-1 shrink-0"
+                        className="w-16 text-right font-mono-num text-carbon-ink pr-1 shrink-0"
                         data-testid={`wbs-progress-${task.id}`}
                       >
                         {formatPercent(task.progress)}
@@ -762,7 +762,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                             data-wbs-action={`edit-${task.id}`}
                             data-testid={`wbs-edit-${task.id}`}
                             onClick={() => openEditTask(task)}
-                            className="flex items-center justify-center w-[44px] h-[43px] sm:w-auto sm:h-auto p-1 text-[#0f62fe] hover:bg-[#e0e0e0] max-sm:focus-visible:outline-offset-[-3px]"
+                            className="flex items-center justify-center w-[44px] h-[43px] sm:w-auto sm:h-auto p-1 text-carbon-accent hover:bg-carbon-surface-2 max-sm:focus-visible:outline-offset-[-3px]"
                           >
                             <Edit2 className="w-5 h-5 sm:w-3.5 sm:h-3.5" />
                           </button>
@@ -776,7 +776,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                               data-testid={`wbs-add-child-${task.id}`}
                               aria-disabled={refreshingDetail}
                               onClick={() => !refreshingDetail && openCreateTask(task.id)}
-                              className="hidden sm:block p-1 text-[#161616] hover:bg-[#e0e0e0]"
+                              className="hidden sm:block p-1 text-carbon-ink hover:bg-carbon-surface-2"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
@@ -788,7 +788,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                               aria-disabled={refreshingDetail || rowAction.saving}
                               disabled={rowAction.saving}
                               onClick={() => !refreshingDetail && void handleDeleteTask(task)}
-                              className="hidden sm:block p-1 text-[#da1e28] hover:bg-[#e0e0e0] disabled:opacity-50 disabled:cursor-not-allowed"
+                              className="hidden sm:block p-1 text-carbon-error hover:bg-carbon-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -803,21 +803,21 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
             {/* Right Read-Only Gantt Timeline (Horizontal Scroll ONLY here!) */}
             <div
-              className="flex-1 min-w-0 overflow-x-auto bg-white"
+              className="flex-1 min-w-0 overflow-x-auto bg-carbon-canvas"
               data-testid="gantt-scroll-container"
               aria-label="읽기 전용 간트 타임라인"
             >
               <div style={{ width: `${gantt.totalWidth}px` }} className="relative">
                 {/* Fixed 44px Timeline Header */}
                 <div
-                  className="relative bg-[#f4f4f4] border-b border-[#e0e0e0]"
+                  className="relative bg-carbon-surface-1 border-b border-carbon-hairline"
                   style={{ height: `${ROW_HEIGHT}px` }}
                 >
                   {gantt.ticks.map((tick) => (
                     <div
                       key={`${tick.label}-${tick.leftPx}`}
                       style={{ left: `${tick.leftPx}px` }}
-                      className="absolute top-0 bottom-0 border-l border-[#e0e0e0] px-1.5 flex items-center text-[11px] font-mono-num text-[#525252] whitespace-nowrap"
+                      className="absolute top-0 bottom-0 border-l border-carbon-hairline px-1.5 flex items-center text-[11px] font-mono-num text-carbon-ink-muted whitespace-nowrap"
                     >
                       {tick.label}
                     </div>
@@ -831,7 +831,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                     <div
                       key={`grid-${tick.label}-${tick.leftPx}`}
                       style={{ left: `${tick.leftPx}px`, height: `${visibleRows.length * ROW_HEIGHT}px` }}
-                      className="absolute top-0 border-l border-[#f4f4f4] pointer-events-none"
+                      className="absolute top-0 border-l border-carbon-hairline-faint pointer-events-none"
                     />
                   ))}
 
@@ -844,7 +844,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                         data-testid={`gantt-row-${task.id}`}
                         data-row-task-id={task.id}
                         style={{ height: `${ROW_HEIGHT}px` }}
-                        className="relative border-b border-[#e0e0e0] flex items-center"
+                        className="relative border-b border-carbon-hairline flex items-center"
                       >
                         <div
                           data-testid={`gantt-bar-${task.id}`}
@@ -852,18 +852,18 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           style={{ left: `${rect.left}px`, width: `${rect.width}px` }}
                           className={`absolute h-5 overflow-hidden ${
                             task.isLeaf
-                              ? 'bg-[#e0e0e0] border border-[#0f62fe]'
-                              : 'bg-[#d0e2ff] border border-[#161616]'
+                              ? 'bg-carbon-gantt-track border border-carbon-accent'
+                              : 'bg-carbon-gantt-summary border border-carbon-hairline-strong'
                           }`}
                         >
                           <div
                             style={{ width: `${pct}%` }}
-                            className={`h-full ${task.isLeaf ? 'bg-[#0f62fe]' : 'bg-[#161616]'}`}
+                            className={`h-full ${task.isLeaf ? 'bg-carbon-accent' : 'bg-carbon-gantt-summary-fill'}`}
                           />
                         </div>
                         <span
                           style={{ left: `${rect.left + rect.width + 6}px` }}
-                          className="absolute text-[11px] font-mono-num text-[#525252] whitespace-nowrap pointer-events-none"
+                          className="absolute text-[11px] font-mono-num text-carbon-ink-muted whitespace-nowrap pointer-events-none"
                         >
                           {formatPercent(task.progress)}
                         </span>
@@ -888,7 +888,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           refY="3"
                           orient="auto"
                         >
-                          <path d="M0,0 L6,3 L0,6 Z" fill="#161616" />
+                          <path d="M0,0 L6,3 L0,6 Z" className="fill-carbon-gantt-link" />
                         </marker>
                       </defs>
                       {wbs.dependencies.map((dep) => {
@@ -910,7 +910,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                             key={dep.id}
                             d={path}
                             fill="none"
-                            stroke="#161616"
+                            className="stroke-carbon-gantt-link"
                             strokeWidth="1.25"
                             markerEnd="url(#fs-arrow)"
                           />
@@ -924,15 +924,15 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           </div>
 
           {/* FS Dependencies Summary Table */}
-          <section className="border border-[#e0e0e0] bg-white" aria-label="FS 선후행 의존선">
-            <div className="px-4 py-2.5 bg-[#f4f4f4] border-b border-[#e0e0e0] flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-[#161616]">FS 선후행 의존선 ({wbs.dependencies.length})</h3>
-              <span className="text-xs text-[#525252]">선행 종료일 &lt; 후행 시작일 · 선행 100% 완료 후 후행 진척 입력</span>
+          <section className="border border-carbon-hairline bg-carbon-canvas" aria-label="FS 선후행 의존선">
+            <div className="px-4 py-2.5 bg-carbon-surface-1 border-b border-carbon-hairline flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-carbon-ink">FS 선후행 의존선 ({wbs.dependencies.length})</h3>
+              <span className="text-xs text-carbon-ink-muted">선행 종료일 &lt; 후행 시작일 · 선행 100% 완료 후 후행 진척 입력</span>
             </div>
             {wbs.dependencies.length === 0 ? (
-              <p className="p-4 text-xs text-[#525252]">등록된 FS 의존선이 없습니다.</p>
+              <p className="p-4 text-xs text-carbon-ink-muted">등록된 FS 의존선이 없습니다.</p>
             ) : (
-              <ul className="divide-y divide-[#e0e0e0] text-xs">
+              <ul className="divide-y divide-carbon-hairline text-xs">
                 {wbs.dependencies.map((dep) => {
                   const pred = taskById.get(dep.predecessorId);
                   const succ = taskById.get(dep.successorId);
@@ -944,9 +944,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                     >
                       <div className="flex items-center gap-2">
                         <StatusBadge tone="neutral" label="FS" />
-                        <span className="font-medium text-[#161616]">{pred?.title ?? dep.predecessorId}</span>
-                        <span className="text-[#525252]">→</span>
-                        <span className="font-medium text-[#161616]">{succ?.title ?? dep.successorId}</span>
+                        <span className="font-medium text-carbon-ink">{pred?.title ?? dep.predecessorId}</span>
+                        <span className="text-carbon-ink-muted">→</span>
+                        <span className="font-medium text-carbon-ink">{succ?.title ?? dep.successorId}</span>
                       </div>
                       {isPm && !isReadOnly && (
                         <Button
@@ -957,7 +957,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                           data-wbs-action={`dep-${dep.id}`}
                           data-testid={`wbs-delete-dep-${dep.id}`}
                           onClick={() => !refreshingDetail && void handleDeleteDependency(dep)}
-                          className={`text-[#da1e28] ${BLOCKED_STYLE}`}
+                          className={`text-carbon-error ${BLOCKED_STYLE}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           연결 삭제
@@ -1016,7 +1016,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           )}
 
           <div>
-            <label htmlFor="task-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="task-title-input" className="block text-xs font-semibold text-carbon-ink mb-1">
               작업명 *
             </label>
             <input
@@ -1033,7 +1033,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="task-parent-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="task-parent-select" className="block text-xs font-semibold text-carbon-ink mb-1">
                 상위 작업 (이동)
               </label>
               <select
@@ -1055,7 +1055,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               </select>
             </div>
             <div>
-              <label htmlFor="task-assignee-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="task-assignee-select" className="block text-xs font-semibold text-carbon-ink mb-1">
                 담당자
               </label>
               <select
@@ -1083,7 +1083,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="task-start-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="task-start-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 시작일 *
               </label>
               <input
@@ -1098,7 +1098,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               />
             </div>
             <div>
-              <label htmlFor="task-end-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="task-end-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 종료일 *
               </label>
               <input
@@ -1116,7 +1116,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
-              <label htmlFor="task-sortno-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="task-sortno-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 정렬 순서
               </label>
               <input
@@ -1131,7 +1131,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               />
             </div>
             <div>
-              <label htmlFor="task-weight-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="task-weight-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 가중치
               </label>
               <input
@@ -1147,7 +1147,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               />
             </div>
             <div className="col-span-2 sm:col-span-1">
-              <label htmlFor="task-progress-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="task-progress-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 진척률 (%)
               </label>
               <input
@@ -1165,7 +1165,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={closeTaskModal}>
               취소
             </Button>
@@ -1190,7 +1190,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
           <div>
-            <label htmlFor="dep-pred-select" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="dep-pred-select" className="block text-xs font-semibold text-carbon-ink mb-1">
               선행 작업 (Predecessor) *
             </label>
             <select
@@ -1211,7 +1211,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           </div>
 
           <div>
-            <label htmlFor="dep-succ-select" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="dep-succ-select" className="block text-xs font-semibold text-carbon-ink mb-1">
               후행 작업 (Successor) *
             </label>
             <select
@@ -1231,7 +1231,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             </select>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={() => setDepModalOpen(false)}>
               취소
             </Button>

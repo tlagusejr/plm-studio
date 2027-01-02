@@ -897,10 +897,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     )}
     <div ref={containerRef} tabIndex={-1} hidden={!!unverified} className="space-y-4 focus:outline-none" data-testid="pdm-bom-container">
       {data && detail && root && (
-        <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-2">
+        <div className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <label htmlFor="pdm-bom-revision-select" className="text-[#525252]">
+              <label htmlFor="pdm-bom-revision-select" className="text-carbon-ink-muted">
                 BOM 개정
               </label>
               <select
@@ -908,7 +908,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 data-testid="pdm-bom-revision-select"
                 value={revisionId ?? 'latest'}
                 onChange={(e) => onSelectRevision(e.target.value === 'latest' ? null : e.target.value)}
-                className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs text-[#161616]"
+                className="h-8 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs text-carbon-ink"
               >
                 <option value="latest">
                   최신{latestRevision ? ` (${formatPdmRevisionLabel(latestRevision.revisionLabel, latestRevision.iteration)})` : ''}
@@ -918,14 +918,14 @@ export const BomContainer: React.FC<BomContainerProps> = ({
               {detail.usage === 'MBOM' && <StatusBadge tone="info" label="MBOM" testId="pdm-bom-usage-badge" />}
               <PdmRevisionBadge revision={detail.revision} />
               {revisionId && <StatusBadge tone="neutral" label="고정 개정" />}
-              <span className="text-[11px] text-[#525252] font-mono-num">
+              <span className="text-[11px] text-carbon-ink-muted font-mono-num">
                 루트 {detail.rootPartNumber} {root.partRevision}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 to={`/pdm/parts?scope=${encodeURIComponent(scoped.id)}&part=${encodeURIComponent(detail.rootPartId)}&revision=${encodeURIComponent(detail.rootPartRevisionId)}`}
-                className="text-xs text-[#0f62fe] hover:underline"
+                className="text-xs text-carbon-accent hover:underline"
                 data-testid="pdm-bom-root-part-link"
               >
                 루트 품목 상세·역조회
@@ -1006,7 +1006,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             </div>
           </div>
           {detail.usage === 'EBOM' && cadUnsaved && (
-            <p id="pdm-bom-cad-compare-note" className="text-xs text-[#525252]" data-testid="pdm-bom-cad-compare-note">
+            <p id="pdm-bom-cad-compare-note" className="text-xs text-carbon-ink-muted" data-testid="pdm-bom-cad-compare-note">
               {translate(locale, 'cadCompare.unsaved')}
             </p>
           )}
@@ -1016,7 +1016,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           {treeLimit && (
             <div className="space-y-1" data-testid="pdm-bom-tree-limit">
               <ErrorBanner error={treeLimit.error} />
-              <p className="text-xs text-[#161616]">
+              <p className="text-xs text-carbon-ink">
                 이 BOM은 {treeLimit.maxDepth}단보다 깊어서 전체 구조 대신 직속 행만 보여 줍니다.
                 {permission.mode === 'edit' && ' 직속 행은 고치고 저장할 수 있습니다.'}
               </p>
@@ -1024,7 +1024,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           )}
           <ErrorBanner error={toDisplayError(exportMutation.error)} onDismiss={exportMutation.clearError} />
           {exportMessage && (
-            <p role="alert" className="text-xs text-[#da1e28]">
+            <p role="alert" className="text-xs text-carbon-error">
               {exportMessage}
             </p>
           )}
@@ -1035,15 +1035,15 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         <p
           role="alert"
           data-testid="pdm-bom-fixed-revision-error"
-          className="border border-[#da1e28] bg-white p-3 text-sm text-[#161616]"
+          className="border border-carbon-error bg-carbon-canvas p-3 text-sm text-carbon-ink"
         >
           요청한 고정 개정을 찾을 수 없습니다. 최신 개정으로 대체하지 않습니다.
-          {revisionId && <span className="block text-xs text-[#525252] mt-1 font-mono-num">revisionId: {revisionId}</span>}
+          {revisionId && <span className="block text-xs text-carbon-ink-muted mt-1 font-mono-num">revisionId: {revisionId}</span>}
         </p>
       )}
 
       {!overtaken && merged && merged.overlaps.length > 0 && (
-        <section role="alert" className="space-y-1 border-l-4 border-amber-500 p-3 text-sm [overflow-wrap:anywhere]" data-testid="bom-overlaps">
+        <section role="alert" className="space-y-1 border-l-4 border-carbon-caution p-3 text-sm [overflow-wrap:anywhere]" data-testid="bom-overlaps">
           <p>{en ? 'Keep my changes will replace these server values when you save.' : '내 변경 유지를 선택한 뒤 저장하면 다음 서버 값이 바뀝니다.'}</p>
           <ul>
             {merged.overlaps.map(({ line, field, latest, mine }) => (
@@ -1059,7 +1059,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       )}
 
       {protectedDraft && (
-        <p role="alert" data-testid="mbom-source-unavailable" className="border-l-4 border-amber-500 p-3 text-sm">
+        <p role="alert" data-testid="mbom-source-unavailable" className="border-l-4 border-carbon-caution p-3 text-sm">
           {en
             ? 'The source EBOM or its mappings are unavailable. You cannot save this MBOM. Copy your changes and reload.'
             : '원본 EBOM 또는 대응 정보를 확인할 수 없어 이 MBOM을 저장할 수 없습니다. 변경 내용을 복사한 뒤 다시 조회하세요.'}
@@ -1071,7 +1071,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           tabIndex={-1}
           aria-label="저장하지 않은 초안"
           data-testid={overtaken ? 'pdm-bom-import-overtaken' : undefined}
-          className="space-y-2 border-l-4 border-amber-500 p-3 text-sm"
+          className="space-y-2 border-l-4 border-carbon-caution p-3 text-sm"
         >
           {overtaken ? (
             <p role="alert">{`엑셀 일괄 등록을 보낸 뒤 이 BOM의 라인이 바뀌었습니다. 초안(기준 v${draft.baseVersion})은 바뀌기 전 라인으로 만들어 그대로 저장하면 새 내용이 사라집니다. 필요한 값을 아래에서 복사하고 초안을 버린 뒤, 최신 라인에서 다시 고치세요.`}</p>
@@ -1159,7 +1159,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
       {(detail?.usage === 'MBOM' || awaitingSwitchedDraft) && (
         <div ref={switchStatus} role="status" tabIndex={-1} aria-live="polite" data-testid="mbom-switch-status"
-          className="focus-visible:outline-2 focus-visible:outline-[#0f62fe]">
+          className="focus-visible:outline-2 focus-visible:outline-carbon-focus">
           {switchMutation.pending && translate(locale, 'mbomSwitch.pending')}
           {(awaitingSwitchedDraft || (switched?.epoch === sessionEpoch && switched.id === detail?.revision.revisionId)) &&
             translate(locale, 'mbomSwitch.success')}
@@ -1189,7 +1189,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       )}
 
       {permission.mode === 'edit' && !unavailable && draft.value && detail && (
-        <p className="text-[11px] text-[#525252]" data-testid="pdm-bom-edit-hint">
+        <p className="text-[11px] text-carbon-ink-muted" data-testid="pdm-bom-edit-hint">
           직접 하위 라인만 편집할 수 있으며 하위 BOM 안의 행은 그 BOM에서 고칩니다. 편집 시작 버전은 기준 v
           {draft.baseVersion ?? '—'}이며 저장은 If-Match로 그 버전을 보냅니다.
         </p>
@@ -1221,7 +1221,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       )}
 
       <Modal open={discardOpen} title="BOM 변경 내용을 버릴까요?" onClose={() => setDiscardOpen(false)} testId="pdm-bom-discard-modal">
-        <p className="text-sm text-[#161616]">
+        <p className="text-sm text-carbon-ink">
           {failedRead
             ? '저장하지 않은 라인 변경을 모두 버리고 최신 서버 내용을 다시 조회합니다.'
             : '저장하지 않은 라인 변경을 모두 버리고 최신 서버 내용으로 되돌립니다.'}
@@ -1284,13 +1284,13 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           >
             <ErrorBanner error={toDisplayError(revisionMutation.error)} />
             {revisionBlocked && (
-              <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-bom-revision-blocked">
+              <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-bom-revision-blocked">
                 그 사이 BOM의 개정이나 상태가 바뀌어(현재{' '}
                 {formatPdmRevisionLabel(detail.revision.revisionLabel, detail.revision.iteration)}) 이 창에서는 만들 수
                 없습니다. 창을 닫고 지금 상태를 확인하세요.
               </p>
             )}
-            <p className="text-xs text-[#525252]">
+            <p className="text-xs text-carbon-ink-muted">
               {revisionModal === 'NEW_REVISION'
                 ? '발행된 BOM 다음 개정(B.1 등)을 만들고 라인과 lineKey를 복사합니다.'
                 : '작성 중인 최신 BOM의 다음 반복(A.2 등)을 만들고 라인과 lineKey를 복사합니다.'}
@@ -1310,7 +1310,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
               />
             )}
             <div>
-              <label htmlFor="pdm-bom-revision-note" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="pdm-bom-revision-note" className="block text-xs font-semibold text-carbon-ink mb-1">
                 메모 (선택)
               </label>
               <textarea
