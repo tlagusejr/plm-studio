@@ -20,8 +20,9 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
-import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { useScopedMutation, useScopedQuery, type ScopedQuery } from '../../../hooks';
 import type { BomViewProps } from '../contract/bomView';
+import { isReadDenial } from '../change/ecnReadAccess';
 import { PdmListError } from '../common/PdmListError';
 import { PdmListPager } from '../common/PdmListPager';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -421,6 +422,14 @@ const BomWorkspace: React.FC<{
   );
 };
 
+/** 읽기가 거절되면 앞서 읽은 내용을 감춘다. 오류가 지워지는 다음 읽기 동안에도, 읽기에 성공할 때까지 감춘 채로 둔다. */
+function useHiddenOnDenial<T>(query: ScopedQuery<T>): ScopedQuery<T> {
+  const [denied, setDenied] = useState(false);
+  const hidden = isReadDenial(query.error) || (denied && query.status !== 'ready');
+  if (hidden !== denied) setDenied(hidden);
+  return hidden ? { ...query, data: null, status: query.status === 'refreshing' ? 'loading' : query.status } : query;
+}
+
 const CreateBomModal: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -436,24 +445,24 @@ const CreateBomModal: React.FC<{
   const [sourceRevisionId, setSourceRevisionId] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const partsQuery = useScopedQuery<PdmItemsResponse<Part>>({
+  const partsQuery = useHiddenOnDenial(useScopedQuery<PdmItemsResponse<Part>>({
     scopeId: scope.id,
     targetId: 'bom-create-parts',
     enabled: open,
     load: (ctx) => pdmApi.listParts(scope.id, '', ctx),
-  });
-  const sourceBomsQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
+  }));
+  const sourceBomsQuery = useHiddenOnDenial(useScopedQuery<PdmItemsResponse<BomSummary>>({
     scopeId: scope.id,
     targetId: 'mbom-create-sources',
     enabled: open && usage === 'MBOM',
     load: (ctx) => pdmApi.listBoms(scope.id, null, ctx, 'ALL'),
-  });
-  const sourceRevisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
+  }));
+  const sourceRevisionsQuery = useHiddenOnDenial(useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
     scopeId: scope.id,
     targetId: `mbom-create-source-revisions:${sourceBomId || 'none'}`,
     enabled: open && usage === 'MBOM' && !!sourceBomId,
     load: (ctx) => pdmApi.listBomRevisions(scope.id, sourceBomId, ctx),
-  });
+  }));
   const create = useScopedMutation<
     { usage: 'EBOM'; body: BomCreate } | { usage: 'MBOM'; body: MbomCreate },
     PdmWriteResponse<BomDetail>
@@ -675,7 +684,7 @@ const CreateBomModal: React.FC<{
             variant="primary"
             size="md"
             type="submit"
-            disabled={create.pending || (usage === 'MBOM' ? !sourceRevision : !selectedPart) || baseVersion === null || listQuery.status === 'refreshing'}
+            disabled={create.pending || (usage === 'MBOM' ? !sourceBomsQuery.data || !sourceRevision : !selectedPart) || baseVersion === null || listQuery.status === 'refreshing'}
             data-testid="pdm-bom-create-submit"
           >
             {create.pending ? '만드는 중...' : 'BOM 만들기'}
