@@ -697,6 +697,33 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/source-revisions:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [boms]
+      operationId: createMbomSourceRevision
+      summary: Create an MBOM draft from the latest released MBOM and a reviewed later EBOM release
+      description: 'Only the editing owner can confirm. Both EBOM revisions must belong to the same source and root part. Preserve manufacturing pins and require acknowledgment for any excluded links. Stale version, base or pin returns 409.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MbomSourceRevisionCreate'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/boms/{bomId}/source-diff:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -1117,6 +1144,24 @@ paths:
           content:
             application/json:
               schema: {type: object, required: [scopeVersion, item], properties: {scopeVersion: {type: integer, format: int64}, item: {$ref: '#/components/schemas/EcnView'}}}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecns/{ecnId}/source-history:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecnId, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [changes]
+      operationId: getEcnSourceHistory
+      summary: 발행된 ECN의 MBOM 개정별 원본 EBOM 조회
+      description: 발행 대상 순서대로 MBOM만 반환한다. 이전 개정 ID가 저장되지 않은 최초 발행과 고정한 개정 또는 원본을 확인할 수 없는 경우를 구분한다.
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/EcnSourceHistory'}}}}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -1784,10 +1829,20 @@ components:
         before: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
         after: {nullable: true, allOf: [{$ref: '#/components/schemas/BomLineView'}]}
         lineKeys: {description: '영향받는 MBOM 행. 대응이 없으면 비어 있고 새 원본 행은 언제나 비어 있다.', type: array, items: {type: string}}
+    MbomSourceRevisionCreate:
+      type: object
+      required: [mbomRevisionId, sourceEbomRevisionId, targetEbomRevisionId]
+      properties:
+        mbomRevisionId: {type: string}
+        sourceEbomRevisionId: {type: string}
+        targetEbomRevisionId: {type: string}
+        acknowledgeLostLinks: {type: boolean, default: false}
     MbomSourceDiff:
       type: object
-      required: [bomId, mbomRevisionId, source, target, status, entries]
+      required: [bomId, mbomRevisionId, source, target, status, entries, sourceRootPartRevisionId, targetRootPartRevisionId]
       properties:
+        sourceRootPartRevisionId: {type: string}
+        targetRootPartRevisionId: {type: string}
         bomId: {type: string}
         mbomRevisionId: {type: string}
         source: {$ref: '#/components/schemas/MbomSourceView'}
@@ -1927,6 +1982,63 @@ components:
       required: [approverIds]
       properties:
         approverIds: {type: array, items: {type: string}}
+    EcnSourceSide:
+      type: object
+      required: [revision, source]
+      properties:
+        revision: {$ref: '#/components/schemas/EcoRevisionRef'}
+        source:
+          type: object
+          nullable: true
+          description: 고정 원본을 확인할 수 없으면 null
+          required: [ebomBomId, ebomRevisionId, revisionLabel, iteration]
+          properties:
+            ebomBomId: {type: string}
+            ebomRevisionId: {type: string}
+            revisionLabel: {type: string}
+            iteration: {type: integer}
+    EcnSourceHistory:
+      type: object
+      required: [mbomId, number, name, firstRelease, before, after]
+      properties:
+        mbomId: {type: string}
+        number: {type: string, nullable: true, description: '발행 대상 품번'}
+        name: {type: string, nullable: true, description: '발행 대상 이름'}
+        firstRelease: {type: boolean, description: '저장된 이전 개정 ID가 없을 때만 true'}
+        before:
+          type: object
+          nullable: true
+          description: 최초 발행 또는 이전 개정 확인 불가
+          required: [revision, source]
+          properties:
+            revision: {$ref: '#/components/schemas/EcoRevisionRef'}
+            source:
+              type: object
+              nullable: true
+              description: 고정 원본을 확인할 수 없으면 null
+              required: [ebomBomId, ebomRevisionId, revisionLabel, iteration]
+              properties:
+                ebomBomId: {type: string}
+                ebomRevisionId: {type: string}
+                revisionLabel: {type: string}
+                iteration: {type: integer}
+        after:
+          type: object
+          nullable: true
+          description: 발행 개정 확인 불가
+          required: [revision, source]
+          properties:
+            revision: {$ref: '#/components/schemas/EcoRevisionRef'}
+            source:
+              type: object
+              nullable: true
+              description: 고정 원본을 확인할 수 없으면 null
+              required: [ebomBomId, ebomRevisionId, revisionLabel, iteration]
+              properties:
+                ebomBomId: {type: string}
+                ebomRevisionId: {type: string}
+                revisionLabel: {type: string}
+                iteration: {type: integer}
     EcnView:
       type: object
       required: [id, number, ecoId, ecoNumber, title, issuedBy, issuedAt, items]

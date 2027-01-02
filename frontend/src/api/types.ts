@@ -911,6 +911,15 @@ export interface MbomSourceDiff {
   target: MbomSourceView;
   status: MbomSourceDiffStatus;
   entries: MbomSourceDiffEntry[];
+  sourceRootPartRevisionId: string;
+  targetRootPartRevisionId: string;
+}
+
+export interface MbomSourceRevisionCreate {
+  mbomRevisionId: string;
+  sourceEbomRevisionId: string;
+  targetEbomRevisionId: string;
+  acknowledgeLostLinks: boolean;
 }
 
 export interface DocumentFile {
@@ -1063,6 +1072,20 @@ export interface EcoPut {
 
 export interface EcoSubmit {
   approverIds: string[];
+}
+
+export interface EcnSourceSide {
+  revision: EcoRevisionRef;
+  source: MbomSourceView | null;
+}
+
+export interface EcnSourceHistory {
+  mbomId: string;
+  number: string | null;
+  name: string | null;
+  firstRelease: boolean;
+  before: EcnSourceSide | null;
+  after: EcnSourceSide | null;
 }
 
 export interface Ecn {

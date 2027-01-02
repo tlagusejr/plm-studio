@@ -63,7 +63,7 @@ export type BomEditableField = 'quantity' | 'unit' | 'note' | 'sortNo';
 export type BomLineEdit = Partial<Record<BomEditableField, string>>;
 
 /** 편집할 수 없는 이유. D가 문구로 표시한다. */
-export type BomReadonlyReason = 'ROLE' | 'NOT_OWNER' | 'IN_REVIEW' | 'RELEASED' | 'NOT_LATEST';
+export type BomReadonlyReason = 'ROLE' | 'NOT_OWNER' | 'IN_REVIEW' | 'RELEASED' | 'NOT_LATEST' | 'SOURCE_UNAVAILABLE';
 
 export type BomPermission = { mode: 'edit' } | { mode: 'readonly'; reason: BomReadonlyReason };
 

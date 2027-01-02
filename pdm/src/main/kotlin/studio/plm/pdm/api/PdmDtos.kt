@@ -298,6 +298,15 @@ data class MbomSourceDiff(
     val target: MbomSourceView,
     val status: MbomSourceDiffStatus,
     val entries: List<MbomSourceDiffEntry>,
+    val sourceRootPartRevisionId: String,
+    val targetRootPartRevisionId: String,
+)
+
+data class MbomSourceRevisionCreate(
+    val mbomRevisionId: String,
+    val sourceEbomRevisionId: String,
+    val targetEbomRevisionId: String,
+    val acknowledgeLostLinks: Boolean = false,
 )
 
 // ---- 문서 (B) ----

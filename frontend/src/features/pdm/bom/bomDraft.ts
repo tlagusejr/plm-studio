@@ -95,7 +95,7 @@ export function normalizeMappings(mappings: readonly MbomLineMapping[]): MbomLin
 
 export function toDraftValue(detail: BomDetail): BomDraftValue {
   return {
-    ...(detail.usage === 'MBOM' ? { mappings: normalizeMappings(detail.lineMappings ?? []) } : {}),
+    ...(detail.usage === 'MBOM' && detail.lineMappings ? { mappings: normalizeMappings(detail.lineMappings) } : {}),
     rootPartRevisionId: detail.rootPartRevisionId,
     lines: detail.lines.map((line) => ({
       lineKey: line.lineKey,
@@ -161,12 +161,13 @@ export function toBomPut(value: BomDraftValue): BomPut {
 
 /** 새 행은 초안의 임시 키를 clientLineId로 보내고, 대응도 같은 키로 가리킨다. */
 export function toMbomPut(value: BomDraftValue): MbomPut {
+  if (!value.mappings) throw new Error('MBOM mappings are unavailable');
   const put = toBomPut(value);
   const temp = new Set(value.lines.filter((line) => line.temp).map((line) => line.lineKey));
   return {
     rootPartRevisionId: put.rootPartRevisionId,
     lines: put.lines.map((line, index) => (line.lineKey ? line : { ...line, clientLineId: value.lines[index].lineKey })),
-    mappings: (value.mappings ?? []).map(({ lineKey, sourceLineKey }) =>
+    mappings: value.mappings.map(({ lineKey, sourceLineKey }) =>
       temp.has(lineKey) ? { clientLineId: lineKey, sourceLineKey } : { targetLineKey: lineKey, sourceLineKey },
     ),
   };

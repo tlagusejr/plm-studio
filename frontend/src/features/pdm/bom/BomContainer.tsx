@@ -6,6 +6,7 @@ import { pdmApi, XLSX_TYPE } from '../../../api/pdm';
 import type {
   BomDetail,
   BomRevisionCreate,
+  MbomSourceRevisionCreate,
   DocumentDownload,
   PdmItemsResponse,
   PdmRevisionView,
@@ -66,7 +67,7 @@ import {
   type BomLoadData,
   type BomSaveInput,
 } from './bomDraft';
-import { readStoredLocale } from '../../../i18n/I18nContext';
+import { readStoredLocale, translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { mergeEbom } from './mergeEbom';
 import { BomDiffPanel } from './BomDiffPanel';
 import { BomPartPickerModal } from './BomPartPickerModal';
@@ -102,6 +103,9 @@ export interface BomContainerProps {
   onReadDenied?: () => void;
   onOpenPart: (partId: string, partRevisionId: string) => void;
 }
+
+const isReadDenied = (error: unknown) =>
+  error instanceof ApiError && (error.status === 401 || error.status === 403);
 
 export const BomContainer: React.FC<BomContainerProps> = ({
   scoped,
@@ -144,6 +148,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const { sent: sentImports, settledAt: importSettledAt, read: readImports } = useSentImports(scoped.id);
   /** 마지막으로 시작한 조회가 알고 있던 일괄 반영 결과의 순번. */
   const loadStartedAtRef = useRef(0);
+  // An unavailable source can be followed by a failed tree or root load. Keep that
+  // result scoped to this visit until a complete refresh replaces the old snapshot.
+  const [missingSource, setMissingSource] = useState<string | null>(null);
+  const visit = JSON.stringify([contextKey, sessionEpoch]);
+  const [deniedRead, setDeniedRead] = useState<{ visit: string; signal?: AbortSignal } | null>(null);
   const dataQuery = useScopedQuery<BomLoadData & { importSequence: number }>({
     scopeId: scoped.id,
     targetId,
@@ -151,6 +160,14 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       const importSequence = readImports().sequence;
       loadStartedAtRef.current = importSequence;
       const detailRes = await pdmApi.getBom(scoped.id, bomId, revisionId, ctx);
+      const missing = detailRes.item.usage === 'MBOM' && (!detailRes.item.source || !detailRes.item.lineMappings);
+      if (missing && !ctx.signal?.aborted) setMissingSource(visit);
+      // Promise.all reports the first failure immediately. A later denial from
+      // either sibling still invalidates this read until a retry cancels it.
+      const observeFailure = (error: unknown): never => {
+        if (isReadDenied(error) && !ctx.signal?.aborted) setDeniedRead({ visit, signal: ctx.signal });
+        throw error;
+      };
       const [tree, partRes] = await Promise.all([
         pdmApi.getBomTree(scoped.id, bomId, revisionId, ctx).then(
           (res) => ({ tree: res.item, treeLimit: null }),
@@ -160,9 +177,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             if (!treeLimit) throw error;
             return { tree: null, treeLimit };
           },
-        ),
-        pdmApi.getPart(scoped.id, detailRes.item.rootPartId, detailRes.item.rootPartRevisionId, ctx),
+        ).catch(observeFailure),
+        pdmApi.getPart(scoped.id, detailRes.item.rootPartId, detailRes.item.rootPartRevisionId, ctx).catch(observeFailure),
       ]);
+      if (!ctx.signal?.aborted) setMissingSource(null);
       return {
         detail: detailRes.item,
         detailScopeVersion: detailRes.scopeVersion,
@@ -208,9 +226,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   }, [discardOpen]);
 
   // 쓰기 거절과 달리 읽기 거절 뒤에는 훅에 남은 마지막 성공 응답도 표시하지 않는다.
-  const readDenied = [dataQuery.error, revisionsQuery.error].some(
-    error => error instanceof ApiError && (error.status === 401 || error.status === 403),
-  );
+  const readDenied = (deniedRead?.visit === visit && !deniedRead.signal?.aborted) ||
+    [dataQuery.error, revisionsQuery.error].some(isReadDenied);
   React.useLayoutEffect(() => {
     if (readDenied) onReadDenied?.();
   }, [readDenied, onReadDenied]);
@@ -233,7 +250,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     void reloadDetail();
   }, [changedOwnerVersion, reloadDetail]);
   const checkingOwner = ownerUnconfirmed || changedOwnerVersion !== null;
-  const permission: BomPermission = !permissions.canEdit
+  const accessPermission: BomPermission = !permissions.canEdit
     ? { mode: 'readonly', reason: 'ROLE' }
     : checkingOwner || (detail && !permissions.isOwner(detail.ownerId))
       ? { mode: 'readonly', reason: 'NOT_OWNER' }
@@ -265,6 +282,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     dirty: !!unresolved || !!followUp || raw.dirty,
     remote: unresolved ? (dataQuery.status === 'ready' ? snapshot : null) : raw.remote,
   };
+  const unavailable = detail?.usage === 'MBOM' && (missingSource === visit || !detail.source || !detail.lineMappings || !draft.value?.mappings);
+  const protectedDraft = unavailable && accessPermission.mode === 'edit';
+  const permission: BomPermission = protectedDraft ? { mode: 'readonly', reason: 'SOURCE_UNAVAILABLE' } : accessPermission;
+
   // 공통 초안 훅이 채택한 원본만 기억한다. 편집 중 재조회한 값은 비교 기준이 아니다.
   const [base, setBase] = useState<{ version: number; value: BomDraftValue } | null>(null);
   if (!draft.dirty && (base?.value ?? null) !== draft.value) {
@@ -347,6 +368,25 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     if (overtaken && (active === document.body || viewRef.current?.contains(active))) overtakenRef.current?.focus();
   }, [overtaken]);
   const refreshRemounted = useBomRevisionRefresh(scoped.id, onLateScopeChange);
+  const locale = useCurrentLocale();
+  const switchStatus = useRef<HTMLDivElement>(null);
+  const [switched, setSwitched] = useState<{ id: string; epoch: number } | null>(null);
+  // Clearing a pinned revision changes the query key. Keep only the live region across that read.
+  const awaitingSwitchedDraft = switched?.epoch === sessionEpoch && !revisionId && !detail && !readDenied &&
+    (dataQuery.status === 'loading' || dataQuery.status === 'error');
+  useEffect(() => {
+    if (revisionId) setSwitched(null);
+  }, [revisionId]);
+  const switchMutation = useScopedMutation<MbomSourceRevisionCreate, PdmWriteResponse<BomDetail>>({
+    scopeId: scoped.id,
+    targetId: `source-revision:${targetId}`,
+    onLateScopeChange,
+    send: async (input, version, ctx) => {
+      const response = await pdmApi.createMbomSourceRevision(scoped.id, bomId, input, version, ctx);
+      refreshRemounted();
+      return response;
+    },
+  });
   const revisionMutation = useScopedMutation<BomRevisionCreate, PdmWriteResponse<BomDetail>>({
     scopeId: scoped.id,
     targetId: `bom-revision:${targetId}`,
@@ -391,13 +431,13 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   // 조회된 범위의 비멤버 관리자도 같은 방문에서 직접 편집한 초안을 복사할 수 있다.
   const adminReader = currentUser?.systemRole === 'ADMIN' && scoped.myRole === null &&
     !!scoped.id && detail?.id === bomId;
-  const readonlyDraft = permission.mode === 'readonly' && detail?.usage === 'EBOM' &&
+  const readonlyDraft = permission.mode === 'readonly' && !!detail &&
     (permissions.isMember || adminReader) && permission.reason !== 'NOT_LATEST' && draft.dirty;
   // 편집 중 열린 이동 확인은 읽기 전용 전환 시 자동 이동 없이 닫는다.
   // 이후의 이탈은 복사 가능한 초안에 대해 새로 확인한다.
   useUnsavedGuard(!readDenied && permission.mode === 'edit' && draft.dirty,
     discardDraft, permission.mode === 'edit' && !save.error && !followUp);
-  useUnsavedGuard(!readDenied && (pastDraft || readonlyDraft), discardDraft, false);
+  useUnsavedGuard(!readDenied && (pastDraft || readonlyDraft || (protectedDraft && draft.dirty)), discardDraft, false);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
@@ -414,7 +454,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const conflict = unresolved
     ? { kind: 'unconfirmed' as const, remoteVersion: draft.remote?.version ?? null }
     : draftConflict(stale, awaitingLatest ? null : draft.remote);
-  const en = (conflict || pastDraft || readonlyDraft) && readStoredLocale() === 'en';
+  const en = (conflict || pastDraft || readonlyDraft || unavailable) && readStoredLocale() === 'en';
   const comparing = editingEbom && !awaitingLatest && !!draft.remote;
   const merged = comparing && draft.remote && draft.value && base?.version === draft.baseVersion
     ? mergeEbom(base.value, draft.value, draft.remote.value, unresolved?.value)
@@ -462,7 +502,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       : { kind: 'loading' };
 
   const draftState: BomDraftState | null =
-    permission.mode === 'edit' && !blocked && draft.baseVersion !== null
+    permission.mode === 'edit' && !unavailable && !blocked && draft.baseVersion !== null
       ? {
           dirty: draft.dirty,
           baseVersion: draft.baseVersion,
@@ -488,7 +528,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const onSave = async () => {
     setClientSaveError(null);
-    if (!draft.value || permission.mode !== 'edit' || conflict || save.pending) return;
+    if (!detail || unavailable || !draft.value || permission.mode !== 'edit' || conflict || save.pending) return;
     const errors = validateDraft(draft.value);
     if (hasFieldErrors(errors)) {
       setClientSaveError('입력 오류를 수정한 뒤 다시 저장하세요.');
@@ -496,7 +536,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     }
     const submitted = draft.submission();
     if (!submitted) return;
-    const input: BomSaveInput = submitted.value.mappings
+    const input: BomSaveInput = detail.usage === 'MBOM'
       ? { usage: 'MBOM', body: toMbomPut(submitted.value) }
       : { usage: 'EBOM', body: toBomPut(submitted.value) };
     const request = input.usage === 'EBOM' ? { key: submitted.key, revision: submitted.revision } : null;
@@ -651,6 +691,10 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const retryFocus = useRef<string | null>(null);
   const reloadAll = () => {
+    // The read retry disappears immediately. Move focus only from that action, never on completion.
+    if (awaitingSwitchedDraft && document.activeElement?.getAttribute('data-testid') === 'bom-error-reload-btn') {
+      switchStatus.current?.focus();
+    }
     retryFocus.current = editingEbom && conflict && document.activeElement?.getAttribute('data-testid') === 'bom-refresh-retry-btn'
       ? current?.key ?? null : null;
     setReloadSeq((seq) => seq + 1);
@@ -704,7 +748,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     onRebase: () => {
       // 행 편집은 루트를 변경하지 않는다. 사용자가 유지하기로 한 시점에만 새 기준의 루트를 따른다.
       const remote = draft.remote;
-      if (!remote || overtaken || permission.mode !== 'edit' || save.pending || blocked || awaitingLatest) return;
+      if (!remote || unavailable || overtaken || permission.mode !== 'edit' || save.pending || blocked || awaitingLatest) return;
       kept.current = !!merged;
       if (unresolved && current) {
         // 확인한 최신본을 비교 기준으로 채택하고, 실제 저장은 다음 직접 저장에 맡긴다.
@@ -737,12 +781,12 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const latestState = detail?.revision.state;
   const isLatestRevision = !!detail && detail.revision.revisionId === detail.latestRevisionId;
   const canCreateRevision =
-    !!detail &&
+    !!detail && !unavailable &&
     !checkingOwner && permissions.canEditDraft(detail.ownerId) &&
     isLatestRevision &&
     (latestState === 'IN_WORK' || latestState === 'RELEASED');
   const canIterate = canCreateRevision && latestState === 'IN_WORK';
-  const canRevise = canCreateRevision && latestState === 'RELEASED';
+  const canRevise = canCreateRevision && latestState === 'RELEASED' && !switchMutation.pending;
   const revisionBlocked =
     revisionModal !== null &&
     (detail?.revision.revisionId !== revisionBaseId || !(revisionModal === 'NEW_REVISION' ? canRevise : canIterate));
@@ -755,7 +799,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   });
   const rootRevisions = rootQuery.status === 'ready' ? rootQuery.data?.items ?? [] : [];
   const invalidRoot = !!selectedRoot && !rootRevisions.some((rev) => rev.revisionId === selectedRoot.revisionId);
-  const revisionDisabled = revisionMutation.pending || dataQuery.status === 'refreshing' || revisionBlocked || invalidRoot;
+  const revisionDisabled = switchMutation.pending || revisionMutation.pending || dataQuery.status === 'refreshing' || revisionBlocked || invalidRoot;
   const openRevisionModal = (change: RevisionChange) => {
     if (isStaleVersion(revisionMutation.error)) revisionMutation.clearError();
     setRevisionBaseId(detail?.revision.revisionId ?? null);
@@ -961,7 +1005,14 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         </section>
       )}
 
-      {(overtaken || pastDraft || readonlyDraft || blocked || failedRead || unresolved) && draft.value && (
+      {protectedDraft && (
+        <p role="alert" data-testid="mbom-source-unavailable" className="border-l-4 border-amber-500 p-3 text-sm">
+          {en
+            ? 'The source EBOM or its mappings are unavailable. You cannot save this MBOM. Copy your changes and reload.'
+            : '원본 EBOM 또는 대응 정보를 확인할 수 없어 이 MBOM을 저장할 수 없습니다. 변경 내용을 복사한 뒤 다시 조회하세요.'}
+        </p>
+      )}
+      {(overtaken || pastDraft || readonlyDraft || blocked || failedRead || unresolved || (protectedDraft && draft.dirty)) && draft.value && (
         <section
           ref={overtakenRef}
           tabIndex={-1}
@@ -971,7 +1022,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         >
           {overtaken ? (
             <p role="alert">{`엑셀 일괄 등록을 보낸 뒤 이 BOM의 라인이 바뀌었습니다. 초안(기준 v${draft.baseVersion})은 바뀌기 전 라인으로 만들어 그대로 저장하면 새 내용이 사라집니다. 필요한 값을 아래에서 복사하고 초안을 버린 뒤, 최신 라인에서 다시 고치세요.`}</p>
-          ) : readonlyDraft ? (
+          ) : protectedDraft ? null : readonlyDraft ? (
             <p role="alert" data-testid="bom-readonly-draft">
               {en
                 ? 'This BOM is read-only. Copy your unsaved draft below or discard it. Reload when editing is available again.'
@@ -1025,7 +1076,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         />
       </div>
 
-      {data && detail?.usage === 'MBOM' && detail.source && displayValue?.mappings && (
+      {data && detail?.usage === 'MBOM' && missingSource !== visit && detail.source && displayValue?.mappings && (
         <MbomLineMapEditor
           key={`map:${contextKey}:${sessionEpoch}`}
           scopeId={scoped.id}
@@ -1053,19 +1104,51 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         <BomDiffPanel key={`${contextKey}:${sessionEpoch}`} scopeId={scoped.id} bomId={bomId} revisions={revisions} />
       )}
 
-      {data && detail?.usage === 'MBOM' && (
+      {(detail?.usage === 'MBOM' || awaitingSwitchedDraft) && (
+        <div ref={switchStatus} role="status" tabIndex={-1} aria-live="polite" data-testid="mbom-switch-status"
+          className="focus-visible:outline-2 focus-visible:outline-[#0f62fe]">
+          {switchMutation.pending && translate(locale, 'mbomSwitch.pending')}
+          {(awaitingSwitchedDraft || (switched?.epoch === sessionEpoch && switched.id === detail?.revision.revisionId)) &&
+            translate(locale, 'mbomSwitch.success')}
+          {switchMutation.error != null && (
+            <p role="alert">{translate(locale, isStaleVersion(switchMutation.error) ? 'mbomSwitch.stale' : 'mbomSwitch.failure')}</p>
+          )}
+        </div>
+      )}
+      {data && detail?.usage === 'MBOM' && missingSource !== visit && detail.source && (
         <MbomSourceDiffPanel
           key={`${contextKey}:${sessionEpoch}:${detail.revision.revisionId}`}
           scopeId={scoped.id}
           bomId={bomId}
           mbomRevisionId={detail.revision.revisionId}
+          source={detail.source}
           scopeVersion={data.detailScopeVersion}
           reloadSeq={reloadSeq}
           lines={detail.lines}
+          pending={switchMutation.pending}
+          onReadDenied={onReadDenied}
+          review={canRevise && !revisionCreateDisabledReason && !revisionModal && !revisionMutation.pending &&
+            dataQuery.status === 'ready' && !stale && !unverified && detail.source &&
+            Math.max(scoped.scopeVersion, listedOwner?.version ?? 0) <= data.detailScopeVersion ? {
+              sourceId: detail.source.ebomRevisionId,
+              rootId: detail.rootPartRevisionId,
+              submit: async (input, version) => {
+                // Focus once before the trigger unmounts. Never move focus on a late response.
+                switchStatus.current?.focus();
+                const outcome = await switchMutation.run(input, version);
+                if (outcome.kind === 'applied') {
+                  setSwitched({ id: outcome.result.result.revision.revisionId, epoch: sessionEpoch });
+                  if (!hasUnsaved()) onSelectRevision(null);
+                  onLateScopeChange();
+                } else if (outcome.kind === 'failed') {
+                  onLateScopeChange();
+                }
+              },
+            } : undefined}
         />
       )}
 
-      {permission.mode === 'edit' && draft.value && detail && (
+      {permission.mode === 'edit' && !unavailable && draft.value && detail && (
         <p className="text-[11px] text-[#525252]" data-testid="pdm-bom-edit-hint">
           직접 하위 라인만 편집할 수 있으며 하위 BOM 안의 행은 그 BOM에서 고칩니다. 편집 시작 버전은 기준 v
           {draft.baseVersion ?? '—'}이며 저장은 If-Match로 그 버전을 보냅니다.

@@ -1,6 +1,7 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import { formatUtcDateTime } from '../../../api/labels';
+import { useEcnReadAccess } from './ecnReadAccess';
 import { pdmApi } from '../../../api/pdm';
 import type { Approval, Ecn, EcoImpactEvidence, PdmItemResponse } from '../../../api/types';
 import { Button, ErrorBanner, LoadingState } from '../../../components/CarbonUI';
@@ -114,5 +115,6 @@ export const EcnImpactEvidence: React.FC<{ scopeId: string; ecn: Ecn }> = ({ sco
       return eco.item.lastApprovalId ? pdmApi.getEcoImpactEvidence(scopeId, ecn.ecoId, eco.item.lastApprovalId, ctx) : null;
     },
   });
+  useEcnReadAccess(query.error);
   return <EcoImpactEvidenceSection scopeId={scopeId} query={query} />;
 };

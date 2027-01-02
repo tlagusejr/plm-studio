@@ -160,6 +160,10 @@ bomPathKey(['k2', 'bolt'])           // "/k2/bolt"     k2 아래의 같은 볼�
 - 상태 문구는 live region으로 알리고, 좁은 화면(390px)에서는 상세를 트리 아래에 둔다.
 - D의 테스트는 `bom-view/` 안의 `*.test.tsx`에 두며 `npm.cmd run test:run`에 자동으로 포함된다. 이름에 `VIEW-01`~`VIEW-07`을 넣는다. C의 테스트는 `UI-01`~`UI-05`, E2E는 `E2E-01`~`E2E-05`를 쓴다([required-cases.json](required-cases.json)).
 
+## ECN 발행 이력
+
+ECN 상세에서 MBOM 대상의 이전·발행 개정과 각 개정이 고정한 원본 EBOM을 표시한다. 각 링크는 해당 범위의 BOM과 개정 ID를 모두 지정한다. 발행 대상 이름은 이전 이름으로 쓰지 않는다. 두 원본 개정 ID가 확인될 때만 변경 여부를 표시한다. 최초 발행과 이력 확인 불가는 구분한다. 사용자·범위·ECN 전환 및 재조회 중이거나 실패한 경우 이전 이력을 숨긴다.
+
 ## 3. C가 맡는 API 타입
 
 `frontend/src/api/types.ts`에 새 오류·위반 코드를 추가한다. 목록은 [CONTRACT.md](CONTRACT.md) 2절에 있다. 공통 결재함 화면은 `subjectRef.module`이 `PDM`이면 `projectId`를 scopeId로 다루고 ECO 상세로 연결한다.

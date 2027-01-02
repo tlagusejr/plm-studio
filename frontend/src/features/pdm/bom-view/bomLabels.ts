@@ -43,6 +43,10 @@ export const READONLY_REASON_META: Record<BomReadonlyReason, BomReadonlyMeta> = 
     shortLabel: '발행본 불변',
     message: '발행된 BOM은 불변 상태이므로 편집할 수 없습니다.',
   },
+  SOURCE_UNAVAILABLE: {
+    shortLabel: '원본 확인 필요',
+    message: '원본 EBOM과 대응 정보를 확인한 뒤 편집할 수 있습니다.',
+  },
   NOT_LATEST: {
     shortLabel: '과거 개정',
     message: '최신 개정이 아니어서 편집할 수 없습니다.',

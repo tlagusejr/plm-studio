@@ -1,13 +1,17 @@
 package studio.plm.pdm.change
 
 import org.springframework.stereotype.Component
+import studio.plm.core.common.EntityIds
 import studio.plm.core.common.PlmException
+import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionService
 import studio.plm.core.revision.RevisionView
 import studio.plm.pdm.api.EcnView
 import studio.plm.pdm.api.EcoItemView
 import studio.plm.pdm.api.EcoRevisionRef
+import studio.plm.pdm.api.EcoStatus
 import studio.plm.pdm.api.EcoView
+import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.shared.PdmReleaseCoordinator
 import studio.plm.pdm.shared.revisionIds
@@ -28,13 +32,30 @@ class EcoViews(
     fun toReleaseItems(items: List<PdmEcoItem>): List<ReleaseItem> =
         items.map { ReleaseItem(it.entityType, it.entityId, it.fromRevisionId, it.toRevisionId) }
 
-    private fun itemViews(scopeId: String, items: List<PdmEcoItem>): Map<String, List<EcoItemView>> {
+    private fun itemViews(scopeId: String, items: List<PdmEcoItem>, issued: Set<String>): Map<String, List<EcoItemView>> {
         if (items.isEmpty()) return emptyMap()
         val releaseItems = toReleaseItems(items)
         val ids = releaseItems.flatMap { it.revisionIds }.toSet()
         val found = revisions.findAll(ids)
         val described = coordinator.describe(scopeId, releaseItems)
-        return items.groupBy({ it.ecoId }) { item ->
+        // Issued ECO and ECN items require both the scoped entity and its matching, released core owner.
+        // Never turn a broken stored predecessor into a first release or serve a partial notice.
+        fun matches(item: PdmEcoItem, id: String): Boolean {
+            val info = described[id] ?: return false
+            val core = found[id] ?: return false
+            return info.entityType == item.entityType && info.entityId == item.entityId && info.revisionId == id &&
+                core.ownerRef.withoutRevision() == PdmRefs.ref(item.entityType, item.entityId) &&
+                core.lifecycleState == LifecycleState.RELEASED
+        }
+        val valid = if (issued.isNotEmpty()) {
+            items.groupBy { it.ecoId }.filter { (ecoId, targets) ->
+                ecoId !in issued || targets.all { item ->
+                    val from = item.fromRevisionId
+                    matches(item, item.toRevisionId) && (from == null || matches(item, from))
+                }
+            }.values.flatten()
+        } else items
+        return valid.groupBy({ it.ecoId }) { item ->
             val to = found[item.toRevisionId] ?: throw PlmException.notFound("ECO 대상 개정을 찾을 수 없습니다.")
             val info = described[item.toRevisionId] ?: item.fromRevisionId?.let { described[it] }
             EcoItemView(
@@ -59,16 +80,21 @@ class EcoViews(
         }
     }
 
-    fun ecoView(eco: PdmEco, items: List<PdmEcoItem>): EcoView = ecoViews(eco.scopeId, listOf(eco), items).single()
+    fun ecoView(eco: PdmEco, items: List<PdmEcoItem>): EcoView = ecoViews(eco.scopeId, listOf(eco), items).singleOrNull()
+        ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.")
 
     /** @param items [found]의 대상 전부. ECO 안의 순서를 그대로 쓴다. */
     fun ecoViews(scopeId: String, found: List<PdmEco>, items: List<PdmEcoItem>): List<EcoView> {
         if (found.isEmpty()) return emptyList()
         val ids = found.map { it.id }
-        val itemsByEco = itemViews(scopeId, items)
-        val ecnIds = ecns.findAllByEcoIdIn(ids).associate { it.ecoId to it.id }
+        val issued = found.filter { it.status == EcoStatus.RELEASED }.map { it.id }.toSet()
+        val itemsByEco = itemViews(scopeId, items, issued)
+        val ecnIds = ecns.findAllByEcoIdIn(ids)
+            .filter { it.scopeId == scopeId && it.ecoId in issued && EntityIds.isCanonical(it.id) }
+            .associate { it.ecoId to it.id }
         val ecrIds = ecrs.findAllByEcoIdIn(ids).associate { it.ecoId to it.id }
-        return found.map { eco ->
+        return found.mapNotNull { eco ->
+            if (eco.id in issued && (eco.id !in itemsByEco || eco.id !in ecnIds)) return@mapNotNull null
             EcoView(
                 id = eco.id,
                 number = eco.number,
@@ -87,18 +113,22 @@ class EcoViews(
     /** @param items [found]가 발행한 ECO의 대상 전부. ECO 안의 순서를 그대로 쓴다. */
     fun ecnViews(scopeId: String, found: List<PdmEcn>, items: List<PdmEcoItem>): List<EcnView> {
         if (found.isEmpty()) return emptyList()
-        val ecoNumbers = ecos.findAllById(found.map { it.ecoId }).associate { it.id to it.number }
-        val itemsByEco = itemViews(scopeId, items)
-        return found.map { ecn ->
+        val ids = found.map { it.ecoId }.filter(EntityIds::isCanonical)
+        val ecoNumbers = ecos.findAllById(ids)
+            .filter { it.scopeId == scopeId && it.status == EcoStatus.RELEASED }
+            .associate { it.id to it.number }
+        val itemsByEco = itemViews(scopeId, items.filter { it.ecoId in ecoNumbers }, issued = ecoNumbers.keys)
+        return found.mapNotNull { ecn ->
+            val targets = itemsByEco[ecn.ecoId] ?: return@mapNotNull null
             EcnView(
                 id = ecn.id,
                 number = ecn.number,
                 ecoId = ecn.ecoId,
-                ecoNumber = ecoNumbers[ecn.ecoId] ?: throw PlmException.notFound("ECO를 찾을 수 없습니다."),
+                ecoNumber = ecoNumbers.getValue(ecn.ecoId),
                 title = ecn.title,
                 issuedBy = ecn.issuedBy,
                 issuedAt = ecn.issuedAt,
-                items = itemsByEco[ecn.ecoId].orEmpty(),
+                items = targets,
             )
         }
     }

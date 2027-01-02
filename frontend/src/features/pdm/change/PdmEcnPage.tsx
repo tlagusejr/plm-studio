@@ -1,5 +1,5 @@
 ﻿import React from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { formatUtcDateTime, LIFECYCLE_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
@@ -13,6 +13,9 @@ import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
 import { ecoUrl } from '../common/pdmLinks';
 import { usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { ApiError } from '../../../api/client';
+import { EcnDenial, useEcnReadAccess } from './ecnReadAccess';
+import { EcnSourcePanel } from './EcnSourcePanel';
 import { EcnImpactEvidence } from './EcoImpactEvidence';
 
 const ECN_SELECTION_KEYS = ['ecn'] as const;
@@ -20,16 +23,62 @@ const ECN_SELECTION_KEYS = ['ecn'] as const;
 export const PdmEcnPage: React.FC = () => {
   const scopeState = usePdmScope();
   useResetSelectionOnUserSwitch(ECN_SELECTION_KEYS);
+  const { currentLogin, sessionEpoch } = useSession();
+  const [params, setParams] = useSearchParams();
+  const { scope, scopeId, query, reloadScopes } = scopeState;
+  const key = JSON.stringify([currentLogin, sessionEpoch, scopeId]);
+  const [denied, setDenied] = React.useState<{ key: string; error: ApiError; retryFrom?: PdmScope } | null>(null);
+  const blocked = denied?.key === key && (!denied.retryFrom || denied.retryFrom === scope);
+  const recheck = blocked && !denied.retryFrom;
+  React.useEffect(() => {
+    if (recheck) void reloadScopes();
+  }, [recheck, reloadScopes]);
+  React.useEffect(() => {
+    if (denied && !blocked) setDenied(null);
+  }, [denied, blocked]);
+
+  // Bind scope-less links before starting any detail reads. Drop a displaced scope's selection.
+  const requested = params.get('scope');
+  const { key: locationKey } = useLocation();
+  const navigation = JSON.stringify([currentLogin, sessionEpoch, locationKey]);
+  const binding = React.useRef<{ navigation: string; scopeId: string | null } | null>(null);
+  const bindSelection = params.has('ecn') && (!requested || requested !== scopeId);
+  React.useEffect(() => {
+    if (!bindSelection || query.status !== 'ready') return;
+    if (binding.current?.navigation !== navigation) binding.current = { navigation, scopeId };
+    const next = new URLSearchParams(params);
+    if (scopeId) next.set('scope', scopeId);
+    else next.delete('scope');
+    if (requested || !scopeId || binding.current.scopeId !== scopeId) next.delete('ecn');
+    setParams(next, { replace: true });
+  }, [bindSelection, navigation, params, query.status, requested, scopeId, setParams]);
+
+  React.useLayoutEffect(() => {
+    const error = query.error;
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      setDenied({ key, error, retryFrom: scope ?? undefined });
+    }
+  }, [query.error, scope, key]);
 
   return (
     <div className="space-y-6" data-testid="pdm-ecn-page">
       <PdmScopeHeader
-        scopeState={scopeState}
+        scopeState={blocked ? {
+          ...scopeState,
+          reloadScopes: () => {
+            if (scope) setDenied({ ...denied, retryFrom: scope });
+            return reloadScopes();
+          },
+        } : scopeState}
         title="ECN (엔지니어링 변경 통지)"
         description="ECO 최종 승인 때 한 건만 생성되는 발행 기록입니다. ECN은 읽기 전용이며 생성 후 바뀌지 않습니다."
       />
-      {scopeState.scope ? (
-        <EcnWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+      {bindSelection ? null : blocked ? (
+        <ErrorBanner error={denied.error} />
+      ) : scope ? (
+        <EcnDenial.Provider key={key} value={(error) => setDenied({ key, error })}>
+          <EcnWorkspace scope={scope} scopeReady={query.status === 'ready'} />
+        </EcnDenial.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
       )}
@@ -37,7 +86,7 @@ export const PdmEcnPage: React.FC = () => {
   );
 };
 
-const EcnWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
+const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scope, scopeReady }) => {
   const { userDisplayName } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const ecnParam = searchParams.get('ecn');
@@ -47,10 +96,12 @@ const EcnWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
     targetId: 'ecns',
     load: (ctx) => pdmApi.listEcns(scope.id, ctx),
   });
+  useEcnReadAccess(listQuery.error);
   const ecns = listQuery.data?.items ?? [];
 
   const selectEcn = (ecnId: string) => {
     const next = new URLSearchParams(searchParams);
+    next.set('scope', scope.id);
     next.set('ecn', ecnId);
     setSearchParams(next);
   };
@@ -110,7 +161,12 @@ const EcnWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 
       <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="ECN 상세">
         {ecnParam ? (
-          <EcnDetail scope={scope} ecnId={ecnParam} userDisplayName={userDisplayName} />
+          <EcnDetail
+            historyEnabled={scopeReady && listQuery.status === 'ready'}
+            scope={scope}
+            ecnId={ecnParam}
+            userDisplayName={userDisplayName}
+          />
         ) : (
           <EmptyState
             title="ECN을 선택하세요."
@@ -125,14 +181,16 @@ const EcnWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 const EcnDetail: React.FC<{
   scope: PdmScope;
   ecnId: string;
+  historyEnabled: boolean;
   userDisplayName: (id: string | null | undefined) => string;
-}> = ({ scope, ecnId, userDisplayName }) => {
+}> = ({ scope, ecnId, userDisplayName, historyEnabled }) => {
   const detailQuery = useScopedQuery<PdmItemResponse<Ecn>>({
     scopeId: scope.id,
     targetId: `ecn:${ecnId}`,
     load: (ctx) => pdmApi.getEcn(scope.id, ecnId, ctx),
   });
-  const ecn = detailQuery.data?.item ?? null;
+  useEcnReadAccess(detailQuery.error);
+  const ecn = detailQuery.error ? null : detailQuery.data?.item ?? null;
 
   return (
     <div className="space-y-4" data-testid="pdm-ecn-detail">
@@ -200,6 +258,9 @@ const EcnDetail: React.FC<{
           <p className="text-[11px] text-[#525252]">
             ECN은 ECO당 한 건만 생성되며 발행된 개정과 ECN 내용은 이후 바뀌지 않습니다.
           </p>
+          {historyEnabled && detailQuery.status === 'ready' && ecn.items.some((item) => item.usage === 'MBOM') && (
+            <EcnSourcePanel scopeId={scope.id} ecnId={ecn.id} />
+          )}
           <EcnImpactEvidence scopeId={scope.id} ecn={ecn} />
         </>
       ) : (
