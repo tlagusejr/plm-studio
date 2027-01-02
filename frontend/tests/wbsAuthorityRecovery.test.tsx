@@ -310,9 +310,13 @@ describe('늦은 권한 거절의 주인', () => {
     else await t.user.selectOptions(get('demo-user-select'), 'pm');
     await settle();
   };
-  const expectUntouched = (to: string) => {
+  const expectUntouched = (to: string, reported = false) => {
     expect(query('task-conflict')).toBeNull();
-    expect(screen.queryByText('늦은 거절')).toBeNull();
+    // 열려 있는 창에는 알리지 않는다. 저장의 거절만 창 뒤의 탭에 작업 이름과 함께 알린다.
+    if (reported) {
+      expect(within(get('wbs-tab')).getByTestId('wbs-late-failure')).toHaveTextContent('늦은 거절');
+      expect(screen.getAllByText('늦은 거절')).toHaveLength(1);
+    } else expect(screen.queryByText('늦은 거절')).toBeNull();
     if (to === '다른 작업') {
       expect(get('task-progress-input')).toHaveValue(0);
       expect(get('save-task-btn')).toBeEnabled();
@@ -331,7 +335,7 @@ describe('늦은 권한 거절의 주인', () => {
     expect(held.arrived()).toBe(true);
     await leave(t, to);
     await held.fail(403, 'FORBIDDEN', '늦은 거절');
-    expectUntouched(to);
+    expectUntouched(to, to === '다른 작업');
     expect(t.ifMatches()).toEqual(['"5"']);
   });
 

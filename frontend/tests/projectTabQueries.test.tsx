@@ -216,12 +216,13 @@ describe('WBS', () => {
     expect(screen.queryByText(/삭제할 수 없는 작업/)).not.toBeInTheDocument();
   });
 
-  it('처음 조회가 실패하면 빈 목록 안내와 오류를 함께 보인다', async () => {
+  it('처음 조회가 실패하면 오류와 불러오지 못했다는 안내를 보이고, 작업이 없다고 하지 않는다', async () => {
     const held = backend.hold('GET', only('/projects/pa/wbs'));
     await open('/projects/pa?tab=wbs');
     await held.fail(500, 'INTERNAL_ERROR', '처음부터 실패');
     expect(screen.getByText(/처음부터 실패/)).toBeInTheDocument();
-    expect(screen.getByText('등록된 WBS 작업이 없습니다.')).toBeInTheDocument();
+    expect(screen.getByTestId('wbs-load-failed')).toBeInTheDocument();
+    expect(screen.queryByText('등록된 WBS 작업이 없습니다.')).not.toBeInTheDocument();
   });
 });
 

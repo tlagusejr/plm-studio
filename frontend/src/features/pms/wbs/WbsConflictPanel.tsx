@@ -20,6 +20,8 @@ interface WbsConflictPanelProps {
   sameTitle: boolean;
   /** 고르지 않고 계속하려 한 칸. */
   missing: TaskField[];
+  /** 서버 담당자의 이름을 찾지 못했다. */
+  assigneeUnknown: boolean;
   valueText: (field: TaskField, value: string) => string;
   onCheck: () => void;
   onChoose: (field: TaskField, choice: FieldChoice) => void;
@@ -29,7 +31,7 @@ interface WbsConflictPanelProps {
 
 /** 거절된 저장을 편집 창 안에서 푼다. 이 안의 어떤 버튼도 저장하지 않는다. */
 export const WbsConflictPanel: React.FC<WbsConflictPanelProps> = ({
-  error, conflict, baseVersion, reviews, creating, parentGone, sameTitle, missing, valueText, onCheck, onChoose, onApply, onUseServer,
+  error, conflict, baseVersion, reviews, creating, parentGone, sameTitle, missing, assigneeUnknown, valueText, onCheck, onChoose, onApply, onUseServer,
 }) => {
   const locale = useCurrentLocale();
   const t = (key: MessageKey, params?: Record<string, string | number>) => translate(locale, key, params);
@@ -111,10 +113,11 @@ export const WbsConflictPanel: React.FC<WbsConflictPanelProps> = ({
               {reviews.map(({ field, base, mine, server, outcome }) => {
                 const label = t(`wbs.field.${field}`);
                 const invalid = missing.includes(field) && !choices[field];
+                const nameless = field === 'assigneeId' && assigneeUnknown;
                 return (
                   <li key={field} data-testid={`task-conflict-${field}`} data-outcome={outcome} className="border border-carbon-hairline bg-carbon-canvas p-2.5 text-xs space-y-1.5">
                     {outcome === 'choose' ? (
-                      <fieldset aria-describedby={`${id}-${field}-note`} className="space-y-1.5 min-w-0">
+                      <fieldset aria-describedby={`${id}-${field}-note${nameless ? ` ${id}-nameless` : ''}`} className="space-y-1.5 min-w-0">
                         <legend className="font-semibold">{label}</legend>
                         <p id={`${id}-${field}-note`} className={invalid ? 'text-carbon-error font-semibold' : 'text-carbon-ink-muted'}>
                           {t('wbs.outcome.choose', { base: valueText(field, base) })}
@@ -148,6 +151,7 @@ export const WbsConflictPanel: React.FC<WbsConflictPanelProps> = ({
                         </dl>
                       </>
                     )}
+                    {nameless && <p id={`${id}-nameless`} data-testid="task-conflict-assignee-unknown">{t('wbs.conflict.assigneeUnknown')}</p>}
                   </li>
                 );
               })}
