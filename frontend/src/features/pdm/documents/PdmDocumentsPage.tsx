@@ -789,11 +789,13 @@ const DocumentDetailPanel: React.FC<{
     const released = saved && kind !== 'checkout';
     setCheckoutChange({
       key: focusKey,
-      message: !saved || kind === 'checkin'
+      message: !saved
         ? 'pdmDoc.checkout.unread'
-        : kind === 'cancel'
-          ? 'pdmDoc.checkout.cancelledUnread'
-          : 'pdmDoc.checkout.savedUnread',
+        : kind === 'checkin'
+          ? 'pdmDoc.checkout.checkedInUnread'
+          : kind === 'cancel'
+            ? 'pdmDoc.checkout.cancelledUnread'
+            : 'pdmDoc.checkout.savedUnread',
       released,
       answer: (checkoutAnswersRef.current += 1),
       readFailed: false,

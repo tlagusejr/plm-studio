@@ -85,7 +85,7 @@ it('offers no second check-in while the saved one is being read or cannot be rea
   expect.soft(screen.queryByTestId('pdm-doc-checkin-file')).not.toBeInTheDocument();
   await releaseRead();
   const notice = await screen.findByTestId('pdm-doc-checkout-unconfirmed');
-  expect(notice).toHaveTextContent('The latest checkout status could not be loaded.');
+  expect(notice).toHaveTextContent('The file was checked in, but the latest status could not be loaded.');
   expect(screen.queryByTestId(SUBMIT)).not.toBeInTheDocument();
   await waitFor(() => expect(notice).toHaveFocus());
   state.fail = false;
