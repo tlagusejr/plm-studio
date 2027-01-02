@@ -6,6 +6,7 @@ plm-studio는 NPD 프로젝트의 WBS·게이트·산출물·결재·이슈(PMS)
 
 - 설계: `docs/DESIGN-v1.2.md`
 - PMS HTTP 계약: `docs/openapi.yaml`
+- 공통·확장 HTTP 계약: `docs/common/openapi.yaml`, `docs/common/client-errors.yaml`, `docs/common/notifications.yaml`, `docs/common/admin-audit-search.yaml`, `docs/common/numbering.yaml`, `docs/common/pdm-import.yaml`
 - PDM 계약: `docs/pdm/CONTRACT.md`, `docs/pdm/openapi.yaml`, `docs/pdm/ui-contract.md`
 - 테스트 기준선: `docs/test-baseline.json`, `docs/pdm/*-baseline.json`, `docs/pdm/required-cases.json`
 
@@ -15,10 +16,10 @@ plm-studio는 NPD 프로젝트의 WBS·게이트·산출물·결재·이슈(PMS)
 
 | 모듈 | 책임 |
 |---|---|
-| `plm-core` | 사용자, 순차 결재 엔진, 리비전·파일 메타, Baseline, 모듈 링크, 감사, SPI |
+| `plm-core` | 사용자·세션 인증, 순차 결재 엔진, 리비전·파일 메타, Baseline, 모듈 링크, 감사·검색, 캐시, 공통 코드, 시스템 설정, 채번, 알림, SPI |
 | `pms` | 공용 포트(`studio.plm.pms.api`), 프로젝트·게이트·WBS·산출물·티켓 |
-| `pdm` | 공용 포트(`studio.plm.pdm.api`), 품목·BOM·문서·설계 변경(ECR/ECO) |
-| `plm-app` | 실행 진입점, 공통 결재함·오류·인증, 프로파일, 통합 테스트. `bootJar`는 여기만 만든다 |
+| `pdm` | 공용 포트(`studio.plm.pdm.api`), 품목·BOM/MBOM·CAD 비교·엑셀 일괄 등록·문서·설계 변경(ECR/ECO/ECN)·선택 정책 |
+| `plm-app` | 실행 진입점, 공통 결재함·인증·관리자·모니터링·캐시·공통 코드·시스템 설정·채번·알림·브라우저 오류 API, 프로파일, 통합 테스트. `bootJar`는 여기만 만든다 |
 | `frontend` | React 화면 (Vite, Vitest, Playwright) |
 
 ## 실행과 검증
@@ -42,7 +43,7 @@ python tools/gates/integration.py --stage integration --base <동결 SHA>
 
 프런트엔드는 `frontend/`에서 `npm ci`, `npm run test:run`, `npm run build`, `npm run e2e`를 쓴다.
 
-- 프로파일: `local`(파일 H2), `test`(메모리 H2), `mysql`, `prod`(운영 인증 전까지 보호 API 401)
+- 프로파일: `local`(파일 H2), `test`(메모리 H2), `mysql`, `prod`(세션 로그인·쓰기 CSRF 검사, 미인증 보호 API 401)
 - 데모 모드에서는 `X-Demo-User` 헤더로 사용자를 고른다(admin, pm, engineer, qa, director, viewer, outsider).
 - H2 결과는 MySQL 검증을 대신하지 않는다. MySQL 테스트를 돌리지 않았으면 결과를 통과로 적지 않는다.
 - 게이트·테스트 산출물은 `.local/` 아래에 남기고 커밋하지 않는다.

@@ -25,9 +25,11 @@
 
 애플리케이션은 빈 생성과 DB 접속 전에 위험한 설정 조합을 차단합니다.
 
-- `prod` 프로파일에서 `jdbc:mysql:`이 아닌 DB URL, 데모 모드/시드 활성화, H2 콘솔 활성화, `local`·`test` 프로파일 동시 지정을 모두 거부합니다.
-- 데모 모드/시드와 로컬 파일 문서 저장소(`plm.pdm.vault.enabled=true`)는 `local` 또는 `test` 프로파일에서만 켤 수 있습니다.
+- `prod` 프로파일에서 `jdbc:mysql:`이 아닌 DB URL, 데모 모드/시드 활성화, H2 콘솔 활성화, `local`·`test` 프로파일 동시 지정, `plm.auth.bcrypt-strength < 10`, `plm.auth.cookie-secure=false`를 모두 거부합니다.
+- 데모 모드/시드와 로컬 파일 문서 저장소(`plm.pdm.vault.enabled=true`)는 `local` 또는 `test` 프로파일에서만 켤 수 있습니다. 로컬 문서 저장소를 켤 때는 `plm.pdm.vault.root`가 비어 있으면 기동을 거부합니다.
 - `PLM_DEMO`와 `PLM_SEED` 환경 변수는 `local`·`test` 설정 파일에서만 읽습니다. `prod` 환경에 남아 있더라도 무시되며 데모는 꺼지고 세션 없는 보호 API 요청은 `401`을 반환합니다.
+- `plm.cache.provider=redis`를 지정했는데 Redis `PlmCacheProvider`나 Redis 계열 `CacheManager` 빈이 등록되어 있지 않으면 로컬 캐시로 폴백하지 않고 기동을 거부합니다(`RedisCacheProviderGuard`).
+- `plm.pdm.policy.*`에 형식이 잘못된 범위 코드를 넣거나(`PdmPolicies`) 선택 마이그레이션 없이 `PLM_PDM_ECO_CANCEL_SCOPES`를 지정하면(`EcoCancellations`) 기동을 거부합니다. 형식은 맞지만 없는 범위 코드는 경고 없이 무시되므로, 재시작한 뒤 범위 조회(`GET /api/v1/pdm/scopes`, `GET /api/v1/pdm/scopes/{scopeId}`) 응답의 `policies`에서 켜졌는지 확인하세요.
 
 ## 2. 주요 환경 변수
 
@@ -40,6 +42,7 @@
 | `DB_PASSWORD` | 없음 (필수) | `mysql`, `prod` | MySQL 접속 비밀번호 |
 | `PLM_DEMO` | `false` | `local`, `test` | 데모 헤더(`X-Demo-User`) 인증 활성화 |
 | `PLM_SEED` | `false` | `local`, `test` | 기동 시 데모 계정·샘플 데이터 초기화 (`PLM_DEMO=true` 필요) |
+| `PLM_DEMO_PASSWORD` | 비어 있음 | `local`, `test` | 데모 시드 활성화 시 데모 계정 7개의 비밀번호 자격 증명 초기화 |
 | `PLM_LOCAL_DB` | `./.local/plm-studio` | `local` | 파일 H2 DB 경로 접두어 |
 | `PLM_VAULT_ROOT` | `local`: `./.local/vault`, `test`: `${java.io.tmpdir}/plm-vault-${random.uuid}` | `local`, `test` | 로컬 문서 저장소 루트 디렉터리 |
 | `PLM_PDM_BOM_MAX_TREE_DEPTH` | `100` | 전체 | BOM 트리 조회 최대 깊이 (`1`~`5000`, 변경 시 재시작 필요; 엑셀 내보내기는 항상 `100`단 고정) |
@@ -47,9 +50,25 @@
 | `PLM_PDM_REQUIRED_FILE_SCOPES` | 비어 있음 (꺼짐) | 전체 | 파일 없는 문서의 상신·최종 승인을 막을 범위 코드 목록 (쉼표 구분, `*`는 전체, 변경 시 재시작 필요) |
 | `PLM_PDM_CHECKOUT_RECOVERY_SCOPES` | 비어 있음 (꺼짐) | 전체 | MANAGER의 체크아웃 복구를 허용할 범위 코드 목록 (위와 같은 형식) |
 | `PLM_PDM_ECO_CANCEL_SCOPES` | 비어 있음 (꺼짐) | 전체 | 쓰지 않은 ECO 취소를 허용할 범위 코드 목록. [선택 마이그레이션](../pdm/optional/eco-cancel/README.md) 없이 지정하면 기동하지 않습니다. |
+| `PLM_AUTH_BCRYPT_STRENGTH` | `10` (`prod`: `12`, `test`: `4` 고정) | 전체 (`test` 제외) | BCrypt 해시 비용 (`4`~`31`, `prod`에서는 `10` 이상 필수) |
+| `PLM_AUTH_SESSION_TTL_HOURS` | `12` | 전체 | 세션 쿠키 유효 시간(시간, `1` 이상) |
+| `PLM_AUTH_COOKIE_SECURE` | `false` (`prod`: `true`, `test`: `false` 고정) | 전체 (`test` 제외) | 인증 쿠키 `Secure` 속성 (`prod`에서는 `true` 필수) |
+| `PLM_AUTH_MAX_FAILED_ATTEMPTS` | `5` | 전체 | 연속 로그인 실패 잠금 임계 횟수 (`1` 이상) |
+| `PLM_AUTH_LOCK_MINUTES` | `15` | 전체 | 계정 일시 잠금 시간(분, `1` 이상) |
+| `PLM_BOOTSTRAP_ADMIN_LOGIN` | 비어 있음 | 전체 | 활성 `ADMIN`이 0명일 때 1회 생성할 초기 관리자 login (`PLM_BOOTSTRAP_ADMIN_PASSWORD`와 함께 지정) |
+| `PLM_BOOTSTRAP_ADMIN_PASSWORD` | 비어 있음 | 전체 | 초기 관리자 비밀번호(정책 검증 적용, 생성 후 `mustChangePassword=true`) |
+| `PLM_CLIENT_ERROR_LOG_DIR` | 비어 있음 | 전체 | 브라우저 오류 파일 보관 전용 디렉터리(비어 있으면 메모리만, 7절 참고) |
+| `PLM_SLOW_REQUEST_THRESHOLD_MS` | `1000` | 전체 | 느린 HTTP 요청 기록 기준 시간(ms, `1` 이상) |
+| `PLM_OBSERVABILITY_BUFFER_SIZE` | `100` | 전체 | 최근 5xx 오류·느린 요청 메모리 원형 버퍼 크기 (`1`~`10000`) |
+| `PLM_METRICS_TOKEN` | 비어 있음 | 전체 | `/actuator/prometheus`·`/actuator/metrics` 정적 토큰(`Authorization: Bearer` 또는 `X-Metrics-Token`) |
+| `PLM_ALLOW_LOOPBACK_METRICS` | `true` | 전체 | 루프백 `remoteAddr`의 무인증 메트릭 접근 허용 여부 |
+| `PLM_CACHE_PROVIDER` | `caffeine` (`test`: `none` 고정) | 전체 (`test` 제외) | 캐시 프로바이더 (`caffeine`, `none`, `redis`) |
+| `PLM_CACHE_WARMUP_ENABLED` | `true` (`test`: `false` 고정) | 전체 (`test` 제외) | 기동 시 캐시 워밍업 실행 여부 |
 
 참고 설정:
 - `mysql`·`prod` 프로파일은 물리 커넥션마다 `innodb_lock_wait_timeout=5`(5초)를 설정합니다.
+- `prod` 프로파일은 콘솔 로그를 Logstash JSON 형식(`logging.structured.format.console: logstash`)으로 출력합니다.
+- Actuator는 `health`, `metrics`, `prometheus`를 노출하며 `health`는 상세를 숨기고(`show-details: never`) liveness/readiness 프로브를 활성화합니다. 버전 충돌 지표(`plm_conflict_stale_total`)는 [큰 목록과 버전 충돌 신호](../pdm/large-lists-and-conflicts.md)를, Prometheus·Grafana 모니터링 스택 구성은 [ops/monitoring/README.md](../../ops/monitoring/README.md)를, 수동 릴리스 빌드와 격리 전환 도구는 [ops/jenkins/README.md](../../ops/jenkins/README.md)를 참고하세요.
 - 파일 업로드 크기 제한은 `20MB`(요청 전체 `21MB`)입니다.
 - Flyway는 `validate-on-migrate: true`, `out-of-order: false`, `clean-disabled: true`, JPA는 `ddl-auto: validate`로 동작합니다.
 - ECO 상신 시 저장하는 변경 영향 근거(`pdm_eco_impact.content`, `LONGTEXT`)는 상위 BOM 경로가 많으면 수 MB까지 커질 수 있습니다. 실제 MySQL 8.0 환경에서는 서버의 `max_allowed_packet` 설정이 예상 근거 JSON 크기보다 충분한지 함께 확인하세요.

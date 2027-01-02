@@ -66,7 +66,7 @@ npm run dev
 | `engineer` | 김설계 엔지니어 | `USER` | `MEMBER` (담당자) | `EDITOR` (편집자) | 산출물 개정·이슈 처리, 품목·EBOM/MBOM·문서·ECR·ECO 작성과 상신 |
 | `qa` | 이품질 QA | `USER` | `APPROVER` (결재자) | `APPROVER` (결재자) | 결재함에서 대기 중인 `NPD-002` 산출물 및 상신된 게이트/ECO 결재 |
 | `director` | 최이사 개발총괄 | `USER` | `APPROVER` (결재자) | `APPROVER` (결재자) | 2차 순차 결재자 역할 체험 |
-| `admin` | 시스템 관리자 | `ADMIN` | 비멤버(전체 조회만) | 비멤버(전체 조회만) | 관리자 메뉴(`/admin/users`, `/admin/audit`)에서 사용자·역할·비활성화 관리 |
+| `admin` | 시스템 관리자 | `ADMIN` | 비멤버(전체 조회만) | 비멤버(전체 조회만) | 관리자 메뉴(`/admin/users`, `/admin/audit`, `/admin/monitoring`, `/admin/cache`, `/admin/codes`, `/admin/settings`, `/admin/permissions`, `/admin/numbering`) 관리 |
 | `viewer` | 정조회 열람자 | `USER` | `VIEWER` | `VIEWER` | 읽기 전용 화면 및 편집 버튼 비활성화 확인 |
 | `outsider` | 한외부 비멤버 | `USER` | 미소속 | 미소속 | 접근 가능한 프로젝트·PDM 범위가 없을 때의 권한 차단 확인 |
 
@@ -106,15 +106,15 @@ npm run dev
 
 ### 시나리오 D: 관리자 화면 체험 (`admin`)
 
-1. **`시스템 관리자 (admin)`** 으로 전환하면 왼쪽 메뉴 하단에 **관리자(사용자 · 변경 기록)** 메뉴가 나타납니다.
+1. **`시스템 관리자 (admin)`** 으로 전환하면 왼쪽 메뉴 하단에 **관리자**(사용자 · 변경 기록 · 운영·모니터링 · 캐시 관리 · 공통 코드 · 시스템 설정 · 권한 매트릭스 · 채번 규칙) 메뉴가 나타납니다.
 2. **사용자** 화면에서 새 사용자를 추가하거나, 기존 사용자의 **관리** 버튼을 눌러 비활성화 전 **남은 일** 요약과 시스템 역할 변경 흐름을 확인합니다.
-3. **변경 기록** 탭에서 방금 수행한 관리자 작업이 기록된 것을 확인합니다.
+3. **변경 기록** 탭에서 방금 수행한 관리자 작업이 기록된 것과 감사 검색·CSV 내보내기를 확인하고, 필요에 따라 **운영·모니터링**, **캐시 관리**, **공통 코드**, **시스템 설정**, **권한 매트릭스**, **채번 규칙** 탭도 둘러봅니다.
 
 ### 시나리오 E: Swagger UI로 API 직접 호출
 
 백엔드를 `bootRun`(`local` 또는 `test` 프로파일)으로 띄운 상태에서 **`http://127.0.0.1:8080/swagger-ui`** 를 엽니다.
 
-- 화면 위쪽 **Select a definition**에서 PMS(`docs/openapi.yaml`)와 PDM(`docs/pdm/openapi.yaml`) 명세를 전환할 수 있습니다.
+- 화면 위쪽 **Select a definition**에서 PMS(`docs/openapi.yaml`)와 PDM(`docs/pdm/openapi.yaml`) 명세를 전환할 수 있습니다(공통·확장 API인 `docs/common/*.yaml`은 Swagger UI에 포함되지 않으며 저장소에서 직접 봅니다).
 - 호출 전에 **Authorize**를 눌러 데모 계정 login(예: `pm`)을 입력합니다.
 - 쓰기 API의 `If-Match` 헤더에는 마지막으로 조회한 `projectVersion`(PDM은 `scopeVersion`)을 큰따옴표까지 포함해 넣습니다(예: `"12"`).
 
