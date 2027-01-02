@@ -46,6 +46,11 @@ const ROW_HEIGHT = 44;
 const BLOCKED_STYLE =
   'aria-disabled:bg-carbon-disabled aria-disabled:text-carbon-disabled-ink aria-disabled:border-carbon-disabled-line aria-disabled:cursor-not-allowed';
 
+/** 누르고 있는 Enter는 이용자가 새로 누른 것이 아니다. 그사이 초점이 옮겨 간 버튼이나 입력칸에서 폼을 보내지 않게, 뗄 때까지 무시한다. */
+const ignoreHeldEnter = (e: React.KeyboardEvent) => {
+  if (e.key === 'Enter' && e.repeat) e.preventDefault();
+};
+
 /** 상세와 목록이 새로 온 뒤에 이어 갈 동작. 창을 여는 데까지만 잇고 쓰기는 그 창에서 이용자가 확정한다. */
 interface WaitingAction {
   kind: keyof typeof WAITING_TITLE;
@@ -1542,6 +1547,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         <form
           ref={taskFormRef}
           onSubmit={handleSaveTask}
+          onKeyDown={ignoreHeldEnter}
           onFocusCapture={keepEditing}
           onInputCapture={recordTaskEdit}
           onChangeCapture={recordTaskEdit}
@@ -1768,10 +1774,6 @@ export const WbsTab: React.FC<WbsTabProps> = ({
               variant="primary"
               disabled={form.saving || deletingThis || conflict !== null || rechooseAssignee !== null}
               data-testid="save-task-btn"
-              onKeyDown={(e) => {
-                // 충돌 안내에서 누르고 있던 Enter가 초점을 받은 저장까지 누르지 않게 한다.
-                if (e.key === 'Enter' && e.repeat) e.preventDefault();
-              }}
             >
               {form.saving ? '저장 중...' : editingTask ? '작업 저장' : '작업 생성'}
             </Button>
@@ -1792,7 +1794,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         onClose={closeDepModal}
         testId="dependency-modal"
       >
-        <form ref={depFormRef} onSubmit={handleCreateDependency} className="space-y-4">
+        <form ref={depFormRef} onSubmit={handleCreateDependency} onKeyDown={ignoreHeldEnter} className="space-y-4">
           {depStale ? <ErrorBanner error={depStale} onReload={() => void recheckDependency()} /> : null}
           {/* 공용 안내의 다시 읽기 버튼은 버전 충돌에만 있다. */}
           {depStale && !depStale.isStaleVersion && (
