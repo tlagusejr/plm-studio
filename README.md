@@ -18,6 +18,18 @@
 
 자세한 기능 설명과 제한 사항은 [기능 안내](docs/guide/features.md)를 참고하세요.
 
+## 화면 미리보기
+
+실제 데모 데이터(`NPD-001`, `NPD-002`, `PDM-001`) 기준의 주요 화면입니다. 전체 영역별 화면은 [기능 안내](docs/guide/features.md)와 [빠른 시작·체험 가이드](docs/guide/quickstart.md)에서 확인할 수 있습니다.
+
+| PMS 대시보드 (라이트 테마) | PMS 대시보드 (다크 테마) |
+|---|---|
+| ![PMS 대시보드 — 핵심 지표와 프로젝트 목록](docs/images/dashboard.png) | ![PMS 대시보드 다크 테마 — IBM Carbon 어두운 화면](docs/images/dashboard-dark.png) |
+| **WBS 트리 · 간트 차트** | **다단계 EBOM 트리 및 행 상세** |
+| ![프로젝트 WBS 트리·간트 차트와 FS 선후행 의존선](docs/images/wbs-gantt.png) | ![PDM 다단계 EBOM 트리 전개와 선택 행 상세](docs/images/pdm-bom.png) |
+| **설계 변경 (ECO) 및 변경 영향** | **공통 순차 결재함 (PMS · PDM 통합)** |
+| ![설계 변경 ECO 대상 표와 변경 영향 미리보기](docs/images/pdm-eco.png) | ![PMS·PDM 통합 공통 순차 결재함과 상신 당시 영향 근거](docs/images/approvals-inbox.png) |
+
 ## 모듈 구조
 
 | 모듈 | 책임 |
