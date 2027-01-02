@@ -21,7 +21,7 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
-import { SavedUnreadNotice } from '../common/SavedUnreadNotice';
+import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
 import { useVanishedFocus } from '../wbs/useWbsVisit';
@@ -86,6 +86,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
   const [openedVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
+  /** 목록을 읽지 못한 오류. 다시 읽는 버튼은 여기에만 붙인다. */
+  const [readError, setReadError] = useState<ApiError | string | null>(null);
   const [formError, setFormError] = useState<ApiError | string | null>(null);
 
   const [kindFilter, setKindFilter] = useState<TicketKind | ''>(initialFilter?.kind ?? '');
@@ -115,6 +117,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     setModalOpen(false);
     setEditing(null);
     setError(null);
+    setReadError(null);
     setFormError(null);
   }, [sessionEpoch]);
 
@@ -148,6 +151,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     reloadKey: JSON.stringify([project.projectVersion, activeFilter]),
     load: (ctx) => {
       setError(null);
+      setReadError(null);
       setFormError(null);
       return plmApi.listTickets(project.id, activeFilter, ctx);
     },
@@ -155,7 +159,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
       setTicketsVersion(res.projectVersion);
       if (res.projectVersion > project.projectVersion) onRemoteVersionDetected?.(res.projectVersion);
     },
-    onFailed: setError,
+    onFailed: setReadError,
   });
   const tickets = ticketList?.items ?? [];
   // 화면의 행이 속한 버전으로 저장한다. 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경은 충돌로 거절돼야 한다.
@@ -170,6 +174,9 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const rowAction = useProjectSave({ setError, reload: reloadTicketsAndProject });
 
   const savedUnread = listStatus === 'error' && !form.saving && !rowAction.saving && ticketsVersion > rowsVersion;
+
+  // 비어 있던 목록을 다시 읽지 못했을 때도 지금 비었는지는 알 수 없다.
+  const unread = listStatus === 'error' && tickets.length === 0;
 
   // 저장한 뒤 목록을 다시 읽는 동안 표가 사라진다. 다 읽으면 누른 버튼으로, 없어졌으면 같은 행의 수정이나 새로고침으로 초점을 돌린다.
   const panelRef = useRef<HTMLDivElement>(null);
@@ -411,6 +418,16 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         }}
       />
 
+      <ErrorBanner
+        error={readError}
+        onDismiss={() => setReadError(null)}
+        onReload={() => {
+          void loadTickets();
+          if (onReloadProject) void onReloadProject();
+        }}
+        onRetry={unread || savedUnread ? undefined : loadTickets}
+      />
+
       {!modalOpen && (
         <ErrorBanner
           error={formError}
@@ -423,11 +440,17 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         />
       )}
 
-      <SavedUnreadNotice show={savedUnread} busy={loading} onRetry={() => void loadTickets()} onDone={focusRefresh} />
+      <SavedUnreadNotice show={savedUnread} onRetry={loadTickets} onDone={focusRefresh} />
+      <LoadFailed
+        title="이슈/리스크 목록을 불러오지 못했습니다."
+        show={unread && !savedUnread}
+        onRetry={loadTickets}
+        onDone={focusRefresh}
+      />
 
       {loading ? (
         <LoadingState label="이슈/리스크 목록을 불러오는 중입니다..." />
-      ) : tickets.length === 0 ? (
+      ) : unread ? null : tickets.length === 0 ? (
         <EmptyState
           title="조건에 맞는 이슈/리스크가 없습니다."
           description="필터를 조정하거나 새 이슈/리스크를 등록하세요."

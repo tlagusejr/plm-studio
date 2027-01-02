@@ -313,7 +313,8 @@ describe('산출물 개정 이력', () => {
     await click('deliverable-row-pa-d2');
     await held.fail(409, 'STALE_VERSION', '이력 조회 실패');
     expect(screen.getByText(/이력 조회 실패/)).toBeInTheDocument();
-    expect(panel()).toHaveTextContent('등록된 개정이 없습니다.');
+    expect(panel()).toHaveTextContent('개정 이력을 불러오지 못했습니다.');
+    expect(panel()).not.toHaveTextContent('등록된 개정이 없습니다.');
 
     const before = { list: reads('/projects/pa/deliverables'), revisions: reads(REV2) };
     await click('stale-reload-btn');
@@ -335,7 +336,8 @@ describe('산출물 개정 이력', () => {
     await user.click(screen.getAllByTestId('stale-reload-btn')[0]);
     await held.fail(500, 'INTERNAL_ERROR', '이력 재조회 실패');
     expect(panel()).not.toHaveTextContent('pa-d1 메모1');
-    expect(panel()).toHaveTextContent('등록된 개정이 없습니다.');
+    expect(panel()).toHaveTextContent('개정 이력을 불러오지 못했습니다.');
+    expect(panel()).not.toHaveTextContent('등록된 개정이 없습니다.');
   });
 });
 
@@ -348,13 +350,15 @@ describe('개요의 감사 기록과 PDM 연결', () => {
     expect(reads('/projects/pa/links')).toBe(1);
     expect(region()).toHaveTextContent('FIRST_ACTION');
 
-    const held = backend.hold('GET', /\/links$/);
+    const links = backend.hold('GET', /\/links$/);
+    const held = backend.hold('GET', /\/audit$/);
     await click('save-project-meta-btn');
     await waitFor(() => expect(held.arrived()).toBe(true));
     expect(region()).toHaveTextContent('감사 기록을 불러오는 중입니다');
-    await held.fail(500, 'INTERNAL_ERROR', '연결 조회 실패');
+    await held.fail(500, 'INTERNAL_ERROR', '기록 조회 실패');
+    await links.fail(500, 'INTERNAL_ERROR', '연결 조회 실패');
     expect(region()).toHaveTextContent('FIRST_ACTION');
-    expect(screen.queryByText(/연결 조회 실패/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/조회 실패|불러오지 못했습니다/)).not.toBeInTheDocument();
   });
 
   it('버전이 그대로여도 프로젝트를 다시 읽으면 기록도 다시 읽는다', async () => {

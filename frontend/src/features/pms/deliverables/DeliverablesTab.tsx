@@ -11,7 +11,7 @@ import type { Deliverable, Gate, Member, Project, Revision } from '../../../api/
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
-import { SavedUnreadNotice } from '../common/SavedUnreadNotice';
+import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useApproverSelection } from '../common/useApproverSelection';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
@@ -60,6 +60,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const [listVersion, setListVersion] = useState<number>(project.projectVersion);
   const [openedVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
+  /** 목록을 읽지 못한 오류. 저장 오류와 달리 다시 읽는 버튼을 붙인다. */
+  const [readError, setReadError] = useState<ApiError | string | null>(null);
+  const [revisionError, setRevisionError] = useState<ApiError | string | null>(null);
   const [gateFilter, setGateFilter] = useState<string>(initialGateId || 'ALL');
 
   const [selectedDeliverableId, setSelectedDeliverableId] = useState<string | null>(highlightDeliverableId ?? null);
@@ -89,6 +92,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
 
   const refreshRef = useRef<HTMLDivElement>(null);
+  const revisionsRef = useRef<HTMLDivElement>(null);
   const selectedIdRef = useRef(selectedDeliverableId);
 
   selectedIdRef.current = selectedDeliverableId;
@@ -110,6 +114,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setRevModalDeliverable(null);
     setSubmitTarget(null);
     setError(null);
+    setReadError(null);
+    setRevisionError(null);
   }, [sessionEpoch]);
 
   const {
@@ -123,6 +129,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     reloadKey: project.projectVersion,
     load: (ctx) => {
       setError(null);
+      setReadError(null);
       return plmApi.listDeliverables(project.id, ctx);
     },
     onLoaded: (res) => {
@@ -134,7 +141,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         return res.items[0]?.id ?? null;
       });
     },
-    onFailed: setError,
+    onFailed: setReadError,
   });
   const deliverables = useMemo(() => list?.items ?? [], [list]);
   // 폼은 화면의 행이 속한 버전으로 저장한다. 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 폼은 충돌로 거절돼야 한다.
@@ -150,12 +157,15 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     projectId: project.id,
     targetId: `deliverable-revisions:${selectedDeliverable?.id}:${listVersion}`,
     enabled: selectedDeliverable !== null,
-    load: (ctx) => plmApi.listRevisions(project.id, selectedDeliverable!.id, ctx),
+    load: (ctx) => {
+      setRevisionError(null);
+      return plmApi.listRevisions(project.id, selectedDeliverable!.id, ctx);
+    },
     onLoaded: (res) => {
       // Auxiliary GET /revisions MUST NOT overwrite listVersion or projectVersion!
       if (res.projectVersion > listVersion) onRemoteVersionDetected(res.projectVersion);
     },
-    onFailed: setError,
+    onFailed: setRevisionError,
   });
   // 다시 읽지 못한 이력은 최신인지 알 수 없으므로 보이지 않는다.
   const revisions = revisionsQuery.status === 'ready' ? (revisionsQuery.data?.items ?? []) : [];
@@ -172,6 +182,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const savedUnread = listStatus === 'error' && !form.saving && listVersion > rowsVersion;
 
+  const focusRefresh = () => refreshRef.current?.querySelector('button')?.focus();
+
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
     for (const g of gates) map.set(g.id, g);
@@ -187,6 +199,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     if (gateFilter === 'ALL') return deliverables;
     return deliverables.filter((d) => d.gateId === gateFilter);
   }, [deliverables, gateFilter]);
+
+  // 비어 있던 목록을 다시 읽지 못했을 때도 지금 비었는지는 알 수 없다.
+  const unread = listStatus === 'error' && filteredDeliverables.length === 0;
 
   const canModifyDeliverable = (d: Deliverable): boolean => {
     if (isReadOnly) return false;
@@ -376,17 +391,36 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           void revisionsQuery.reload();
         }}
       />
+      <ErrorBanner
+        error={readError}
+        onDismiss={() => setReadError(null)}
+        onReload={() => void loadDeliverables()}
+        onRetry={unread || savedUnread ? undefined : loadDeliverables}
+      />
+      <ErrorBanner
+        error={revisionError}
+        onDismiss={() => setRevisionError(null)}
+        onReload={() => {
+          void loadDeliverables();
+          void revisionsQuery.reload();
+        }}
+      />
 
       <SavedUnreadNotice
         show={savedUnread}
-        busy={loading}
-        onRetry={() => void loadDeliverables()}
-        onDone={() => refreshRef.current?.querySelector('button')?.focus()}
+        onRetry={loadDeliverables}
+        onDone={focusRefresh}
+      />
+      <LoadFailed
+        title="산출물 목록을 불러오지 못했습니다."
+        show={unread && !savedUnread}
+        onRetry={loadDeliverables}
+        onDone={focusRefresh}
       />
 
       {loading ? (
         <LoadingState label="산출물 목록을 불러오는 중입니다..." />
-      ) : filteredDeliverables.length === 0 ? (
+      ) : unread ? null : filteredDeliverables.length === 0 ? (
         <EmptyState
           title="등록된 산출물이 없습니다."
           description="OPEN 게이트에 필수 산출물 슬롯을 등록하고 개정 메타데이터를 관리하세요."
@@ -523,12 +557,18 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
               <span className="text-[11px] text-carbon-ink-muted shrink-0">메타데이터 전용 (실파일 미저장)</span>
             </div>
 
-            <div className="p-4 flex-1">
+            <div ref={revisionsRef} tabIndex={-1} className="p-4 flex-1 focus:outline-none">
+              <LoadFailed
+                title="개정 이력을 불러오지 못했습니다."
+                show={selectedDeliverable !== null && revisionsQuery.status === 'error'}
+                onRetry={revisionsQuery.reload}
+                onDone={() => revisionsRef.current?.focus()}
+              />
               {!selectedDeliverable ? (
                 <p className="text-xs text-carbon-ink-muted">산출물을 선택하면 개정 이력을 확인할 수 있습니다.</p>
               ) : revisionsQuery.loading ? (
                 <LoadingState label="개정 이력을 불러오는 중입니다..." />
-              ) : revisions.length === 0 ? (
+              ) : revisionsQuery.status === 'error' ? null : revisions.length === 0 ? (
                 <EmptyState
                   title="등록된 개정이 없습니다."
                   description="이 산출물은 빈 슬롯 상태입니다. 새 개정을 등록해 파일 메타데이터를 기록하세요."
