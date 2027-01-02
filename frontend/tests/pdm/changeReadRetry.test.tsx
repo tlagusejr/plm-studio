@@ -254,6 +254,25 @@ describe('고르기와 창', () => {
     await user().click(retry);
     expect(await within(modal).findByRole('option', { name: /박피엠/ })).toBeInTheDocument();
   });
+
+  it('결재자는 세 명까지만 고를 수 있고 한도를 알린다', async () => {
+    const { writes } = server((req) =>
+      req.pathname === `${BASE}/members`
+        ? jsonResponse({ scopeVersion: 5, items: ['a', 'b', 'c', 'd'].map((id) => ({ userId: id, displayName: `결재자 ${id}`, role: 'APPROVER' })) })
+        : undefined);
+    open(ECO, '&eco=eco-1');
+    await waitFor(() => expect(screen.getByTestId('pdm-eco-submit-btn')).toBeEnabled());
+    await user().click(screen.getByTestId('pdm-eco-submit-btn'));
+    const modal = await screen.findByTestId('pdm-eco-submit-modal');
+    expect(modal).toHaveTextContent('최대 3명');
+    for (const id of ['a', 'b', 'c', 'd']) await user().click(await screen.findByTestId(`pdm-eco-approver-${id}`));
+    expect(screen.getByTestId('pdm-eco-approver-d')).not.toBeChecked();
+    expect(within(modal).getByText('선택된 결재자', { exact: false })).not.toHaveTextContent('결재자 d');
+    await user().click(screen.getByTestId('pdm-eco-approver-a'));
+    await user().click(screen.getByTestId('pdm-eco-approver-d'));
+    expect(screen.getByTestId('pdm-eco-approver-d')).toBeChecked();
+    expect(writes).toEqual([]);
+  });
 });
 
 describe('다른 대상을 연 뒤 도착한 저장', () => {

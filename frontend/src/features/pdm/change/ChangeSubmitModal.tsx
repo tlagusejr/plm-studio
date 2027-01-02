@@ -5,6 +5,7 @@ import type { PdmItemsResponse, PdmMember } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices, useScopedMutation, useScopedQuery } from '../../../hooks';
+import { MAX_APPROVERS } from '../../pms/common/useApproverSelection';
 import { PdmReadError } from '../common/PdmReadError';
 import { toDisplayError } from '../common/pdmHelpers';
 
@@ -121,6 +122,7 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
           </p>
         )}
         <p className="text-xs text-carbon-ink-muted">{description}</p>
+        <p className="text-xs font-semibold text-carbon-ink">결재자 선택 (클릭 순서가 결재 순번입니다 · 최대 {MAX_APPROVERS}명)</p>
         {membersQuery.status === 'loading' ? (
           <LoadingState label="결재자 목록을 불러오는 중입니다..." />
         ) : membersQuery.data === null ? null : approvers.length === 0 ? (
@@ -140,9 +142,10 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
                       checked={selected.includes(member.userId)}
                       disabled={self}
                       onChange={(e) =>
-                        setSelected((prev) =>
-                          e.target.checked ? [...prev, member.userId] : prev.filter((id) => id !== member.userId),
-                        )
+                        setSelected((prev) => {
+                          if (!e.target.checked) return prev.filter((id) => id !== member.userId);
+                          return prev.length >= MAX_APPROVERS ? prev : [...prev, member.userId];
+                        })
                       }
                     />
                     <span className="min-w-0 break-words">
