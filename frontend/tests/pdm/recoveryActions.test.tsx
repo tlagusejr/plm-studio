@@ -265,6 +265,43 @@ describe('쓰지 않은 ECO 취소', () => {
     expect(screen.getByTestId('pdm-eco-submit-btn')).toBeDisabled();
   });
 
+  it.each([
+    ['ko', 'ECO ECO-1을(를) 취소했습니다.', /취소했습니다.*최신 상태를 불러오지 못했습니다/, '다시 시도'],
+    ['en', 'ECO ECO-1 was cancelled.', /was cancelled.*latest state could not be loaded/, 'Retry'],
+  ])('취소했다고 알리고, 다시 읽지 못하면 그 사실과 다시 시도를 함께 보여 준다 (%s)', async (locale, done, unread, retry) => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+    let fail = true;
+    let cancelled = false;
+    const { writes } = server({
+      scope: { myRole: 'EDITOR', policies: ON },
+      eco: makeEco(),
+      onWrite: (_req, state) => {
+        cancelled = true;
+        state.version += 1;
+        state.eco = makeEco({ status: 'CANCELLED', cancellation: { reason: '정리', cancelledBy: 'u-engineer', cancelledAt: '2026-12-23T00:00:00Z' } });
+        return jsonResponse({ scopeId: 'scope-1', scopeVersion: state.version, result: state.eco });
+      },
+      onRead: (req) => (cancelled && fail && req.pathname.endsWith('/ecos/eco-1') ? apiErrorResponse(503, 'UNAVAILABLE', '잠시 뒤') : undefined),
+    });
+    openEco();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('pdm-eco-cancel-btn'));
+    await user.type(screen.getByTestId('pdm-eco-cancel-reason'), '정리');
+    await user.type(screen.getByTestId('pdm-eco-cancel-confirm'), 'ECO-1');
+    await user.keyboard('{Enter}');
+    const notice = await screen.findByTestId('pdm-eco-cancel-done');
+    await waitFor(() => expect(notice).toHaveTextContent(unread));
+    expect(notice).toHaveFocus();
+    expect(notice).toHaveAttribute('lang', locale);
+    expect(screen.queryByText(/변경은 저장됐지만/)).toBeNull();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: retry }));
+    expect(await screen.findByTestId('pdm-eco-cancellation')).toBeInTheDocument();
+    expect(screen.getByTestId('pdm-eco-cancel-done')).toHaveTextContent(done);
+    expect(screen.getByTestId('pdm-eco-cancel-done')).not.toHaveTextContent(unread);
+    expect(writes).toHaveLength(1);
+  });
+
   it('대상이 있으면 막고, 상신한 적이 있거나 정책이 꺼져 있으면 보이지 않는다', async () => {
     server({ scope: { myRole: 'EDITOR', policies: ON }, eco: makeEco({ items: [docItem(true)] }) });
     const first = openEco();

@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckSquare, Plus, RefreshCw, Trash2 } from 'lucide-react';
@@ -415,6 +415,7 @@ const EcoDetailPanel: React.FC<{
 
   useEffect(() => {
     setSubmitOpen(false);
+    setCancelledNumber(null);
   }, [scoped.id, ecoId, sessionEpoch]);
 
   const detailQuery = useScopedQuery<{ scopeVersion: number; item: Eco }>({
@@ -432,6 +433,13 @@ const EcoDetailPanel: React.FC<{
     markSaved();
     await reloadBoth();
   };
+  /** 이 화면에서 취소한 ECO의 번호. 확인 창과 취소 버튼이 사라지므로 결과 안내로 초점을 옮긴다. */
+  const [cancelledNumber, setCancelledNumber] = useState<string | null>(null);
+  const cancelDoneRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (cancelledNumber !== null) cancelDoneRef.current?.focus();
+  }, [cancelledNumber]);
+  const cancelUnread = cancelledNumber !== null && savedUnread;
   const item = detailQuery.data?.item ?? null;
   const editable =
     !!item &&
@@ -495,7 +503,26 @@ const EcoDetailPanel: React.FC<{
 
   return (
     <div className="space-y-4" data-testid="pdm-eco-detail">
-      <PdmReadError query={detailQuery} failed="ECO 상세를 불러오지 못했습니다." saved={savedUnread} />
+      {cancelledNumber !== null && (
+        <div
+          ref={cancelDoneRef}
+          role="status"
+          tabIndex={-1}
+          lang={locale}
+          data-testid="pdm-eco-cancel-done"
+          className="border border-carbon-success border-l-4 bg-carbon-canvas p-3 text-sm text-carbon-ink [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-carbon-focus"
+        >
+          {translate(locale, cancelUnread && detailQuery.error !== null ? 'ecoCancel.doneUnread' : 'ecoCancel.done', { number: cancelledNumber })}
+        </div>
+      )}
+      <PdmReadError
+        query={detailQuery}
+        failed="ECO 상세를 불러오지 못했습니다."
+        stale={cancelUnread ? null : undefined}
+        saved={savedUnread && !cancelUnread}
+        retryLabel={cancelUnread ? translate(locale, 'ecoCancel.retry') : undefined}
+        retryLang={cancelUnread ? locale : undefined}
+      />
       {detailQuery.status === 'loading' ? (
         <LoadingState label="ECO 상세를 불러오는 중입니다..." />
       ) : detailQuery.data && item ? (
@@ -583,7 +610,10 @@ const EcoDetailPanel: React.FC<{
                   }
                   testId="pdm-eco-cancel"
                   send={(input, version, ctx) => pdmApi.cancelEco(scoped.id, ecoId, input, version, ctx)}
-                  onDone={reloadAfterWrite}
+                  onDone={() => {
+                    setCancelledNumber(item.number);
+                    return reloadAfterWrite();
+                  }}
                   onRejected={reloadBoth}
                   onLateScopeChange={() => void reloadBoth()}
                 />

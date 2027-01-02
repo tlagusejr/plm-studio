@@ -36,13 +36,15 @@ export const PdmReadNote: React.FC<ReadNoteProps> = ({
 export const PdmReadError: React.FC<
   ReadNoteProps & {
     query: Pick<ScopedQuery<unknown>, 'data' | 'error' | 'reload'>;
+    retryLabel?: string;
+    retryLang?: string;
   }
-> = (props) => {
+> = ({ retryLabel, retryLang, ...props }) => {
   const { error, reload } = props.query;
   return (
     <>
       <PdmReadNote {...props} />
-      <ErrorBanner error={toDisplayError(error)} onReload={() => void reload()} onRetry={reload} />
+      <ErrorBanner error={toDisplayError(error)} onReload={() => void reload()} onRetry={reload} retryLabel={retryLabel} retryLang={retryLang} />
     </>
   );
 };
