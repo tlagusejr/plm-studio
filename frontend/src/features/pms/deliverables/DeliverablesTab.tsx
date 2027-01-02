@@ -11,6 +11,7 @@ import type { Deliverable, Gate, Member, Project, Revision } from '../../../api/
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { SavedUnreadNotice } from '../common/SavedUnreadNotice';
 import { useApproverSelection } from '../common/useApproverSelection';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
@@ -55,7 +56,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 }) => {
   const { currentUser, sessionEpoch, userDisplayName } = useSession();
 
+  // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 폼의 기준으로 쓰지 않는다.
   const [listVersion, setListVersion] = useState<number>(project.projectVersion);
+  const [openedVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
   const [gateFilter, setGateFilter] = useState<string>(initialGateId || 'ALL');
 
@@ -85,6 +88,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     useApproverSelection(members, currentUser?.id);
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
 
+  const refreshRef = useRef<HTMLDivElement>(null);
   const selectedIdRef = useRef(selectedDeliverableId);
 
   selectedIdRef.current = selectedDeliverableId;
@@ -110,6 +114,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const {
     data: list,
+    status: listStatus,
     loading,
     reload: loadDeliverables,
   } = useProjectQuery({
@@ -132,6 +137,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     onFailed: setError,
   });
   const deliverables = useMemo(() => list?.items ?? [], [list]);
+  // 폼은 화면의 행이 속한 버전으로 저장한다. 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 폼은 충돌로 거절돼야 한다.
+  const rowsVersion = list?.projectVersion ?? openedVersion;
 
   const selectedDeliverable = useMemo(
     () => deliverables.find((d) => d.id === selectedDeliverableId) ?? null,
@@ -163,6 +170,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     },
   });
 
+  const savedUnread = listStatus === 'error' && !form.saving && listVersion > rowsVersion;
+
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
     for (const g of gates) map.set(g.id, g);
@@ -189,7 +198,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const openCreateSlot = () => {
     setEditingSlot(null);
-    setSlotBaseVersion(listVersion);
+    setSlotBaseVersion(rowsVersion);
     setSlotGateId((gateFilter !== 'ALL' && openGates.some((g) => g.id === gateFilter) ? gateFilter : openGates[0]?.id) ?? '');
     setSlotTitle('');
     setSlotOwnerId(selectable(owners)[0]?.userId ?? currentUser?.id ?? '');
@@ -200,7 +209,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const openEditSlot = (d: Deliverable) => {
     setEditingSlot(d);
-    setSlotBaseVersion(listVersion);
+    setSlotBaseVersion(rowsVersion);
     setSlotGateId(d.gateId);
     setSlotTitle(d.title);
     setSlotOwnerId(d.ownerId);
@@ -239,7 +248,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     const selectedAtStart = selectedIdRef.current;
     void form.save(sendSlot, {
       onSaved: (res, isSameForm) => {
-        setListVersion(res.projectVersion);
+        setListVersion((prev) => Math.max(prev, res.projectVersion));
         if (!isSameForm) return;
         if (!editingSlot && selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(res.result.id);
         setSlotModalOpen(false);
@@ -252,7 +261,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     const nextNo = (d.currentRevision?.revNo ?? 0) + 1;
     const defaultName = `${d.title.replace(/\s+/g, '_')}_v${nextNo}.pdf`;
     form.startForm();
-    setRevBaseVersion(listVersion);
+    setRevBaseVersion(rowsVersion);
     setRevModalDeliverable(d);
     setRevNote('');
     setRevFileName(defaultName);
@@ -280,7 +289,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         ),
       {
         onSaved: (res, isSameForm) => {
-          setListVersion(res.projectVersion);
+          setListVersion((prev) => Math.max(prev, res.projectVersion));
           if (!isSameForm) return;
           setRevModalDeliverable(null);
           if (selectedIdRef.current === selectedAtStart) setSelectedDeliverableId(revModalDeliverable.id);
@@ -304,7 +313,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         ),
       {
         onSaved: (res, isSameForm) => {
-          setListVersion(res.projectVersion);
+          setListVersion((prev) => Math.max(prev, res.projectVersion));
           if (!isSameForm) return;
           setSubmitTarget(null);
           setApproverIds([]);
@@ -337,7 +346,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div ref={refreshRef} className="flex items-center gap-2">
           <Button variant="tertiary" size="sm" onClick={() => void loadDeliverables()}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
@@ -366,6 +375,13 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           void loadDeliverables();
           void revisionsQuery.reload();
         }}
+      />
+
+      <SavedUnreadNotice
+        show={savedUnread}
+        busy={loading}
+        onRetry={() => void loadDeliverables()}
+        onDone={() => refreshRef.current?.querySelector('button')?.focus()}
       />
 
       {loading ? (
@@ -474,7 +490,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                               onClick={() => {
                                 form.startForm();
                                 setApproverIds([]);
-                                setSubmitBaseVersion(listVersion);
+                                setSubmitBaseVersion(rowsVersion);
                                 setSubmitTarget({ deliverable: d, revision: rev });
                               }}
                             >

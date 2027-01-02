@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Edit2, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import { plmApi, type ApiError, type RequestContext } from '../../../api/client';
 import {
@@ -21,6 +21,7 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { SavedUnreadNotice } from '../common/SavedUnreadNotice';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
 
@@ -75,7 +76,9 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 }) => {
   const { currentUser, sessionEpoch, userDisplayName } = useSession();
 
+  // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 저장의 기준으로 쓰지 않는다.
   const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
+  const [openedVersion] = useState<number>(project.projectVersion);
   const [error, setError] = useState<ApiError | string | null>(null);
   const [formError, setFormError] = useState<ApiError | string | null>(null);
 
@@ -129,6 +132,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const {
     data: ticketList,
+    status: listStatus,
     loading,
     reload: loadTickets,
   } = useProjectQuery({
@@ -148,6 +152,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     onFailed: setError,
   });
   const tickets = ticketList?.items ?? [];
+  // 화면의 행이 속한 버전으로 저장한다. 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경은 충돌로 거절돼야 한다.
+  const rowsVersion = ticketList?.projectVersion ?? openedVersion;
 
   const reloadTicketsAndProject = async () => {
     await loadTickets();
@@ -156,6 +162,11 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   // 행 빠른 변경의 오류와 모달 폼 오류를 분리해, 빠른 변경의 늦은 실패가 새로 연 모달 안에 나타나지 않게 한다.
   const form = useProjectSave({ setError: setFormError, reload: reloadTicketsAndProject });
   const rowAction = useProjectSave({ setError, reload: reloadTicketsAndProject });
+
+  const savedUnread = listStatus === 'error' && !form.saving && !rowAction.saving && ticketsVersion > rowsVersion;
+
+  const refreshRef = useRef<HTMLDivElement>(null);
+  const focusRefresh = () => refreshRef.current?.querySelector('button')?.focus();
 
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
@@ -174,7 +185,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const openCreateModal = () => {
     setEditing(null);
-    setModalBaseVersion(ticketsVersion);
+    setModalBaseVersion(rowsVersion);
     setKind('ISSUE');
     setTitle('');
     setDescription('');
@@ -192,7 +203,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const openEditModal = (t: Ticket) => {
     setEditing(t);
-    setModalBaseVersion(ticketsVersion);
+    setModalBaseVersion(rowsVersion);
     setKind(t.kind);
     setTitle(t.title);
     setDescription(t.description ?? '');
@@ -253,7 +264,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     e.preventDefault();
     void form.save(sendTicket, {
       onSaved: (res, isSameForm) => {
-        setTicketsVersion(res.projectVersion);
+        setTicketsVersion((prev) => Math.max(prev, res.projectVersion));
         if (isSameForm) setModalOpen(false);
       },
       onFailed: recheckAfter,
@@ -261,8 +272,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   };
 
   const handleQuickPatch = (t: Ticket, patch: { status?: TicketStatus; blocking?: boolean }) =>
-    rowAction.save((ctx) => plmApi.updateTicket(project.id, t.id, patch, ticketsVersion, ctx), {
-      onSaved: (res) => setTicketsVersion(res.projectVersion),
+    rowAction.save((ctx) => plmApi.updateTicket(project.id, t.id, patch, rowsVersion, ctx), {
+      onSaved: (res) => setTicketsVersion((prev) => Math.max(prev, res.projectVersion)),
     });
 
   return (
@@ -344,7 +355,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div ref={refreshRef} className="flex items-center gap-2">
           <Button variant="tertiary" size="sm" onClick={() => void loadTickets()}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
@@ -379,6 +390,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           }}
         />
       )}
+
+      <SavedUnreadNotice show={savedUnread} busy={loading} onRetry={() => void loadTickets()} onDone={focusRefresh} />
 
       {loading ? (
         <LoadingState label="이슈/리스크 목록을 불러오는 중입니다..." />
