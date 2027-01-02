@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PdmDocument } from '../../src/api/types';
@@ -315,5 +315,9 @@ it('추천 단위를 읽지 못하면 다시 부를 수 있고 초점은 단위 
   const retry = await screen.findByTestId('pdm-part-unit-retry');
   retry.focus();
   await user.keyboard('{Enter}');
-  expect(screen.getByTestId('pdm-part-unit-input')).toHaveFocus();
+  const input = screen.getByTestId('pdm-part-unit-input');
+  expect(input).toHaveFocus();
+  // 단추에서 누른 채인 Enter가 옮겨 간 칸에서 만들기를 보내지 않는다. 새로 누른 Enter는 그대로 쓴다.
+  expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
 });

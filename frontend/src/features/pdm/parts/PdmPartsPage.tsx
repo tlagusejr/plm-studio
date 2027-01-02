@@ -432,6 +432,10 @@ const CreatePartModal: React.FC<{
             data-testid="pdm-part-unit-input"
             value={unit}
             onChange={(e) => setUnit(e.target.value)}
+            onKeyDown={(e) => {
+              // 추천 단위를 다시 부르는 단추에서 누른 채 옮겨 온 Enter로 품목을 만들지 않는다.
+              if (e.key === 'Enter' && e.repeat) e.preventDefault();
+            }}
             className="carbon-input"
             placeholder="EA"
             autoComplete="off"
