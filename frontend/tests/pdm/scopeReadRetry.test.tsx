@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PdmEcrPage } from '../../src/features/pdm/change/PdmEcrPage';
 import { apiErrorResponse, installMockFetch, jsonResponse, makeScope, renderWithProviders } from './testUtils';
@@ -151,6 +151,23 @@ describe('나중에 읽기를 거절당하면 앞서 받은 내용을 감춘다'
     expect(within(modal).queryByText(STALE)).toBeNull();
     await waitFor(() => expect(screen.getByTestId('pdm-member-reload-btn')).toHaveFocus());
   });
+});
+
+it('누르고 있는 Enter로 멤버 조회를 되풀이하지 않는다', async () => {
+  const { state, gets } = server();
+  state.fail = /^\/members$/;
+  render();
+  const user = userEvent.setup();
+  await user.click(await screen.findByTestId('pdm-open-manage-scope-btn'));
+  (await screen.findByTestId('pdm-member-reload-btn')).focus();
+  gets.length = 0;
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.getByTestId('pdm-member-reload-btn')).toHaveFocus());
+  // 막지 않으면 브라우저는 누르고 있는 동안 단추를 다시 누른다.
+  const button = screen.getByTestId('pdm-member-reload-btn');
+  if (fireEvent.keyDown(button, { key: 'Enter', repeat: true })) fireEvent.click(button);
+  await act(async () => {});
+  expect(gets.filter((path) => path === '/members')).toHaveLength(1);
 });
 
 describe('읽지 못한 것을 없다고 하지 않는다', () => {

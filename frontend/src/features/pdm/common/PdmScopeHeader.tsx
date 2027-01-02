@@ -546,6 +546,9 @@ const ScopeMembersModal: React.FC<{
               size="sm"
               id={MEMBER_RELOAD_ID}
               data-testid="pdm-member-reload-btn"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.repeat) e.preventDefault();
+              }}
               onClick={() => {
                 requestFocus(MEMBER_RELOAD_ID);
                 reloadMembers();
