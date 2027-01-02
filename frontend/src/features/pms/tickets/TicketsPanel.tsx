@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Edit2, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import { plmApi, type ApiError, type RequestContext } from '../../../api/client';
 import {
@@ -24,6 +24,7 @@ import { useMemberChoices } from '../../../hooks';
 import { SavedUnreadNotice } from '../common/SavedUnreadNotice';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
+import { useVanishedFocus } from '../wbs/useWbsVisit';
 
 interface TicketsPanelProps {
   project: Project;
@@ -61,6 +62,11 @@ function severityTone(sev: TicketSeverity): BadgeTone {
       return 'neutral';
   }
 }
+
+/** Enter를 누르고 있어 되풀이되는 누름. 저장이 끝나 초점이 돌아온 버튼을 다시 누르지 않게 한다. */
+const ignoreHeldEnter = (e: React.KeyboardEvent) => {
+  if (e.key === 'Enter' && e.repeat) e.preventDefault();
+};
 
 export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   project,
@@ -165,8 +171,27 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const savedUnread = listStatus === 'error' && !form.saving && !rowAction.saving && ticketsVersion > rowsVersion;
 
+  // 저장한 뒤 목록을 다시 읽는 동안 표가 사라진다. 다 읽으면 누른 버튼으로, 없어졌으면 같은 행의 수정이나 새로고침으로 초점을 돌린다.
+  const panelRef = useRef<HTMLDivElement>(null);
   const refreshRef = useRef<HTMLDivElement>(null);
   const focusRefresh = () => refreshRef.current?.querySelector('button')?.focus();
+  const lostFocusRef = useRef<string[] | null>(null);
+  const focusedRowRef = useRef<string | undefined>(undefined);
+  const rowFocusWatch = useVanishedFocus((element) => {
+    lostFocusRef.current = [
+      `[data-testid="${element.dataset.testid}"]`,
+      `[data-testid="${focusedRowRef.current}"] [data-testid^="edit-ticket-btn-"]`,
+    ];
+  });
+  useLayoutEffect(() => {
+    const lost = lostFocusRef.current;
+    if (!lost || loading || rowAction.saving) return;
+    lostFocusRef.current = null;
+    if (document.activeElement !== document.body) return;
+    const target = lost.map((selector) => panelRef.current?.querySelector<HTMLElement>(selector)).find(Boolean);
+    if (target) target.focus();
+    else focusRefresh();
+  });
 
   const gateById = useMemo(() => {
     const map = new Map<string, Gate>();
@@ -271,13 +296,15 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     });
   };
 
-  const handleQuickPatch = (t: Ticket, patch: { status?: TicketStatus; blocking?: boolean }) =>
-    rowAction.save((ctx) => plmApi.updateTicket(project.id, t.id, patch, rowsVersion, ctx), {
+  const handleQuickPatch = (t: Ticket, patch: { status?: TicketStatus; blocking?: boolean }) => {
+    if (rowAction.saving) return;
+    void rowAction.save((ctx) => plmApi.updateTicket(project.id, t.id, patch, rowsVersion, ctx), {
       onSaved: (res) => setTicketsVersion((prev) => Math.max(prev, res.projectVersion)),
     });
+  };
 
   return (
-    <div className="space-y-4" data-testid="tickets-panel">
+    <div ref={panelRef} className="space-y-4" data-testid="tickets-panel">
       {/* Filters & Actions */}
       <div className="flex flex-wrap items-end justify-between gap-3 bg-carbon-surface-1 border border-carbon-hairline p-3">
         <div className="flex flex-wrap items-end gap-2">
@@ -401,6 +428,14 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           description="필터를 조정하거나 새 이슈/리스크를 등록하세요."
         />
       ) : (
+        <div
+          onBlur={rowFocusWatch.onBlur}
+          onFocus={(e) => {
+            // 버튼만 사라지면 그 버튼에서 행을 찾을 수 없어 초점을 받을 때 적어 둔다.
+            focusedRowRef.current = e.target.closest('tr')?.dataset.testid;
+            rowFocusWatch.onFocus(e);
+          }}
+        >
         <TableScroll label="이슈/리스크 표" className="border border-carbon-hairline bg-carbon-canvas">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -459,8 +494,12 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                         <button
                           type="button"
                           data-testid={`toggle-blocking-btn-${t.id}`}
-                          onClick={() => void handleQuickPatch(t, { blocking: !t.blocking })}
+                          aria-disabled={rowAction.saving || undefined}
+                          onKeyDown={ignoreHeldEnter}
+                          onClick={() => handleQuickPatch(t, { blocking: !t.blocking })}
                           className={`inline-flex items-center gap-1 px-2 py-1 text-xs border ${
+                            rowAction.saving ? 'opacity-60 cursor-not-allowed ' : ''
+                          }${
                             t.blocking
                               ? 'bg-carbon-canvas text-carbon-error border-carbon-error font-semibold'
                               : 'bg-carbon-surface-1 text-carbon-ink-muted border-carbon-hairline-medium'
@@ -489,7 +528,10 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                             variant="tertiary"
                             size="sm"
                             data-testid={`resolve-ticket-btn-${t.id}`}
-                            onClick={() => void handleQuickPatch(t, { status: 'RESOLVED' })}
+                            aria-disabled={rowAction.saving || undefined}
+                            className={rowAction.saving ? 'opacity-60 cursor-not-allowed' : ''}
+                            onKeyDown={ignoreHeldEnter}
+                            onClick={() => handleQuickPatch(t, { status: 'RESOLVED' })}
                           >
                             해결
                           </Button>
@@ -500,6 +542,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                             size="sm"
                             aria-label={`${t.title} 수정`}
                             data-testid={`edit-ticket-btn-${t.id}`}
+                            onKeyDown={ignoreHeldEnter}
                             onClick={() => openEditModal(t)}
                           >
                             <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -514,6 +557,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             </tbody>
           </table>
         </TableScroll>
+        </div>
       )}
 
       {/* Create / Edit Ticket Modal */}
