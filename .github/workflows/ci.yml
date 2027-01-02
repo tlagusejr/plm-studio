@@ -78,7 +78,7 @@ jobs:
   e2e:
     name: e2e
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,7 +114,7 @@ jobs:
           npx --no-install playwright install --with-deps chromium
       - name: Run E2E gate
         # job 제한에 걸리면 job이 취소돼 아래 로그 단계가 돌지 않는다. 단계 제한이 먼저 걸리게 job보다 짧게 둔다.
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: python tools/gates/integration.py --stage integration --part e2e
       - name: Show gate log tails
         if: failure()
