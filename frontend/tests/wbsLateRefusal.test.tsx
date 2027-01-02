@@ -460,6 +460,12 @@ describe('다른 창이 열린 사이에 의존선의 추가나 삭제가 거절
     },
   };
   type Change = keyof typeof CHANGES;
+  /** 창이 열려 있는 동안에는 페이지 어디에도 없다. */
+  const expectHidden = () => {
+    expect(notice()).toBeNull();
+    expect(conflicts()).toEqual([]);
+    expect(screen.queryByText(/늦은 실패/)).toBeNull();
+  };
   const KINDS = Object.keys(CHANGES) as Change[];
 
   async function pending(kind: Change, forced?: number) {
@@ -472,49 +478,73 @@ describe('다른 창이 열린 사이에 의존선의 추가나 삭제가 거절
     return { t, release };
   }
 
-  it.each(KINDS)('%s → 작업 창: 입력과 초점을 두고 두 작업의 이름으로 페이지에 알린다', async (kind) => {
+  it.each(KINDS)('%s → 작업 창: 입력과 초점을 두고, 닫으면 두 작업의 이름으로 페이지에 알린다', async (kind) => {
     const { t, release } = await pending(kind);
     await t.click('wbs-edit-pa-t1');
     await t.user.type(get('task-title-input'), ' 고침');
     expect(await t.readsDuring(release)).toEqual(NONE);
     expect(t.answers).toEqual([STALE]);
-    expect(notice()).toHaveTextContent(CHANGES[kind].names);
-    expect(conflicts()).toEqual([pageConflict()]);
+    expectHidden();
     expect(get('task-title-input')).toHaveValue('A 작업1 고침');
     expect(get('task-title-input')).toHaveFocus();
     expect(get('save-task-btn')).toBeEnabled();
+    await CLOSINGS.Escape(t);
+    await settle();
+    expect(notice()).toHaveTextContent(CHANGES[kind].names);
+    expect(conflicts()).toEqual([pageConflict()]);
   });
 
-  it.each(KINDS)('%s → 의존선 창: 그 창에는 알리지 않고 선택과 초점을 둔다', async (kind) => {
+  it.each(KINDS)('%s → 의존선 창: 선택과 초점을 두고, 닫으면 페이지에 알린다', async (kind) => {
     const { t, release } = await pending(kind);
     await t.click('open-add-dependency-btn');
     await t.user.selectOptions(get('dep-pred-select'), 'pa-t1');
     get('dep-succ-select').focus();
     await release();
-    expect(notice()).toHaveTextContent(CHANGES[kind].names);
+    expectHidden();
     expect(within(get('dependency-modal')).queryByRole('alert')).toBeNull();
     expect(get('dep-pred-select')).toHaveValue('pa-t1');
     expect(get('dep-succ-select')).toHaveFocus();
     expect(get('save-dep-btn')).toBeEnabled();
+    await CLOSINGS.Escape(t);
+    await settle();
+    expect(notice()).toHaveTextContent(CHANGES[kind].names);
   });
 
-  it.each(KINDS)('%s → 작업 창을 저장해 목록을 다시 읽어도 안내가 남는다', async (kind) => {
-    const { t, release } = await pending(kind, 503);
+  it.each(KINDS.flatMap((kind) => (['닫기', '최신 데이터 다시 불러오기', '다음 창'] as const).map((end) => [kind, end] as const)))('%s → 작업 창을 저장해 목록을 다시 읽은 뒤 알리고, %s(으)로 사라진다', async (kind, end) => {
+    const { t, release } = await pending(kind);
     await t.click('wbs-edit-pa-t1');
     await release();
+    expectHidden();
+    // 창은 옛 버전이므로 비교한 뒤 새 버전으로 저장한다. 그동안에도 알리지 않는다.
     await t.click('save-task-btn');
+    await t.click('task-compare-btn');
+    await t.click('task-conflict-apply');
+    expectHidden();
+    expect((await t.readsDuring(() => t.click('save-task-btn'))).wbs).toBeGreaterThan(0);
     await settle();
     expect(dialogs()).toEqual([]);
-    expect(t.answers).toEqual(['503 TEST_REFUSAL', 'OK']);
+    expect(t.answers).toEqual([STALE, STALE, 'OK']);
     expect(notice()).toHaveTextContent(CHANGES[kind].names);
-    expect(notice()).toHaveTextContent('늦은 실패');
+    await t.refresh();
+    expect(notice()).toHaveTextContent(CHANGES[kind].names);
+
+    if (end === '다음 창') {
+      await t.click('wbs-edit-pa-t1');
+      await CLOSINGS.Escape(t);
+      await settle();
+    } else {
+      await t.user.click(within(notice()!).getByRole('button', { name: end }));
+      await settle();
+      expect(document.activeElement).not.toBe(document.body);
+    }
+    expect(notice()).toBeNull();
   });
 
-  it('추가 → 작업의 삭제 확인 창: 삭제를 확정해도 안내가 남는다', async () => {
+  it('추가 → 작업의 삭제 확인 창: 삭제를 확정한 뒤 알린다', async () => {
     const { t, release } = await pending('추가', 503);
     await t.click('wbs-delete-pa-t3');
     await release();
-    expect(notice()).toHaveTextContent(CHANGES['추가'].names);
+    expectHidden();
     await t.click('confirm-delete-task-btn');
     await settle();
     expect(t.answers.at(-1)).toBe('OK');

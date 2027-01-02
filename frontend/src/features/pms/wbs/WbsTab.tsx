@@ -1232,7 +1232,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         }}
       />
 
-      {lateFailures.map((failure) => (
+      {/* 의존선의 실패는 열린 창이 모두 닫힌 뒤에 보인다. */}
+      {lateFailures.filter((failure) => !windowOpen || failure.message === 'wbs.late.failed').map((failure) => (
         <div key={failure.key} data-testid="wbs-late-failure" className="space-y-1">
           <p lang={locale} className="text-sm font-semibold text-carbon-ink break-words">{t(failure.message, failure.params)}</p>
           <ErrorBanner
