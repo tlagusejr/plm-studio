@@ -199,7 +199,12 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
     return map;
   }, [gates]);
 
-  const linkableGates = useMemo(() => gates.filter((g) => g.status !== 'PASSED'), [gates]);
+  // 통과한 게이트에는 새로 연결할 수 없지만, 이미 연결된 게이트는 그대로 둘 수 있고 연결을 풀 수도 있다.
+  const linkedGateId = editing?.gateId;
+  const linkableGates = useMemo(
+    () => gates.filter((g) => g.status !== 'PASSED' || g.id === linkedGateId),
+    [gates, linkedGateId],
+  );
   const { selectable, memberLabel, rechooseMessage, keepsInactive, recheckAfter } = useMemberChoices();
   const owners = useMemo(() => members.filter((m) => m.role === 'PM' || m.role === 'MEMBER'), [members]);
   const ownerCandidates = selectable(owners, ownerId, editing?.ownerId);
@@ -719,7 +724,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                 <option value="">프로젝트 공통</option>
                 {linkableGates.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {STAGE_SHORT[g.stage]} ({g.stage})
+                    {STAGE_SHORT[g.stage]} ({g.stage}){g.status === 'PASSED' ? ' (통과)' : ''}
                   </option>
                 ))}
               </select>

@@ -101,3 +101,44 @@ describe.each(['/projects/pa?tab=tickets', '/tickets?projectId=pa'])('목록의 
     }
   });
 });
+
+describe('통과한 게이트에 연결된 티켓', () => {
+  const select = () => get('ticket-gate-select') as HTMLSelectElement;
+  const chosen = () => select().selectedOptions[0].textContent;
+  beforeEach(() => {
+    const state = backend.projects.pa;
+    state.gates = [
+      { ...state.gates[0], status: 'PASSED', passedAt: '2027-01-20T05:00:00Z' },
+      { ...state.gates[0], id: 'pa-g2', seq: 2, stage: 'DESIGN', status: 'OPEN' },
+      { ...state.gates[0], id: 'pa-g3', seq: 3, stage: 'VERIFY', status: 'PASSED' },
+    ];
+  });
+
+  it('연결된 게이트를 통과로 표시하고, 그대로 저장하면 연결이 남는다', async () => {
+    await open('/projects/pa?tab=tickets');
+    await user.click(get('edit-ticket-btn-pa-k1'));
+    expect(chosen()).toMatch(/\(PLAN\) \(통과\)$/);
+    // 다른 통과한 게이트는 새로 연결할 수 없다.
+    expect([...select().options].map((o) => o.value)).toEqual(['', 'pa-g', 'pa-g2']);
+    await user.click(get('save-ticket-btn'));
+    await settle();
+    expect(backend.projects.pa.tickets[0].gateId).toBe('pa-g');
+  });
+
+  it('프로젝트 공통을 골라 연결을 푼다', async () => {
+    await open('/projects/pa?tab=tickets');
+    await user.click(get('edit-ticket-btn-pa-k1'));
+    await user.selectOptions(select(), '');
+    // 저장하기 전에는 되돌릴 수 있다.
+    expect([...select().options].map((o) => o.value)).toContain('pa-g');
+    await user.click(get('save-ticket-btn'));
+    await settle();
+    expect(backend.projects.pa.tickets[0].gateId).toBeNull();
+  });
+
+  it('새 티켓에는 통과한 게이트를 보이지 않는다', async () => {
+    await open('/projects/pa?tab=tickets');
+    await user.click(get('open-create-ticket-btn'));
+    expect([...select().options].map((o) => o.value)).toEqual(['', 'pa-g2']);
+  });
+});
