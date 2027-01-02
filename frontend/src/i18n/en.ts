@@ -631,6 +631,8 @@ export const enMessages: Record<MessageKey, string> = {
   'pdmDoc.checkout.savedUnread': 'The document was checked out, but the latest status could not be loaded.',
   'pdmDoc.checkout.cancelledUnread': 'The checkout was cancelled, but the latest status could not be loaded.',
   'pdmDoc.checkout.checkedInUnread': 'The file was checked in, but the latest status could not be loaded.',
+  'pdmDoc.checkout.released': 'The checkout was released.',
+  'pdmDoc.checkout.releasedUnread': 'The checkout was released, but the latest status could not be loaded.',
   'pdmDoc.checkout.unread': 'The latest checkout status could not be loaded.',
   'pdmDoc.checkout.inWorkOnly': 'You can check out only when the latest revision is in work (IN_WORK).',
   'pdmDoc.checkout.roleDenied': 'Your current role ({role}) cannot check documents out or in.',

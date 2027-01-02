@@ -713,6 +713,8 @@ const DocumentDetailPanel: React.FC<{
     documentWrite.clearError();
     revisionMutation.clearError();
     downloadMutation.clearError();
+    // 앞서 푼 체크아웃의 알림도 새로 읽은 뒤면 지운다.
+    if (recovered && !checkoutUnconfirmed) setCheckoutChange(null);
   };
 
   // 누른 단추는 보내는 동안 잠기고 성공하면 사라진다. 그 단추에서 초점을 잃었을 때만 같은 문서의 체크아웃 상태로
@@ -736,6 +738,9 @@ const DocumentDetailPanel: React.FC<{
   const checkoutUnread = checkoutChange && checkoutUnconfirmed && checkoutChange.readFailed ? checkoutChange.message : null;
   /** 취소나 체크인이 저장됐고 아직 새로 읽지 못했다. 남은 체크인 칸에 쓴 내용이 다음 체크아웃에 되살아나지 않도록 칸을 바로 없앤다. */
   const checkoutReleased = checkoutUnconfirmed && checkoutChange?.released;
+  /** 관리자가 다른 사용자의 체크아웃을 풀었다. 새로 읽을 때까지 이전 사용자를 보이지 않고, 읽은 뒤에도 다음 작업까지 알림을 둔다. */
+  const recovered = checkoutChange?.key === focusKey && checkoutChange.message === 'pdmDoc.checkout.releasedUnread';
+  const holderGone = recovered && checkoutUnconfirmed;
 
   useEffect(() => {
     // 대상이 바뀐 뒤에는 이전 누름과 이전 쓰기를 다시 적용하지 않는다.
@@ -846,6 +851,23 @@ const DocumentDetailPanel: React.FC<{
     if (button) setSettledPress({ key: focusKey, button });
   };
 
+  /** 다른 사용자의 체크아웃을 풀었다. 누른 단추와 창은 사라졌으므로 초점은 새로 읽은 체크아웃 상태로 옮긴다. */
+  const settleRecovery = async () => {
+    setCheckoutChange({
+      key: focusKey,
+      message: 'pdmDoc.checkout.releasedUnread',
+      released: true,
+      answer: (checkoutAnswersRef.current += 1),
+      readFailed: false,
+    });
+    const press: CheckoutPress = { key: focusKey, button: null };
+    pressedRef.current = press;
+    await reloadAfterChange();
+    if (pressedRef.current !== press) return;
+    pressedRef.current = null;
+    setSettledPress(press);
+  };
+
   const sendWrite = async <I extends SentWrite>(
     kind: DocumentWriteKind,
     mutation: ScopedMutation<I, PdmWriteResponse<PdmDocument>>,
@@ -917,7 +939,7 @@ const DocumentDetailPanel: React.FC<{
                 <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{item.number}</span>
                 <DocumentRevisionBadge revision={item.revision} />
                 {!isLatest && <StatusBadge tone="neutral" label={t('pdmDoc.pastRevision')} />}
-                {item.checkout && !checkoutUnread && <StatusBadge tone="warning" label={t('pdmDoc.checkedOut')} />}
+                {item.checkout && !checkoutUnread && !holderGone && <StatusBadge tone="warning" label={t('pdmDoc.checkedOut')} />}
               </div>
               <h2 className="text-lg font-semibold text-carbon-ink mt-1">{item.title}</h2>
               <p lang={locale} className="text-xs text-carbon-ink-muted mt-1">
@@ -1072,7 +1094,7 @@ const DocumentDetailPanel: React.FC<{
               <h3 className="text-sm font-semibold text-carbon-ink">{t('pdmDoc.checkout.heading')}</h3>
               {!checkoutUnread && (
                 <div ref={checkoutStatusRef} tabIndex={-1} data-testid="pdm-doc-checkout-status" className="focus-visible:outline-2 focus-visible:outline-carbon-focus">
-                  {item.checkout ? (
+                  {holderGone ? null : item.checkout ? (
                     <div className="flex flex-wrap items-center gap-2" data-testid="pdm-doc-checkout-info">
                       <span className="text-xs text-carbon-ink">
                         {t('pdmDoc.checkout.holder', { user: userDisplayName(item.checkout.userId) })}
@@ -1092,6 +1114,11 @@ const DocumentDetailPanel: React.FC<{
             </div>
 
             {checkoutNotice}
+            {recovered && !checkoutUnread && (
+              <p role="status" data-testid="pdm-doc-checkout-released" className="text-xs text-carbon-ink bg-carbon-surface-1 border border-carbon-hairline px-3 py-2">
+                {t('pdmDoc.checkout.released')}
+              </p>
+            )}
 
             {permissions.canEdit && isLatest && item.revision.state === 'IN_WORK' && !item.checkout && !checkoutUnread && (
               <div className="space-y-2">
@@ -1209,12 +1236,12 @@ const DocumentDetailPanel: React.FC<{
               </div>
             )}
 
-            {item.checkout && !checkoutUnread && item.checkout.userId !== currentUser?.id && (
+            {item.checkout && !checkoutUnread && !holderGone && item.checkout.userId !== currentUser?.id && (
               <p className="text-xs text-carbon-ink bg-carbon-surface-1 border border-carbon-hairline px-3 py-2" data-testid="pdm-doc-other-checkout">
                 {t('pdmDoc.checkout.other', { user: userDisplayName(item.checkout.userId) })}
               </p>
             )}
-            {item.checkout && !checkoutUnread && item.checkout.userId !== currentUser?.id && isLatest && permissions.canManage && scoped.policies?.checkoutRecovery && (
+            {item.checkout && !checkoutUnread && !holderGone && item.checkout.userId !== currentUser?.id && isLatest && permissions.canManage && scoped.policies?.checkoutRecovery && (
               <PdmRecoveryAction
                 scopeId={scoped.id}
                 targetId={documentId}
@@ -1234,21 +1261,14 @@ const DocumentDetailPanel: React.FC<{
                   { label: 'checkoutRecovery.base', value: checkoutBaseLabel ?? item.checkout.baseRevisionId },
                 ]}
                 testId="pdm-doc-recover-checkout"
-                send={(input, version, ctx) =>
-                  pdmApi.recoverCheckout(
-                    scoped.id,
-                    documentId,
-                    {
-                      holderId: item.checkout!.userId,
-                      baseRevisionId: item.checkout!.baseRevisionId,
-                      checkedOutAt: item.checkout!.checkedOutAt,
-                      ...input,
-                    },
-                    version,
-                    ctx,
-                  )
-                }
-                onDone={reloadAfterChange}
+                send={(input, version, ctx) => {
+                  clearActionErrors();
+                  const { userId: holderId, baseRevisionId, checkedOutAt } = item.checkout!;
+                  return watchWrite(
+                    pdmApi.recoverCheckout(scoped.id, documentId, { holderId, baseRevisionId, checkedOutAt, ...input }, version, ctx),
+                  );
+                }}
+                onDone={settleRecovery}
                 onRejected={reloadAfterChange}
               />
             )}

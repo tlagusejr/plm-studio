@@ -630,6 +630,8 @@ export const koMessages = {
   'pdmDoc.checkout.savedUnread': '체크아웃했지만 최신 상태를 불러오지 못했습니다.',
   'pdmDoc.checkout.cancelledUnread': '체크아웃을 취소했지만 최신 상태를 불러오지 못했습니다.',
   'pdmDoc.checkout.checkedInUnread': '파일을 체크인했지만 최신 상태를 불러오지 못했습니다.',
+  'pdmDoc.checkout.released': '체크아웃을 풀었습니다.',
+  'pdmDoc.checkout.releasedUnread': '체크아웃을 풀었지만 최신 상태를 불러오지 못했습니다.',
   'pdmDoc.checkout.unread': '최신 체크아웃 상태를 불러오지 못했습니다.',
   'pdmDoc.checkout.inWorkOnly': '최신 개정이 작성 중(IN_WORK)일 때만 체크아웃할 수 있습니다.',
   'pdmDoc.checkout.roleDenied': '현재 역할({role})은 체크아웃·체크인을 할 수 없습니다.',
