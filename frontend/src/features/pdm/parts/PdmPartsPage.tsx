@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { History, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { localizedName } from '../../../i18n/codeLabel';
@@ -608,6 +608,27 @@ const PartDetailPanel: React.FC<{
     setRevisionModal(change);
   };
 
+  // 만들기 단추는 보내고 다시 읽는 동안 잠겨 초점을 잃는다. 만들지 못하면 같은 창의 오류로 옮긴다. 버전 충돌이면 다시 읽은 뒤에 옮긴다.
+  // 만들기 단추로 되돌리지 않아 길게 누른 Enter가 확인 없이 다시 보내지 않는다.
+  const revisionErrorRef = useRef<HTMLDivElement | null>(null);
+  const revisionPressedRef = useRef(false);
+  const [revisionRefused, setRevisionRefused] = useState(false);
+
+  useEffect(() => {
+    // 창을 닫았거나 대상이 바뀐 뒤에는 이전 누름을 적용하지 않는다.
+    revisionPressedRef.current = false;
+    setRevisionRefused(false);
+  }, [revisionModal, scoped.id, partId, revisionParam, sessionEpoch]);
+
+  const detailReading = detailQuery.status === 'loading' || detailQuery.status === 'refreshing';
+  useEffect(() => {
+    if (!revisionRefused || revisionMutation.pending || detailReading) return;
+    setRevisionRefused(false);
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(':disabled')) return;
+    revisionErrorRef.current?.focus();
+  }, [revisionRefused, revisionMutation.pending, detailReading]);
+
   const detailError = detailQuery.error;
   const fixedNotFound =
     !!revisionParam &&
@@ -986,7 +1007,11 @@ const PartDetailPanel: React.FC<{
               e.preventDefault();
             }}
           >
-            <ErrorBanner error={toDisplayError(revisionMutation.error)} />
+            {!!revisionMutation.error && (
+              <div ref={revisionErrorRef} tabIndex={-1} className="focus-visible:outline-2 focus-visible:outline-carbon-focus">
+                <ErrorBanner error={toDisplayError(revisionMutation.error)} />
+              </div>
+            )}
             {revisionBlocked && (
               <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-part-revision-blocked">
                 그 사이 품목의 개정이나 상태가 바뀌어(현재{' '}
@@ -1021,7 +1046,8 @@ const PartDetailPanel: React.FC<{
                 size="md"
                 disabled={revisionMutation.pending || detailQuery.status === 'refreshing' || revisionBlocked}
                 data-testid="pdm-part-revision-confirm"
-                onClick={async () => {
+                onClick={async (e) => {
+                  revisionPressedRef.current = document.activeElement === e.currentTarget;
                   const outcome = await revisionMutation.run(
                     { change: revisionModal, note: revisionNote.trim() || null },
                     detailQuery.data?.scopeVersion ?? 0,
@@ -1033,7 +1059,9 @@ const PartDetailPanel: React.FC<{
                     await detailQuery.reload();
                     await revisionsQuery.reload();
                     await listQuery.reload();
-                  } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+                  } else if (outcome.kind === 'failed') {
+                    if (revisionPressedRef.current) setRevisionRefused(true);
+                    if (!isStaleVersion(outcome.error)) return;
                     await detailQuery.reload();
                     await revisionsQuery.reload();
                     await listQuery.reload();

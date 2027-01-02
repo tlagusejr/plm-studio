@@ -441,6 +441,11 @@ const recordAnswer = async <R,>(request: SentWrite, answer: Promise<R>): Promise
   }
 };
 
+/** 거절된 뒤 초점이 돌아온 단추를, 누르고 있던 Enter가 다시 누르지 않게 한다. 손을 떼고 새로 누르면 그대로 보낸다. */
+const ignoreHeldEnter = (e: React.KeyboardEvent) => {
+  if (e.key === 'Enter' && e.repeat) e.preventDefault();
+};
+
 /** 체크아웃 단추를 누른 자리. button이 없으면 사라진 알림에서 초점을 잃은 것이다. */
 interface CheckoutPress {
   key: string;
@@ -582,11 +587,11 @@ const DocumentDetailPanel: React.FC<{
       validateRequiredText(value.title, '제목', 200) &&
       (value.title.trim() ? 'pdmDoc.edit.titleTooLong' : 'pdmDoc.edit.titleRequired'),
     toPayload: (value) => ({ title: value.title.trim() }),
-    send: (payload, version, ctx) => pdmApi.putDocument(scoped.id, documentId, payload, version, ctx),
-    reloadAfterSave: async () => {
-      await detailQuery.reload();
-      await listQuery.reload();
+    send: (payload, version, ctx) => {
+      clearActionErrors();
+      return pdmApi.putDocument(scoped.id, documentId, payload, version, ctx);
     },
+    reloadAfterSave: () => reloadDetailAndList(),
     onLateScopeChange: () => {
       void detailQuery.reload();
       void listQuery.reload();
@@ -614,7 +619,8 @@ const DocumentDetailPanel: React.FC<{
   const revisionMutation = useScopedMutation<PdmRevisionCreate, PdmWriteResponse<PdmDocument>>({
     scopeId: scoped.id,
     targetId: `doc-revision:${documentId}`,
-    send: (payload, version, ctx) => pdmApi.createDocumentRevision(scoped.id, documentId, payload, version, ctx),
+    send: (payload, version, ctx) =>
+      documentWrite.watchAnswer(pdmApi.createDocumentRevision(scoped.id, documentId, payload, version, ctx)),
   });
   const downloadMutation = useScopedMutation<{ revisionId: string; fallbackName: string }, DocumentDownload>({
     scopeId: scoped.id,
@@ -658,8 +664,10 @@ const DocumentDetailPanel: React.FC<{
 
   // 쓰기 훅의 잠금은 방문마다 새로 시작한다. 답을 받기 전에 문서나 화면을 떠났다 돌아와도 같은 세션과 문서의 쓰기를 이어서 안다.
   const documentWrite = useDocumentWrite(
+    scoped.id,
     JSON.stringify([sessionEpoch, currentLogin, scoped.id, documentId]),
     ({ kind, saved, returned }) => void settleWrite(kind, saved, returned),
+    () => void readAfterOtherSave(),
   );
 
   const actionError =
@@ -678,12 +686,15 @@ const DocumentDetailPanel: React.FC<{
     setSearchParams(next);
   };
 
+  // 차례로 기다리면 그사이 사용자나 문서가 바뀐 뒤에 남은 읽기를 새 대상으로 보낸다. 쓰기의 답을 받은 지금 한꺼번에 보낸다.
+  const reloadDetailAndList = async () => {
+    await Promise.all([detailQuery.reload(), listQuery.reload()]);
+  };
   const reloadAfterChange = async () => {
-    await detailQuery.reload();
-    await versionsQuery.reload();
-    await listQuery.reload();
+    await Promise.all([detailQuery.reload(), versionsQuery.reload(), listQuery.reload()]);
   };
 
+  /** 새 작업을 보낼 때도 부른다. 앞선 작업의 오류가 이번 결과를 가리거나 성공한 뒤에 남지 않게 한다. */
   const clearActionErrors = () => {
     if (!editable) editor.clearErrors();
     checkoutMutation.clearError();
@@ -697,6 +708,7 @@ const DocumentDetailPanel: React.FC<{
   // 누른 단추는 보내는 동안 잠기고 성공하면 사라진다. 그 단추에서 초점을 잃었을 때만 같은 문서의 체크아웃 상태로
   // 옮긴다. 되돌리는 단추로 옮기지 않아 길게 누른 Enter가 새 요청을 보내지 않는다.
   const checkoutStatusRef = useRef<HTMLDivElement | null>(null);
+  const checkoutSectionRef = useRef<HTMLElement | null>(null);
   const checkoutUnreadRef = useRef<HTMLDivElement | null>(null);
   const focusKey = JSON.stringify([targetId, sessionEpoch]);
   const pressedRef = useRef<CheckoutPress | null>(null);
@@ -723,6 +735,15 @@ const DocumentDetailPanel: React.FC<{
   }, [focusKey]);
 
   useEffect(() => {
+    // 떠나 있는 동안 거절된 쓰기다. 돌아와서 한 첫 읽기에 실패하면 같은 알림과 다시 읽기를 보인다. 읽고 나면 거절된 까닭이 보인다.
+    if (documentWrite.error === null) return;
+    const answer = checkoutAnswersRef.current;
+    setCheckoutChange((prev) =>
+      prev?.key === focusKey ? prev : { key: focusKey, message: 'pdmDoc.checkout.unread', released: false, answer, readFailed: false },
+    );
+  }, [documentWrite.error, focusKey]);
+
+  useEffect(() => {
     if (!settledPress || settledPress.key !== focusKey) return;
     // 앞선 읽기가 새 읽기로 바뀌었으면 그 결과까지 기다린다.
     if (checkoutUnconfirmed && !checkoutUnread) return;
@@ -734,12 +755,37 @@ const DocumentDetailPanel: React.FC<{
     else (checkoutUnreadRef.current ?? checkoutStatusRef.current)?.focus();
   }, [settledPress, focusKey, checkoutUnconfirmed, checkoutUnread]);
 
+  // 새 개정 창의 만들기 단추도 보내고 다시 읽는 동안 잠겨 초점을 잃는다. 거절되면 다시 읽은 뒤 같은 창의 거절 까닭으로 옮긴다.
+  // 만들기 단추로 되돌리지 않아 길게 누른 Enter가 확인 없이 다시 보내지 않는다.
+  const revisionErrorRef = useRef<HTMLDivElement | null>(null);
+  const revisionPressedRef = useRef(false);
+  const [revisionRefused, setRevisionRefused] = useState(false);
+
+  useEffect(() => {
+    // 창을 닫았거나 대상이 바뀐 뒤에는 이전 누름을 적용하지 않는다.
+    revisionPressedRef.current = false;
+    setRevisionRefused(false);
+  }, [revisionOpen, focusKey]);
+
+  useEffect(() => {
+    if (!revisionRefused || revisionMutation.pending || detailReading) return;
+    setRevisionRefused(false);
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(':disabled')) return;
+    revisionErrorRef.current?.focus();
+  }, [revisionRefused, revisionMutation.pending, detailReading]);
+
   /**
    * 이 문서를 보는 동안 답을 받은 쓰기. 거절돼도 다른 사용자의 체크아웃·범위 버전 상승을 반영하도록 최신 상태를 다시 읽는다.
-   * 떠나지 않은 체크인이 거절되면 입력을 그대로 두고 오류만 보인다.
+   * 떠나지 않은 체크인이 거절되면 입력을 그대로 두고 오류만 보인다. 잠겨서 잃은 초점은 누른 단추로 되돌린다.
    */
   const settleWrite = async (kind: DocumentWriteKind, saved: boolean, returned: boolean) => {
-    if (kind === 'checkin' && !saved && !returned) return;
+    if (kind === 'checkin' && !saved && !returned) {
+      const press = pressedRef.current;
+      pressedRef.current = null;
+      if (press) setSettledPress(press);
+      return;
+    }
     const released = saved && kind !== 'checkout';
     setCheckoutChange({
       key: focusKey,
@@ -760,13 +806,32 @@ const DocumentDetailPanel: React.FC<{
       clearCheckinInputs();
     }
     const press = pressedRef.current;
-    await detailQuery.reload();
+    const detailRead = detailQuery.reload();
+    if (saved) void versionsQuery.reload();
+    void listQuery.reload();
+    await detailRead;
     if (press && pressedRef.current === press) {
       pressedRef.current = null;
       setSettledPress(press);
     }
-    if (saved) await versionsQuery.reload();
-    await listQuery.reload();
+  };
+
+  /**
+   * 같은 범위의 다른 문서나 이 문서의 앞선 방문에서 보낸 쓰기가 늦게 저장됐다. 범위 버전이 올라 이 문서의 버전이 낡았으므로 새로 읽는다.
+   * 읽을 때까지 체크아웃 명령을 잠그고, 잠겨서 잃은 초점만 되돌린다. 고치던 제목은 그대로 두고 충돌을 알린다.
+   */
+  const readAfterOtherSave = async () => {
+    const active = document.activeElement;
+    const button = active instanceof HTMLElement && checkoutSectionRef.current?.contains(active) ? active : null;
+    const answer = (checkoutAnswersRef.current += 1);
+    setCheckoutChange((prev) =>
+      prev && checkoutUnconfirmed
+        ? { ...prev, answer, readFailed: false }
+        : { key: focusKey, message: 'pdmDoc.checkout.unread', released: false, answer, readFailed: false },
+    );
+    void listQuery.reload();
+    await detailQuery.reload();
+    if (button) setSettledPress({ key: focusKey, button });
   };
 
   const sendWrite = async <I extends SentWrite>(
@@ -776,6 +841,7 @@ const DocumentDetailPanel: React.FC<{
   ) => {
     const settle = documentWrite.begin(kind);
     if (!settle) return;
+    clearActionErrors();
     const outcome = await mutation.run(request, detailQuery.data?.scopeVersion ?? 0);
     settle({ saved: request.saved, returned: outcome.kind === 'discarded', error: request.error });
   };
@@ -786,7 +852,7 @@ const DocumentDetailPanel: React.FC<{
     void sendWrite(kind, kind === 'cancel' ? cancelMutation : checkoutMutation, { saved: false, error: null });
   };
 
-  const submitCheckin = async () => {
+  const submitCheckin = async (button: HTMLElement | null) => {
     setCheckinValidationError(null);
     setDownloadMessage(null);
     if (!item || !canCheckin) {
@@ -805,6 +871,7 @@ const DocumentDetailPanel: React.FC<{
       setCheckinValidationError('pdmDoc.checkin.noteTooLong');
       return;
     }
+    pressedRef.current = button && document.activeElement === button ? { key: focusKey, button } : null;
     await sendWrite('checkin', checkinMutation, { file: checkinFile, note: checkinNote, saved: false, error: null });
   };
 
@@ -861,10 +928,11 @@ const DocumentDetailPanel: React.FC<{
                 ownerId={item.ownerId}
                 version={detailQuery.data.scopeVersion}
                 disabledReason={draft.dirty ? t('pdmDoc.ownerDirty') : undefined}
-                onChanged={async () => {
-                  await detailQuery.reload();
-                  await listQuery.reload();
+                onChanged={() => {
+                  clearActionErrors();
+                  return reloadDetailAndList();
                 }}
+                watchAnswer={documentWrite.watchAnswer}
               />
               {canRevise && (
                 <Button
@@ -985,7 +1053,7 @@ const DocumentDetailPanel: React.FC<{
           )}
 
           {/* Checkout & Checkin */}
-          <section lang={locale} className="border border-carbon-hairline p-3 space-y-3" aria-label={t('pdmDoc.checkout.section')}>
+          <section ref={checkoutSectionRef} lang={locale} className="border border-carbon-hairline p-3 space-y-3" aria-label={t('pdmDoc.checkout.section')}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-carbon-ink">{t('pdmDoc.checkout.heading')}</h3>
               {!checkoutUnread && (
@@ -1018,6 +1086,7 @@ const DocumentDetailPanel: React.FC<{
                   size="sm"
                   data-testid="pdm-doc-checkout-btn"
                   disabled={!!documentWrite.pending || detailQuery.status !== 'ready'}
+                  onKeyDown={ignoreHeldEnter}
                   onClick={(e) => runCheckoutChange('checkout', e.currentTarget)}
                 >
                   {documentWrite.pending === 'checkout' ? t('pdmDoc.checkout.pending') : t('pdmDoc.checkout.action')}
@@ -1036,6 +1105,7 @@ const DocumentDetailPanel: React.FC<{
                     size="sm"
                     data-testid="pdm-doc-cancel-checkout-btn"
                     disabled={!!documentWrite.pending || checkoutUnconfirmed}
+                    onKeyDown={ignoreHeldEnter}
                     onClick={(e) => runCheckoutChange('cancel', e.currentTarget)}
                   >
                     {documentWrite.pending === 'cancel' ? t('pdmDoc.checkout.cancelling') : t('pdmDoc.checkout.cancel')}
@@ -1048,7 +1118,7 @@ const DocumentDetailPanel: React.FC<{
                     className="space-y-3 border border-carbon-hairline bg-carbon-surface-1 p-3"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      void submitCheckin();
+                      void submitCheckin((e.nativeEvent as SubmitEvent).submitter);
                     }}
                     data-testid="pdm-doc-checkin-form"
                   >
@@ -1103,6 +1173,7 @@ const DocumentDetailPanel: React.FC<{
                       type="submit"
                       data-testid="pdm-doc-checkin-submit"
                       disabled={!!documentWrite.pending || checkoutUnconfirmed}
+                      onKeyDown={ignoreHeldEnter}
                     >
                       <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                       {documentWrite.pending === 'checkin' ? t('pdmDoc.checkin.pending') : t('pdmDoc.checkin.action')}
@@ -1255,6 +1326,7 @@ const DocumentDetailPanel: React.FC<{
                               disabled={downloadMutation.pending}
                               onClick={async () => {
                                 setDownloadMessage(null);
+                                clearActionErrors();
                                 const outcome = await downloadMutation.run(
                                   { revisionId: rev.revisionId, fallbackName: version.file?.fileName ?? 'document.bin' },
                                   0,
@@ -1339,6 +1411,9 @@ const DocumentDetailPanel: React.FC<{
             e.preventDefault();
             void (async () => {
               if (!item) return;
+              const button = (e.nativeEvent as SubmitEvent).submitter;
+              revisionPressedRef.current = button !== null && document.activeElement === button;
+              clearActionErrors();
               const outcome = await revisionMutation.run(
                 { change: 'NEW_REVISION', note: revisionNote.trim() || null },
                 detailQuery.data?.scopeVersion ?? 0,
@@ -1348,14 +1423,20 @@ const DocumentDetailPanel: React.FC<{
                 setRevisionNote('');
                 if (revisionParam && !hasUnsaved()) showRevision(null);
                 await reloadAfterChange();
-              } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
-                await reloadAfterChange();
+              } else if (outcome.kind === 'failed') {
+                if (revisionPressedRef.current) setRevisionRefused(true);
+                if (isStaleVersion(outcome.error)) await reloadAfterChange();
               }
             })();
           }}
         >
           {!!revisionMutation.error && (
-            <div lang={isStaleVersion(revisionMutation.error) ? 'ko' : undefined}>
+            <div
+              ref={revisionErrorRef}
+              tabIndex={-1}
+              lang={isStaleVersion(revisionMutation.error) ? 'ko' : undefined}
+              className="focus-visible:outline-2 focus-visible:outline-carbon-focus"
+            >
               <ErrorBanner error={toDisplayError(revisionMutation.error)} messageLang={authMessageLang} />
             </div>
           )}

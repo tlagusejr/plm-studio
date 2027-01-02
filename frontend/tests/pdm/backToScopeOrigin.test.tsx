@@ -12,7 +12,12 @@ import { apiErrorResponse, installMockFetch, jsonResponse, makePart, makeScope }
  */
 
 const ROOT = '/api/v1/pdm/scopes';
-const CODES: Record<string, string> = { s0: 'AAA-000', s1: 'PDM-001', s2: 'PDM-002' };
+/**
+ * The scope of the case that searches the saved browser state. React Router saves a random key of at most eight letters
+ * and digits there. It can contain a short id such as "s1" by chance, but never this one.
+ */
+const TRACED = 'traced-scope-0001';
+const CODES: Record<string, string> = { s0: 'AAA-000', s1: 'PDM-001', s2: 'PDM-002', [TRACED]: 'PDM-001' };
 const nameOf = (id: string) => `이름 ${id}`;
 const change = (id: string) => ({
   id, number: `N-${id}`, title: nameOf(id), reason: null, ownerId: 'u-pm', status: 'DRAFT', draftRevision: 1,
@@ -27,6 +32,10 @@ const PAGES = [
   { path: '/pdm/parts', away: '/pdm/documents', kind: 'parts', param: 'part', row: 'pdm-part-row-', field: 'pdm-part-edit-name' },
   { path: '/pdm/documents', away: '/pdm/parts', kind: 'documents', param: 'doc', row: 'pdm-doc-row-', field: 'pdm-doc-edit-title' },
 ];
+
+/** Everything saved in the current history entry, the router's own key included. */
+const savedState = () => JSON.stringify(window.history.state);
+const fullAddress = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
 afterEach(() => window.history.replaceState(null, '', '/'));
 
@@ -103,14 +112,14 @@ describe.each(PAGES)('$path', ({ path, away, kind, param, row, field }) => {
   const selected = `${path}?${param}=s1-0`;
 
   /** Selects an item in the automatic scope and leaves for another page. */
-  async function selectAndLeave(page: ReturnType<typeof open>) {
+  async function selectAndLeave(page: ReturnType<typeof open>, scope = 's1') {
     await page.menu(path);
-    await page.scopeIs('s1');
-    await page.pick('s1-0');
-    expect(page.address()).toBe(selected);
+    await page.scopeIs(scope);
+    await page.pick(`${scope}-0`);
+    expect(page.address()).toBe(`${path}?${param}=${scope}-0`);
     await page.menu(away);
     await page.at(away);
-    await page.scopeIs('s1');
+    await page.scopeIs(scope);
   }
   /** Creates, on the other page, a scope whose code sorts first. That page then names it in its own address. */
   async function createEarlierScope({ user, at, scopeIs }: ReturnType<typeof open>) {
@@ -283,19 +292,50 @@ describe.each(PAGES)('$path', ({ path, away, kind, param, row, field }) => {
   });
 
   it('forgets the scope on a full reload and leaves nothing in the browser', async () => {
-    const page = open();
-    await selectAndLeave(page);
+    const page = open([TRACED, 's2']);
+    const traced = `${path}?${param}=${TRACED}-0`;
+    await selectAndLeave(page, TRACED);
     const kept = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]);
-    expect(kept).not.toContain('s1');
-    page.state.scopes.pm = ['s0', 's1'];
+    expect(kept).not.toContain(TRACED);
+    page.state.scopes.pm = ['s0', TRACED];
     await page.back();
-    await page.at(selected);
+    await page.at(traced);
     await page.settle();
-    expect(JSON.stringify(window.history.state)).not.toContain('s1');
+    expect(savedState()).not.toContain(TRACED);
+    expect(fullAddress()).toBe(traced);
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie])).toBe(kept);
     page.reload();
     await screen.findByTestId(`${row}s0-0`);
     await page.scopeIs('s0');
-    expect(page.address()).toBe(selected);
+    expect(page.address()).toBe(traced);
+  });
+});
+
+describe('the search for the traced scope', () => {
+  const entry = { usr: null, key: 'ywjj3ks1', idx: 2 };
+
+  it('is not confused by a random router key that contains a short scope id', () => {
+    window.history.replaceState(entry, '', '/');
+    expect(savedState()).toContain('s1');
+    expect(savedState()).not.toContain(TRACED);
+    expect(TRACED.length).toBeGreaterThan(8);
+  });
+
+  it.each([
+    ['the page state', { ...entry, usr: TRACED }],
+    ['nested page state', { ...entry, usr: { from: [{ scope: { id: TRACED } }] } }],
+    ['a nested field named key', { ...entry, usr: { key: `${TRACED}-0` } }],
+    ['a field name', { ...entry, usr: { [TRACED]: true } }],
+    ['a key that the app passed to the router', { ...entry, key: TRACED }],
+    ['the masked address', { ...entry, masked: { pathname: '/pdm/eco', search: `?scope=${TRACED}`, hash: '' } }],
+    ['any other field', { ...entry, scope: TRACED }],
+  ])('finds it in %s', (_where, state) => {
+    window.history.replaceState(state, '', '/');
+    expect(savedState()).toContain(TRACED);
+  });
+
+  it.each([`/${TRACED}`, `?scope=${TRACED}`, `#${TRACED}`])('sees %s in the full address', (added) => {
+    window.history.replaceState(entry, '', `/pdm/eco${added}`);
+    expect(fullAddress()).toBe(`/pdm/eco${added}`);
   });
 });

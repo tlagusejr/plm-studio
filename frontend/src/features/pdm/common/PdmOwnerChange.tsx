@@ -24,7 +24,9 @@ export const PdmOwnerChange: React.FC<{
   /** 이미 열린 창 안에서 쓸 때. 창을 겹치지 않고 그 자리에 펼친다. */
   inline?: boolean;
   onChanged: () => Promise<void> | void;
-}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged }) => {
+  /** 보낸 변경의 답을 화면이 함께 지켜본다. 대상을 떠나 이 부품이 사라진 뒤에도 저장을 안다. */
+  watchAnswer?: <R>(answer: Promise<R>) => Promise<R>;
+}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged, watchAnswer = (answer) => answer }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [open, setOpen] = useState(false);
   const [nextOwnerId, setNextOwnerId] = useState('');
@@ -44,7 +46,8 @@ export const PdmOwnerChange: React.FC<{
   const change = useScopedMutation<string, PdmWriteResponse<PdmOwner>>({
     scopeId: scoped.id,
     targetId: `owner-change:${entityType}:${entityId}`,
-    send: (next, baseVersion, ctx) => pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx),
+    send: (next, baseVersion, ctx) =>
+      watchAnswer(pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx)),
   });
 
   if (!pdmPermissions(scoped, currentUser?.id).canChangeOwner(ownerId)) return null;

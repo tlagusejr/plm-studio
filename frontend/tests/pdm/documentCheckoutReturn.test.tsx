@@ -234,7 +234,7 @@ describe.each(ACTIONS)('returning before the %s is answered', (action) => {
     const before = { ...reads };
     await release();
     await quiet();
-    expect(reads).toEqual(before);
+    expect(reads).toEqual({ ...before, 'doc-2': before['doc-2'] + 1 });
     expect(warning()).not.toBeInTheDocument();
     expect(row('doc-2')).toHaveFocus();
     expect(screen.getByTestId(BUTTON.checkout)).toBeEnabled();
