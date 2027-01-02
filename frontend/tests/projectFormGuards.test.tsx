@@ -57,6 +57,8 @@ interface Form {
   open: (id: string, n: number) => Promise<void>;
   /** 결재자를 고르는 폼은 결재자 본인으로 바꾸면 고를 사람이 없다. */
   needsApprover?: boolean;
+  /** 새 폼이 열린 뒤에 온 앞선 저장의 실패를 창 뒤의 탭에 알린다. 나머지 폼은 알리지 않는다. */
+  reportsLate?: boolean;
 }
 
 const FORMS: Form[] = [
@@ -67,6 +69,7 @@ const FORMS: Form[] = [
     save: 'save-task-btn',
     method: 'POST',
     path: () => '/tasks',
+    reportsLate: true,
     open: async (_, n) => {
       await click('open-add-task-btn');
       await user.type(screen.getByTestId('task-title-input'), `새 작업${n}`);
@@ -79,6 +82,7 @@ const FORMS: Form[] = [
     save: 'save-task-btn',
     method: 'PATCH',
     path: (id, n) => `/tasks/${id}-t${n}`,
+    reportsLate: true,
     open: (id, n) => click(`wbs-edit-${id}-t${n}`),
   },
   {
@@ -198,6 +202,14 @@ function contents(testId: string): string {
   return `${copy.textContent}|${fields.join('|')}`;
 }
 
+/** 앞선 저장의 실패는 새 폼 안에는 없고, 알리는 폼이면 창 뒤의 탭에만 한 번 있다. */
+function expectEarlierFailure(form: Form, outcome: string) {
+  const reported = form.reportsLate && outcome === '실패';
+  expect(screen.queryAllByText(/앞선 저장 실패/)).toHaveLength(reported ? 1 : 0);
+  if (reported) expect(screen.getByTestId('wbs-late-failure')).toHaveTextContent('앞선 저장 실패');
+  expect(within(screen.getByTestId(form.modal)).queryByText(/앞선 저장 실패/)).not.toBeInTheDocument();
+}
+
 async function openTab(tab: string) {
   const app = renderApp(`/projects/pa?tab=${tab}`);
   await screen.findByTestId('project-detail-page');
@@ -222,7 +234,7 @@ describe.each(FORMS)('$name 폼', (form) => {
     else await held.fail(500, 'INTERNAL_ERROR', '앞선 저장 실패');
     await settle();
     expect(contents(form.modal)).toBe(shown);
-    expect(screen.queryByText(/앞선 저장 실패/)).not.toBeInTheDocument();
+    expectEarlierFailure(form, outcome);
     expect(screen.getByTestId(form.save)).toBeEnabled();
 
     // 폼은 열 때의 버전으로 저장한다. 앞선 저장이 성공했으면 충돌이다.
@@ -250,7 +262,7 @@ describe.each(FORMS)('$name 폼', (form) => {
     else await first.fail(500, 'INTERNAL_ERROR', '앞선 저장 실패');
     await settle();
     expect(screen.getByTestId(form.save)).toBeDisabled();
-    expect(screen.queryByText(/앞선 저장 실패/)).not.toBeInTheDocument();
+    expectEarlierFailure(form, outcome);
     // 새 폼이 열려 있어도 앞선 저장이 올린 버전은 프로젝트에 반영한다.
     expect(screen.getByTestId('project-header-version')).toHaveTextContent(outcome === '성공' ? 'v6' : 'v5');
     await second.fail(500, 'INTERNAL_ERROR', '새 폼의 실패');
