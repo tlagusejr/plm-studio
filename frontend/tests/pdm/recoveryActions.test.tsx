@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PdmDocumentsPage } from '../../src/features/pdm/documents/PdmDocumentsPage';
 import { PdmEcoPage } from '../../src/features/pdm/change/PdmEcoPage';
@@ -66,10 +66,14 @@ function server(options: {
   eco?: Eco;
   ecr?: Ecr;
   onWrite?: (req: MockRequest, state: { document?: PdmDocument; eco?: Eco; version: number }) => Response;
+  /** 읽기를 붙잡거나 실패로 답한다. */
+  onRead?: (req: MockRequest) => Promise<void> | Response | undefined;
 }) {
   const state = { document: options.document, eco: options.eco, version: 5 };
   const writes: { path: string; ifMatch: string | null; body: unknown }[] = [];
-  installMockFetch((req) => {
+  installMockFetch(async (req) => {
+    const early = req.method === 'GET' ? await options.onRead?.(req) : undefined;
+    if (early) return early;
     if (req.method !== 'GET') {
       writes.push({ path: req.pathname.replace(BASE, ''), ifMatch: req.headers.get('If-Match'), body: req.body });
       return options.onWrite?.(req, state);
@@ -100,6 +104,63 @@ const openEco = (login = 'engineer') =>
   renderWithProviders(<PdmEcoPage />, { entries: ['/pdm/eco?scope=scope-1&eco=eco-1'], login });
 
 beforeEach(() => window.localStorage.removeItem(LOCALE_STORAGE_KEY));
+
+/** 누르고 있는 Enter의 반복 한 번. 막지 않으면 브라우저는 입력 칸에서는 양식을 보내고, 단추에서는 그 단추를 누른다. */
+const repeatEnter = () => {
+  const target = document.activeElement as HTMLElement;
+  if (!fireEvent.keyDown(target, { key: 'Enter', code: 'Enter', repeat: true })) return;
+  if (target instanceof HTMLButtonElement) fireEvent.click(target);
+  else if (target instanceof HTMLInputElement && target.form) fireEvent.submit(target.form);
+};
+
+describe.each([
+  {
+    name: '체크아웃 복구', id: 'pdm-doc-recover-checkout', number: 'DOC-1', detail: /\/documents\/doc-1$/,
+    options: { scope: { policies: ON }, document: makeDocument() }, show: () => openDocument('pm'),
+  },
+  {
+    name: 'ECO 취소', id: 'pdm-eco-cancel', number: 'ECO-1', detail: /\/ecos\/eco-1$/,
+    options: { scope: { myRole: 'EDITOR' as const, policies: ON }, eco: makeEco() }, show: () => openEco(),
+  },
+])('$name에서 누르고 있는 Enter', ({ id, number, detail, options, show }) => {
+  it.each(['confirm', 'submit'])('거절된 요청을 되풀이하지 않고, 다시 읽은 뒤 초점을 오류로 옮긴다 (%s)', async (from) => {
+    let release: (() => void) | null = null;
+    let hold = false;
+    const { writes } = server({
+      ...options,
+      onWrite: () => {
+        hold = true;
+        return apiErrorResponse(409, 'STALE_VERSION', '먼저 바뀌었습니다.');
+      },
+      onRead: (req) => (hold && detail.test(req.pathname) ? new Promise<void>((resolve) => { release = resolve; }) : undefined),
+    });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId(`${id}-btn`));
+    await user.type(screen.getByTestId(`${id}-reason`), '정리');
+    await user.type(screen.getByTestId(`${id}-confirm`), number);
+    screen.getByTestId(`${id}-${from}`).focus();
+    await user.keyboard('{Enter>}');
+    await waitFor(() => expect(release).not.toBeNull());
+    repeatEnter();
+    expect(writes).toHaveLength(1);
+    expect(screen.getByTestId(`${id}-modal`)).toBeInTheDocument();
+
+    hold = false;
+    await act(async () => release!());
+    await waitFor(() => expect(document.activeElement).toContainElement(screen.getByTestId('stale-version-banner')));
+    repeatEnter();
+    repeatEnter();
+    await user.keyboard('{/Enter}');
+    expect(writes).toHaveLength(1);
+    expect(screen.getByTestId(`${id}-reason`)).toHaveValue('정리');
+
+    // 손을 떼고 새로 누르면 보낸다.
+    screen.getByTestId(`${id}-confirm`).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(writes).toHaveLength(2));
+  });
+});
 
 describe('체크아웃 복구', () => {
   it('정책을 켠 범위의 관리자가 사유와 문서 번호를 입력해야 본 체크아웃 그대로 보낸다', async () => {

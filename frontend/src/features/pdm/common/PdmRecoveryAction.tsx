@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Undo2 } from 'lucide-react';
 import type { RequestContext } from '../../../api/client';
 import { Button, ErrorBanner, Modal } from '../../../components/CarbonUI';
@@ -60,6 +60,7 @@ export function PdmRecoveryAction<T>({
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [confirmNumber, setConfirmNumber] = useState('');
+  const errorRef = useRef<HTMLDivElement | null>(null);
   const lateAnswer = useLateAnswer(onLateScopeChange);
   const action = useScopedMutation<PdmRecoveryInput, T>({
     scopeId,
@@ -87,6 +88,7 @@ export function PdmRecoveryAction<T>({
   };
   const submit = async () => {
     if (!ready || changed || action.pending) return;
+    const pressed = document.activeElement;
     const outcome = await action.run({ reason: trimmed, confirmNumber: confirmNumber.trim() }, version);
     if (outcome.kind === 'applied') {
       setOpenedFor(null);
@@ -95,6 +97,9 @@ export function PdmRecoveryAction<T>({
       await onDone();
     } else if (outcome.kind === 'failed') {
       await onRejected();
+      // 오류를 읽고 나서 다시 누르게 한다. 그사이 사용자가 옮긴 초점은 건드리지 않는다.
+      const active = document.activeElement;
+      if (!active || active === document.body || active === pressed || active.matches(':disabled')) errorRef.current?.focus();
     }
   };
 
@@ -116,12 +121,20 @@ export function PdmRecoveryAction<T>({
       <Modal open={openedFor !== null} title={t(keys.title)} onClose={close} testId={`${testId}-modal`} closeLabel={t('pdmRecovery.close')} lang={locale}>
         <form
           className="space-y-4"
+          // 누르고 있는 Enter가 거절된 요청을 되풀이하지 않게 한다. 사유 칸의 줄바꿈은 그대로 둔다.
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.repeat && !(e.target instanceof HTMLTextAreaElement)) e.preventDefault();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
           }}
         >
-          <ErrorBanner error={toDisplayError(action.error)} onDismiss={action.clearError} />
+          {action.error !== null && (
+            <div ref={errorRef} tabIndex={-1} className="focus-visible:outline-2 focus-visible:outline-carbon-focus">
+              <ErrorBanner error={toDisplayError(action.error)} onDismiss={action.clearError} />
+            </div>
+          )}
           {changed && (
             <p role="alert" data-testid={`${testId}-changed`} className="text-xs text-carbon-error">
               {t('pdmRecovery.changed')}
