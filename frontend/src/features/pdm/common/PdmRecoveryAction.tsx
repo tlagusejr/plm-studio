@@ -6,6 +6,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation } from '../../../hooks';
 import { translate, useCurrentLocale, type MessageKey, type MessageParams } from '../../../i18n/I18nContext';
 import { toDisplayError } from './pdmHelpers';
+import { useLateAnswer } from './useLateAnswer';
 
 /** 서버와 같은 길이 제한. */
 const REASON_MAX = 500;
@@ -33,6 +34,7 @@ export function PdmRecoveryAction<T>({
   send,
   onDone,
   onRejected,
+  onLateScopeChange,
 }: {
   scopeId: string;
   targetId: string;
@@ -48,6 +50,8 @@ export function PdmRecoveryAction<T>({
   onDone: () => Promise<void> | void;
   /** 거절되면 최신 상태를 다시 읽는다. 입력한 사유는 그대로 둔다. */
   onRejected: () => Promise<void> | void;
+  /** 대상을 떠난 뒤 저장됐다. 범위 버전이 올랐으므로 지금 화면을 다시 읽는다. */
+  onLateScopeChange?: () => void;
 }) {
   const locale = useCurrentLocale();
   const t = (key: MessageKey, params?: MessageParams) => translate(locale, key, params);
@@ -56,7 +60,13 @@ export function PdmRecoveryAction<T>({
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [confirmNumber, setConfirmNumber] = useState('');
-  const action = useScopedMutation<PdmRecoveryInput, T>({ scopeId, targetId: `${testId}:${targetId}`, send });
+  const lateAnswer = useLateAnswer(onLateScopeChange);
+  const action = useScopedMutation<PdmRecoveryInput, T>({
+    scopeId,
+    targetId: `${testId}:${targetId}`,
+    send: (input, baseVersion, ctx) => lateAnswer(send(input, baseVersion, ctx), ctx),
+    onLateScopeChange,
+  });
 
   useEffect(() => {
     setOpenedFor(null);
