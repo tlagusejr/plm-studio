@@ -7,6 +7,7 @@ import { Button, ErrorBanner, LoadingState, Modal } from '../../../components/Ca
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices, useScopedMutation, useScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError } from './pdmHelpers';
+import { useLateAnswer } from './useLateAnswer';
 import { pdmPermissions } from './usePdmScope';
 
 /**
@@ -26,7 +27,9 @@ export const PdmOwnerChange: React.FC<{
   onChanged: () => Promise<void> | void;
   /** 보낸 변경의 답을 화면이 함께 지켜본다. 대상을 떠나 이 부품이 사라진 뒤에도 저장을 안다. */
   watchAnswer?: <R>(answer: Promise<R>) => Promise<R>;
-}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged, watchAnswer = (answer) => answer }) => {
+  /** 대상을 떠난 뒤 저장됐다. 범위 버전이 올랐으므로 지금 화면을 다시 읽는다. watchAnswer를 쓰는 화면은 넘기지 않는다. */
+  onLateScopeChange?: () => void;
+}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged, watchAnswer = (answer) => answer, onLateScopeChange }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [open, setOpen] = useState(false);
   const [nextOwnerId, setNextOwnerId] = useState('');
@@ -43,11 +46,13 @@ export const PdmOwnerChange: React.FC<{
     enabled: open,
     load: (ctx) => pdmApi.listScopeMembers(scoped.id, ctx),
   });
+  const lateAnswer = useLateAnswer(onLateScopeChange);
   const change = useScopedMutation<string, PdmWriteResponse<PdmOwner>>({
     scopeId: scoped.id,
     targetId: `owner-change:${entityType}:${entityId}`,
     send: (next, baseVersion, ctx) =>
-      watchAnswer(pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx)),
+      lateAnswer(watchAnswer(pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx)), ctx),
+    onLateScopeChange,
   });
 
   if (!pdmPermissions(scoped, currentUser?.id).canChangeOwner(ownerId)) return null;
