@@ -41,23 +41,6 @@ function revTone(status: Revision['status']): BadgeTone {
   }
 }
 
-function makeDeterministicSha256(seed: string): string {
-  let h1 = 0xdeadbeef ^ seed.length;
-  let h2 = 0x41c6ce57 ^ seed.length;
-  for (let i = 0; i < seed.length; i += 1) {
-    const ch = seed.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  const parts: string[] = [];
-  for (let i = 0; i < 8; i += 1) {
-    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-    parts.push((h1 >>> 0).toString(16).padStart(8, '0'));
-  }
-  return parts.join('');
-}
-
 export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   project,
   gates,
@@ -92,7 +75,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const [revBaseVersion, setRevBaseVersion] = useState<number>(project.projectVersion);
   const [revNote, setRevNote] = useState('');
   const [revFileName, setRevFileName] = useState('');
-  const [revSizeBytes, setRevSizeBytes] = useState('102400');
+  const [revSizeBytes, setRevSizeBytes] = useState('');
   const [revSha256, setRevSha256] = useState('');
 
   // Submit Revision Modal
@@ -273,8 +256,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
     setRevModalDeliverable(d);
     setRevNote('');
     setRevFileName(defaultName);
-    setRevSizeBytes('248320');
-    setRevSha256(makeDeterministicSha256(`${d.id}-${defaultName}-${Date.now()}`));
+    setRevSizeBytes('');
+    setRevSha256('');
   };
 
   const handleSaveRevision = (e: React.FormEvent) => {

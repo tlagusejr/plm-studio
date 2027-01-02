@@ -8,7 +8,7 @@ import {
   publishProjectWrite,
 } from '../src/features/pms/common/projectWriteSync';
 import { jsonResponse } from './httpMocks';
-import { FakeBackend, makeProjectState, renderApp, settle, type RenderedApp } from './lateWriteHarness';
+import { FakeBackend, fillRevision, makeProjectState, renderApp, settle, type RenderedApp } from './lateWriteHarness';
 
 /**
  * 저장하는 동안 같은 프로젝트의 다른 탭으로 옮겨도, 저장이 끝나면 프로젝트를 다시 읽어 다음 탭이 새 버전으로 저장한다.
@@ -213,6 +213,7 @@ const WRITES: TabWrite[] = [
     path: '/projects/pa/deliverables/pa-d1/revisions',
     write: async () => {
       await click('new-revision-btn-pa-d1');
+      await fillRevision(user);
       await click('save-revision-btn');
     },
     next: 'gates',
