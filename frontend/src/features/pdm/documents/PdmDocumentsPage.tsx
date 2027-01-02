@@ -741,6 +741,8 @@ const DocumentDetailPanel: React.FC<{
   /** 관리자가 다른 사용자의 체크아웃을 풀었다. 새로 읽을 때까지 이전 사용자를 보이지 않고, 읽은 뒤에도 다음 작업까지 알림을 둔다. */
   const recovered = checkoutChange?.key === focusKey && checkoutChange.message === 'pdmDoc.checkout.releasedUnread';
   const holderGone = recovered && checkoutUnconfirmed;
+  /** 체크인한 파일을 아직 읽지 못했다. 화면의 상세는 체크인 전의 것이라 파일이 없다고 말할 수 없다. */
+  const checkedInFileUnread = checkoutUnconfirmed && checkoutChange?.message === 'pdmDoc.checkout.checkedInUnread';
 
   useEffect(() => {
     // 대상이 바뀐 뒤에는 이전 누름과 이전 쓰기를 다시 적용하지 않는다.
@@ -1303,8 +1305,14 @@ const DocumentDetailPanel: React.FC<{
               </dl>
             ) : (
               <p className="text-xs text-carbon-ink-muted border border-carbon-hairline p-3 bg-carbon-surface-1">
-                <MissingFileNotice fileAttached={false} testId="pdm-doc-missing-file" />{' '}
-                {t('pdmDoc.file.empty')}
+                {checkedInFileUnread ? (
+                  t('pdmDoc.file.unread')
+                ) : (
+                  <>
+                    <MissingFileNotice fileAttached={false} testId="pdm-doc-missing-file" />{' '}
+                    {t('pdmDoc.file.empty')}
+                  </>
+                )}
               </p>
             )}
             <p className="text-[11px] text-carbon-ink-muted">

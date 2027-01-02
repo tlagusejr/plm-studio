@@ -653,6 +653,7 @@ export const koMessages = {
   'pdmDoc.file.name': '파일명',
   'pdmDoc.file.size': '크기',
   'pdmDoc.file.empty': '이 개정에는 아직 파일이 없습니다. 체크아웃 후 체크인하면 첨부됩니다.',
+  'pdmDoc.file.unread': '체크인한 파일을 아직 불러오지 못했습니다.',
   'pdmDoc.file.kept': '이전 개정의 파일과 검증 값(SHA-256)은 체크인 뒤에도 그대로 보존됩니다. 서버 내부 저장 경로는 응답·화면에 표시하지 않습니다.',
   'pdmDoc.history.heading': '체크인 이력',
   'pdmDoc.history.refresh': '이력 새로고침',
