@@ -18,11 +18,16 @@ import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery, type ScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError, validateRequiredText } from './pdmHelpers';
+import { isReadDenial } from '../change/ecnReadAccess';
 import { PdmOwnerChange } from './PdmOwnerChange';
+import { PdmReadError, PdmReadNote } from './PdmReadError';
 import type { PdmScopeState } from './usePdmScope';
+import { useSavedUnread } from './useSavedUnread';
 
 const ROLE_OPTIONS: PdmRole[] = ['MANAGER', 'EDITOR', 'APPROVER', 'VIEWER'];
 const RULE_SELECT_ID = 'pdm-owner-change-rule';
+const MEMBER_RELOAD_ID = 'pdm-member-reload-btn';
+const MEMBERS_TAB_ID = 'pdm-scope-tab-members';
 const SCOPE_RELOAD_ID = 'pdm-owner-change-rule-scope-reload';
 const RULE_OPTIONS: PdmOwnerChangeRule[] = ['MANAGER_ONLY', 'MANAGER_AND_OWNER'];
 
@@ -82,7 +87,15 @@ export const PdmScopeHeader: React.FC<{
             onChange={(e) => scopeState.selectScope(e.target.value)}
             className="h-8 bg-carbon-surface-1 border border-carbon-hairline-control px-2 text-xs text-carbon-ink max-w-[260px]"
           >
-            {scopes.length === 0 && <option value="">접근 가능한 범위 없음</option>}
+            {scopes.length === 0 && (
+              <option value="">
+                {scopeState.query.data !== null
+                  ? '접근 가능한 범위 없음'
+                  : scopeState.query.status === 'error'
+                    ? '범위를 불러오지 못함'
+                    : '불러오는 중...'}
+              </option>
+            )}
             {scopes.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.code} — {item.name}
@@ -140,7 +153,10 @@ export const PdmScopeHeader: React.FC<{
         </div>
       )}
 
-      <ErrorBanner error={toDisplayError(scopeState.query.error)} onReload={() => void scopeState.reloadScopes()} />
+      <PdmReadError
+        query={{ ...scopeState.query, reload: scopeState.reloadScopes }}
+        stale={isReadDenial(scopeState.query.error) ? null : '범위를 새로 불러오지 못했습니다. 역할과 버전이 최신이 아닐 수 있습니다.'}
+      />
 
       {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
 
@@ -310,8 +326,9 @@ const ScopeMembersModal: React.FC<{
       if (busy) return;
       if (!target || target.matches(':disabled')) {
         target =
-          (membersQuery.status === 'error' ? document.getElementById('pdm-member-reload-btn') : null) ??
-          document.getElementById('pdm-add-member-user');
+          (membersQuery.status === 'error' ? document.getElementById(MEMBER_RELOAD_ID) : null) ??
+          document.getElementById('pdm-add-member-user') ??
+          document.getElementById(MEMBERS_TAB_ID);
       }
     }
     const active = document.activeElement;
@@ -359,7 +376,15 @@ const ScopeMembersModal: React.FC<{
 
   const rule = scope.ownerChangeRule ?? 'MANAGER_AND_OWNER';
   const selectedRule = ruleDraft ?? rule;
-  const members = membersQuery.data?.items ?? [];
+  /** 저장한 멤버 변경. 다시 읽을 때까지 옛 역할이나 해제한 멤버를 지금 값처럼 보이지 않는다. role이 null이면 해제다. */
+  const {
+    unread: savedUnread,
+    change: savedMember,
+    markSaved,
+  } = useSavedUnread<{ userId: string; role: PdmRole | null }>(membersQuery);
+  const members = (membersQuery.data?.items ?? []).flatMap((m) =>
+    m.userId !== savedMember?.userId ? [m] : savedMember.role === null ? [] : [{ ...m, role: savedMember.role }],
+  );
   const manager = scope.myRole === 'MANAGER';
   const candidates = useMemo(
     () => demoUsers.filter((u) => !members.some((m) => m.userId === u.id)),
@@ -403,6 +428,7 @@ const ScopeMembersModal: React.FC<{
     const outcome = await putMember.run({ userId, payload: { role } }, version);
     if (outcome.kind === 'applied') {
       requestFocus(focusAfter, trigger);
+      markSaved({ userId, role });
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
       onChanged();
@@ -427,6 +453,7 @@ const ScopeMembersModal: React.FC<{
     const outcome = await deleteMember.run(userId, version);
     if (outcome.kind === 'applied') {
       requestFocus(focusAfterRemove, trigger);
+      markSaved({ userId, role: null });
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
       onChanged();
@@ -445,6 +472,7 @@ const ScopeMembersModal: React.FC<{
       requestFocus(RULE_SELECT_ID, trigger);
       // 범위부터 다시 읽어 그동안 규칙을 막는다.
       ruleSavedRef.current = true;
+      markSaved();
       onChanged();
       await membersQuery.reload();
       if (auditQuery.status !== 'idle') await auditQuery.reload();
@@ -491,6 +519,7 @@ const ScopeMembersModal: React.FC<{
             key={item.key}
             type="button"
             role="tab"
+            id={`pdm-scope-tab-${item.key}`}
             aria-selected={tab === item.key}
             data-testid={`pdm-scope-tab-${item.key}`}
             onClick={() => setTab(item.key)}
@@ -507,14 +536,18 @@ const ScopeMembersModal: React.FC<{
 
       {tab === 'members' ? (
         <div className="space-y-4">
+          <PdmReadNote query={membersQuery} failed="멤버 목록을 불러오지 못했습니다." saved={savedUnread} />
           <ErrorBanner error={toDisplayError(membersQuery.error)} />
           {membersQuery.error !== null && !isStaleVersion(putMember.error || deleteMember.error || putRule.error) && (
             <Button
               variant="tertiary"
               size="sm"
-              id="pdm-member-reload-btn"
+              id={MEMBER_RELOAD_ID}
               data-testid="pdm-member-reload-btn"
-              onClick={reloadMembers}
+              onClick={() => {
+                requestFocus(MEMBER_RELOAD_ID);
+                reloadMembers();
+              }}
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               멤버 다시 조회
@@ -533,7 +566,7 @@ const ScopeMembersModal: React.FC<{
           )}
           {membersQuery.status === 'loading' ? (
             <LoadingState label="멤버를 불러오는 중입니다..." />
-          ) : members.length === 0 ? (
+          ) : membersQuery.data === null ? null : members.length === 0 ? (
             <EmptyState title="등록된 멤버가 없습니다." />
           ) : (
             <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-member-list">
@@ -595,7 +628,8 @@ const ScopeMembersModal: React.FC<{
                         ownerId={scope.ownerId}
                         version={membersQuery.data.scopeVersion}
                         inline
-                        onChanged={async () => {
+                        onChanged={async (saved) => {
+                          if (saved) markSaved();
                           onChanged();
                           await membersQuery.reload();
                           if (auditQuery.status !== 'idle') await auditQuery.reload();
@@ -728,10 +762,10 @@ const ScopeMembersModal: React.FC<{
         </div>
       ) : (
         <div className="space-y-3">
-          <ErrorBanner error={toDisplayError(auditQuery.error)} onReload={() => void auditQuery.reload()} />
+          <PdmReadError query={auditQuery} failed="감사 기록을 불러오지 못했습니다." />
           {auditQuery.status === 'loading' ? (
             <LoadingState label="감사 기록을 불러오는 중입니다..." />
-          ) : (auditQuery.data?.items.length ?? 0) === 0 ? (
+          ) : auditQuery.data === null ? null : auditQuery.data.items.length === 0 ? (
             <EmptyState title="감사 기록이 없습니다." />
           ) : (
             <TableScroll label="범위 감사 기록 표" className="border border-carbon-hairline" data-testid="pdm-audit-list">

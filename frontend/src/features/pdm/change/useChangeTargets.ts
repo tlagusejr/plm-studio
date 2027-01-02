@@ -65,5 +65,5 @@ export function useChangeTargets(scopeId: string, entityType: ChangeEntityType, 
           }))
         : (docsQuery.data?.items ?? []).map((d) => ({ id: d.id, number: d.number, name: d.title, usage: null, revision: d.revision }));
 
-  return { targets, listLoading: listQuery.status === 'loading', listError: listQuery.error, reloadList: listQuery.reload, revisionsQuery };
+  return { targets, listQuery, listLoading: listQuery.status === 'loading', revisionsQuery };
 }
