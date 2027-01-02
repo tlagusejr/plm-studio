@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { BOM_DIFF_KIND_LABELS } from '../../../api/labels';
-import { ApiError } from '../../../api/client';
 import { pdmApi } from '../../../api/pdm';
 import type {
   BomDiffKind,
@@ -17,6 +16,8 @@ import { useVisibleRows } from '../../../context/PublicSettingsContext';
 import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { useScopedQuery } from '../../../hooks';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
+import { isReadDenied } from './bomReadAccess';
+import { dropsLinks, releasedSequence, sourceOrder, switchImpact } from './mbomSourceComparison';
 
 const label = (view: MbomSourceView) => formatPdmRevisionLabel(view.revisionLabel, view.iteration);
 
@@ -89,9 +90,7 @@ export const MbomSourceDiffPanel: React.FC<{
     void history.reload();
   }, [reloadSeq, history.reload, latestQuery.reload, selectedQuery.reload]);
 
-  const denied = [latestQuery.error, selectedQuery.error, history.error].some(
-    error => error instanceof ApiError && (error.status === 401 || error.status === 403),
-  );
+  const denied = [latestQuery.error, selectedQuery.error, history.error].some(isReadDenied);
   React.useLayoutEffect(() => {
     if (denied) onReadDenied?.();
   }, [denied, onReadDenied]);
@@ -111,24 +110,24 @@ export const MbomSourceDiffPanel: React.FC<{
   const candidates = revisions.filter((rev) => rev.state === 'RELEASED' && rev.revisionId !== pin?.ebomRevisionId);
   const missingTarget = target && !candidates.some(rev => rev.revisionId === target);
   const currentHistory = history.status === 'ready' && history.data?.scopeVersion === scopeVersion;
-  const sequenceOf = (id?: string) => {
-    if (!currentHistory) return undefined;
-    const seq = revisions.find(rev => rev.state === 'RELEASED' && rev.revisionId === id)?.sequenceNo;
-    return Number.isSafeInteger(seq) ? seq : undefined;
-  };
-  const sourceSequence = sequenceOf(pin?.ebomRevisionId);
+  const orderHistory = currentHistory ? revisions : [];
+  const sourceSequence = releasedSequence(orderHistory, pin?.ebomRevisionId);
   const isOlder = (sequenceNo: number) => sourceSequence !== undefined && sequenceNo < sourceSequence;
-  const targetSequence = sequenceOf(shown?.target.ebomRevisionId);
-  // Only the automatic endpoint guarantees latest. An explicit target can be historical.
-  const ordered = query.data?.scopeVersion === scopeVersion &&
-    shown?.source.ebomBomId === sourceId && shown.source.ebomRevisionId === pin?.ebomRevisionId &&
-    shown.target.ebomBomId === sourceId && (!target || shown.target.ebomRevisionId === target) &&
-    sourceSequence !== undefined && targetSequence !== undefined &&
-    (sourceSequence !== targetSequence || !target);
-  const older = ordered && isOlder(targetSequence);
-  const uncertain = shown?.status === 'CHANGES' && !ordered;
+  const order = sourceOrder({
+    pin,
+    target,
+    diff: query.data?.scopeVersion === scopeVersion ? shown : null,
+    history: orderHistory,
+  });
+  const older = order === 'older';
+  const uncertain = shown?.status === 'CHANGES' && order === 'unconfirmed';
   const ready = history.status === 'ready' && latestQuery.status === 'ready' && selectedQuery.status === 'ready';
   const current = latestQuery.data?.scopeVersion === scopeVersion && history.data?.scopeVersion === scopeVersion && selectedQuery.data?.scopeVersion === scopeVersion;
+  // A switch needs a listed, strictly later release and a diff that still describes this exact MBOM and source.
+  const reviewable = review && target && ready && current && !missingTarget && order === 'newer' &&
+    shown && shown.bomId === bomId && shown.mbomRevisionId === mbomRevisionId &&
+    shown.source.ebomRevisionId === review.sourceId &&
+    shown.sourceRootPartRevisionId && shown.targetRootPartRevisionId ? shown : null;
   const automaticFailed = target && shown?.target.ebomRevisionId === target &&
     latestQuery.status === 'error' && history.status === 'ready';
   const lineByKey = new Map(lines.map((line) => [line.lineKey, line]));
@@ -191,14 +190,10 @@ export const MbomSourceDiffPanel: React.FC<{
         <p className="text-xs">{translate(locale, 'mbomSwitch.hint')}</p>
       )}
       {review && target && ready && !current && <p role="alert">{translate(locale, 'mbomSwitch.stale')}</p>}
-      {review && ready && current && target && shown && shown.bomId === bomId && shown.mbomRevisionId === mbomRevisionId &&
-        shown.source.ebomRevisionId === review.sourceId && shown.source.ebomBomId === shown.target.ebomBomId &&
-        shown.target.ebomRevisionId === target && shown.sourceRootPartRevisionId && shown.targetRootPartRevisionId &&
-        candidates.some((rev) => rev.revisionId === target) && sourceSequence !== undefined &&
-        ordered && targetSequence !== undefined && targetSequence > sourceSequence && (
-          <SwitchReview key={JSON.stringify([target, scopeVersion, reloadSeq, review.sourceId])}
-            diff={shown} review={review} version={scopeVersion} lines={lineByKey} />
-        )}
+      {review && reviewable && (
+        <SwitchReview key={JSON.stringify([target, scopeVersion, reloadSeq, review.sourceId])}
+          diff={reviewable} review={review} version={scopeVersion} lines={lineByKey} />
+      )}
       {(automaticFailed || (target && review && history.status === 'error')) && (
         <div role="alert" className="border-l-4 border-[#da1e28] p-3 text-sm">
           <p>{translate(locale, automaticFailed ? 'mbomSwitch.automaticFailed' : 'mbomSwitch.historyFailed')}</p>
@@ -395,13 +390,7 @@ function SwitchReview({ diff, review, version, lines }: {
   const [accepted, setAccepted] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const loses = (entry: MbomSourceDiffEntry) =>
-    entry.kinds.includes('REMOVED') || entry.kinds.includes('REVISION_CHANGED');
-  const lost = diff.entries.reduce((count, entry) => count + (loses(entry) ? entry.lineKeys.length : 0), 0);
-  // A removed key and a new occurrence of the same part do not prove continuity.
-  const removedParts = new Set(diff.entries.flatMap((entry) =>
-    loses(entry) && entry.before && entry.lineKeys.length ? [entry.before.childPartId] : []));
-  const ambiguous = diff.entries.some((entry) => entry.after && !entry.before && removedParts.has(entry.after.childPartId));
+  const { lostLinks, ambiguous } = switchImpact(diff.entries);
   const describe = (line: BomLineView | null) => line
     ? `${lineText(line)} · ${line.childPartRevisionId} · BOM ${line.childBomRevisionId ?? '—'}` : '—';
   const close = () => {
@@ -432,23 +421,23 @@ function SwitchReview({ diff, review, version, lines }: {
               <li key={entry.sourceLineKey} className="py-2">
                 <strong>{entry.sourceLineKey}</strong> · {translate(locale,
                   !entry.before ? 'mbomSwitch.added' : !entry.after ? 'mbomSwitch.removed'
-                    : loses(entry) ? 'mbomSwitch.replaced' : 'mbomSwitch.changed')} · {describe(entry.before)} → {describe(entry.after)}
+                    : dropsLinks(entry) ? 'mbomSwitch.replaced' : 'mbomSwitch.changed')} · {describe(entry.before)} → {describe(entry.after)}
                 <p>{!entry.lineKeys.length ? translate(locale, 'mbomSwitch.unlinked')
-                  : translate(locale, loses(entry) ? 'mbomSwitch.drop' : 'mbomSwitch.keep')}</p>
+                  : translate(locale, dropsLinks(entry) ? 'mbomSwitch.drop' : 'mbomSwitch.keep')}</p>
                 {entry.lineKeys.map((key) => <p key={key}>MBOM {key} · {describe(lines.get(key) ?? null)}</p>)}
               </li>
             ))}
           </ul>
-          {lost > 0 && (
+          {lostLinks > 0 && (
             <label className="flex gap-2 items-center">
               <input type="checkbox" data-testid="mbom-switch-ack" checked={accepted}
                 onChange={(event) => setAccepted(event.target.checked)} />
-              {translate(locale, 'mbomSwitch.ack', { count: lost })}
+              {translate(locale, 'mbomSwitch.ack', { count: lostLinks })}
             </label>
           )}
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="tertiary" onClick={close}>{translate(locale, 'mbomSwitch.cancel')}</Button>
-            <Button type="button" size="sm" data-testid="mbom-switch-confirm" disabled={lost > 0 && !accepted}
+            <Button type="button" size="sm" data-testid="mbom-switch-confirm" disabled={lostLinks > 0 && !accepted}
               onClick={() => {
                 close();
                 void review.submit({

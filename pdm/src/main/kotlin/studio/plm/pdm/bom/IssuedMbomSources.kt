@@ -86,6 +86,9 @@ class IssuedMbomSources(
         return resolve(scopeId, rows.filter { masters[it.bomId]?.rootPartId == it.rootPartId }.associate { it.id to it.rootPartId })
     }
 
+    internal fun sourceView(scopeId: String, revisionId: String): MbomSourceView? =
+        sourceViews(scopeId, listOf(revisionId))[revisionId]
+
     fun releasedDesign(scopeId: String, bomId: String, revisionId: String): MbomSourceView? =
         lookup.released(scopeId, BomUsage.EBOM, listOf(revisionId))
             .singleOrNull { it.bomId == bomId && it.revisionId == revisionId }

@@ -211,6 +211,36 @@ class MbomService(
             throw PlmException.invalidInput(ViolationCode.COMPONENT_MISMATCH, "bomId", "MBOM만 원본을 바꿀 수 있습니다.")
         }
         if (sources.findById(base.id).orElse(null)?.ebomRevisionId != source.id) throw PlmException.staleVersion()
+        requireSwitchableDesigns(scopeId, bom, base, source, target)
+        val plan = planSourceSwitch(
+            base.id, source.id, target.id, maps.findLinks(base.id),
+            lines.findAllByBomRevisionIdIn(setOf(source.id, target.id)),
+        )
+        val created = service.createLockedRevision(
+            scopeId, bom, actor, BomRevisionCreate(RevisionChange.NEW_REVISION, base.rootPartRevisionId),
+            prepareMbom = { _ -> { id ->
+                sources.saveAndFlush(PdmMbomSource(id, target.id))
+                maps.saveAllAndFlush(plan.kept.map {
+                    PdmMbomLineMap(PdmMbomLineMapId(id, it.lineKey, it.sourceLineKey), target.id)
+                })
+            } },
+            switch = plan,
+            acknowledgeLostLinks = input.acknowledgeLostLinks,
+        )
+        return created.copy(result = withSource(scopeId, created.result))
+    }
+
+    /**
+     * Validate the engineering side of an explicit switch for a caller that holds the scope lock and has matched the stored pin.
+     * Check order decides which error is reported. A scoped design that is unapproved or has another root is 400. Missing or wrongly owned records are 404.
+     */
+    private fun requireSwitchableDesigns(
+        scopeId: String,
+        bom: PdmBomView,
+        base: PdmBomRevision,
+        source: PdmBomRevision,
+        target: PdmBomRevision,
+    ) {
         val ebom = boms.findByIdAndScopeId(source.bomId, scopeId) ?: throw PlmException.notFound("원본을 찾을 수 없습니다.")
         if (ebom.usage != BomUsage.EBOM || target.bomId != ebom.id || ebom.rootPartId != bom.rootPartId ||
             listOf(source, target, base).any { it.rootPartId != bom.rootPartId }
@@ -232,22 +262,6 @@ class MbomService(
         val root = parts.findByIdAndScopeId(ebom.rootPartId, scopeId) ?: throw PlmException.notFound("루트 품목을 찾을 수 없습니다.")
         requireReleasedSwitchRoot(root.id, source.rootPartRevisionId, "sourceEbomRevisionId")
         requireReleasedSwitchRoot(root.id, target.rootPartRevisionId, "targetEbomRevisionId")
-        val plan = planSourceSwitch(
-            base.id, source.id, target.id, maps.findLinks(base.id),
-            lines.findAllByBomRevisionIdIn(setOf(source.id, target.id)),
-        )
-        val created = service.createLockedRevision(
-            scopeId, bom, actor, BomRevisionCreate(RevisionChange.NEW_REVISION, base.rootPartRevisionId),
-            prepareMbom = { _ -> { id ->
-                sources.saveAndFlush(PdmMbomSource(id, target.id))
-                maps.saveAllAndFlush(plan.kept.map {
-                    PdmMbomLineMap(PdmMbomLineMapId(id, it.lineKey, it.sourceLineKey), target.id)
-                })
-            } },
-            switch = plan,
-            acknowledgeLostLinks = input.acknowledgeLostLinks,
-        )
-        return created.copy(result = withSource(scopeId, created.result))
     }
 
     private fun requireReleasedSwitchRoot(partId: String, revisionId: String, field: String) {
@@ -261,7 +275,7 @@ class MbomService(
     }
 
     private fun requireSource(scopeId: String, revisionId: String): MbomSourceView =
-        issuedSources.sourceViews(scopeId, listOf(revisionId))[revisionId]
+        issuedSources.sourceView(scopeId, revisionId)
             ?: throw PlmException.notFound("MBOM의 원본을 찾을 수 없습니다.")
 
     private fun copySource(fromRevisionId: String, toRevisionId: String, ebomRevisionId: String) {
@@ -356,7 +370,7 @@ class MbomService(
 
     private fun withSource(scopeId: String, detail: BomDetail): BomDetail {
         val revisionId = detail.revision.revisionId
-        val source = issuedSources.sourceViews(scopeId, listOf(revisionId))[revisionId] ?: return detail
+        val source = issuedSources.sourceView(scopeId, revisionId) ?: return detail
         val sourceLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(source.ebomRevisionId)
         val mbomLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(revisionId)
         val bySource = sourceLines.withIndex().associate { (index, line) -> line.lineKey to index }

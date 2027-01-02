@@ -68,6 +68,7 @@ import {
   type BomSaveInput,
 } from './bomDraft';
 import { readStoredLocale, translate, useCurrentLocale } from '../../../i18n/I18nContext';
+import { isReadDenied } from './bomReadAccess';
 import { mergeEbom } from './mergeEbom';
 import { BomDiffPanel } from './BomDiffPanel';
 import { BomPartPickerModal } from './BomPartPickerModal';
@@ -104,8 +105,7 @@ export interface BomContainerProps {
   onOpenPart: (partId: string, partRevisionId: string) => void;
 }
 
-const isReadDenied = (error: unknown) =>
-  error instanceof ApiError && (error.status === 401 || error.status === 403);
+const lacksSource = (detail: BomDetail) => detail.usage === 'MBOM' && (!detail.source || !detail.lineMappings);
 
 export const BomContainer: React.FC<BomContainerProps> = ({
   scoped,
@@ -160,8 +160,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       const importSequence = readImports().sequence;
       loadStartedAtRef.current = importSequence;
       const detailRes = await pdmApi.getBom(scoped.id, bomId, revisionId, ctx);
-      const missing = detailRes.item.usage === 'MBOM' && (!detailRes.item.source || !detailRes.item.lineMappings);
-      if (missing && !ctx.signal?.aborted) setMissingSource(visit);
+      if (lacksSource(detailRes.item) && !ctx.signal?.aborted) setMissingSource(visit);
       // Promise.all reports the first failure immediately. A later denial from
       // either sibling still invalidates this read until a retry cancels it.
       const observeFailure = (error: unknown): never => {
@@ -282,7 +281,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     dirty: !!unresolved || !!followUp || raw.dirty,
     remote: unresolved ? (dataQuery.status === 'ready' ? snapshot : null) : raw.remote,
   };
-  const unavailable = detail?.usage === 'MBOM' && (missingSource === visit || !detail.source || !detail.lineMappings || !draft.value?.mappings);
+  const unavailable = detail?.usage === 'MBOM' && (missingSource === visit || lacksSource(detail) || !draft.value?.mappings);
   const protectedDraft = unavailable && accessPermission.mode === 'edit';
   const permission: BomPermission = protectedDraft ? { mode: 'readonly', reason: 'SOURCE_UNAVAILABLE' } : accessPermission;
 
@@ -433,11 +432,13 @@ export const BomContainer: React.FC<BomContainerProps> = ({
     !!scoped.id && detail?.id === bomId;
   const readonlyDraft = permission.mode === 'readonly' && !!detail &&
     (permissions.isMember || adminReader) && permission.reason !== 'NOT_LATEST' && draft.dirty;
+  /** 저장할 수 없어 복사하거나 버리기만 하는 초안. */
+  const copyOnlyDraft = pastDraft || readonlyDraft || (protectedDraft && draft.dirty);
   // 편집 중 열린 이동 확인은 읽기 전용 전환 시 자동 이동 없이 닫는다.
   // 이후의 이탈은 복사 가능한 초안에 대해 새로 확인한다.
   useUnsavedGuard(!readDenied && permission.mode === 'edit' && draft.dirty,
     discardDraft, permission.mode === 'edit' && !save.error && !followUp);
-  useUnsavedGuard(!readDenied && (pastDraft || readonlyDraft || (protectedDraft && draft.dirty)), discardDraft, false);
+  useUnsavedGuard(!readDenied && copyOnlyDraft, discardDraft, false);
 
   const stale = isStaleVersion(save.error);
   useEffect(() => {
@@ -815,6 +816,23 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const revisionCreateDisabledReason =
     draft.dirty || conflict || save.pending ? '저장하지 않은 초안을 먼저 저장하거나 충돌을 해결하세요.' : undefined;
 
+  // The pinned source must come from the newest known scope version before a switch can be reviewed.
+  const canReviewSwitch = canRevise && !revisionCreateDisabledReason && !revisionModal && !revisionMutation.pending &&
+    dataQuery.status === 'ready' && !stale && !unverified && !!data &&
+    Math.max(scoped.scopeVersion, listedOwner?.version ?? 0) <= data.detailScopeVersion;
+  const submitSourceSwitch = async (input: MbomSourceRevisionCreate, version: number) => {
+    // Focus once before the trigger unmounts. Never move focus on a late response.
+    switchStatus.current?.focus();
+    const outcome = await switchMutation.run(input, version);
+    if (outcome.kind === 'applied') {
+      setSwitched({ id: outcome.result.result.revision.revisionId, epoch: sessionEpoch });
+      if (!hasUnsaved()) onSelectRevision(null);
+      onLateScopeChange();
+    } else if (outcome.kind === 'failed') {
+      onLateScopeChange();
+    }
+  };
+
   // 파일은 저장된 서버 개정으로 만든다. 화면과 다를 수 있는 상태에서는 받지 않는다.
   const exportDisabledReason = treeLimit
     ? `전체 구조를 볼 수 없어 내보낼 수 없습니다(제한 ${treeLimit.maxDepth}단).`
@@ -1012,7 +1030,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
             : '원본 EBOM 또는 대응 정보를 확인할 수 없어 이 MBOM을 저장할 수 없습니다. 변경 내용을 복사한 뒤 다시 조회하세요.'}
         </p>
       )}
-      {(overtaken || pastDraft || readonlyDraft || blocked || failedRead || unresolved || (protectedDraft && draft.dirty)) && draft.value && (
+      {(overtaken || copyOnlyDraft || blocked || failedRead || unresolved) && draft.value && (
         <section
           ref={overtakenRef}
           tabIndex={-1}
@@ -1127,24 +1145,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
           lines={detail.lines}
           pending={switchMutation.pending}
           onReadDenied={onReadDenied}
-          review={canRevise && !revisionCreateDisabledReason && !revisionModal && !revisionMutation.pending &&
-            dataQuery.status === 'ready' && !stale && !unverified && detail.source &&
-            Math.max(scoped.scopeVersion, listedOwner?.version ?? 0) <= data.detailScopeVersion ? {
-              sourceId: detail.source.ebomRevisionId,
-              rootId: detail.rootPartRevisionId,
-              submit: async (input, version) => {
-                // Focus once before the trigger unmounts. Never move focus on a late response.
-                switchStatus.current?.focus();
-                const outcome = await switchMutation.run(input, version);
-                if (outcome.kind === 'applied') {
-                  setSwitched({ id: outcome.result.result.revision.revisionId, epoch: sessionEpoch });
-                  if (!hasUnsaved()) onSelectRevision(null);
-                  onLateScopeChange();
-                } else if (outcome.kind === 'failed') {
-                  onLateScopeChange();
-                }
-              },
-            } : undefined}
+          review={canReviewSwitch ? {
+            sourceId: detail.source.ebomRevisionId,
+            rootId: detail.rootPartRevisionId,
+            submit: submitSourceSwitch,
+          } : undefined}
         />
       )}
 

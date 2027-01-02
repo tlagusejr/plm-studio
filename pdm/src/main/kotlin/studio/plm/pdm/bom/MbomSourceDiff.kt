@@ -53,7 +53,7 @@ class MbomSourceDiffService(
         val mbom = EntityIds.findCanonical(bomId) { boms.findByIdAndScopeId(it, scopeId) }
             ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
         val row = requireMbomRow(mbom.id, mbomRevisionId)
-        val source = issuedSources.sourceViews(scopeId, listOf(row.id))[row.id] ?: throw sourceNotFound()
+        val source = issuedSources.sourceView(scopeId, row.id) ?: throw sourceNotFound()
         val ebomId = source.ebomBomId
         val latest = revisions.findLatestReleased(ModuleCodes.PDM, PdmRefs.BOM, listOf(ebomId))[ebomId] ?: throw sourceNotFound()
         val selected = targetRevisionId ?: latest.id

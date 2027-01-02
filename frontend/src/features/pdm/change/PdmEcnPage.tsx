@@ -11,33 +11,21 @@ import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
 import { ecoUrl } from '../common/pdmLinks';
-import { usePdmScope } from '../common/usePdmScope';
+import { usePdmScope, type PdmScopeState } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
-import { ApiError } from '../../../api/client';
-import { EcnDenial, useEcnReadAccess } from './ecnReadAccess';
+import { EcnDenial, useEcnPageDenial, useEcnReadAccess } from './ecnReadAccess';
 import { EcnSourcePanel } from './EcnSourcePanel';
 import { EcnImpactEvidence } from './EcoImpactEvidence';
 
 const ECN_SELECTION_KEYS = ['ecn'] as const;
 
-export const PdmEcnPage: React.FC = () => {
-  const scopeState = usePdmScope();
-  useResetSelectionOnUserSwitch(ECN_SELECTION_KEYS);
+/**
+ * Bind scope-less links before starting any detail reads. Drop a displaced scope's selection.
+ * Returns true while the address still has to be replaced, so no workspace may mount.
+ */
+function useEcnScopeBinding({ scopeId, query }: PdmScopeState): boolean {
   const { currentLogin, sessionEpoch } = useSession();
   const [params, setParams] = useSearchParams();
-  const { scope, scopeId, query, reloadScopes } = scopeState;
-  const key = JSON.stringify([currentLogin, sessionEpoch, scopeId]);
-  const [denied, setDenied] = React.useState<{ key: string; error: ApiError; retryFrom?: PdmScope } | null>(null);
-  const blocked = denied?.key === key && (!denied.retryFrom || denied.retryFrom === scope);
-  const recheck = blocked && !denied.retryFrom;
-  React.useEffect(() => {
-    if (recheck) void reloadScopes();
-  }, [recheck, reloadScopes]);
-  React.useEffect(() => {
-    if (denied && !blocked) setDenied(null);
-  }, [denied, blocked]);
-
-  // Bind scope-less links before starting any detail reads. Drop a displaced scope's selection.
   const requested = params.get('scope');
   const { key: locationKey } = useLocation();
   const navigation = JSON.stringify([currentLogin, sessionEpoch, locationKey]);
@@ -52,31 +40,29 @@ export const PdmEcnPage: React.FC = () => {
     if (requested || !scopeId || binding.current.scopeId !== scopeId) next.delete('ecn');
     setParams(next, { replace: true });
   }, [bindSelection, navigation, params, query.status, requested, scopeId, setParams]);
+  return bindSelection;
+}
 
-  React.useLayoutEffect(() => {
-    const error = query.error;
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      setDenied({ key, error, retryFrom: scope ?? undefined });
-    }
-  }, [query.error, scope, key]);
+export const PdmEcnPage: React.FC = () => {
+  const scopeState = usePdmScope();
+  useResetSelectionOnUserSwitch(ECN_SELECTION_KEYS);
+  const { currentLogin, sessionEpoch } = useSession();
+  const { scope, scopeId, query } = scopeState;
+  const key = JSON.stringify([currentLogin, sessionEpoch, scopeId]);
+  const denial = useEcnPageDenial(key, scopeState);
+  const bindingSelection = useEcnScopeBinding(scopeState);
 
   return (
     <div className="space-y-6" data-testid="pdm-ecn-page">
       <PdmScopeHeader
-        scopeState={blocked ? {
-          ...scopeState,
-          reloadScopes: () => {
-            if (scope) setDenied({ ...denied, retryFrom: scope });
-            return reloadScopes();
-          },
-        } : scopeState}
+        scopeState={{ ...scopeState, reloadScopes: denial.reloadScopes }}
         title="ECN (엔지니어링 변경 통지)"
         description="ECO 최종 승인 때 한 건만 생성되는 발행 기록입니다. ECN은 읽기 전용이며 생성 후 바뀌지 않습니다."
       />
-      {bindSelection ? null : blocked ? (
-        <ErrorBanner error={denied.error} />
+      {bindingSelection ? null : denial.error ? (
+        <ErrorBanner error={denial.error} />
       ) : scope ? (
-        <EcnDenial.Provider key={key} value={(error) => setDenied({ key, error })}>
+        <EcnDenial.Provider key={key} value={denial.deny}>
           <EcnWorkspace scope={scope} scopeReady={query.status === 'ready'} />
         </EcnDenial.Provider>
       ) : (
