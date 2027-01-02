@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { apiErrorResponse, jsonResponse } from './httpMocks';
-import { FakeBackend, makeApproval, makeProjectState, renderApp, settle } from './lateWriteHarness';
+import { FakeBackend, holdEnter, makeApproval, makeProjectState, renderApp, settle } from './lateWriteHarness';
 
 /** 읽지 못한 것을 없는 것으로 말하지 않고, 오류를 닫은 뒤에도 다시 읽을 수 있다. */
 
@@ -63,6 +63,19 @@ describe.each(LISTS)('$name', ({ at, read, root, row, failed, none, clear }) => 
     expect(screen.queryByText(failed)).not.toBeInTheDocument();
     expect(within(area()).queryByRole('alert')).not.toBeInTheDocument();
     expect(within(area()).getByRole('button', { name: '새로고침' })).toHaveFocus();
+  });
+
+  it('다시 시도한 Enter를 계속 눌러도 초점이 옮겨 간 새로고침을 실행하지 않는다', async () => {
+    await failFirst();
+    retryIn(area()).focus();
+    await user.keyboard('{Enter}');
+    await settle();
+    const refresh = within(area()).getByRole('button', { name: '새로고침' });
+    expect(refresh).toHaveFocus();
+    const reads = backend.calls.length;
+    await holdEnter();
+    expect(backend.calls).toHaveLength(reads);
+    expect(refresh).toHaveFocus();
   });
 
   it('읽어 보니 없을 때만 없다고 말한다', async () => {

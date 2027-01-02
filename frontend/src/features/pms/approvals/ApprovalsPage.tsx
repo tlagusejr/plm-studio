@@ -14,6 +14,7 @@ import { violationToUrl } from '../../../api/violations';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
+import { ignoreHeldEnter } from '../common/heldEnter';
 import { LoadFailed } from '../common/readNotices';
 import { ApprovalImpactNotice, EcoImpactEvidenceSection, useApprovalImpactEvidence } from '../../pdm/change/EcoImpactEvidence';
 import { ApprovalMbomWarnings } from '../../pdm/change/MbomWarnings';
@@ -558,6 +559,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         <Button
           variant="tertiary"
           size="sm"
+          onKeyDown={ignoreHeldEnter}
           onClick={() => {
             void loadList();
             if (selectedId && (failure || !selectedListItem)) void loadDetail(selectedId);

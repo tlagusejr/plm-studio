@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
@@ -133,6 +133,15 @@ export async function settle(): Promise<void> {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 40));
   });
+}
+
+/** Enter를 누르고 있을 때의 되풀이. 막지 않은 버튼은 브라우저가 누를 때마다 실행한다. */
+export async function holdEnter(times = 3): Promise<void> {
+  for (let i = 0; i < times; i += 1) {
+    const focused = document.activeElement as HTMLElement;
+    if (fireEvent.keyDown(focused, { key: 'Enter', repeat: true }) && focused instanceof HTMLButtonElement) fireEvent.click(focused);
+    await settle();
+  }
 }
 
 /** 새 개정 창의 크기와 해시를 채운다. 화면은 이 값을 미리 넣어 두지 않는다. */

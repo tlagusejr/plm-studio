@@ -11,6 +11,7 @@ import type { Deliverable, Gate, Member, Project, Revision } from '../../../api/
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { ignoreHeldEnter } from '../common/heldEnter';
 import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useApproverSelection } from '../common/useApproverSelection';
 import { useProjectQuery } from '../common/useProjectQuery';
@@ -382,7 +383,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
         </div>
 
         <div ref={refreshRef} className="flex items-center gap-2">
-          <Button variant="tertiary" size="sm" onClick={() => void loadDeliverables()}>
+          <Button variant="tertiary" size="sm" onKeyDown={ignoreHeldEnter} onClick={() => void loadDeliverables()}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
           </Button>

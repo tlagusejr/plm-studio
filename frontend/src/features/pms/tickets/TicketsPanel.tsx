@@ -21,6 +21,7 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
+import { ignoreHeldEnter } from '../common/heldEnter';
 import { LoadFailed, SavedUnreadNotice } from '../common/readNotices';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
@@ -63,11 +64,6 @@ function severityTone(sev: TicketSeverity): BadgeTone {
       return 'neutral';
   }
 }
-
-/** Enter를 누르고 있어 되풀이되는 누름. 저장이 끝나 초점이 돌아온 버튼을 다시 누르지 않게 한다. */
-const ignoreHeldEnter = (e: React.KeyboardEvent) => {
-  if (e.key === 'Enter' && e.repeat) e.preventDefault();
-};
 
 export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   project,
@@ -413,7 +409,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         </div>
 
         <div ref={refreshRef} className="flex items-center gap-2">
-          <Button variant="tertiary" size="sm" onClick={() => void loadTickets()}>
+          <Button variant="tertiary" size="sm" onKeyDown={ignoreHeldEnter} onClick={() => void loadTickets()}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
           </Button>

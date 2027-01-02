@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { FakeBackend, makeProjectState, renderApp, settle } from './lateWriteHarness';
+import { FakeBackend, holdEnter, makeProjectState, renderApp, settle } from './lateWriteHarness';
 
 let user: UserEvent;
 let backend: FakeBackend;
@@ -100,6 +100,26 @@ describe.each(['/projects/pa?tab=tickets', '/tickets?projectId=pa'])('목록의 
       expect(fireEvent.keyDown(get(id), { key: 'Enter', repeat: true })).toBe(false);
     }
   });
+});
+
+it.each(['/projects/pa?tab=tickets', '/tickets?projectId=pa&status=OPEN'])('해결한 행이 목록에서 빠진 뒤 Enter를 계속 눌러도 목록을 더 읽지 않는다 (%s)', async (path) => {
+  await open(path);
+  const held = backend.hold('PATCH', PATCH1);
+  await user.click(get('resolve-ticket-btn-pa-k1'));
+  backend.projects.pa.tickets = backend.projects.pa.tickets.slice(1);
+  await held.succeed();
+  await settle();
+  const refresh = within(get('tickets-panel')).getByRole('button', { name: '새로고침' });
+  expect(refresh).toHaveFocus();
+  const calls = backend.calls.length;
+  await holdEnter();
+  expect(backend.calls).toHaveLength(calls);
+  expect(backend.writes()).toHaveLength(1);
+  expect(refresh).toHaveFocus();
+  // 새로 누르면 읽는다.
+  await user.keyboard('{Enter}');
+  await settle();
+  expect(backend.calls.length).toBeGreaterThan(calls);
 });
 
 describe('통과한 게이트에 연결된 티켓', () => {
