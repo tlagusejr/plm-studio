@@ -32,14 +32,37 @@ const TABS = [
   },
 ];
 
+async function openTab(t: (typeof TABS)[number]) {
+  user = userEvent.setup();
+  backend = new FakeBackend(makeProjectState('pa', 'A', 5)).install();
+  renderApp(t.path);
+  await screen.findByTestId(t.row);
+  await settle();
+}
+
+it.each(TABS)('$name: 저장한 뒤 목록이 늦는 사이 새로 연 등록 폼도 저장된다', async (t) => {
+  await openTab(t);
+  await click(t.create);
+  await user.type(screen.getByTestId(t.title), '첫째');
+  const list = backend.hold('GET', t.list);
+  await click(t.save);
+  await settle();
+  expect(list.arrived()).toBe(true);
+  expect(screen.queryByTestId(t.modal)).not.toBeInTheDocument();
+
+  await click(t.create);
+  await list.succeed();
+  await settle();
+  await user.type(screen.getByTestId(t.title), '둘째');
+  await click(t.save);
+  await settle();
+  expect(screen.queryByTestId(t.modal)).not.toBeInTheDocument();
+  expect(backend.writes().map((w) => w.ifMatch)).toEqual(['"5"', '"6"']);
+  expect(backend.projects.pa[t.key].map((item) => item.title)).toEqual(expect.arrayContaining(['첫째', '둘째']));
+});
+
 describe.each(TABS)('$name 저장 뒤 목록 조회 실패', (t) => {
-  beforeEach(async () => {
-    user = userEvent.setup();
-    backend = new FakeBackend(makeProjectState('pa', 'A', 5)).install();
-    renderApp(t.path);
-    await screen.findByTestId(t.row);
-    await settle();
-  });
+  beforeEach(() => openTab(t));
 
   const setTitle = async (value: string) => {
     await user.clear(screen.getByTestId(t.title));

@@ -213,7 +213,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   const openCreateSlot = () => {
     setEditingSlot(null);
-    setSlotBaseVersion(rowsVersion);
+    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없다. 방금 저장한 목록을 읽는 동안에는 저장으로 안 버전을 써, 내 저장과 충돌하지 않게 한다.
+    setSlotBaseVersion(loading ? listVersion : rowsVersion);
     setSlotGateId((gateFilter !== 'ALL' && openGates.some((g) => g.id === gateFilter) ? gateFilter : openGates[0]?.id) ?? '');
     setSlotTitle('');
     setSlotOwnerId(selectable(owners)[0]?.userId ?? currentUser?.id ?? '');

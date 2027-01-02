@@ -222,7 +222,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const openCreateModal = () => {
     setEditing(null);
-    setModalBaseVersion(rowsVersion);
+    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없다. 방금 저장한 목록을 읽는 동안에는 저장으로 안 버전을 써, 내 저장과 충돌하지 않게 한다.
+    setModalBaseVersion(loading ? ticketsVersion : rowsVersion);
     setKind('ISSUE');
     setTitle('');
     setDescription('');
