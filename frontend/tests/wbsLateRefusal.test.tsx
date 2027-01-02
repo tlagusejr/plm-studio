@@ -558,6 +558,23 @@ describe('다른 창이 열린 사이에 의존선의 추가나 삭제가 거절
     expect(conflicts()).toEqual([pageConflict()]);
   });
 
+  it('의존선을 삭제한 다음의 작업 삭제가 거절되면 의존선 삭제의 실패로 알리지 않는다', async () => {
+    const t = await open();
+    await t.click(UNLINK);
+    expect(t.edges()).toEqual([]);
+    const release = t.holdAnswer(503);
+    await t.click('wbs-delete-pa-t3');
+    await t.click('confirm-delete-task-btn');
+    await t.click('wbs-edit-pa-t1');
+    await release();
+    await CLOSINGS.Escape(t);
+    await settle();
+    expect(t.answers).toEqual(['OK', '503 TEST_REFUSAL']);
+    expect(notice()).toBeNull();
+    expect(screen.queryByText(/의존선을 삭제하지 못했습니다/)).toBeNull();
+    expect(within(get('wbs-tab')).getByText('늦은 실패')).toBeInTheDocument();
+  });
+
   it('추가한 창이 그대로 열려 있으면 그 창에서 알린다', async () => {
     const t = await open();
     await t.click('open-add-dependency-btn');
