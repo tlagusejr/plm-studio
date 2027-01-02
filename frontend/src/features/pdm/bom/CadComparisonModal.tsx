@@ -20,7 +20,9 @@ import { authMessageLang, translate, useCurrentLocale, type Locale, type Message
 import { lifecycleTone } from '../common/PdmRevisionBadge';
 import { formatFileSize, formatPdmRevisionLabel, isStaleVersion } from '../common/pdmHelpers';
 import { isReadDenied } from './bomReadAccess';
-import { CadPartsListError, mapCadPartsList, parseCadPartsList, type CadColumnMapping } from './cadPartsList';
+import {
+  CadPartsListError, findAmbiguousQuantity, mapCadPartsList, parseCadPartsList, type CadColumnMapping, type CadPeriodMeaning,
+} from './cadPartsList';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const FILE_TYPES = ['.csv', '.tsv', '.txt'];
@@ -28,10 +30,11 @@ const FILE_TYPES = ['.csv', '.tsv', '.txt'];
 const PREVIEW_ROWS = 8;
 const PREVIEW_COLUMNS = 10;
 const MAX_VIOLATIONS = 20;
+const PERIODS = ['DECIMAL', 'THOUSANDS'] as const;
 const COLUMN_ROLES = ['partNumber', 'quantity', 'unit'] as const;
 
 type ParsedList = ReturnType<typeof parseCadPartsList>;
-type ListProblemCode = 'EMPTY' | 'MALFORMED' | 'LIMIT' | 'MAPPING' | 'PART_NUMBER' | 'QUANTITY' | 'UNIT';
+type ListProblemCode = 'EMPTY' | 'MALFORMED' | 'LIMIT' | 'MAPPING' | 'PART_NUMBER' | 'QUANTITY' | 'PERIOD' | 'UNIT';
 type ProblemCode = ListProblemCode | 'TYPE' | 'SIZE' | 'ENCODING' | 'READ';
 
 interface Problem {
@@ -133,6 +136,8 @@ const CadComparisonDialog: React.FC<CadComparisonModalProps> = ({
   const [reading, setReading] = useState(false);
   const [parsed, setParsed] = useState<ParsedList | null>(null);
   const [mapping, setMapping] = useState<CadColumnMapping | null>(null);
+  /** 이 파일에서 마침표의 뜻. 천 단위일 수도 있는 수량이 있을 때만 묻고 저장하지 않는다. */
+  const [period, setPeriod] = useState<CadPeriodMeaning | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [request, setRequest] = useState<{ version: number; rows: CadComparisonRow[] } | null>(null);
   /** 비교를 누를 때마다 오른다. 요청의 대상 키에 넣어 이전 파일·열의 늦은 응답을 버린다. */
@@ -206,6 +211,7 @@ const CadComparisonDialog: React.FC<CadComparisonModalProps> = ({
     setReading(false);
     setParsed(null);
     setMapping(null);
+    setPeriod(null);
     setProblem(null);
     setRequest(null);
     setRefreshWanted(false);
@@ -226,6 +232,7 @@ const CadComparisonDialog: React.FC<CadComparisonModalProps> = ({
     setReading(false);
     setParsed(null);
     setMapping(null);
+    setPeriod(null);
     setRequest(null);
     setProblem(null);
     const name = next.name.toLowerCase();
@@ -268,7 +275,15 @@ const CadComparisonDialog: React.FC<CadComparisonModalProps> = ({
     setRequest(null);
   };
 
-  const canCompare = !!parsed && !!mapping && mapping.partNumber >= 0 && mapping.quantity >= 0;
+  const choosePeriod = (next: CadPeriodMeaning) => {
+    setPeriod(next);
+    setProblem(null);
+    setRequest(null);
+  };
+
+  const mapped = !!parsed && !!mapping && mapping.partNumber >= 0 && mapping.quantity >= 0;
+  const ambiguous = useMemo(() => (parsed && mapping ? findAmbiguousQuantity(parsed, mapping) : null), [parsed, mapping]);
+  const canCompare = mapped && (!ambiguous || period !== null);
   const blocked = comparing || refreshing || stale || bomStatus !== 'ready';
   const compare = () => {
     if (!parsed || !mapping || !canCompare || blocked) return;
@@ -277,7 +292,7 @@ const CadComparisonDialog: React.FC<CadComparisonModalProps> = ({
     setProblem(null);
     try {
       // 계약의 네 값만 보낸다. 파일 이름과 나머지 열은 보내지 않는다.
-      const rows = mapCadPartsList(parsed, mapping).map(({ rowNumber, partNumber, quantity, unit }) => ({
+      const rows = mapCadPartsList(parsed, mapping, period ?? undefined).map(({ rowNumber, partNumber, quantity, unit }) => ({
         rowNumber,
         partNumber,
         quantity,
@@ -296,7 +311,9 @@ const CadComparisonDialog: React.FC<CadComparisonModalProps> = ({
     : refreshQuery.error instanceof ApiError && refreshQuery.error.status === 404
       ? 'cadCompare.fail.notFound'
       : 'cadCompare.refreshFailed';
-  const problemText = problem && t(`cadCompare.bad.${problem.code}`);
+  const problemText = problem && t(
+    problem.code === 'QUANTITY' && ambiguous && period === 'THOUSANDS' ? 'cadCompare.bad.QUANTITY_THOUSANDS' : `cadCompare.bad.${problem.code}`,
+  );
 
   return (
     <Modal
@@ -410,18 +427,42 @@ const CadComparisonDialog: React.FC<CadComparisonModalProps> = ({
                 ).join(' · ')}
               </p>
               <FilePreview parsed={parsed} mapping={mapping} locale={locale} />
+              {ambiguous && (
+                <fieldset data-testid="cad-compare-period" className="border-l-4 border-carbon-warning bg-carbon-surface-1 p-3 text-sm">
+                  <legend className="sr-only">{t('cadCompare.bad.PERIOD')}</legend>
+                  <p role="status" id="cad-compare-period-note">
+                    {t('cadCompare.periodRow', { row: ambiguous.rowNumber, quantity: ambiguous.quantity })} {t('cadCompare.bad.PERIOD')}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+                    {PERIODS.map((meaning) => (
+                      <label key={meaning} className="inline-flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="cad-compare-period"
+                          checked={period === meaning}
+                          onChange={() => choosePeriod(meaning)}
+                        />
+                        {t(`cadCompare.period.${meaning}`, {
+                          quantity: ambiguous.quantity,
+                          value: meaning === 'DECIMAL' ? ambiguous.quantity.replace(/\.?0+$/, '') : ambiguous.quantity.replace('.', ''),
+                        })}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
               <div className="flex flex-wrap items-center gap-3">
                 <Button
                   size="md"
                   data-testid="cad-compare-run"
                   disabled={!canCompare || blocked}
-                  aria-describedby={!canCompare ? 'cad-compare-map-first' : stale ? 'cad-compare-stale-note' : undefined}
+                  aria-describedby={!mapped ? 'cad-compare-map-first' : !canCompare ? 'cad-compare-period-note' : stale ? 'cad-compare-stale-note' : undefined}
                   onClick={compare}
                 >
                   <GitCompare className="w-4 h-4" aria-hidden="true" />
                   {t(result ? 'cadCompare.compareAgain' : 'cadCompare.compare')}
                 </Button>
-                {!canCompare && <p id="cad-compare-map-first" className="text-xs">{t('cadCompare.mapFirst')}</p>}
+                {!mapped && <p id="cad-compare-map-first" className="text-xs">{t('cadCompare.mapFirst')}</p>}
               </div>
             </section>
           )}
