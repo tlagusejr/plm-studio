@@ -442,10 +442,11 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   const refreshRemounted = useBomRevisionRefresh(scoped.id, onLateScopeChange);
   const locale = useCurrentLocale();
   const switchStatus = useRef<HTMLDivElement>(null);
-  const [switched, setSwitched] = useState<{ id: string; epoch: number } | null>(null);
-  // Clearing a pinned revision changes the query key. Keep only the live region across that read.
-  const awaitingSwitchedDraft = switched?.epoch === sessionEpoch && !revisionId && !detail && !readDenied &&
-    (dataQuery.status === 'loading' || dataQuery.status === 'error');
+  const [switched, setSwitched] = useState<{ id: string; epoch: number; version: number } | null>(null);
+  // The switch is stored, but no read has returned its version yet. Clearing a pinned revision leaves no detail,
+  // while the Latest view keeps the earlier revision on screen after a failed read. Report the new draft in both.
+  const awaitingSwitchedDraft = switched?.epoch === sessionEpoch && !revisionId && !readDenied &&
+    (!data || data.detailScopeVersion < switched.version);
   useEffect(() => {
     if (revisionId) setSwitched(null);
   }, [revisionId]);
@@ -922,7 +923,9 @@ export const BomContainer: React.FC<BomContainerProps> = ({
       version,
     );
     if (outcome.kind === 'applied') {
-      setSwitched({ id: outcome.result.result.revision.revisionId, epoch: sessionEpoch });
+      setSwitched({
+        id: outcome.result.result.revision.revisionId, epoch: sessionEpoch, version: outcome.result.scopeVersion,
+      });
       if (!hasUnsaved()) onSelectRevision(null);
       onLateScopeChange();
     } else if (outcome.kind === 'failed') {
