@@ -37,11 +37,16 @@ const created = makeBomDetail({
   ...released, revision: makeRevision({ revisionId: 'm-b1', revisionLabel: 'B', sequenceNo: 2 }),
   latestRevisionId: 'm-b1', source: E2,
 });
+/** 바꾼 뒤 우리가 읽기 전에 다른 사용자가 만든 다음 개정. */
+const later = makeBomDetail({
+  ...created, revision: makeRevision({ revisionId: 'm-c1', revisionLabel: 'C', sequenceNo: 3 }), latestRevisionId: 'm-c1',
+});
+const byRevision = (id: string | null) => [released, later].find((bom) => bom.revision.revisionId === id) ?? created;
 const other = makeBomDetail({ ...released, id: 'mbom-2', rootPartNumber: 'P-OTHER', rootPartName: 'Other assembly' });
 
 type Failure = '503' | 'mismatch' | '403';
 
-function setup() {
+function setup(query = '') {
   const server = {
     version: 10,
     mbom: released as BomDetail,
@@ -70,7 +75,7 @@ function setup() {
     if (req.pathname === `${BASE}/boms`) return items(req.params.get('usage') === 'EBOM' ? [] : [server.mbom, other]);
     if (req.pathname === MBOM) {
       const revision = req.params.get('revisionId');
-      if (revision) return item({ ...(revision === 'm-a1' ? released : created), latestRevisionId: server.mbom.latestRevisionId });
+      if (revision) return item({ ...byRevision(revision), latestRevisionId: server.mbom.latestRevisionId });
       latestReads.push(req);
       await server.gate;
       if (writes.length && server.failure === '503') return apiErrorResponse(503, 'SERVICE_UNAVAILABLE', 'Try later');
@@ -78,11 +83,11 @@ function setup() {
       return item(server.mbom);
     }
     if (req.pathname === `${MBOM}/tree`) {
-      const tree = bomTreeOf(req.params.get('revisionId') === 'm-a1' ? released : created);
+      const tree = bomTreeOf(byRevision(req.params.get('revisionId')));
       return item(writes.length && server.failure === 'mismatch' ? { ...tree, bomRevisionId: 'm-other' } : tree);
     }
     if (req.pathname === `${MBOM}/revisions`) {
-      return items(server.mbom === released ? [released.revision] : [created.revision, released.revision]);
+      return items([later, created, released].slice([later, created, released].indexOf(server.mbom)).map((bom) => bom.revision));
     }
     if (req.pathname === `${BASE}/boms/mbom-2`) return item(other);
     if (req.pathname === `${BASE}/boms/mbom-2/tree`) return item(bomTreeOf(other));
@@ -95,7 +100,7 @@ function setup() {
     if (req.pathname.endsWith('/source-diff')) {
       const revisionId = req.params.get('mbomRevisionId')!;
       return item({
-        bomId: req.pathname.split('/').at(-2)!, mbomRevisionId: revisionId, source: revisionId === 'm-b1' ? E2 : E1, target: E2,
+        bomId: req.pathname.split('/').at(-2)!, mbomRevisionId: revisionId, source: revisionId === 'm-a1' ? E1 : E2, target: E2,
         status: 'NO_CHANGE', entries: [], sourceRootPartRevisionId: 'rev-root-a1', targetRootPartRevisionId: 'rev-root-a1',
       } satisfies MbomSourceDiff);
     }
@@ -106,7 +111,7 @@ function setup() {
     const { switchUser } = useSession();
     return <button onClick={() => void switchUser('engineer')}>Switch account</button>;
   };
-  renderWithProviders(<><SwitchUser /><PdmBomPage /></>, { entries: ['/pdm/bom?scope=scope-1&bom=mbom-1'] });
+  renderWithProviders(<><SwitchUser /><PdmBomPage /></>, { entries: [`/pdm/bom?scope=scope-1&bom=mbom-1${query}`] });
   const user = userEvent.setup();
   return { server, writes, latestReads, user };
 }
@@ -204,6 +209,41 @@ describe.each(['503', 'mismatch'] as const)('Latest view: a stored switch follow
     expect(screen.queryByText(SUCCESS)).toBeNull();
     expect(writes).toHaveLength(1);
   });
+});
+
+describe.each(['503', 'mismatch'] as const)('a later revision read after a stored switch and a %s read', (failure) => {
+  it('ends the report in the Latest view instead of attributing the later revision to the switch', async () => {
+    const fixture = setup();
+    const { server, writes, user } = fixture;
+    await switchThenFail(fixture, failure);
+    expect(status()).toHaveTextContent(SUCCESS);
+    server.mbom = later;
+    server.version += 1;
+    server.failure = null;
+    await user.click(screen.getByTestId(retryId[failure]));
+    await waitFor(() => expect(screen.getByTestId('pdm-bom-revision-select')).toHaveTextContent('C.1'));
+    await waitFor(() => expect(screen.queryByTestId(errorId[failure])).toBeNull());
+    await waitFor(() => expect(status()).not.toHaveTextContent(SUCCESS));
+    expect(writes).toHaveLength(1);
+  });
+});
+
+it('reports the new draft from a pinned revision when detail and tree do not match, until a read succeeds', async () => {
+  const fixture = setup('&bomRev=m-a1');
+  const { server, writes, user } = fixture;
+  server.failure = 'mismatch';
+  await confirmSwitch(fixture);
+  const reload = await screen.findByTestId('bom-error-reload-btn');
+  expect(status()).toHaveTextContent(SUCCESS);
+  expect(screen.queryByTestId('mbom-switch-review')).toBeNull();
+  server.failure = null;
+  reload.focus();
+  await user.keyboard('{Enter}');
+  expect(status()).toHaveFocus();
+  expect(await screen.findByTestId('pdm-bom-new-iteration-btn')).toBeVisible();
+  expect(screen.queryByTestId('bom-error-reload-btn')).toBeNull();
+  expect(status()).toHaveTextContent(SUCCESS);
+  expect(writes).toHaveLength(1);
 });
 
 it('never reports a draft when the switch itself was refused and the next read fails', async () => {
