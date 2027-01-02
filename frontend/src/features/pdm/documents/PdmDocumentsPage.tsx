@@ -1349,7 +1349,7 @@ const DocumentDetailPanel: React.FC<{
                           )}
                         </div>
                       </div>
-                      <p lang="ko" className="text-[11px] text-carbon-ink-muted">
+                      <p lang="ko" className="whitespace-pre-line text-[11px] text-carbon-ink-muted">
                         {formatUtcDateTime(rev.createdAt)}
                         {rev.note ? ` · ${rev.note}` : ''}
                       </p>
