@@ -13,6 +13,8 @@ function server() {
   const state = {
     version: 5,
     fail: null as RegExp | null,
+    status: 503,
+    audit: [] as unknown[],
     members: [
       { userId: 'u-pm', displayName: '박피엠', role: 'MANAGER' },
       { userId: 'u-director', displayName: '정임원', role: 'MANAGER' },
@@ -28,9 +30,10 @@ function server() {
     const { version } = state;
     if (req.method === 'GET') {
       gets.push(path);
-      if (state.fail?.test(path)) return apiErrorResponse(503, 'INTERNAL_ERROR', '서버가 잠시 응답하지 않습니다.');
+      if (state.fail?.test(path)) return apiErrorResponse(state.status, 'INTERNAL_ERROR', '서버가 잠시 응답하지 않습니다.');
       if (path === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope({ scopeVersion: version })] });
       if (path === '/members') return jsonResponse({ scopeVersion: version, items: state.members });
+      if (path === '/audit') return jsonResponse({ scopeVersion: version, items: state.audit });
       return jsonResponse({ scopeVersion: version, items: [] });
     }
     writes.push(`${req.method} ${path}`);
@@ -101,6 +104,52 @@ describe('저장한 멤버 변경 뒤 목록을 읽지 못하면', () => {
     await within(reopened).findByTestId('pdm-member-reload-btn');
     expect(within(reopened).queryByText(SAVED)).toBeNull();
     expect(modal).not.toBeInTheDocument();
+  });
+});
+
+describe('나중에 읽기를 거절당하면 앞서 받은 내용을 감춘다', () => {
+  const STALE = /최신이 아닐 수 있습니다/;
+
+  it('멤버 목록', async () => {
+    const { state } = server();
+    const { user } = await openMembers();
+    await user.keyboard('{Escape}');
+    Object.assign(state, { fail: /^\/members$/, status: 403 });
+    await user.click(screen.getByTestId('pdm-open-manage-scope-btn'));
+    const modal = await screen.findByTestId('pdm-scope-manage-modal');
+    await within(modal).findByTestId('pdm-member-reload-btn');
+    expect(within(modal).queryByTestId('pdm-member-list')).toBeNull();
+    expect(within(modal).queryByText('등록된 멤버가 없습니다.')).toBeNull();
+    expect(within(modal).queryByText(STALE)).toBeNull();
+  });
+
+  it('감사 기록', async () => {
+    const { state } = server();
+    state.audit = [{
+      id: 'a-1', action: 'MEMBER_PUT', actorId: 'u-pm', beforeState: null, afterState: null, occurredAt: '2026-12-23T00:00:00Z',
+      subjectRef: { module: 'PDM', entityType: 'SCOPE', entityId: 'scope-1', revisionId: null },
+    }];
+    const { user, modal } = await openMembers();
+    await user.click(screen.getByTestId('pdm-scope-tab-audit'));
+    expect(await within(modal).findByTestId('pdm-audit-list')).toHaveTextContent('MEMBER_PUT');
+    await user.click(screen.getByTestId('pdm-scope-tab-members'));
+    Object.assign(state, { fail: /^\/audit$/, status: 403 });
+    await user.click(screen.getByTestId('pdm-scope-tab-audit'));
+    expect(await within(modal).findByTestId('api-error-banner')).toBeInTheDocument();
+    expect(within(modal).queryByTestId('pdm-audit-list')).toBeNull();
+    expect(within(modal).queryByText('감사 기록이 없습니다.')).toBeNull();
+    expect(within(modal).queryByText(STALE)).toBeNull();
+  });
+
+  it('멤버를 해제한 뒤 거절당하면 해제는 저장됐다고 알린다', async () => {
+    const { state } = server();
+    const { user, modal } = await openMembers();
+    Object.assign(state, { fail: /^\/members$/, status: 403 });
+    await user.click(screen.getByTestId('pdm-member-remove-u-qa'));
+    expect(await within(modal).findByText(SAVED)).toHaveAttribute('role', 'alert');
+    expect(within(modal).queryByTestId('pdm-member-list')).toBeNull();
+    expect(within(modal).queryByText(STALE)).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('pdm-member-reload-btn')).toHaveFocus());
   });
 });
 

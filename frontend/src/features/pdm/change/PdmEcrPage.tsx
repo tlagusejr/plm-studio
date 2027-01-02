@@ -884,7 +884,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
           variant="tertiary"
           size="sm"
           data-testid="pdm-ecr-item-add-btn"
-          disabled={!entityId || !selectedRevision || listLoading}
+          disabled={!entityId || !selectedRevision || listQuery.data === null}
           onClick={add}
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />

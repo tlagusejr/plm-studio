@@ -295,6 +295,16 @@ describe('게이트의 PDM 대상 목록', () => {
     expect(screen.getByTestId('gate-pdm-targets-PLAN')).toHaveFocus();
   });
 
+  it('나중에 읽기를 거절당하면 앞서 지정한 대상을 감추고 이유만 알린다', async () => {
+    await openGates();
+    overrides.push({ method: 'GET', path: TARGETS, respond: () => failure(403, 'FORBIDDEN', '권한이 없습니다.') });
+    await user.click(targetList().getByRole('button', { name: '품목 ACT-100 제거' }));
+    expect(await planCard().findByText('권한이 없습니다.')).toBeInTheDocument();
+    expect(planCard().queryByRole('list', { name: '기획 (PLAN) PDM 대상 목록' })).not.toBeInTheDocument();
+    expect(planCard().queryByText(/최신이 아닐 수 있습니다/)).not.toBeInTheDocument();
+    await waitFor(() => expect(addButton()).toHaveFocus());
+  });
+
   it('목록의 버전이 더 새것이면 화면에 알린다', async () => {
     overrides.push({
       method: 'GET',
@@ -387,6 +397,23 @@ describe('PDM 대상 추가와 제거', () => {
     expect(modal.queryByText('발행된 개정이 없어 지정할 수 없습니다.')).not.toBeInTheDocument();
     await user.click(retry);
     expect(await modal.findByText('발행된 개정이 없어 지정할 수 없습니다.')).toBeInTheDocument();
+  });
+
+  it('거절된 뒤 개정 읽기도 거절당하면 앞서 본 개정을 감추고 고른 값은 둔다', async () => {
+    state.items = [];
+    await openGates();
+    const modal = await openPicker();
+    await pickBom(modal);
+    overrides.push(
+      { method: 'POST', path: TARGETS, respond: () => failure(403, 'FORBIDDEN', '지정할 권한이 없습니다.') },
+      { method: 'GET', path: /bom-1\/revisions/, respond: () => failure(403, 'FORBIDDEN', '읽을 권한이 없습니다.') },
+    );
+    await user.click(modal.getByRole('button', { name: '대상 지정' }));
+    expect(await modal.findByText('읽을 권한이 없습니다.')).toBeInTheDocument();
+    expect(modal.queryByText(/지정할 개정/)).not.toBeInTheDocument();
+    expect(modal.queryByText('발행된 개정이 없어 지정할 수 없습니다.')).not.toBeInTheDocument();
+    expect(modal.queryByText(/최신이 아닐 수 있습니다/)).not.toBeInTheDocument();
+    expect(modal.getByRole('combobox', { name: 'BOM' })).toHaveValue('bom-1');
   });
 
   it('409가 아닌 거절은 폼에 이유를 보여 주고 고른 값을 지킨다', async () => {
