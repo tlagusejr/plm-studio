@@ -1,7 +1,10 @@
 package studio.plm.it.pdm
 
+import com.fasterxml.jackson.databind.node.ObjectNode
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import studio.plm.core.audit.AuditView
@@ -10,6 +13,7 @@ import studio.plm.core.common.ExternalArtifactRef
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionChange
+import studio.plm.it.common.ApiAccessContract
 import studio.plm.pdm.api.*
 import java.io.File
 import kotlin.reflect.KClass
@@ -18,6 +22,7 @@ import kotlin.reflect.full.primaryConstructor
 /** docs/pdm/openapi.yaml과 pdm.api DTO·enum이 어긋나면 실패한다. */
 @Suppress("UNCHECKED_CAST")
 class PdmOpenApiContractTest {
+    private val mapper = jacksonObjectMapper()
     private val spec: Map<String, Any?> = File(System.getProperty("plm.repo.root"), "docs/pdm/openapi.yaml").reader(Charsets.UTF_8).use {
         Yaml(LoaderOptions().apply { isAllowDuplicateKeys = false }).load(it)
     }
@@ -64,6 +69,20 @@ class PdmOpenApiContractTest {
             assertThat(statuses).describedAs("$method $path").contains("401")
             if (write) assertThat(statuses).describedAs("$method $path").contains("400", "403", "404", "409")
         }
+    }
+
+    @Test
+    fun `인증 방식과 조회의 잠금 충돌은 실제 접근 규칙을 따른다`() {
+        val doc = mapper.valueToTree<ObjectNode>(spec)
+        ApiAccessContract.verifyProtected(doc)
+        doc["paths"].properties().filter { (_, item) -> item.has("get") }.forEach { (path, _) ->
+            val copy = doc.deepCopy()
+            (copy["paths"][path]["get"]["responses"] as ObjectNode).remove("409")
+            assertThat(assertThrows<AssertionError> { ApiAccessContract.verifyProtected(copy) }).hasMessageContaining("get $path")
+        }
+        val write = doc.deepCopy()
+        (write["paths"]["/pdm/scopes"]["post"] as ObjectNode).remove("security")
+        assertThat(assertThrows<AssertionError> { ApiAccessContract.verifyProtected(write) }).hasMessageContaining("post /pdm/scopes")
     }
 
     @Test

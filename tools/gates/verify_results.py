@@ -3,15 +3,18 @@
     python tools/gates/verify_results.py start --run .local/gates/run
     ... 테스트 실행 ...
     python tools/gates/verify_results.py verify --run .local/gates/run --stage wave1|integration [--e2e]
+    python tools/gates/verify_results.py annotate --junit <JUnit XML 폴더>   # 판정 없이 실패 이름만 알린다
 
 `--layers`는 CI가 작업을 나눌 때 그 작업이 만든 결과만 판정한다. 나눈 작업의 층을 합치면 전체여야 한다.
 
 결과 위치: <module>/build/test-results/test, <run>/vitest.json, <run>/e2e.json.
+GitHub Actions에서는 실패한 서버 테스트의 이름을 로그인 없이도 보이는 주석(::error)으로 남긴다.
 기준: docs/pdm/results-baseline.json(하한), frozen-tests.json(계속 성공해야 하는 이름), required-cases.json(신규 필수 사례).
 종료 코드: 0 통과, 1 위반. MySQL 8.0 실런타임은 검증하지 않는다.
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -21,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 LAYERS = ("junit", "vitest", "e2e")
+MAX_ANNOTATIONS = 10  # GitHub가 한 단계에서 보여 주는 오류 주석의 한도와 같다.
 CLOCK_SLACK = 2.0  # 초 단위 파일 시각과 시계 반올림만 흡수한다.
 
 
@@ -203,6 +207,16 @@ def verify(repo, run, stage, e2e, layers=None):
     return counts, problems
 
 
+def annotate(failed):
+    """GitHub Actions에서만 실패한 서버 테스트 이름을 주석으로 출력한다."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for index, name in enumerate(failed[:MAX_ANNOTATIONS], 1):
+        rest = f" 외 {len(failed) - index}건" if index == MAX_ANNOTATIONS < len(failed) else ""
+        text = f"{name}{rest}".replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error title=서버 테스트 실패::{text}")
+
+
 def start(repo, run):
     run = Path(run)
     run.mkdir(parents=True, exist_ok=True)
@@ -213,13 +227,21 @@ def start(repo, run):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="테스트 결과 게이트")
-    parser.add_argument("command", choices=("start", "verify"))
+    parser.add_argument("command", choices=("start", "verify", "annotate"))
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--run", type=Path, required=True, help="이번 실행의 결과 디렉터리")
+    parser.add_argument("--run", type=Path, help="이번 실행의 결과 디렉터리(start, verify)")
+    parser.add_argument("--junit", type=Path, help="실패 이름을 읽을 JUnit XML 폴더(annotate)")
     parser.add_argument("--stage", choices=("wave1", "integration"), default="integration")
     parser.add_argument("--e2e", action="store_true", help="wave1 단계에서도 E2E 결과를 요구한다")
     parser.add_argument("--layers", nargs="+", choices=LAYERS, help="이 층의 결과만 판정한다(CI의 나눈 작업용)")
     args = parser.parse_args(argv)
+    if args.command == "annotate":
+        if not args.junit:
+            parser.error("annotate에는 --junit이 필요합니다.")
+        annotate(read_junit(args.junit, 0).failed)
+        return 0
+    if not args.run:
+        parser.error(f"{args.command}에는 --run이 필요합니다.")
     if args.command == "start":
         start(args.repo, args.run)
         return 0
@@ -232,6 +254,7 @@ def main(argv=None):
         print("[results] e2e: 이 단계에서 실행하지 않음(미검증)")
     for problem in problems:
         print(f"  ! {problem}")
+    annotate([name for prefix, mark, name in (p.partition("] 실패: ") for p in problems) if mark and prefix.startswith("[junit:")])
     print(f"[results] {args.stage} {'실패' if problems else '통과'} · MySQL 8.0 실런타임 미검증")
     return 1 if problems else 0
 
