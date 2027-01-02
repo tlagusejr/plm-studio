@@ -95,6 +95,7 @@ export const enMessages: Record<MessageKey, string> = {
   'wbs.conflict.refusedLabel': 'Task save error',
   'wbs.reload.required': 'A change was refused and the list could not be reloaded. Editing is paused until it is reloaded and your access is checked.',
   'wbs.reload.action': 'Reload list',
+  'wbs.late.failed': 'Saving the task "{title}" failed. Check the list, then enter your changes again.',
   'wbs.conflict.title': 'Nothing was applied because the server data has changed ({code})',
   'wbs.conflict.kept': 'Your edits are kept. They cannot be saved again until you compare them with the latest data.',
   'wbs.conflict.check': 'Compare with latest',

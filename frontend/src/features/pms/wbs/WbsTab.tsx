@@ -226,6 +226,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
   // 마지막 거절 때 화면에 있던 상세와 목록. 둘 다 새로 읽어 서로 맞을 때까지 이 화면에서 새 편집을 시작하지 않는다.
   const [refused, setRefused] = useState<{ project: Project; wbs: Wbs | null; version: number } | null>(null);
 
+  // 다른 창이 열려 있는 사이에 온 작업 저장의 실패. 그 창의 저장이 목록을 다시 읽어도 남기고, 이용자가 닫거나 다음 창을 열면 지운다.
+  const [lateFailures, setLateFailures] = useState<Array<{ key: number; title: string; error: ApiError | string }>>([]);
+  const lateFailureKey = useRef(0);
+  const windowOpen = taskModalOpen || depModalOpen || deleting !== null;
+  const windowOpenRef = useRef(windowOpen);
+  windowOpenRef.current = windowOpen;
+  useEffect(() => {
+    if (windowOpen) setLateFailures([]);
+  }, [windowOpen]);
+  const dropLateFailure = (key: number) => setLateFailures((prev) => prev.filter((failure) => failure.key !== key));
+
   const stopChecking = () => {
     checkSeq.current += 1;
     checkAbort.current?.();
@@ -321,6 +332,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     visit.focusLost = taskModalOpen || depModalOpen || wasTaskOpen.current ||
       (visit.afterEdit !== null && (document.activeElement !== document.body || restoreFocus.current !== null));
     setAccessError(failure);
+    setLateFailures([]);
     setDeleting(null);
     closeTaskModal();
     closeDepModal();
@@ -798,6 +810,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     submittedInput.current = active instanceof HTMLInputElement && active.form === e.currentTarget ? active : null;
     const submittedForm = e.currentTarget;
     const submittedSequence = editSequence.current;
+    const submittedTitle = editingTask?.title ?? title.trim();
+    const reportBehindWindow = (failure: unknown) => {
+      lateFailureKey.current += 1;
+      const entry = { key: lateFailureKey.current, title: submittedTitle, error: toBannerError(failure) };
+      setLateFailures((prev) => [...prev, entry]);
+    };
     void form.save(sendTask, {
       onSaved: ({ result, projectVersion }, isSameForm) => {
         if (!isSameForm) return;
@@ -814,7 +832,17 @@ export const WbsTab: React.FC<WbsTabProps> = ({
       onFailed: (failure) => {
         recheckAfter(failure);
         // 작업 창이 열려 있으면 그 창이 충돌을 알리고 푼다. 닫은 뒤에 온 거절만 목록에 남긴다.
+        if (taskFormRef.current) return;
+        markUnread(failure, taskBaseVersion);
+        if (windowOpenRef.current) {
+          // 삭제 확인이나 조회를 기다리는 창이 가렸다. 탭의 오류는 그 창이 이어 가며 지운다.
+          setError(null);
+          reportBehindWindow(failure);
+        }
+      },
+      onLateFailure: (failure) => {
         if (!taskFormRef.current) markUnread(failure, taskBaseVersion);
+        reportBehindWindow(failure);
       },
     });
   };
@@ -1174,6 +1202,21 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           void onReloadProject();
         }}
       />
+
+      {lateFailures.map((failure) => (
+        <div key={failure.key} data-testid="wbs-late-failure" className="space-y-1">
+          <p lang={locale} className="text-sm font-semibold text-carbon-ink break-words">{t('wbs.late.failed', { title: failure.title })}</p>
+          <ErrorBanner
+            error={failure.error}
+            onDismiss={() => dropLateFailure(failure.key)}
+            onReload={() => {
+              dropLateFailure(failure.key);
+              void loadWbs();
+              void onReloadProject();
+            }}
+          />
+        </div>
+      ))}
 
       {awaitingFresh && wbsError !== null && !loading && (
         <div

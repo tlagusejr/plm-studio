@@ -94,6 +94,7 @@ export const koMessages = {
   'wbs.conflict.refusedLabel': '작업 저장 오류',
   'wbs.reload.required': '변경이 거절된 뒤 목록을 새로 읽지 못했습니다. 다시 읽어 권한을 확인할 때까지 수정할 수 없습니다.',
   'wbs.reload.action': '목록 다시 불러오기',
+  'wbs.late.failed': '"{title}" 작업을 저장하지 못했습니다. 목록을 확인하고 다시 입력하세요.',
   'wbs.conflict.title': '서버 내용이 바뀌어 반영하지 않았습니다 ({code})',
   'wbs.conflict.kept': '입력한 내용은 그대로 있습니다. 최신 내용과 비교하기 전에는 다시 저장하지 않습니다.',
   'wbs.conflict.check': '최신 내용과 비교',
