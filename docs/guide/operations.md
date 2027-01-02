@@ -29,7 +29,13 @@
 - 데모 모드/시드와 로컬 파일 문서 저장소(`plm.pdm.vault.enabled=true`)는 `local` 또는 `test` 프로파일에서만 켤 수 있습니다. 로컬 문서 저장소를 켤 때는 `plm.pdm.vault.root`가 비어 있으면 기동을 거부합니다.
 - `PLM_DEMO`와 `PLM_SEED` 환경 변수는 `local`·`test` 설정 파일에서만 읽습니다. `prod` 환경에 남아 있더라도 무시되며 데모는 꺼지고 세션 없는 보호 API 요청은 `401`을 반환합니다.
 - `plm.cache.provider=redis`를 지정했는데 Redis `PlmCacheProvider`나 Redis 계열 `CacheManager` 빈이 등록되어 있지 않으면 로컬 캐시로 폴백하지 않고 기동을 거부합니다(`RedisCacheProviderGuard`).
-- `plm.pdm.policy.*`에 형식이 잘못된 범위 코드를 넣거나(`PdmPolicies`) 선택 마이그레이션 없이 `PLM_PDM_ECO_CANCEL_SCOPES`를 지정하면(`EcoCancellations`) 기동을 거부합니다. 형식은 맞지만 없는 범위 코드는 경고 없이 무시되므로, 재시작한 뒤 범위 조회(`GET /api/v1/pdm/scopes`, `GET /api/v1/pdm/scopes/{scopeId}`) 응답의 `policies`에서 켜졌는지 확인하세요.
+
+다음 두 설정은 대기 중인 DB 변경을 적용한 뒤에 확인합니다. 그래서 기동이 거부돼도 새 마이그레이션은 이미 적용됐을 수 있습니다. 업그레이드하기 전에 값을 확인하고 백업을 준비하세요.
+
+- `plm.pdm.policy.*`에 형식이 잘못된 범위 코드를 넣으면 기동을 거부합니다(`PdmPolicies`).
+- 선택 마이그레이션 없이 `PLM_PDM_ECO_CANCEL_SCOPES`를 지정하면 기동을 거부합니다(`EcoCancellations`).
+
+형식은 맞지만 없는 범위 코드는 경고 없이 무시되므로, 재시작한 뒤 범위 조회(`GET /api/v1/pdm/scopes`, `GET /api/v1/pdm/scopes/{scopeId}`) 응답의 `policies`에서 켜졌는지 확인하세요.
 
 ## 2. 주요 환경 변수
 
@@ -56,13 +62,13 @@
 | `PLM_AUTH_MAX_FAILED_ATTEMPTS` | `5` | 전체 | 연속 로그인 실패 잠금 임계 횟수 (`1` 이상) |
 | `PLM_AUTH_LOCK_MINUTES` | `15` | 전체 | 계정 일시 잠금 시간(분, `1` 이상) |
 | `PLM_BOOTSTRAP_ADMIN_LOGIN` | 비어 있음 | 전체 | 활성 `ADMIN`이 0명일 때 1회 생성할 초기 관리자 login (`PLM_BOOTSTRAP_ADMIN_PASSWORD`와 함께 지정) |
-| `PLM_BOOTSTRAP_ADMIN_PASSWORD` | 비어 있음 | 전체 | 초기 관리자 비밀번호(정책 검증 적용, 생성 후 `mustChangePassword=true`) |
+| `PLM_BOOTSTRAP_ADMIN_PASSWORD` | 비어 있음 | 전체 | 초기 관리자 비밀번호(정책 검증 적용, 생성 후 `mustChangePassword=true`). 두 값을 모두 지정해 두면 관리자가 이미 있어도 login이나 비밀번호가 규칙에 맞지 않을 때 기동하지 않습니다. 첫 로그인 뒤에는 두 값을 지우세요. |
 | `PLM_CLIENT_ERROR_LOG_DIR` | 비어 있음 | 전체 | 브라우저 오류 파일 보관 전용 디렉터리(비어 있으면 메모리만, 7절 참고) |
 | `PLM_SLOW_REQUEST_THRESHOLD_MS` | `1000` | 전체 | 느린 HTTP 요청 기록 기준 시간(ms, `1` 이상) |
 | `PLM_OBSERVABILITY_BUFFER_SIZE` | `100` | 전체 | 최근 5xx 오류·느린 요청 메모리 원형 버퍼 크기 (`1`~`10000`) |
 | `PLM_METRICS_TOKEN` | 비어 있음 | 전체 | `/actuator/prometheus`·`/actuator/metrics` 정적 토큰(`Authorization: Bearer` 또는 `X-Metrics-Token`) |
-| `PLM_ALLOW_LOOPBACK_METRICS` | `true` | 전체 | 루프백 `remoteAddr`의 무인증 메트릭 접근 허용 여부 |
-| `PLM_CACHE_PROVIDER` | `caffeine` (`test`: `none` 고정) | 전체 (`test` 제외) | 캐시 프로바이더 (`caffeine`, `none`, `redis`) |
+| `PLM_ALLOW_LOOPBACK_METRICS` | `true` | 전체 | 루프백 `remoteAddr`의 무인증 메트릭 접근 허용 여부. 같은 서버의 프록시가 `/actuator/`를 전달하면 외부 요청도 루프백으로 보이므로 `false`로 지정하세요. |
+| `PLM_CACHE_PROVIDER` | `caffeine` (`test`: `none` 고정) | 전체 (`test` 제외) | 캐시 프로바이더 (`caffeine`, `none`, `redis`). 배포본에는 Redis 라이브러리가 없어 `redis`를 지정하면 기동하지 않습니다. |
 | `PLM_CACHE_WARMUP_ENABLED` | `true` (`test`: `false` 고정) | 전체 (`test` 제외) | 기동 시 캐시 워밍업 실행 여부 |
 
 참고 설정:
