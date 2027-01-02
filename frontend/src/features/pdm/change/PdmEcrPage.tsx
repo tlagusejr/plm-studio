@@ -4,6 +4,7 @@ import { ArrowRight, CheckSquare, GitBranch, Plus, RefreshCw, Trash2 } from 'luc
 import {
   ECO_STATUS_LABELS,
   ECR_STATUS_LABELS,
+  formatUtcDateTime,
   LIFECYCLE_LABELS,
   PDM_READONLY_REASON_LABELS,
 } from '../../../api/labels';
@@ -24,6 +25,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, Tabl
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -31,10 +33,12 @@ import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { ecoUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
+import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { ChangeSubmitModal } from './ChangeSubmitModal';
+import { EcnDenial, useEcnReadAccess } from './ecnReadAccess';
 import { useChangeTargets, type ChangeEntityType } from './useChangeTargets';
 
 const TITLE_MAX = 255;
@@ -56,16 +60,21 @@ const ECR_SELECTION_KEYS = ['ecr'] as const;
 export const PdmEcrPage: React.FC = () => {
   const scopeState = usePdmScope();
   useResetSelectionOnUserSwitch(ECR_SELECTION_KEYS);
+  const denial = usePdmReadDenial(scopeState, ECR_SELECTION_KEYS);
 
   return (
     <div className="space-y-6" data-testid="pdm-ecr-page">
       <PdmScopeHeader
-        scopeState={scopeState}
+        scopeState={{ ...scopeState, reloadScopes: denial.reloadScopes }}
         title="변경 요청 (ECR)"
         description="발행된 개정을 왜 바꿔야 하는지 요청하고 결재합니다. 승인해도 개정은 바뀌지 않으며, 실제 변경과 발행은 연결한 ECO에서 합니다."
       />
-      {scopeState.scope ? (
-        <EcrWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+      {denial.hidden ? null : denial.error ? (
+        <ErrorBanner error={denial.error} />
+      ) : scopeState.scope ? (
+        <EcnDenial.Provider value={denial.deny}>
+          <EcrWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+        </EcnDenial.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
       )}
@@ -90,6 +99,7 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
     targetId: 'ecrs',
     load: (ctx) => pdmApi.listEcrs(scope.id, ctx),
   });
+  useEcnReadAccess(listQuery.error);
   const ecrs = listQuery.data?.items ?? [];
 
   const selectEcr = (ecrId: string) => {
@@ -336,6 +346,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
 }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const targetId = `ecr:${ecrId}`;
+  const locale = useCurrentLocale();
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [ecoOpen, setEcoOpen] = useState(false);
@@ -350,6 +361,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
     targetId,
     load: (ctx) => pdmApi.getEcr(scoped.id, ecrId, ctx),
   });
+  useEcnReadAccess(detailQuery.error);
   const item = detailQuery.data?.item ?? null;
   // 재조회 중이거나 재조회에 실패한 화면의 버전으로는 상태를 바꾸지 않는다.
   const fresh = detailQuery.status === 'ready';
@@ -473,6 +485,16 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
               </span>
             )}
           </div>
+          {!!item.cancelledEcos?.length && (
+            <p lang={locale} className="mt-2 flex flex-wrap items-center gap-2 text-xs text-carbon-ink-muted" data-testid="pdm-ecr-cancelled-ecos">
+              {translate(locale, 'ecoCancel.previous')}
+              {item.cancelledEcos.map((eco) => (
+                <Link key={eco.ecoId} to={ecoUrl(scoped.id, eco.ecoId)} className="text-carbon-accent hover:underline font-mono-num">
+                  {eco.ecoNumber} ({formatUtcDateTime(eco.cancelledAt)})
+                </Link>
+              ))}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="tertiary" size="sm" data-testid="pdm-ecr-refresh-btn" onClick={() => void reloadBoth()}>

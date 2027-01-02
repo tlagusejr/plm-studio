@@ -12,6 +12,8 @@ import studio.plm.pdm.api.CadComparisonEbomLine
 import studio.plm.pdm.api.CadComparisonGroup
 import studio.plm.pdm.api.CadComparisonRowInput
 import studio.plm.pdm.api.CadComparisonStatus
+import studio.plm.pdm.api.PdmNumbers
+import java.util.Locale
 
 /** CAD 부품 목록 비교의 순수 규칙. */
 class CadPartsListComparisonTest {
@@ -32,6 +34,21 @@ class CadPartsListComparisonTest {
         childBomUsage = null,
         quantity = quantity,
         unit = unit,
+        note = null,
+    )
+
+    private fun cadRow(rowNumber: Int, quantity: String, unit: String?, partNumber: String = "P") =
+        CadComparisonCadRow(rowNumber, partNumber, quantity, unit)
+
+    private fun ebomLine(key: String, quantity: String, sortNo: Int = 1, partNumber: String = "P") = CadComparisonEbomLine(
+        lineKey = key,
+        sortNo = sortNo,
+        partNumber = partNumber,
+        childPartRevisionId = "revision-$partNumber",
+        childPartRevisionLabel = "A",
+        childPartIteration = 1,
+        quantity = quantity,
+        unit = "EA",
         note = null,
     )
 
@@ -77,9 +94,9 @@ class CadPartsListComparisonTest {
     }
 
     @Test
-    fun `품번은 앞뒤 공백만 떼고 앞자리 0과 대소문자를 구분하며 결과는 품번 순이다`() {
+    fun `품번은 PLM 품번처럼 공백을 떼고 대문자로 맞추되 앞자리 0은 구분하며 결과는 품번 순이다`() {
         val groups = compare(
-            listOf(cad(5, "p-1"), cad(4, " P-1 "), cad(3, "0012"), cad(2, "12")),
+            listOf(cad(4, " p-1 "), cad(3, "0012"), cad(2, "12")),
             listOf(line("b", "P-1"), line("a", "0012", sortNo = 2), line("c", "Z")),
         )
 
@@ -88,7 +105,42 @@ class CadPartsListComparisonTest {
             "12" to CadComparisonStatus.CAD_ONLY,
             "P-1" to CadComparisonStatus.MATCH,
             "Z" to CadComparisonStatus.EBOM_ONLY,
-            "p-1" to CadComparisonStatus.CAD_ONLY,
+        )
+        assertThat(groups[2].cad).containsExactly(cadRow(4, "1", "EA", " p-1 "))
+    }
+
+    @Test
+    fun `대문자로 맞춰 겹친 품번은 합치거나 나누지 않고 원문을 지닌 DUPLICATE 한 묶음이다`() {
+        val group = compare(listOf(cad(5, "p-1", "1"), cad(4, "P-1", "1")), listOf(line("a", "P-1", "2"))).single()
+
+        assertThat(group.partNumber to group.status).isEqualTo("P-1" to CadComparisonStatus.DUPLICATE)
+        assertThat(group.cad.map { it.rowNumber to it.partNumber }).containsExactly(4 to "P-1", 5 to "p-1")
+        assertThat(group.cad.map { it.quantity }).containsExactly("1", "1")
+        assertThat(group.ebom.single().quantity).isEqualTo("2")
+    }
+
+    @Test
+    fun `기본 로캘과 무관하게 대문자로 맞추고 전각 문자나 구분 기호는 바꾸지 않는다`() {
+        assertThat(PdmNumbers.canonical(" 00a b/c ")).isEqualTo("00A B/C")
+        val before = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertThat(statusOf(cad(1, "pin-i"), line("a", "PIN-I"))).isEqualTo(CadComparisonStatus.MATCH)
+        } finally {
+            Locale.setDefault(before)
+        }
+        assertThat(compare(listOf(cad(1, "Ｐ-1"), cad(2, "P_1"), cad(3, "P 1")), listOf(line("a", "P-1"))).map { it.status })
+            .hasSize(4).doesNotContain(CadComparisonStatus.MATCH, CadComparisonStatus.DUPLICATE)
+    }
+
+    @Test
+    fun `순서와 수량과 단위가 같은 라인도 키와 고정한 품목 개정과 비고로 구분한다`() {
+        val first = line("a", "P").copy(childPartRevisionId = "r1", childPartIteration = 1, note = "왼쪽")
+        val second = line("b", "P").copy(childPartRevisionId = "r2", childPartRevisionLabel = "B", childPartIteration = 3)
+
+        assertThat(compare(listOf(cad(1, "P")), listOf(second, first)).single().ebom).containsExactly(
+            ebomLine("a", "1").copy(childPartRevisionId = "r1", note = "왼쪽"),
+            ebomLine("b", "1").copy(childPartRevisionId = "r2", childPartRevisionLabel = "B", childPartIteration = 3),
         )
     }
 
@@ -101,14 +153,14 @@ class CadPartsListComparisonTest {
 
         assertThat(ebomRepeated).containsExactly(
             CadComparisonGroup(
-                "P", CadComparisonStatus.DUPLICATE, listOf(CadComparisonCadRow(1, "5", "EA")),
-                listOf(CadComparisonEbomLine("z", "2", "EA"), CadComparisonEbomLine("a", "3", "EA")),
+                "P", CadComparisonStatus.DUPLICATE, listOf(cadRow(1, "5", "EA")),
+                listOf(ebomLine("z", "2"), ebomLine("a", "3", sortNo = 2)),
             ),
         )
         assertThat(cadRepeated).containsExactly(
             CadComparisonGroup(
-                "P", CadComparisonStatus.DUPLICATE, listOf(CadComparisonCadRow(3, "3", null), CadComparisonCadRow(9, "2.0", "ea")),
-                listOf(CadComparisonEbomLine("a", "5", "EA")),
+                "P", CadComparisonStatus.DUPLICATE, listOf(cadRow(3, "3", null, " P"), cadRow(9, "2.0", "ea")),
+                listOf(ebomLine("a", "5")),
             ),
         )
         assertThat(cadOnly.single().status).isEqualTo(CadComparisonStatus.DUPLICATE)

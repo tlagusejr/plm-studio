@@ -130,6 +130,7 @@ export const VIOLATION_LABELS: Partial<Record<ViolationCode, string>> = {
   REVISION_NOT_LATEST: '최신 개정이 아님',
   REVISION_NOT_EDITABLE: '편집할 수 없는 개정',
   FILE_TOO_LARGE: '파일 크기 초과',
+  DOCUMENT_FILE_REQUIRED: '체크인한 파일 없음',
 };
 
 export const PDM_ROLE_LABELS: Record<PdmRole, string> = {
@@ -156,6 +157,7 @@ export const ECO_STATUS_LABELS: Record<EcoStatus, string> = {
   DRAFT: '초안',
   IN_REVIEW: '결재 중',
   RELEASED: '발행 완료',
+  CANCELLED: '취소됨',
 };
 
 export const ECR_STATUS_LABELS: Record<EcrStatus, string> = {

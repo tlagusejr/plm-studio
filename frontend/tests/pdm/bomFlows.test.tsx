@@ -60,7 +60,7 @@ describe('BOM container flows', () => {
       revision: makeRevision({ revisionId: 'rev-bom-a1' }),
       latestRevisionId: 'rev-bom-a1',
     });
-    let tree: BomTree = makeBomTree({ nodes: [] });
+    let tree: BomTree = makeBomTree({ bomRevisionId: 'rev-bom-a1', nodes: [] });
     let scopeVersion = 5;
     const putBodies: any[] = [];
 
@@ -200,6 +200,7 @@ describe('BOM container flows', () => {
       latestRevisionId: 'rev-bom-a1',
     });
     const initialTree = makeBomTree({
+      bomRevisionId: 'rev-bom-a1',
       nodes: [
         makeTreeNode({ path: ['k1'], depth: 1, line: subLine, totalQuantity: '2' }),
         makeTreeNode({ path: ['k1', 'k2'], depth: 2, line: nestedLine, totalQuantity: '999' }),
@@ -237,7 +238,7 @@ describe('BOM container flows', () => {
         scopeVersion = 6;
         const qty = req.body.lines[0].quantity;
         detail = { ...detail, lines: [{ ...subLine, quantity: qty }] };
-        tree = initialTree;
+        tree = { ...initialTree, nodes: initialTree.nodes.map((node) => (node.depth === 1 ? { ...node, line: detail.lines[0] } : node)) };
         return jsonResponse({ scopeId: 'scope-1', scopeVersion, result: detail });
       }
       return undefined;
@@ -329,6 +330,7 @@ describe('BOM container flows', () => {
         scopeVersion = 6;
         revisions = [revA2, revA1];
         detail = { ...detail, revision: revA2, latestRevisionId: revA2.revisionId };
+        tree = { ...tree, bomRevisionId: revA2.revisionId };
         return jsonResponse({ scopeId: 'scope-1', scopeVersion, result: detail });
       }
       if (req.pathname === `${base}/boms/bom-1/tree`) return jsonResponse({ scopeVersion, item: tree });

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.Nulls
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.approval.ApprovalQueryService
 import studio.plm.core.approval.ApprovalRequestRepository
@@ -52,6 +53,16 @@ data class DashboardProject(@get:JsonUnwrapped val project: ProjectView, val ove
 data class Dashboard(
     val activeCount: Int, val overdueTaskCount: Int, val blockingCount: Int, val pendingMyCount: Int,
     val projects: List<DashboardProject>,
+)
+
+/** 프로젝트 표만 한 쪽인 대시보드. 네 집계와 바로가기 대상은 읽을 수 있는 프로젝트 전체에서 구한다. */
+data class DashboardPage(
+    val activeCount: Int, val overdueTaskCount: Int, val blockingCount: Int, val pendingMyCount: Int,
+    val projects: List<DashboardProject>,
+    /** 0부터 센다. */
+    val page: Int, val size: Int, val totalProjects: Long, val totalPages: Int,
+    /** 코드 순서로 지연 작업, 차단 티켓이 있는 첫 프로젝트. 지금 쪽에 없을 수 있다. */
+    val firstOverdueProjectId: String?, val firstBlockingProjectId: String?,
 )
 
 internal fun validatePeriod(start: LocalDate, end: LocalDate, tasks: List<Task>, gates: List<Gate>) {
@@ -122,6 +133,30 @@ class ProjectService(
             DashboardProject(project, overdue, counts[project.id] ?: 0)
         }
         return Dashboard(ids.size, items.sumOf { it.overdueTaskCount }, items.sumOf { it.blockingCount }, approvals.countMine(actor), items)
+    }
+
+    /** [dashboard]와 같은 대상·순서·집계이지만 작업 전체는 보여 줄 쪽의 프로젝트 것만 읽는다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun dashboardPage(page: Int, size: Int, actor: Actor): DashboardPage {
+        val request = PmsPageRequests.of(page, size)
+        val found = projects.findReadablePage(actor.userId, actor.isAdmin, request)
+        val active = projects.findReadableActiveIds(actor.userId, actor.isAdmin)
+        val ids = active.toSet()
+        val overdue = if (ids.isEmpty()) emptyMap() else
+            tasks.countOverdue(ids, Task.COMPLETE_PROGRESS, calendar.today()).associate { it.projectId to it.count.toInt() }
+        val blocking = if (ids.isEmpty()) emptyMap() else quality.blockingCount(ids)
+
+        val shown = found.content.map { it.id }.toSet()
+        val roles = access.findReadable(shown, actor)
+        val rows = if (shown.isEmpty()) emptyMap() else tasks.findAllByProjectIdIn(shown).groupBy { it.projectId }
+        val items = found.content.map {
+            DashboardProject(it.view(roles.getValue(it.id).role, rows[it.id].orEmpty()), overdue[it.id] ?: 0, blocking[it.id] ?: 0)
+        }
+        return DashboardPage(
+            active.size, overdue.values.sum(), blocking.values.sum(), approvals.countMine(actor), items,
+            found.number, found.size, found.totalElements, found.totalPages,
+            active.firstOrNull { (overdue[it] ?: 0) > 0 }, active.firstOrNull { (blocking[it] ?: 0) > 0 },
+        )
     }
 
     fun detail(id: String, actor: Actor): ProjectView {

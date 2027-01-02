@@ -125,7 +125,7 @@ class BomService(
     fun list(scopeId: String, partId: String?, actor: Actor, usage: BomUsageFilter = BomUsageFilter.EBOM): PdmItemsResponse<BomSummary> {
         val scope = access.requireRead(scopeId, actor)
         if (partId != null) requirePart(scopeId, partId, "품목을 찾을 수 없습니다.")
-        val views = boms.findAllByScopeId(scopeId)
+        val views = boms.findAllInListOrder(scopeId)
             .filter { (partId == null || it.rootPartId == partId) && usage.accepts(it.usage) }
         return PdmItemsResponse(scope.version, summaries(views))
     }
@@ -308,7 +308,11 @@ class BomService(
             actor.userId,
             PdmRefs.scope(scopeId),
             owner,
-            if (switch == null) "BOM_REVISION_CREATED" else "MBOM_SOURCE_REVISION_CREATED",
+            when {
+                switch == null -> "BOM_REVISION_CREATED"
+                input.change == RevisionChange.NEW_ITERATION -> "MBOM_DRAFT_SOURCE_CORRECTED"
+                else -> "MBOM_SOURCE_REVISION_CREATED"
+            },
             beforeState = switch?.let { "mbom=${latest.id}, source=${it.sourceId}" } ?: latest.displayLabel,
             afterState = switch?.let { "mbom=${created.id}, source=${it.targetId}, kept=${it.kept.size}, lost=${it.lost}" }
                 ?: created.displayLabel,
@@ -489,7 +493,7 @@ class BomService(
         return row.id
     }
 
-    private fun requirePart(scopeId: String, partId: String, notFoundMessage: String): PdmPart =
+    internal fun requirePart(scopeId: String, partId: String, notFoundMessage: String): PdmPart =
         EntityIds.findCanonical(partId) { parts.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound(notFoundMessage)
 
     private fun requireBom(scopeId: String, bomId: String): PdmBomView =
@@ -776,7 +780,8 @@ class BomService(
         )
     }
 
-    private fun summaries(views: List<PdmBomView>): List<BomSummary> {
+    /** [views]의 순서를 그대로 따른다. */
+    internal fun summaries(views: List<PdmBomView>): List<BomSummary> {
         if (views.isEmpty()) return emptyList()
         val latest = revisions.findLatest(ModuleCodes.PDM, PdmRefs.BOM, views.map { it.id })
         val revisionRows = bomRevisions.findAllById(latest.values.map { it.id }).associateBy { it.id }
@@ -798,7 +803,7 @@ class BomService(
                 revision = PdmRevisionView.of(core),
                 source = null,
             )
-        }.sortedWith(compareBy({ it.rootPartNumber }, { it.id }))
+        }
     }
 
     /** 정렬 번호·라인 키 순의 표시용 라인. */

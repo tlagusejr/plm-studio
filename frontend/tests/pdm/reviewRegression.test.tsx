@@ -10,7 +10,6 @@ import type {
   BomDetail,
   BomLineView,
   BomSummary,
-  BomTree,
   DocumentVersion,
   Part,
   PdmDocument,
@@ -19,12 +18,11 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
   makeScope,
-  makeTreeNode,
   renderWithProviders,
   TestBomView,
   trackBlobUrlMocks,
@@ -119,13 +117,6 @@ function detailWithLines(parts: ReturnType<typeof baseParts>, lines: BomLineView
   });
 }
 
-function treeFromLines(lines: BomLineView[], bomRevisionId = 'rev-bom-a1'): BomTree {
-  return makeBomTree({
-    bomRevisionId,
-    nodes: lines.map((line) => makeTreeNode({ path: [line.lineKey], depth: 1, line, totalQuantity: line.quantity })),
-  });
-}
-
 function summaryFromDetail(detail: BomDetail): BomSummary {
   return {
     id: detail.id,
@@ -169,7 +160,7 @@ function setupBomAddMock() {
       return jsonResponse({ scopeVersion: versionRef.current, items: [detailRef.current.revision] });
     }
     if (req.pathname === `${base}/boms/bom-1/tree`) {
-      return jsonResponse({ scopeVersion: versionRef.current, item: treeFromLines(detailRef.current.lines) });
+      return jsonResponse({ scopeVersion: versionRef.current, item: bomTreeOf(detailRef.current) });
     }
     if (req.pathname === `${base}/boms/bom-1` && req.method === 'GET') {
       return jsonResponse({ scopeVersion: versionRef.current, item: detailRef.current });
@@ -701,7 +692,7 @@ describe('Final review C regressions', () => {
         return jsonResponse({ scopeVersion: 5, items: [detailRef.current.revision] });
       }
       if (req.pathname === `${base}/boms/bom-1/tree`) {
-        return jsonResponse({ scopeVersion: 5, item: treeFromLines(detailRef.current.lines) });
+        return jsonResponse({ scopeVersion: 5, item: bomTreeOf(detailRef.current) });
       }
       if (req.pathname === `${base}/boms/bom-1` && req.method === 'GET') {
         return jsonResponse({ scopeVersion: 5, item: detailRef.current });

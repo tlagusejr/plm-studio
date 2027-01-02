@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { useSession } from '../../src/context/SessionContext';
 import { BomContainer } from '../../src/features/pdm/bom/BomContainer';
 import {
-  apiErrorResponse, installMockFetch, jsonResponse, makeBomDetail, makeBomTree, makePart, makeRevision,
+  apiErrorResponse, installMockFetch, jsonResponse, makeBomDetail, bomTreeOf, makePart, makeRevision,
   makeScope, renderWithProviders, TestBomView, type MockRequest,
 } from './testUtils';
 
@@ -49,7 +49,7 @@ async function setup(released = false) {
       revision: makeRevision({ state: current.state }),
     });
     if (path === '/boms/bom-1') return item(bom);
-    if (path === '/boms/bom-1/tree') return item(makeBomTree());
+    if (path === '/boms/bom-1/tree') return item(bomTreeOf(bom));
     if (path === '/parts/part-root') return item(makePart({ id: 'part-root', revision: state.root }));
     if (path === '/parts/part-root/revisions') {
       reads.push(req);

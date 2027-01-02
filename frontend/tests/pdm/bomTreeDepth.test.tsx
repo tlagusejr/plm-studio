@@ -8,7 +8,7 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
@@ -59,7 +59,7 @@ function install({ treeError, myRole = 'MANAGER', onPut = () => undefined }: Opt
         makeTreeNode({ path: [line.lineKey], line }),
         ...(line.childBomRevisionId ? [makeTreeNode({ path: [line.lineKey, 'c1'], depth: 2, line: child })] : []),
       ]);
-      return treeError() ?? jsonResponse({ scopeVersion, item: makeBomTree({ nodes }) });
+      return treeError() ?? jsonResponse({ scopeVersion, item: bomTreeOf(detail, { nodes }) });
     }
     if (req.pathname === `${BASE}/boms/bom-1` && req.method === 'PUT') {
       const body = req.body as BomPut;

@@ -81,7 +81,12 @@ export function EcnSourcePanel({ scopeId, ecnId }: { scopeId: string; ecnId: str
             </li>
           ))}
         </ul>
-      ) : <p>{t('ecn.source.unknown')}</p>}
+      ) : (
+        <div>
+          <p>{t('ecn.source.unknown')}</p>
+          <Button variant="tertiary" size="sm" onClick={() => void query.reload()}>{t('ecn.source.retry')}</Button>
+        </div>
+      )}
     </section>
   );
 }

@@ -307,6 +307,7 @@ it.each(['새로고침', '행 삭제'])('편집 흐름이 끝난 뒤 %s에서 �
   if (action === '새로고침') screen.getByRole('button', { name: '새로고침' }).focus();
   else screen.getByTestId('wbs-delete-pa-t2').focus();
   await t.user.keyboard('{Enter}');
+  if (action === '행 삭제') await t.user.click(screen.getByTestId('confirm-delete-task-btn'));
   await settle();
   expect(wbs.arrived()).toBe(true);
   await deny(wbs);

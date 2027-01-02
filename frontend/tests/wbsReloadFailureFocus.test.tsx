@@ -196,6 +196,7 @@ it.each(['성공한 재조회', '취소만 한 편집'])('%s 뒤 행 삭제에�
   const held = t.backend.hold('GET', DETAIL);
   screen.getByTestId('wbs-delete-pa-t2').focus();
   await t.user.keyboard('{Enter}');
+  await t.user.click(screen.getByTestId('confirm-delete-task-btn'));
   await settle();
   expect(held.arrived()).toBe(true);
   editA().focus();

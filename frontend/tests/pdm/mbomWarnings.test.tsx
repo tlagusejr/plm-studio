@@ -8,10 +8,12 @@ import { MBOM_WARNING_CONCURRENCY } from '../../src/features/pdm/change/MbomWarn
 import type { Approval, BomDetail, Eco, EcoImpactItem, EcoItem, MbomQuantityState } from '../../src/api/types';
 import {
   apiErrorResponse,
+  bomTreeOf,
   installMockFetch,
   jsonResponse,
   makeBomDetail,
   makeLine,
+  makePart,
   makeRevision,
   makeScope,
   renderWithProviders,
@@ -51,11 +53,13 @@ const CLEAN: Partial<BomDetail> = {
 };
 const WARNED_TEXT = '원본 없음 2행 · 수량 차이 1행 · 연결되지 않은 원본 3행';
 
-function detail(req: MockRequest, values: Partial<BomDetail>): Response {
-  const id = req.pathname.split('/').pop()!;
-  const item = makeBomDetail({ id, usage: 'MBOM', revision: makeRevision({ revisionId: req.params.get('revisionId') ?? 'latest' }), ...values });
-  return jsonResponse({ scopeVersion: 5, item });
+function detailOf(req: MockRequest, values: Partial<BomDetail>): BomDetail {
+  const id = /\/boms\/([^/]+)/.exec(req.pathname)![1];
+  return makeBomDetail({ id, usage: 'MBOM', revision: makeRevision({ revisionId: req.params.get('revisionId') ?? 'latest' }), ...values });
 }
+const detail = (req: MockRequest, values: Partial<BomDetail>) => jsonResponse({ scopeVersion: 5, item: detailOf(req, values) });
+/** 같은 개정의 상세로 만든 트리. 화면은 둘이 어긋나면 BOM을 열지 않는다. */
+const treeOf = (req: MockRequest, values: Partial<BomDetail>) => jsonResponse({ scopeVersion: 5, item: bomTreeOf(detailOf(req, values)) });
 
 function approval(overrides: Partial<Approval> = {}): Approval {
   return {
@@ -78,6 +82,8 @@ type Reply = Response | Promise<Response>;
 interface Options {
   items: EcoItem[];
   bom?: (req: MockRequest) => Reply;
+  /** BOM 화면을 여는 테스트만 준다. */
+  tree?: (req: MockRequest) => Reply;
   /** null이면 근거를 저장하기 전에 상신한 결재다. */
   evidence?: EcoItem[] | null | (() => Reply);
   eco?: Partial<Eco>;
@@ -85,7 +91,7 @@ interface Options {
   approvals?: Approval[];
 }
 
-function serve({ items, bom = (req) => detail(req, WARNED), evidence = items, eco = {}, ecoReply, approvals = [approval()] }: Options) {
+function serve({ items, bom = (req) => detail(req, WARNED), tree, evidence = items, eco = {}, ecoReply, approvals = [approval()] }: Options) {
   const requests: MockRequest[] = [];
   let current = approvals;
   const ecoOf = (id: string): Eco => ({
@@ -130,6 +136,10 @@ function serve({ items, bom = (req) => detail(req, WARNED), evidence = items, ec
     if (/\/ecos\/eco-\d\/impact$/.test(path)) return jsonResponse({ scopeVersion: 5, item: { ecoId: 'eco-1', partial: false, items: impact(items) } });
     if (/\/ecos\/eco-\d$/.test(path)) return ecoReply?.() ?? jsonResponse({ scopeVersion: 5, item: ecoOf(path.split('/').pop()!) });
     if (/\/boms\/[^/]+$/.test(path)) return bom(req);
+    if (tree && /\/boms\/[^/]+\/tree$/.test(path)) return tree(req);
+    if (path === `${BASE}/parts/part-root`) {
+      return jsonResponse({ scopeVersion: 5, item: makePart({ id: 'part-root', number: 'P-ROOT', revision: makeRevision({ revisionId: 'rev-root-a1' }) }) });
+    }
     return req.method === 'GET' ? jsonResponse({ scopeVersion: 5, items: [] }) : undefined;
   });
   const paths = (pattern: RegExp) => requests.filter((req) => pattern.test(req.pathname)).map((req) => req.path);
@@ -477,7 +487,11 @@ describe('한 행을 둘로 나눈 MBOM', () => {
     { where: '결재함', openPage: openInbox, area: 'approval-mbom-warnings' },
     { where: 'MBOM 화면', openPage: () => open('/pdm/bom?scope=scope-1&bom=m1&bomRev=m1-r2', 'engineer'), area: 'pdm-mbom-map-summary' },
   ])('$where: 수량 차이를 같은 행 수로 센다', async ({ openPage, area }) => {
-    serve({ items: [mbom('m1')], bom: (req) => detail(req, req.pathname.endsWith('/boms/e') ? SOURCE : SPLIT) });
+    serve({
+      items: [mbom('m1')],
+      bom: (req) => detail(req, req.pathname.endsWith('/boms/e') ? SOURCE : SPLIT),
+      tree: (req) => treeOf(req, SPLIT),
+    });
     openPage();
 
     await waitFor(() => expect(screen.getByTestId(area)).toHaveTextContent('원본 없음 0행 · 수량 차이 3행 · 연결되지 않은 원본 0행'));

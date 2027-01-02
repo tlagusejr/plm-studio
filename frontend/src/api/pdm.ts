@@ -20,12 +20,15 @@ import type {
   MbomPut,
   MbomSaveResult,
   MbomSourceDiff,
+  MbomDraftSourceCorrection,
   MbomSourceRevisionCreate,
+  DocumentCheckoutRecovery,
   DocumentCreate,
   DocumentDownload,
   DocumentPut,
   DocumentVersion,
   Eco,
+  EcoCancel,
   EcoCreate,
   EcoImpact,
   EcoImpactEvidence,
@@ -53,6 +56,8 @@ import type {
   PdmOwner,
   PdmOwnerChangeRulePut,
   PdmOwnerPut,
+  PdmPageResponse,
+  PdmSliceResponse,
   PdmRevisionCreate,
   PdmRevisionView,
   PdmScope,
@@ -78,6 +83,21 @@ function withQuery(path: string, params: Record<string, string | null | undefine
   }
   const qs = query.toString();
   return qs ? `${path}?${qs}` : path;
+}
+
+/** 품목·문서·BOM·ECO 목록 화면의 쪽 크기. 서버 상한은 200이다. */
+export const PDM_LIST_PAGE_SIZE = 50;
+
+type PageOrFullList<T> = PdmItemsResponse<T> & Partial<PdmPageResponse<T>>;
+
+/** page를 모르는 이전 서버는 전체를 돌려준다. 자르지 않고 전체를 담은 한 쪽으로 본다. */
+function toPage<T>(response: PageOrFullList<T>): PdmPageResponse<T> {
+  const { page, size, totalItems, totalPages } = response;
+  if (page !== undefined && size !== undefined && totalItems !== undefined && totalPages !== undefined) {
+    return { ...response, page, size, totalItems, totalPages };
+  }
+  const count = response.items.length;
+  return { ...response, page: 0, size: Math.max(count, 1), totalItems: count, totalPages: count > 0 ? 1 : 0 };
 }
 
 function attachmentsPath(scopeId: string, partId: string, revisionId: string): string {
@@ -161,6 +181,13 @@ export const pdmApi = {
   // Parts (7)
   listParts(scopeId: string, q: string, ctx: RequestContext): Promise<PdmItemsResponse<Part>> {
     return requestJson<PdmItemsResponse<Part>>(withQuery(`${scopePath(scopeId)}/parts`, { q }), { ctx });
+  },
+  /** 목록 화면용 한 쪽. 선택 창·대상 고르기처럼 전체가 필요한 곳은 listParts를 그대로 쓴다. */
+  listPartsPage(scopeId: string, q: string, page: number, ctx: RequestContext): Promise<PdmPageResponse<Part>> {
+    return requestJson<PageOrFullList<Part>>(
+      withQuery(`${scopePath(scopeId)}/parts`, { q, page: String(page), size: String(PDM_LIST_PAGE_SIZE) }),
+      { ctx },
+    ).then(toPage);
   },
   createPart(
     scopeId: string,
@@ -292,6 +319,27 @@ export const pdmApi = {
     usage?: BomUsageFilter,
   ): Promise<PdmItemsResponse<BomSummary>> {
     return requestJson<PdmItemsResponse<BomSummary>>(withQuery(`${scopePath(scopeId)}/boms`, { partId, usage }), { ctx });
+  },
+  /** 검색어는 루트 품번·이름·BOM ID를 모든 쪽에서 찾는다. 검색을 모르는 이전 서버의 전체 목록은 여기서 거른다. */
+  async listBomsPage(
+    scopeId: string,
+    usage: BomUsageFilter,
+    q: string,
+    page: number,
+    ctx: RequestContext,
+  ): Promise<PdmPageResponse<BomSummary>> {
+    const response = await requestJson<PageOrFullList<BomSummary>>(
+      withQuery(`${scopePath(scopeId)}/boms`, { usage, q, page: String(page), size: String(PDM_LIST_PAGE_SIZE) }),
+      { ctx },
+    );
+    if (response.totalPages !== undefined || !q) return toPage(response);
+    const needle = q.toLowerCase();
+    return toPage({
+      ...response,
+      items: response.items.filter((bom) =>
+        [bom.rootPartNumber, bom.rootPartName, bom.id].some((value) => value.toLowerCase().includes(needle)),
+      ),
+    });
   },
   createBom(
     scopeId: string,
@@ -437,6 +485,19 @@ export const pdmApi = {
       { method: 'POST', body: payload, ifMatchVersion: version, ctx },
     );
   },
+  /** 서버 설정으로 켠 경우에만 받는다. 작성 중 반복을 고치지 않고 새 반복을 만든다. */
+  correctMbomDraftSource(
+    scopeId: string,
+    bomId: string,
+    payload: MbomDraftSourceCorrection,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<BomDetail>> {
+    return requestJson<PdmWriteResponse<BomDetail>>(
+      `${scopePath(scopeId)}/boms/${encodeURIComponent(bomId)}/draft-source-corrections`,
+      { method: 'POST', body: payload, ifMatchVersion: version, ctx },
+    );
+  },
   /** MBOM이 고정한 원본과 같은 EBOM의 다른 발행 개정 비교. 대상이 null이면 최신 발행본이다. */
   getMbomSourceDiff(
     scopeId: string,
@@ -457,6 +518,13 @@ export const pdmApi = {
   // Documents (10)
   listDocuments(scopeId: string, q: string, ctx: RequestContext): Promise<PdmItemsResponse<PdmDocument>> {
     return requestJson<PdmItemsResponse<PdmDocument>>(withQuery(`${scopePath(scopeId)}/documents`, { q }), { ctx });
+  },
+  /** 목록 화면용 한 쪽. 선택 창·대상 고르기처럼 전체가 필요한 곳은 listDocuments를 그대로 쓴다. */
+  listDocumentsPage(scopeId: string, q: string, page: number, ctx: RequestContext): Promise<PdmPageResponse<PdmDocument>> {
+    return requestJson<PageOrFullList<PdmDocument>>(
+      withQuery(`${scopePath(scopeId)}/documents`, { q, page: String(page), size: String(PDM_LIST_PAGE_SIZE) }),
+      { ctx },
+    ).then(toPage);
   },
   createDocument(
     scopeId: string,
@@ -516,6 +584,18 @@ export const pdmApi = {
       { method: 'POST', ifMatchVersion: version, ctx },
     );
   },
+  recoverCheckout(
+    scopeId: string,
+    documentId: string,
+    payload: DocumentCheckoutRecovery,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<PdmDocument>> {
+    return requestJson<PdmWriteResponse<PdmDocument>>(
+      `${scopePath(scopeId)}/documents/${encodeURIComponent(documentId)}/recover-checkout`,
+      { method: 'POST', body: payload, ifMatchVersion: version, ctx },
+    );
+  },
   checkinDocument(
     scopeId: string,
     documentId: string,
@@ -568,6 +648,11 @@ export const pdmApi = {
   listEcos(scopeId: string, ctx: RequestContext): Promise<PdmItemsResponse<Eco>> {
     return requestJson<PdmItemsResponse<Eco>>(`${scopePath(scopeId)}/ecos`, { ctx });
   },
+  /** after는 앞 묶음에서 마지막으로 보인 ECO 번호다. 비어 있어도 보내야 전체 목록이 되지 않는다. */
+  listEcosAfter(scopeId: string, after: string, ctx: RequestContext): Promise<PdmSliceResponse<Eco>> {
+    const query = new URLSearchParams({ after, size: String(PDM_LIST_PAGE_SIZE) });
+    return requestJson<PdmSliceResponse<Eco>>(`${scopePath(scopeId)}/ecos?${query.toString()}`, { ctx });
+  },
   createEco(scopeId: string, payload: EcoCreate, version: number, ctx: RequestContext): Promise<PdmWriteResponse<Eco>> {
     return requestJson<PdmWriteResponse<Eco>>(`${scopePath(scopeId)}/ecos`, {
       method: 'POST',
@@ -601,6 +686,20 @@ export const pdmApi = {
     ctx: RequestContext,
   ): Promise<PdmWriteResponse<Eco>> {
     return requestJson<PdmWriteResponse<Eco>>(`${scopePath(scopeId)}/ecos/${encodeURIComponent(ecoId)}/submit`, {
+      method: 'POST',
+      body: payload,
+      ifMatchVersion: version,
+      ctx,
+    });
+  },
+  cancelEco(
+    scopeId: string,
+    ecoId: string,
+    payload: EcoCancel,
+    version: number,
+    ctx: RequestContext,
+  ): Promise<PdmWriteResponse<Eco>> {
+    return requestJson<PdmWriteResponse<Eco>>(`${scopePath(scopeId)}/ecos/${encodeURIComponent(ecoId)}/cancel`, {
       method: 'POST',
       body: payload,
       ifMatchVersion: version,

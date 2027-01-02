@@ -18,7 +18,9 @@ import type {
 import { Button, ErrorBanner, LoadingState, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useScopedQuery } from '../../../hooks';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
+import { MissingFileNotice } from '../common/MissingFileNotice';
 import { bomUrl, documentUrl, partUrl } from '../common/pdmLinks';
+import { useEcnReadAccess } from './ecnReadAccess';
 
 /** 처음 그리는 경로·행 수와 "더 보기" 한 번에 늘리는 수. 상한(20,000단계)까지의 응답을 한꺼번에 그리지 않는다. */
 export const IMPACT_FIRST_ROWS = 20;
@@ -103,6 +105,7 @@ export const EcoImpactPanel: React.FC<{
     targetId: `eco-impact:${eco.id}:${version}`,
     load: (ctx) => pdmApi.getEcoImpact(scopeId, eco.id, ctx),
   });
+  useEcnReadAccess(query.error);
   const impact = query.data?.item ?? null;
   const busy = query.status === 'loading' || query.status === 'refreshing';
   const reloadBtnId = useId();
@@ -229,6 +232,7 @@ const TargetRevisions: React.FC<{ scopeId: string; target: EcoItem }> = ({ scope
     <Link className={LINK} to={targetUrl(scopeId, target, target.to.revisionId)}>
       변경 후 {formatPdmRevisionLabel(target.to.revisionLabel, target.to.iteration)}
     </Link>
+    <MissingFileNotice fileAttached={target.fileAttached} />
   </p>
 );
 
@@ -314,6 +318,7 @@ const CollapsedTarget: React.FC<{ scopeId: string; item: EcoImpactItem; rootPart
             <StatusBadge tone={badge.tone} label={badge.label} />{' '}
             {usesSuperseded(item) && <StatusBadge tone="warning" label="이전 개정을 통해 사용 중" />}{' '}
             {count && <span className="text-carbon-ink-muted">{count}</span>}
+            <MissingFileNotice fileAttached={target.fileAttached} />
           </span>
         </button>
       </h4>

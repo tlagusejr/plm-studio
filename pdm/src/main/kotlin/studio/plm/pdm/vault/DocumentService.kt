@@ -87,7 +87,7 @@ class DocumentService(
     @Transactional
     fun create(scopeId: String, actor: Actor, expected: Long, input: DocumentCreate): PdmWriteResponse<DocumentView> {
         access.lockForWrite(scopeId, actor, expected) { it.requireEditor() }
-        vault.requireWritable()
+        vault.requireWritable(emptyList())
         val number = PdmNumbers.normalize(input.number, "number")
         val title = requireTitle(input.title)
         if (documents.existsByScopeIdAndNumber(scopeId, number)) throw PlmException.duplicate("이미 사용 중인 문서 번호입니다.")
@@ -164,7 +164,7 @@ class DocumentService(
         val fileName = requireFileName(file.originalFilename)
         requireWithinLimit(file.size)
         val mimeType = file.contentType?.trim()?.takeIf { it.isNotEmpty() }
-        val published = vault.publish(file) {
+        val published = vault.publish(file, listOf(doc.id)) {
             if ((mimeType?.length ?: 0) > MAX_MIME_LENGTH) {
                 throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "mimeType", "MIME 형식은 ${MAX_MIME_LENGTH}자 이하입니다.")
             }
@@ -244,7 +244,7 @@ class DocumentService(
 
     /** 저장소 사용 여부를 확인한 뒤 문서 마스터 → 최신 개정 순으로 잠근다. 범위 루트를 잠근 뒤에만 부른다. */
     private fun lockForChange(scopeId: String, documentId: String): LockedDocument {
-        vault.requireWritable()
+        vault.requireWritable(listOf(documentId))
         val doc = documents.findByIdAndScopeIdForUpdate(documentId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
         val latest = latestRevision(doc)
         revisions.lockAll(listOf(latest.id))
@@ -276,7 +276,7 @@ class DocumentService(
         return documentView(doc, latest, latest, checkouts.findByDocumentId(doc.id))
     }
 
-    private fun documentView(doc: PdmDocument, revision: RevisionView, latest: RevisionView, checkout: PdmDocumentCheckout?): DocumentView =
+    internal fun documentView(doc: PdmDocument, revision: RevisionView, latest: RevisionView, checkout: PdmDocumentCheckout?): DocumentView =
         DocumentView(
             id = doc.id,
             number = doc.number,

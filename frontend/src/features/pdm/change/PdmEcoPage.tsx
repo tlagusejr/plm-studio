@@ -2,7 +2,7 @@
 import { useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckSquare, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { ECO_STATUS_LABELS, LIFECYCLE_LABELS, PDM_READONLY_REASON_LABELS } from '../../../api/labels';
+import { ECO_STATUS_LABELS, formatUtcDateTime, LIFECYCLE_LABELS, PDM_READONLY_REASON_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
   BomUsage,
@@ -21,15 +21,22 @@ import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
+import { PdmSlicePager } from '../common/PdmListPager';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { ecnUrl, ecrUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
+import { usePdmSliceList } from '../common/usePdmSliceList';
+import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
+import { MissingFileNotice } from '../common/MissingFileNotice';
+import { PdmRecoveryAction } from '../common/PdmRecoveryAction';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { ChangeSubmitModal } from './ChangeSubmitModal';
+import { EcnDenial, useEcnReadAccess } from './ecnReadAccess';
 import { EcoImpactPanel } from './EcoImpactPanel';
 import { EcoTargetMbomWarnings, mbomTargetOf } from './MbomWarnings';
 import { useChangeTargets, type ChangeEntityType } from './useChangeTargets';
@@ -42,6 +49,8 @@ function ecoTone(status: Eco['status']): BadgeTone {
       return 'warning';
     case 'RELEASED':
       return 'success';
+    case 'CANCELLED':
+      return 'neutral';
   }
 }
 
@@ -58,16 +67,21 @@ function validateReason(raw: string): string | null {
 export const PdmEcoPage: React.FC = () => {
   const scopeState = usePdmScope();
   useResetSelectionOnUserSwitch(ECO_SELECTION_KEYS);
+  const denial = usePdmReadDenial(scopeState, ECO_SELECTION_KEYS);
 
   return (
     <div className="space-y-6" data-testid="pdm-eco-page">
       <PdmScopeHeader
-        scopeState={scopeState}
+        scopeState={{ ...scopeState, reloadScopes: denial.reloadScopes }}
         title="설계 변경 (ECO)"
         description="ECO 초안에 변경 대상을 고정하고 공통 결재함으로 상신합니다. 최종 승인 때 대상 전체가 발행되고 ECN이 한 건 생성됩니다."
       />
-      {scopeState.scope ? (
-        <EcoWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+      {denial.hidden ? null : denial.error ? (
+        <ErrorBanner error={denial.error} />
+      ) : scopeState.scope ? (
+        <EcnDenial.Provider value={denial.deny}>
+          <EcoWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+        </EcnDenial.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
       )}
@@ -85,11 +99,13 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 
   useEffect(() => setCreateOpen(false), [sessionEpoch]);
 
-  const listQuery = useScopedQuery<PdmItemsResponse<Eco>>({
+  const { query: listQuery, slicing } = usePdmSliceList<Eco>({
     scopeId: scope.id,
-    targetId: 'ecos',
-    load: (ctx) => pdmApi.listEcos(scope.id, ctx),
+    listId: 'ecos',
+    startAfter: (eco) => eco.number,
+    load: (after, ctx) => pdmApi.listEcosAfter(scope.id, after, ctx),
   });
+  useEcnReadAccess(listQuery.error);
   const ecos = listQuery.data?.items ?? [];
 
   const selectEco = (ecoId: string) => {
@@ -135,7 +151,7 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
           <div className="p-3">
             <LoadingState label="ECO 목록을 불러오는 중입니다..." />
           </div>
-        ) : ecos.length === 0 ? (
+        ) : listQuery.data === null ? null : ecos.length === 0 ? (
           <div className="p-3">
             <EmptyState title="등록된 ECO가 없습니다." description="새 ECO로 초안을 만들고 변경 대상을 추가하세요." />
           </div>
@@ -168,6 +184,7 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             })}
           </ul>
         )}
+        <PdmSlicePager slicing={slicing} selectedHidden={ecoParam !== null && !ecos.some((eco) => eco.id === ecoParam)} />
       </section>
 
       <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="ECO 상세">
@@ -339,6 +356,7 @@ interface EcoDraftItem extends EcoItemInput {
     name: string;
     from: EcoRevisionRef | null;
     to: EcoRevisionRef | null;
+    fileAttached?: boolean | null;
   };
 }
 
@@ -363,6 +381,7 @@ function toDraftValue(eco: Eco): EcoDraftValue {
         name: item.name,
         from: item.from,
         to: item.to,
+        fileAttached: item.fileAttached,
       },
     })),
   };
@@ -388,6 +407,7 @@ const EcoDetailPanel: React.FC<{
 }> = ({ scoped, ecoId, listQuery }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const targetId = `eco:${ecoId}`;
+  const locale = useCurrentLocale();
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
   const [submitOpen, setSubmitOpen] = useState(false);
 
@@ -400,6 +420,7 @@ const EcoDetailPanel: React.FC<{
     targetId,
     load: (ctx) => pdmApi.getEco(scoped.id, ecoId, ctx),
   });
+  useEcnReadAccess(detailQuery.error);
   const item = detailQuery.data?.item ?? null;
   const editable =
     !!item &&
@@ -536,6 +557,38 @@ const EcoDetailPanel: React.FC<{
                   }}
                 />
               )}
+              {editable && !item.lastApprovalId && scoped.policies?.ecoCancellation && (
+                <PdmRecoveryAction
+                  scopeId={scoped.id}
+                  targetId={ecoId}
+                  identity={`${item.ownerId}|${item.title}|${item.ecrId ?? ''}|${item.items.length}`}
+                  version={detailQuery.data.scopeVersion}
+                  number={item.number}
+                  keys={{ action: 'ecoCancel.action', title: 'ecoCancel.title', effect: 'ecoCancel.effect', pending: 'ecoCancel.pending' }}
+                  details={[
+                    { label: 'pdmRecovery.number', value: item.number },
+                    { label: 'ecoCancel.ecoTitle', value: item.title },
+                    { label: 'ecoCancel.ecr', value: translate(locale, item.ecrId ? 'ecoCancel.ecrLinked' : 'ecoCancel.ecrNone') },
+                  ]}
+                  disabledReason={
+                    draft.dirty
+                      ? translate(locale, 'ecoCancel.dirty')
+                      : item.items.length > 0
+                        ? translate(locale, 'ecoCancel.hasItems')
+                        : undefined
+                  }
+                  testId="pdm-eco-cancel"
+                  send={(input, version, ctx) => pdmApi.cancelEco(scoped.id, ecoId, input, version, ctx)}
+                  onDone={async () => {
+                    await detailQuery.reload();
+                    await listQuery.reload();
+                  }}
+                  onRejected={async () => {
+                    await detailQuery.reload();
+                    await listQuery.reload();
+                  }}
+                />
+              )}
               <Button
                 variant="primary"
                 size="sm"
@@ -550,6 +603,20 @@ const EcoDetailPanel: React.FC<{
             </div>
           </div>
 
+          {item.cancellation && (
+            <p
+              lang={locale}
+              className="border border-carbon-hairline border-l-4 border-l-carbon-hairline-control bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink whitespace-pre-wrap [overflow-wrap:anywhere]"
+              data-testid="pdm-eco-cancellation"
+            >
+              {translate(locale, 'ecoCancel.cancelled', {
+                user: userDisplayName(item.cancellation.cancelledBy),
+                time: formatUtcDateTime(item.cancellation.cancelledAt),
+                reason: item.cancellation.reason,
+              })}
+            </p>
+          )}
+
           {lockedReason && (
             <p
               className="border border-carbon-hairline border-l-4 border-l-carbon-hairline-control bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink"
@@ -562,7 +629,9 @@ const EcoDetailPanel: React.FC<{
                   ? PDM_READONLY_REASON_LABELS.NOT_OWNER
                   : lockedReason === 'IN_REVIEW'
                     ? '결재 중인 ECO는 편집할 수 없습니다.'
-                    : '발행이 완료된 ECO는 변경할 수 없습니다.'}
+                    : lockedReason === 'CANCELLED'
+                      ? translate(locale, 'ecoCancel.readOnly')
+                      : '발행이 완료된 ECO는 변경할 수 없습니다.'}
               {lockedReason === 'ROLE' && ` (현재 역할: ${permissions.role ?? '비멤버'})`}
             </p>
           )}
@@ -642,6 +711,7 @@ const EcoDetailPanel: React.FC<{
                                 ? `고정 ${formatEcoRevisionRef(entry.meta.to)} · ${entry.toRevisionId}`
                                 : `고정 개정 ${entry.toRevisionId}`}
                             </p>
+                            <MissingFileNotice fileAttached={entry.meta.fileAttached} required={scoped.policies?.documentFileRequired ?? false} />
                             {entry.meta.usage === 'MBOM' && (
                               <EcoTargetMbomWarnings
                                 scopeId={scoped.id}
@@ -727,7 +797,7 @@ const EcoDetailPanel: React.FC<{
                                 : '—'}
                             </td>
                             <td className="py-2 px-3 whitespace-nowrap">
-                              {formatEcoRevisionRef(entry.to)}
+                              {formatEcoRevisionRef(entry.to)} <MissingFileNotice fileAttached={entry.fileAttached} />
                             </td>
                           </tr>
                           {entry.usage === 'MBOM' && (
@@ -802,6 +872,7 @@ const EcoItemPicker: React.FC<{
   const [entityId, setEntityId] = useState('');
   const [toRevisionId, setToRevisionId] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const locale = useCurrentLocale();
 
   const { targets, listLoading, listError, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
 
@@ -823,6 +894,8 @@ const EcoItemPicker: React.FC<{
     const label = formatPdmRevisionLabel(revision.revisionLabel, revision.iteration);
     return { id, label: usage ? `${usage} · ${number} ${name} · ${label}` : `${number} — ${name} (${label})` };
   });
+
+  const chosenRevision = entityId ? (revisionsQuery.data ?? []).find((rev) => rev.revisionId === toRevisionId) : undefined;
 
   const add = () => {
     setPickerError(null);
@@ -861,6 +934,7 @@ const EcoItemPicker: React.FC<{
           iteration: toRev.iteration,
           state: toRev.state,
         },
+        fileAttached: toRev.fileAttached,
       },
     });
     if (error) setPickerError(error);
@@ -956,11 +1030,17 @@ const EcoItemPicker: React.FC<{
             {(revisionsQuery.data ?? []).map((rev) => (
               <option key={rev.revisionId} value={rev.revisionId}>
                 {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
+                {rev.fileAttached === false ? ` · ${translate(locale, 'pdmFile.missing')}` : ''}
               </option>
             ))}
           </select>
         </div>
       </div>
+      <MissingFileNotice
+        fileAttached={chosenRevision?.fileAttached}
+        required={scoped.policies?.documentFileRequired ?? false}
+        testId="pdm-eco-picker-missing-file"
+      />
       <ErrorBanner error={toDisplayError(revisionsQuery.error)} />
       <div className="flex justify-end">
         <Button

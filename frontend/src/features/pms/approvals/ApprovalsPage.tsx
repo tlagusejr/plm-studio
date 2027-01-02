@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, RefreshCw, Undo2, XCircle, ArrowRight } from 'lucide-react';
@@ -13,9 +13,27 @@ import type { Approval, ApprovalBox, ApprovalStatus, ApprovalStepStatus, Violati
 import { violationToUrl } from '../../../api/violations';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { ApprovalImpactNotice, EcoImpactEvidenceSection, useApprovalImpactEvidence } from '../../pdm/change/EcoImpactEvidence';
 import { ApprovalMbomWarnings } from '../../pdm/change/MbomWarnings';
 import { bomUrl, documentUrl, ecnUrl, ecoUrl, ecrUrl, partUrl } from '../../pdm/common/pdmLinks';
+import { type ApprovalSession, type DraftPurpose, useApprovalSession } from './useApprovalSession';
+
+const ACCESS_LOST = new Set([401, 403, 404]);
+
+function accessLost(err: unknown): err is ApiError {
+  return err instanceof ApiError && ACCESS_LOST.has(err.status);
+}
+
+/**
+ * Whether a list row shows a later state than a pending detail. Any write in the scope raises the version,
+ * so a detail that is still pending can also be on an old step or carry an If-Match the server will refuse.
+ */
+function isAhead(item: Approval, detail: Approval): boolean {
+  if (detail.status !== 'PENDING') return false;
+  if (item.status !== 'PENDING' || item.projectVersion > detail.projectVersion) return true;
+  return item.projectVersion === detail.projectVersion && item.currentSeq !== detail.currentSeq;
+}
 
 function approvalTone(st: ApprovalStatus): BadgeTone {
   switch (st) {
@@ -48,7 +66,23 @@ function stepTone(st: ApprovalStepStatus): BadgeTone {
 /** 좁은 폭에서 접힌 목록이 보여 주는 결재 수. 고른 결재도 이 안에 든다. */
 const FOLDED_LIST_SIZE = 3;
 
-export const ApprovalsPage: React.FC = () => {
+export const ApprovalsPage: React.FC<{ session?: ApprovalSession }> = ({ session: sharedSession }) => {
+  const session = useApprovalSession(sharedSession);
+  const { refreshMe } = useSession();
+  const current = useSyncExternalStore(session.subscribe, session.current);
+  useLayoutEffect(() => {
+    if (current) return;
+    session.beginCheck();
+    refreshMe();
+  }, [current, refreshMe, session]);
+  return current ? <ApprovalInbox session={session} /> : <LoadingState />;
+};
+
+const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
+  const locale = useCurrentLocale();
+  const commentRef = useRef<HTMLTextAreaElement>(null);
+  const withdrawalRef = useRef<HTMLTextAreaElement>(null);
+  const refocusRef = useRef<{ id: string; purpose: DraftPurpose } | null>(null);
   const { currentUser, sessionEpoch, getRequestContext, userDisplayName } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -65,13 +99,20 @@ export const ApprovalsPage: React.FC = () => {
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [comment, setComment] = useState('');
-  const [validationMsg, setValidationMsg] = useState<string | null>(null);
-  // Decisions in flight, keyed by session + approval so one item never locks or unlocks another
-  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
+  // Kept apart from the decision comment: a withdrawal reason must never be sent as a rejection reason, or the reverse
+  const [withdrawal, setWithdrawal] = useState('');
+  const [invalidReason, setInvalidReason] = useState(false);
+  const clearText = () => {
+    setComment('');
+    setWithdrawal('');
+  };
+  // The approval whose detail was read again because the refreshed list had moved past it
+  const [changedId, setChangedId] = useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = useState(() => new Set(session.pending));
   const [listError, setListError] = useState<ApiError | string | null>(null);
   const [detailError, setDetailError] = useState<ApiError | string | null>(null);
   // Stays after the error banner is dismissed, so a failed detail never looks like a loading one
-  const [detailFailure, setDetailFailure] = useState<{ id: string; forbidden: boolean } | null>(null);
+  const [detailFailure, setDetailFailure] = useState<{ id: string; status?: number } | null>(null);
 
   // Drop everything that belongs to the previous user/box before it can render or trigger a request
   const viewKey = `${sessionEpoch}:${box}`;
@@ -82,10 +123,11 @@ export const ApprovalsPage: React.FC = () => {
     setDetail(null);
     setItems([]);
     setListExpanded(false);
-    setComment('');
-    setValidationMsg(null);
+    clearText();
+    setInvalidReason(false);
     setListError(null);
     setDetailError(null);
+    setDetailFailure(null);
     setLoadingList(true);
   }
 
@@ -97,10 +139,10 @@ export const ApprovalsPage: React.FC = () => {
     if (paramId) {
       if (selectedId !== paramId) {
         setSelectedId(null);
-        setComment('');
+        clearText();
       }
       setDetail(null);
-      setValidationMsg(null);
+      setInvalidReason(false);
       setListError(null);
       setDetailError(null);
       setLoadingList(true);
@@ -110,9 +152,14 @@ export const ApprovalsPage: React.FC = () => {
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const epochRef = useRef(sessionEpoch);
-  const boxRef = useRef(box);
+  const sessionRef = useRef(session);
   const selectedIdRef = useRef(selectedId);
+  const itemsRef = useRef(items);
+  const detailRef = useRef(detail);
+  const loadingDetailRef = useRef(loadingDetail);
   const listSeqRef = useRef(0);
+  // Counts applied lists, so a detail requested before one of them is known to be possibly older
+  const listReadRef = useRef(0);
   const detailSeqRef = useRef(0);
   const detailAbortRef = useRef<(() => void) | null>(null);
   // The link visit whose approval has been opened, whether that approval was outside the list,
@@ -121,68 +168,11 @@ export const ApprovalsPage: React.FC = () => {
   const link = `${visitCount}:${box}:${paramId}`;
 
   epochRef.current = sessionEpoch;
-  boxRef.current = box;
+  sessionRef.current = session;
   selectedIdRef.current = selectedId;
-
-  const loadList = useCallback(
-    async (options?: { preserveSelection?: boolean }) => {
-      const preserveSelection = options?.preserveSelection ?? false;
-      const reqEpoch = epochRef.current;
-      const seq = ++listSeqRef.current;
-      const isCurrent = () => listSeqRef.current === seq && epochRef.current === reqEpoch;
-      const baseCtx = getRequestContext();
-      const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
-      const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
-      if (openedLinkRef.current?.link !== link) openedLinkRef.current = null;
-
-      if (!preserveSelection) {
-        setLoadingList(true);
-        setListError(null);
-      }
-      try {
-        const res = await plmApi.listApprovals(box, ctx);
-        if (!isCurrent()) return;
-        setListError(null);
-        setItems(res.items);
-        if (preserveSelection) {
-          // Keep the just-decided approval selected & displayed in detail panel;
-          // do NOT auto-jump to another pending item when the decided item leaves the box.
-          return;
-        }
-        const inList = (id: string) => res.items.some((i) => i.id === id);
-        // A linked approval may be outside this box: open exactly that one and never another in its place.
-        // Once opened, the link is not applied again after a user switch or another selection.
-        const firstOpen = openedLinkRef.current === null;
-        const opened = openedLinkRef.current ?? { link, outside: !!paramId && !inList(paramId), picked: false };
-        openedLinkRef.current = opened;
-        setSelectedId((prev) => {
-          const keepsPicked = opened.picked && prev !== null && inList(prev);
-          const nextId =
-            paramId && (firstOpen || (inList(paramId) && !keepsPicked) || (opened.outside && prev === paramId))
-              ? paramId
-              : prev && inList(prev)
-                ? prev
-                : (res.items[0]?.id ?? null);
-          if (nextId !== prev || nextId === null) {
-            setDetail(null);
-            setComment('');
-            setValidationMsg(null);
-            setDetailError(null);
-          }
-          return nextId;
-        });
-      } catch (err) {
-        if (isAbortError(err) || !isCurrent()) return;
-        setListError(err instanceof ApiError ? err : String(err));
-      } finally {
-        cleanup();
-        if (isCurrent()) setLoadingList(false);
-      }
-    },
-    [box, getRequestContext, link, paramId],
-  );
-  const loadListRef = useRef(loadList);
-  loadListRef.current = loadList;
+  itemsRef.current = items;
+  detailRef.current = detail;
+  loadingDetailRef.current = loadingDetail;
 
   const loadDetail = useCallback(
     async (id: string) => {
@@ -190,6 +180,7 @@ export const ApprovalsPage: React.FC = () => {
 
       const reqEpoch = epochRef.current;
       const seq = ++detailSeqRef.current;
+      const listRead = listReadRef.current;
       const isCurrent = () =>
         detailSeqRef.current === seq &&
         epochRef.current === reqEpoch &&
@@ -209,13 +200,26 @@ export const ApprovalsPage: React.FC = () => {
       setLoadingDetail(true);
       try {
         const res = await plmApi.getApproval(id, ctx);
-        if (!isCurrent()) return;
+        if (!isCurrent() || !sessionRef.current.check()) return;
+        const listed = itemsRef.current.find((item) => item.id === id);
+        if (listRead !== listReadRef.current && listed && isAhead(listed, res)) {
+          // A list read after this request began already shows a later step. Never show the older actions.
+          // The next request starts after that list, so its answer is accepted as is and this cannot loop.
+          setChangedId(id);
+          void loadDetail(id);
+          return;
+        }
         setDetail(res);
       } catch (err) {
         if (isAbortError(err) || !isCurrent()) return;
         setDetail(null);
+        if (accessLost(err)) {
+          sessionRef.current.drafts.delete(id);
+          clearText();
+          setInvalidReason(false);
+        }
         setDetailError(err instanceof ApiError ? err : String(err));
-        setDetailFailure({ id, forbidden: err instanceof ApiError && err.status === 403 });
+        setDetailFailure({ id, status: err instanceof ApiError ? err.status : undefined });
       } finally {
         cleanup();
         if (isCurrent()) setLoadingDetail(false);
@@ -224,8 +228,102 @@ export const ApprovalsPage: React.FC = () => {
     [getRequestContext],
   );
 
+  const loadList = useCallback(
+    async (options?: { preserveSelection?: boolean }) => {
+      const preserveSelection = options?.preserveSelection ?? false;
+      const reqEpoch = epochRef.current;
+      const inbox = sessionRef.current;
+      const beforeRead = inbox.revision;
+      const seq = ++listSeqRef.current;
+      const isCurrent = () => listSeqRef.current === seq && epochRef.current === reqEpoch;
+      const baseCtx = getRequestContext();
+      const { controller, cleanup } = createLinkedAbortController(baseCtx.signal);
+      const ctx = { demoUser: baseCtx.demoUser, signal: controller.signal };
+      if (openedLinkRef.current?.link !== link) openedLinkRef.current = null;
+
+      if (!preserveSelection) {
+        setLoadingList(true);
+        setListError(null);
+      }
+      try {
+        const res = await plmApi.listApprovals(box, ctx);
+        if (!isCurrent() || !inbox.check()) return;
+        const selected = selectedIdRef.current;
+        const inList = (id: string) => res.items.some((i) => i.id === id);
+        // Mine only lists current assignments. Confirm a vanished selection by detail
+        // before discarding its draft, even if the user typed during the list read.
+        const retainedMine = preserveSelection && box === 'mine' ? selected : null;
+        const missing = retainedMine && !inList(retainedMine) && itemsRef.current.some((i) => i.id === retainedMine);
+        const removed = inbox.reconcile(box, res.items, beforeRead, retainedMine);
+        const terminal = selected && res.items.some((item) => item.id === selected && item.status !== 'PENDING');
+        const shown = detailRef.current?.id === selected ? detailRef.current : null;
+        const outdated = (terminal || missing) && (loadingDetailRef.current || shown?.status === 'PENDING');
+        // Still pending, but on another step or version. The draft stays until the new detail confirms the role.
+        const listed = res.items.find((i) => i.id === selected);
+        const moved = !terminal && !!listed && !!shown && isAhead(listed, shown);
+        itemsRef.current = res.items;
+        listReadRef.current += 1;
+        if (selected && (removed.has(selected) || outdated) && inbox === sessionRef.current) {
+          clearText();
+          setInvalidReason(false);
+          if (outdated) setChangedId(selected);
+          if (preserveSelection || terminal) void loadDetail(selected);
+        } else if (selected && moved && inbox === sessionRef.current) {
+          const active = document.activeElement;
+          refocusRef.current =
+            active && active === commentRef.current
+              ? { id: selected, purpose: 'decision' }
+              : active && active === withdrawalRef.current
+                ? { id: selected, purpose: 'withdrawal' }
+                : null;
+          setInvalidReason(false);
+          setChangedId(selected);
+          void loadDetail(selected);
+        }
+        setListError(null);
+        setItems(res.items);
+        if (preserveSelection) {
+          // Keep the just-decided approval selected & displayed in detail panel;
+          // do NOT auto-jump to another pending item when the decided item leaves the box.
+          return;
+        }
+        // A linked approval may be outside this box: open exactly that one and never another in its place.
+        // Once opened, the link is not applied again after a user switch or another selection.
+        const firstOpen = openedLinkRef.current === null;
+        const opened = openedLinkRef.current ?? { link, outside: !!paramId && !inList(paramId), picked: false };
+        openedLinkRef.current = opened;
+        setSelectedId((prev) => {
+          const keepsPicked = opened.picked && prev !== null && inList(prev);
+          const nextId =
+            paramId && (firstOpen || (inList(paramId) && !keepsPicked) || (opened.outside && prev === paramId))
+              ? paramId
+              : prev && inList(prev)
+                ? prev
+                : (res.items[0]?.id ?? null);
+          if (nextId !== prev || nextId === null) {
+            setDetail(null);
+            clearText();
+            setInvalidReason(false);
+            setDetailError(null);
+          }
+          return nextId;
+        });
+      } catch (err) {
+        if (isAbortError(err) || !isCurrent()) return;
+        setListError(err instanceof ApiError ? err : String(err));
+      } finally {
+        cleanup();
+        if (isCurrent()) setLoadingList(false);
+      }
+    },
+    [box, getRequestContext, link, paramId, loadDetail],
+  );
+  const loadListRef = useRef(loadList);
+  loadListRef.current = loadList;
+
   useEffect(() => {
     void loadList();
+    return () => { listSeqRef.current += 1; };
   }, [loadList, sessionEpoch]);
 
   useEffect(() => {
@@ -238,6 +336,7 @@ export const ApprovalsPage: React.FC = () => {
       setLoadingDetail(false);
     }
     return () => {
+      detailSeqRef.current += 1;
       detailAbortRef.current?.();
       detailAbortRef.current = null;
     };
@@ -264,15 +363,34 @@ export const ApprovalsPage: React.FC = () => {
     return matchedDetail.status === 'PENDING' && matchedDetail.requesterId === currentUser.id;
   }, [matchedDetail, currentUser]);
 
-  const busy = selectedId !== null && busyKeys.has(`${sessionEpoch}:${selectedId}`);
+  const busy = selectedId !== null && busyKeys.has(selectedId);
+  const changedNotice = matchedDetail && changedId === matchedDetail.id ? translate(locale, 'approval.changed') : null;
+  const withdrawalFieldId = canDecide ? 'approval-withdrawal-input' : 'approval-comment-input';
+
+  // Only restore after the detail confirms this user's current role. Text for a role the user no longer has is dropped.
+  useLayoutEffect(() => {
+    if (!matchedDetail || !currentUser) return;
+    const { id } = matchedDetail;
+    if (!canDecide) session.drop(id, 'decision');
+    if (!canWithdraw) session.drop(id, 'withdrawal');
+    const draft = session.drafts.get(id);
+    setComment(draft?.decision ?? '');
+    setWithdrawal(draft?.withdrawal ?? '');
+    const refocus = refocusRef.current;
+    refocusRef.current = null;
+    if (refocus?.id === id && document.activeElement === document.body) {
+      (refocus.purpose === 'decision' ? commentRef : withdrawalRef).current?.focus();
+    }
+  }, [session, matchedDetail, currentUser, canDecide, canWithdraw]);
 
   const handleSelectApproval = (id: string) => {
     openedLinkRef.current = { link, outside: openedLinkRef.current?.outside ?? false, picked: true };
     if (id === selectedId) return;
+    setChangedId(null);
     detailAbortRef.current?.();
     setDetail(null);
-    setComment('');
-    setValidationMsg(null);
+    clearText();
+    setInvalidReason(false);
     setDetailError(null);
     setSelectedId(id);
   };
@@ -293,56 +411,78 @@ export const ApprovalsPage: React.FC = () => {
     (listRef.current?.children[firstFolded] as HTMLElement | undefined)?.focus();
   };
 
-  const handleAction = async (action: 'approve' | 'reject' | 'withdraw') => {
-    if (!matchedDetail || matchedDetail.id !== selectedId) return;
-    setValidationMsg(null);
-    setDetailError(null);
-
-    if (action === 'reject' && !comment.trim()) {
-      setValidationMsg('반려 사유는 필수입니다. 공백 없이 사유를 입력하세요.');
-      return;
-    }
-
-    const reqEpoch = epochRef.current;
-    const reqBox = box;
-    const reqId = matchedDetail.id;
-    const busyKey = `${reqEpoch}:${reqId}`;
-    // The user may switch user, box or item before the response arrives
-    const isSameBox = () => epochRef.current === reqEpoch && boxRef.current === reqBox;
-    const isSameItem = () => isSameBox() && selectedIdRef.current === reqId;
-
-    setBusyKeys((prev) => new Set(prev).add(busyKey));
-    try {
-      const ctx = getRequestContext();
-      const version = matchedDetail.projectVersion;
-      const res =
-        action === 'approve'
-          ? await plmApi.approveApproval(matchedDetail.id, { comment: comment.trim() || null }, version, ctx)
-          : action === 'reject'
-            ? await plmApi.rejectApproval(matchedDetail.id, { comment: comment.trim() }, version, ctx)
-            : await plmApi.withdrawApproval(matchedDetail.id, { comment: comment.trim() || null }, version, ctx);
-
-      if (isSameItem()) {
-        // Supersede any detail GET that started before the decision was committed
+  useLayoutEffect(() => {
+    setBusyKeys(new Set(session.pending));
+    session.onDecision = (requestBox, id, decision) => {
+      setBusyKeys(new Set(session.pending));
+      const selected = selectedIdRef.current === id;
+      // A newer denied detail takes precedence over an older write response.
+      if (selected && detailFailure?.id === id && ACCESS_LOST.has(detailFailure.status ?? 0)) return;
+      if (box !== requestBox) {
+        if (selected && ('result' in decision || accessLost(decision.error))) {
+          clearText();
+          void loadDetail(id);
+        }
+        return;
+      }
+      if ('error' in decision) {
+        const err = decision.error;
+        if (!selected || isAbortError(err)) return;
+        if (accessLost(err)) {
+          detailAbortRef.current?.();
+          detailSeqRef.current += 1;
+          setLoadingDetail(false);
+          setDetail(null);
+          clearText();
+          setDetailFailure({ id, status: err.status });
+        }
+        setDetailError(err instanceof ApiError ? err : String(err));
+        return;
+      }
+      if (selected) {
+        // Supersede any detail GET that started before the decision was committed.
         detailAbortRef.current?.();
         detailSeqRef.current += 1;
         setLoadingDetail(false);
-        setDetail(res.result);
-        setComment('');
+        setDetail(decision.result);
+        clearText();
       }
-      if (isSameBox()) {
-        // The user may have followed another link meanwhile, so reload for the current one
-        await loadListRef.current({ preserveSelection: selectedIdRef.current !== null });
-      }
-    } catch (err) {
-      if (isAbortError(err) || !isSameItem()) return;
-      setDetailError(err instanceof ApiError ? err : String(err));
-    } finally {
-      setBusyKeys((prev) => {
-        const next = new Set(prev);
-        next.delete(busyKey);
-        return next;
-      });
+      void loadListRef.current({ preserveSelection: selectedIdRef.current !== null });
+    };
+    return () => { session.onDecision = undefined; };
+  }, [session, box, loadDetail, detailFailure]);
+
+  const handleAction = async (action: 'approve' | 'reject' | 'withdraw') => {
+    if (!session.check()) return;
+    if (!matchedDetail || matchedDetail.id !== selectedId || session.pending.has(selectedId)) return;
+    setDetailError(null);
+    if (action === 'reject' && !comment.trim()) {
+      flushSync(() => setInvalidReason(true));
+      commentRef.current?.focus();
+      return;
+    }
+    setInvalidReason(false);
+    setChangedId(null);
+    const { id, projectVersion: version } = matchedDetail;
+    session.pending.add(id);
+    setBusyKeys(new Set(session.pending));
+    try {
+      const ctx = getRequestContext();
+      const res =
+        action === 'approve'
+          ? await plmApi.approveApproval(id, { comment: comment.trim() || null }, version, ctx)
+          : action === 'reject'
+            ? await plmApi.rejectApproval(id, { comment: comment.trim() }, version, ctx)
+            : await plmApi.withdrawApproval(id, { comment: withdrawal.trim() || null }, version, ctx);
+      if (!session.check()) return;
+      session.drafts.delete(id);
+      session.pending.delete(id);
+      session.onDecision?.(box, id, { result: res.result });
+    } catch (error) {
+      if (!session.check()) return;
+      if (accessLost(error)) session.drafts.delete(id);
+      session.pending.delete(id);
+      session.onDecision?.(box, id, { error });
     }
   };
 
@@ -397,7 +537,7 @@ export const ApprovalsPage: React.FC = () => {
           size="sm"
           onClick={() => {
             void loadList();
-            if (failure) void loadDetail(failure.id);
+            if (selectedId && (failure || !selectedListItem)) void loadDetail(selectedId);
           }}
         >
           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -545,6 +685,12 @@ export const ApprovalsPage: React.FC = () => {
               onViolationClick={handleNavigateViolation}
             />
 
+            {changedNotice && (
+              <p lang={locale} data-testid="approval-changed-notice" className="text-xs text-carbon-ink border border-carbon-hairline border-l-4 border-l-carbon-warning bg-carbon-surface-1 px-3 py-2">
+                {changedNotice}
+              </p>
+            )}
+
             {loadingDetail || (selectedId && !matchedDetail && !failure) ? (
               <LoadingState label="결재 상세 정보를 불러오는 중입니다..." />
             ) : matchedDetail ? (
@@ -632,28 +778,66 @@ export const ApprovalsPage: React.FC = () => {
                 {/* Decision / Withdraw Box — ONLY active when matchedDetail.id === selectedId */}
                 {(canDecide || canWithdraw) && (
                   <div className="border-t border-carbon-hairline pt-4 space-y-3">
-                    <div>
-                      <label htmlFor="approval-comment-input" className="block text-xs font-semibold text-carbon-ink mb-1">
-                        결재 의견 / 사유 (반려 시 필수)
-                      </label>
-                      <textarea
-                        id="approval-comment-input"
-                        data-testid="approval-comment-input"
-                        rows={3}
-                        value={comment}
-                        onChange={(e) => {
-                          setComment(e.target.value);
-                          if (validationMsg) setValidationMsg(null);
-                        }}
-                        placeholder="승인/회수 의견 또는 반려 사유를 입력하세요..."
-                        className={`carbon-input ${validationMsg ? 'carbon-input-error' : ''}`}
-                      />
-                      {validationMsg && (
-                        <p role="alert" data-testid="reject-validation-error" className="text-xs text-carbon-error mt-1 font-medium">
-                          {validationMsg}
-                        </p>
-                      )}
-                    </div>
+                    {canDecide && (
+                      <div>
+                        <label lang={locale} htmlFor="approval-comment-input" className="block text-xs font-semibold text-carbon-ink mb-1">
+                          {translate(locale, 'approval.comment')}
+                        </label>
+                        <textarea
+                          ref={commentRef}
+                          lang={locale}
+                          aria-invalid={invalidReason || undefined}
+                          aria-describedby={invalidReason ? 'reject-validation-error' : undefined}
+                          id="approval-comment-input"
+                          data-testid="approval-comment-input"
+                          rows={3}
+                          value={comment}
+                          onChange={(e) => {
+                            if (!session.check()) return;
+                            const value = e.target.value;
+                            session.edit(matchedDetail.id, 'decision', value, selectedListItem ? box : null);
+                            setComment(value);
+                            if (invalidReason) setInvalidReason(false);
+                          }}
+                          placeholder={translate(locale, 'approval.placeholder')}
+                          className={`carbon-input ${invalidReason ? 'carbon-input-error' : ''}`}
+                        />
+                        {invalidReason && (
+                          <p
+                            lang={locale}
+                            id="reject-validation-error"
+                            role="alert"
+                            data-testid="reject-validation-error"
+                            className="text-xs text-carbon-error mt-1 font-medium"
+                          >
+                            {translate(locale, 'approval.reasonRequired')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {canWithdraw && (
+                      <div>
+                        <label lang={locale} htmlFor={withdrawalFieldId} className="block text-xs font-semibold text-carbon-ink mb-1">
+                          {translate(locale, 'approval.withdrawalComment')}
+                        </label>
+                        <textarea
+                          ref={withdrawalRef}
+                          lang={locale}
+                          id={withdrawalFieldId}
+                          data-testid={withdrawalFieldId}
+                          rows={3}
+                          value={withdrawal}
+                          onChange={(e) => {
+                            if (!session.check()) return;
+                            const value = e.target.value;
+                            session.edit(matchedDetail.id, 'withdrawal', value, selectedListItem ? box : null);
+                            setWithdrawal(value);
+                          }}
+                          placeholder={translate(locale, 'approval.withdrawalPlaceholder')}
+                          className="carbon-input"
+                        />
+                      </div>
+                    )}
 
                     {evidence && <ApprovalImpactNotice query={evidence.query} />}
 
@@ -663,11 +847,12 @@ export const ApprovalsPage: React.FC = () => {
                           variant="secondary"
                           size="md"
                           disabled={busy}
+                          lang={locale}
                           data-testid="withdraw-approval-btn"
                           onClick={() => void handleAction('withdraw')}
                         >
                           <Undo2 className="w-4 h-4" aria-hidden="true" />
-                          결재 회수
+                          {translate(locale, 'approval.withdraw')}
                         </Button>
                       )}
                       {canDecide && (
@@ -676,23 +861,25 @@ export const ApprovalsPage: React.FC = () => {
                             variant="danger"
                             size="md"
                             disabled={busy}
+                            lang={locale}
                             data-testid="reject-approval-btn"
                             aria-describedby={evidence?.noticeId}
                             onClick={() => void handleAction('reject')}
                           >
                             <XCircle className="w-4 h-4" aria-hidden="true" />
-                            반려
+                            {translate(locale, 'approval.reject')}
                           </Button>
                           <Button
                             variant="primary"
                             size="md"
                             disabled={busy}
+                            lang={locale}
                             data-testid="approve-approval-btn"
                             aria-describedby={evidence?.noticeId}
                             onClick={() => void handleAction('approve')}
                           >
                             <Check className="w-4 h-4" aria-hidden="true" />
-                            승인
+                            {translate(locale, 'approval.approve')}
                           </Button>
                         </>
                       )}
@@ -704,12 +891,14 @@ export const ApprovalsPage: React.FC = () => {
               <EmptyState
                 title="결재 상세를 불러올 수 없습니다."
                 description={
-                  failure?.forbidden
+                  failure?.status === 403
                     ? '상신자, 결재자, 관리자만 볼 수 있습니다. 소유자가 바뀌었다면 이전 소유자가 올린 결재일 수 있습니다.'
                     : '항목을 다시 선택하거나 새로고침하세요.'
                 }
               />
             )}
+            {/* Stays mounted so the change is announced when it appears */}
+            <span role="status" lang={locale} className="sr-only">{changedNotice}</span>
           </section>
         </div>
       )}

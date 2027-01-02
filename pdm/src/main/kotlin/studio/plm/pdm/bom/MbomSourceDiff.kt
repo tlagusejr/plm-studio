@@ -36,6 +36,7 @@ class MbomSourceDiffService(
     private val issuedSources: IssuedMbomSources,
     private val maps: PdmMbomLineMapRepository,
     private val revisions: RevisionService,
+    private val properties: PdmBomProperties,
 ) {
     /**
      * @param mbomRevisionId 생략하면 MBOM의 최신 개정이다.
@@ -82,6 +83,7 @@ class MbomSourceDiffService(
             MbomSourceDiff(
                 mbom.id, row.id, source, target, status, entries.orEmpty(),
                 sourceRow.rootPartRevisionId, targetRow.rootPartRevisionId,
+                properties.draftSourceCorrectionEnabled,
             ),
         )
     }

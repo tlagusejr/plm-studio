@@ -7,7 +7,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AppRoutes } from '../../src/App';
 import { useSession } from '../../src/context/SessionContext';
 import { LOCALE_STORAGE_KEY } from '../../src/i18n/I18nContext';
-import { apiErrorResponse, installMockFetch, jsonResponse, makeBomDetail, makeBomTree, makePart, makeRevision, makeScope, renderWithProviders } from './testUtils';
+import { apiErrorResponse, installMockFetch, jsonResponse, makeBomDetail, bomTreeOf, makePart, makeRevision, makeScope, renderWithProviders } from './testUtils';
 
 const revision = (revisionId: string, revisionLabel: string) => ({ revisionId, revisionLabel, iteration: 1, state: 'RELEASED' });
 const before = { revision: revision('m-a', 'A'), source: { ebomBomId: 'e', ebomRevisionId: 'e-d', revisionLabel: 'D', iteration: 1 } };
@@ -138,6 +138,41 @@ it.each([
   expect(calls).toEqual(['GET one']);
 });
 
+it('keeps issued detail and history when only the list fails, without claiming an empty list', async () => {
+  let failed = true;
+  const calls = open(() => result([row]), 'en', '', (path) =>
+    failed && path === '/s/ecns' ? apiErrorResponse(503, 'UNAVAILABLE', 'List failed') : undefined);
+  expect(await screen.findByText('Source changed')).toBeVisible();
+  expect(screen.getByTestId('pdm-ecn-detail')).toBeVisible();
+  expect(screen.getByTestId('pdm-ecn-list-failed')).toBeVisible();
+  expect(screen.queryByText('발행된 ECN이 없습니다.')).toBeNull();
+  failed = false;
+  await userEvent.click(screen.getByTestId('pdm-ecn-refresh-btn'));
+  expect(await screen.findByTestId('pdm-ecn-list')).toBeVisible();
+  expect(screen.queryByTestId('pdm-ecn-list-failed')).toBeNull();
+  expect(await screen.findByText('Source changed')).toBeVisible();
+  expect(calls.every((call) => call === 'GET one')).toBe(true);
+});
+
+it('still reports a genuinely empty list', async () => {
+  open(() => result([row]), 'en', '', (path) => path === '/s/ecns' ? result([]) : undefined, '/pdm/ecn?scope=s');
+  expect(await screen.findByText('발행된 ECN이 없습니다.')).toBeVisible();
+  expect(screen.queryByTestId('pdm-ecn-list-failed')).toBeNull();
+});
+
+it('offers a retry at the history area after a failed scope check', async () => {
+  let failed = false;
+  open(() => result([row]), 'en', '', (path) => failed && !path ? apiErrorResponse(503, 'UNAVAILABLE') : undefined);
+  await screen.findByText('Source changed');
+  failed = true;
+  await userEvent.click(screen.getByTestId('pdm-scope-refresh-btn'));
+  const paused = await screen.findByTestId('ecn-source-paused');
+  expect(screen.queryByText('Source changed')).toBeNull();
+  failed = false;
+  await userEvent.click(within(paused).getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Source changed')).toBeVisible();
+});
+
 it('invalidates all notice data when evidence retry is denied and ignores late history', async () => {
   const pending = delayedResponse();
   let attempts = 0;
@@ -192,7 +227,7 @@ it('follows the issued MBOM link without requesting an unavailable comparison', 
     if (path === '/s/boms') return result([detail]);
     if (path === '/s/boms/m') return jsonResponse({ scopeVersion: 9, item: detail });
     if (path === '/s/boms/m/revisions') return result([detail.revision]);
-    if (path === '/s/boms/m/tree') return jsonResponse({ scopeVersion: 9, item: makeBomTree({ bomId: 'm' }) });
+    if (path === '/s/boms/m/tree') return jsonResponse({ scopeVersion: 9, item: bomTreeOf(detail) });
     if (path === '/s/parts/part-root') return jsonResponse({ scopeVersion: 9, item: makePart({ id: 'part-root' }) });
     if (path.endsWith('/source-diff')) return apiErrorResponse(404, 'NOT_FOUND');
   });

@@ -55,6 +55,14 @@ export interface BomDraftValue {
   lines: BomDraftLine[];
   /** 원본 대응. MBOM에만 있고 언제나 normalizeMappings의 순서다. */
   mappings?: MbomLineMapping[];
+  /** 대응을 읽은 MBOM 개정과 고정 원본. lineKey는 다른 개정이나 원본에서 다른 부품을 가리킬 수 있다. */
+  origin?: MbomDraftOrigin;
+}
+
+export interface MbomDraftOrigin {
+  mbomRevisionId: string;
+  ebomBomId: string | null;
+  ebomRevisionId: string | null;
 }
 
 export type BomSaveInput = { usage: 'EBOM'; body: BomPut } | { usage: 'MBOM'; body: MbomPut };
@@ -66,6 +74,47 @@ export interface BomLoadData {
   tree: BomTree | null;
   treeLimit: BomTreeLimit | null;
   rootPart: Part;
+}
+
+/** 상세와 트리를 한 번의 조회에서 맞춰 보는 최대 횟수. 넘으면 사용자가 다시 조회한다. */
+export const MAX_BOM_SNAPSHOT_READS = 2;
+
+/** 상세와 트리가 같은 버전의 같은 개정이 아니다. 합쳐서 행이나 누계를 만들면 안 된다. */
+export class BomSnapshotMismatchError extends Error {
+  constructor() {
+    super('BOM detail and tree describe different snapshots.');
+    this.name = 'BomSnapshotMismatchError';
+  }
+}
+
+/**
+ * 상세와 트리를 합쳐도 되는지. 두 요청은 같은 범위 경로로 보내므로 범위 버전, BOM, 개정, 루트를 비교한다.
+ * 같은 lineKey에 다른 부품이 들어온 경우도 다른 시점으로 본다.
+ */
+export function matchesBomTree(
+  detail: { scopeVersion: number; item: BomDetail },
+  tree: { scopeVersion: number; item: BomTree },
+): boolean {
+  const { item } = detail;
+  if (
+    detail.scopeVersion !== tree.scopeVersion ||
+    item.id !== tree.item.bomId ||
+    item.revision.revisionId !== tree.item.bomRevisionId ||
+    item.rootPartId !== tree.item.rootPartId ||
+    item.rootPartRevisionId !== tree.item.rootPartRevisionId
+  ) return false;
+  const direct = tree.item.nodes.filter((node) => node.depth === 1);
+  const byKey = new Map(direct.map((node) => [node.line.lineKey, node.line]));
+  return direct.length === item.lines.length && byKey.size === direct.length && item.lines.every((line) => {
+    const other = byKey.get(line.lineKey);
+    return !!other &&
+      line.childPartId === other.childPartId &&
+      line.childPartRevisionId === other.childPartRevisionId &&
+      line.childBomId === other.childBomId &&
+      line.childBomRevisionId === other.childBomRevisionId &&
+      line.quantity === other.quantity &&
+      line.unit === other.unit;
+  });
 }
 
 /** 전체 구조를 볼 수 없는 이유. maxDepth는 서버가 알려 준 제한 레벨이다. */
@@ -93,8 +142,25 @@ export function normalizeMappings(mappings: readonly MbomLineMapping[]): MbomLin
     .sort((a, b) => order(a.lineKey, b.lineKey) || order(a.sourceLineKey, b.sourceLineKey));
 }
 
+/** 초안이 다른 MBOM 개정이나 다른 고정 원본에서 시작됐는지. 그런 초안의 대응은 다시 쓰면 안 된다. */
+export function isOtherOrigin(value: BomDraftValue | null, detail: BomDetail): boolean {
+  const origin = value?.origin;
+  return detail.usage === 'MBOM' && !!origin && (
+    origin.mbomRevisionId !== detail.revision.revisionId ||
+    origin.ebomBomId !== (detail.source?.ebomBomId ?? null) ||
+    origin.ebomRevisionId !== (detail.source?.ebomRevisionId ?? null)
+  );
+}
+
 export function toDraftValue(detail: BomDetail): BomDraftValue {
   return {
+    ...(detail.usage === 'MBOM' ? {
+      origin: {
+        mbomRevisionId: detail.revision.revisionId,
+        ebomBomId: detail.source?.ebomBomId ?? null,
+        ebomRevisionId: detail.source?.ebomRevisionId ?? null,
+      },
+    } : {}),
     ...(detail.usage === 'MBOM' && detail.lineMappings ? { mappings: normalizeMappings(detail.lineMappings) } : {}),
     rootPartRevisionId: detail.rootPartRevisionId,
     lines: detail.lines.map((line) => ({
@@ -294,26 +360,29 @@ export function groupKeys(
   return groups;
 }
 
-/** 정밀한 10진 곱셈. D는 숫자로 바꾸지 않으며 C도 정밀도를 잃지 않는다. */
-export function multiplyDecimal(a: string, b: string): string | null {
-  const pattern = /^([0-9]{1,12})(?:\.([0-9]{1,6}))?$/;
-  const ma = pattern.exec(a.trim());
-  const mb = pattern.exec(b.trim());
-  if (!ma || !mb) return null;
-  const fracA = ma[2] ?? '';
-  const fracB = mb[2] ?? '';
-  const scale = fracA.length + fracB.length;
-  const intA = BigInt(ma[1] + fracA);
-  const intB = BigInt(mb[1] + fracB);
-  const product = intA * intB;
-  if (product <= 0n) return '0';
-  let digits = product.toString();
-  if (scale === 0) return digits;
-  digits = digits.padStart(scale + 1, '0');
-  const intPart = digits.slice(0, digits.length - scale);
-  const fracPart = digits.slice(digits.length - scale).replace(/0+$/, '');
-  return fracPart ? `${intPart}.${fracPart}` : intPart;
+/**
+ * 정밀한 10진 곱셈. 각 수는 수량 입력 형식만 받고, 중간 곱과 결과의 자릿수는 제한하거나 반올림하지 않는다.
+ * 하나라도 형식에 맞지 않으면 null이다.
+ */
+export function multiplyDecimals(factors: readonly string[]): string | null {
+  let product = 1n;
+  let scale = 0;
+  for (const factor of factors) {
+    const match = /^([0-9]{1,12})(?:\.([0-9]{1,6}))?$/.exec(factor.trim());
+    if (!match) return null;
+    const fraction = match[2] ?? '';
+    product *= BigInt(match[1] + fraction);
+    scale += fraction.length;
+  }
+  if (product === 0n) return '0';
+  if (scale === 0) return product.toString();
+  const digits = product.toString().padStart(scale + 1, '0');
+  const fraction = digits.slice(-scale).replace(/0+$/, '');
+  const integer = digits.slice(0, -scale);
+  return fraction ? `${integer}.${fraction}` : integer;
 }
+
+export const multiplyDecimal = (a: string, b: string): string | null => multiplyDecimals([a, b]);
 
 function componentChanged(line: BomDraftLine, base: BomLineView): boolean {
   return (
@@ -397,19 +466,9 @@ export function buildBomRows(
         parentPaths.has(node.path.join('\u0000')) || node.line.childBomRevisionId !== null;
       let total = node.totalQuantity;
       if (!replaced) {
-        let product: string | null = '1';
-        for (let i = 0; i < node.path.length; i += 1) {
-          const q =
-            i === 0
-              ? draftQuantity.get(node.path[0])
-              : nodeQuantityByPath.get(node.path.slice(0, i + 1).join('\u0000'));
-          if (q === undefined) {
-            product = null;
-            break;
-          }
-          product = product === null ? null : multiplyDecimal(product, q);
-          if (product === null) break;
-        }
+        const quantities = node.path.map((_, i) =>
+          i === 0 ? draftQuantity.get(node.path[0]) : nodeQuantityByPath.get(node.path.slice(0, i + 1).join('\u0000')));
+        const product = quantities.every((q) => q !== undefined) ? multiplyDecimals(quantities) : null;
         if (product !== null) total = product;
       }
       rows.push({

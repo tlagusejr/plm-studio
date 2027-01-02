@@ -9,7 +9,6 @@ import studio.plm.pms.api.DeliverableStatus
 import studio.plm.pms.api.EvidenceItem
 import studio.plm.pms.api.PendingDeliverable
 import studio.plm.pms.api.QualityRead
-import studio.plm.pms.tracker.Ticket
 import studio.plm.pms.tracker.TicketRepository
 import studio.plm.pms.tracker.TicketStatus
 
@@ -70,9 +69,7 @@ class QualityReadService(
     @Transactional(readOnly = true)
     override fun blockingCount(projectIds: Set<String>): Map<String, Int> {
         if (projectIds.isEmpty()) return emptyMap()
-        return tickets.findAllByProjectIdInAndBlockingTrueAndStatusIn(projectIds, TicketStatus.UNRESOLVED)
-            .groupingBy(Ticket::projectId)
-            .eachCount()
+        return tickets.countBlocking(projectIds, TicketStatus.UNRESOLVED).associate { it.projectId to it.count.toInt() }
     }
 
     @Transactional(readOnly = true)

@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Configuration
  */
 @Configuration
 @ComponentScan("studio.plm.pdm.shared")
-@EnableConfigurationProperties(PdmVaultProperties::class)
+@EnableConfigurationProperties(PdmVaultProperties::class, PdmPolicyProperties::class)
 class PdmModuleConfiguration
 
 /**

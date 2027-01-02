@@ -5,7 +5,7 @@ import type { PdmScopeState } from '../common/usePdmScope';
 
 export const EcnDenial = createContext<((error: ApiError) => void) | null>(null);
 
-const isReadDenial = (error: unknown): error is ApiError =>
+export const isReadDenial = (error: unknown): error is ApiError =>
   error instanceof ApiError && (error.status === 401 || error.status === 403);
 
 /** Only the current scoped query can invalidate the mounted notice workspace. */

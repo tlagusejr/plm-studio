@@ -4,12 +4,21 @@ import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.*
 import studio.plm.core.common.ExpectedVersion
 import studio.plm.core.user.Actor
+import studio.plm.pms.api.PmsPageRequests
 
 @RestController
 @RequestMapping("/api/v1")
 class ProjectController(private val service: ProjectService) {
     @GetMapping("/dashboard")
     fun dashboard(actor: Actor) = service.dashboard(actor)
+
+    /** `page`가 있는 요청만 받는다. 집계는 전체이고 프로젝트 표만 나눈다. */
+    @GetMapping("/dashboard", params = ["page"])
+    fun dashboardPage(
+        @RequestParam page: Int,
+        @RequestParam(defaultValue = "${PmsPageRequests.DEFAULT_SIZE}") size: Int,
+        actor: Actor,
+    ) = service.dashboardPage(page, size, actor)
 
     @GetMapping("/projects")
     fun list(actor: Actor) = service.list(actor)

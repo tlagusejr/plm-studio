@@ -22,9 +22,10 @@ import studio.plm.pdm.api.CadComparisonRequest
 import studio.plm.pdm.api.CadComparisonRowInput
 import studio.plm.pdm.api.CadComparisonStatus
 import studio.plm.pdm.api.PdmItemResponse
+import studio.plm.pdm.api.PdmNumbers
 import java.math.BigDecimal
 
-/** 검증을 마친 CAD 행. [partNumber]만 앞뒤 공백을 떼고 수량과 단위의 원문은 [source]에 그대로 둔다. */
+/** 검증을 마친 CAD 행. [partNumber]는 PLM 품번과 같은 규칙으로 맞춘 비교용 표기이고 원문은 [source]에 그대로 둔다. */
 internal class CadPart(val partNumber: String, val quantity: BigDecimal, val source: CadComparisonCadRow)
 
 /** CAD 부품 목록과 BOM 직접 라인의 비교 규칙. DB를 모르고 수량을 합치거나 단위를 환산하지 않는다. */
@@ -63,14 +64,14 @@ internal object CadPartsListComparison {
             if (quantity.signum() <= 0) reject(ViolationCode.OUT_OF_RANGE, "quantity", "수량은 0보다 커야 합니다.")
             val unit = row.unit?.takeIf { it.isNotBlank() }
             if (unit != null && unit.trim().length > MAX_UNIT) reject(ViolationCode.OUT_OF_RANGE, "unit", "단위는 ${MAX_UNIT}자 이하입니다.")
-            CadPart(partNumber, quantity, CadComparisonCadRow(row.rowNumber, row.quantity, unit))
+            CadPart(PdmNumbers.canonical(partNumber), quantity, CadComparisonCadRow(row.rowNumber, row.partNumber, row.quantity, unit))
         }
     }
 
-    /** 품번마다 한 묶음이다. 품번 오름차순이며 묶음 안은 CAD 행 번호순과 BOM의 행 순서다. */
+    /** 비교용 표기가 같은 품번마다 한 묶음이다. 품번 오름차순이며 묶음 안은 CAD 행 번호순과 BOM의 행 순서다. */
     fun compare(cad: List<CadPart>, ebom: List<BomLineView>): List<CadComparisonGroup> {
         val cadByPart = cad.groupBy { it.partNumber }
-        val ebomByPart = ebom.groupBy { it.childPartNumber.trim() }
+        val ebomByPart = ebom.groupBy { PdmNumbers.canonical(it.childPartNumber) }
         return (cadByPart.keys + ebomByPart.keys).sorted().map { partNumber ->
             val cadRows = cadByPart[partNumber].orEmpty().sortedBy { it.source.rowNumber }
             val lines = ebomByPart[partNumber].orEmpty().sortedWith(compareBy({ it.sortNo }, { it.lineKey }))
@@ -78,10 +79,23 @@ internal object CadPartsListComparison {
                 partNumber = partNumber,
                 status = status(cadRows, lines),
                 cad = cadRows.map { it.source },
-                ebom = lines.map { CadComparisonEbomLine(it.lineKey, it.quantity, it.unit) },
+                ebom = lines.map { ebomLine(it) },
             )
         }
     }
+
+    /** BOM 상세가 이미 읽은 값만 옮긴다. 라인마다 다시 조회하지 않는다. */
+    private fun ebomLine(line: BomLineView) = CadComparisonEbomLine(
+        lineKey = line.lineKey,
+        sortNo = line.sortNo,
+        partNumber = line.childPartNumber,
+        childPartRevisionId = line.childPartRevisionId,
+        childPartRevisionLabel = line.childPartRevisionLabel,
+        childPartIteration = line.childPartIteration,
+        quantity = line.quantity,
+        unit = line.unit,
+        note = line.note,
+    )
 
     /** 어느 쪽이든 품번이 반복되면 짝을 추정하지 않는다. 한쪽에만 있어도 마찬가지다. */
     private fun status(cad: List<CadPart>, ebom: List<BomLineView>): CadComparisonStatus {

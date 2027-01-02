@@ -29,9 +29,12 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } fro
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { EcnDenial, useEcnReadAccess } from '../change/ecnReadAccess';
 import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { revisionLockedReason } from '../common/pdmDraftState';
+import { PdmListError } from '../common/PdmListError';
+import { PdmListPager } from '../common/PdmListPager';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { lifecycleTone, PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
@@ -43,7 +46,9 @@ import {
 } from '../common/pdmHelpers';
 import { bomUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
+import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
+import { usePdmPagedList } from '../common/usePdmPagedList';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { PartAttachmentsSection } from './PartAttachmentsSection';
@@ -59,16 +64,21 @@ const PART_SELECTION_KEYS = ['part', 'revision', 'q'] as const;
 export const PdmPartsPage: React.FC = () => {
   const scopeState = usePdmScope();
   useResetSelectionOnUserSwitch(PART_SELECTION_KEYS);
+  const denial = usePdmReadDenial(scopeState, PART_SELECTION_KEYS);
 
   return (
     <div className="space-y-6" data-testid="pdm-parts-page">
       <PdmScopeHeader
-        scopeState={scopeState}
+        scopeState={{ ...scopeState, reloadScopes: denial.reloadScopes }}
         title="품목 (Part)"
         description="품목 마스터와 개정(A.1, A.2, B.1)을 관리합니다. 편집은 소유자만, 결재·발행은 ECO를 통해서만 진행됩니다."
       />
-      {scopeState.scope ? (
-        <PartsWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+      {denial.hidden ? null : denial.error ? (
+        <ErrorBanner error={denial.error} />
+      ) : scopeState.scope ? (
+        <EcnDenial.Provider value={denial.deny}>
+          <PartsWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+        </EcnDenial.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
       )}
@@ -99,12 +109,13 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
     setCreatedNotice(null);
   }, [sessionEpoch, partParam, revisionParam, q]);
 
-  const listQuery = useScopedQuery<PdmItemsResponse<Part>>({
+  const { query: listQuery, paging } = usePdmPagedList<Part>({
     scopeId: scope.id,
-    targetId: `parts:${q}`,
-    load: (ctx) => pdmApi.listParts(scope.id, q, ctx),
+    listId: `parts:${q}`,
+    load: (page, ctx) => pdmApi.listPartsPage(scope.id, q, page, ctx),
   });
   useReloadListBehindScope(scope, listQuery);
+  useEcnReadAccess(listQuery.error);
   const parts = listQuery.data?.items ?? [];
 
   const updateParams = (change: (next: URLSearchParams) => void) => {
@@ -131,7 +142,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <section className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0" aria-label="품목 목록">
+      <section tabIndex={-1} className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0 focus-visible:outline-2 focus-visible:outline-carbon-focus" aria-label="품목 목록">
         <div className="p-3 border-b border-carbon-hairline bg-carbon-surface-1 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-carbon-ink">품목 목록</h2>
@@ -199,13 +210,13 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
           </div>
         )}
 
-        <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
+        <PdmListError query={listQuery} />
 
         {listQuery.status === 'loading' ? (
           <div className="p-3">
             <LoadingState label="품목 목록을 불러오는 중입니다..." />
           </div>
-        ) : parts.length === 0 ? (
+        ) : listQuery.data === null ? null : parts.length === 0 ? (
           <div className="p-3">
             <EmptyState
               title={q ? '검색 결과가 없습니다.' : '등록된 품목이 없습니다.'}
@@ -241,6 +252,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             })}
           </ul>
         )}
+        <PdmListPager paging={paging} selectedHidden={partParam !== null && !parts.some((item) => item.id === partParam)} />
       </section>
 
       <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="품목 상세">
@@ -530,6 +542,10 @@ const PartDetailPanel: React.FC<{
     enabled: whereUsedOpen,
     load: (ctx) => pdmApi.listWhereUsed(scoped.id, partId, revisionParam, ctx, whereUsedUsage),
   });
+
+  useEcnReadAccess(detailQuery.error);
+  useEcnReadAccess(revisionsQuery.error);
+  useEcnReadAccess(whereUsedQuery.error);
 
   const item = detailQuery.data?.item ?? null;
   const isLatest = item ? item.revision.revisionId === item.latestRevisionId : false;

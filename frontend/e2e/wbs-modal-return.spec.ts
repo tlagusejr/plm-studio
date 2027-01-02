@@ -80,12 +80,13 @@ test('이전 작업 저장으로 행이 교체돼도 재시도 후 Esc는 현재
   await expect(page.getByTestId('wbs-progress-' + a)).toHaveText('60.30%');
   await checkNotice(modal, 'STALE_VERSION');
   await page.keyboard.press('Tab');
-  await focused(modal.getByRole('button', { name: '닫기', exact: true }));
+  await focused(modal.getByTestId('task-compare-btn'));
   await page.keyboard.press('Enter');
-  await focused(input);
+  await expect(modal.getByTestId('task-conflict-progress')).toHaveAttribute('data-outcome', 'mine');
   await expect(input).toHaveValue('39.75');
-  await page.keyboard.press('Enter');
-  await checkNotice(modal, 'STALE_VERSION');
+  await modal.getByTestId('task-conflict-apply').press('Enter');
+  await focused(modal.getByTestId('save-task-btn'));
+  await expect(input).toHaveValue('39.75');
   await page.keyboard.press('Escape');
   await focused(second);
 });

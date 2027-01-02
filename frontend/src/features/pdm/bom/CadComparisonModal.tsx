@@ -6,6 +6,7 @@ import type {
   BomDetail,
   BomLineView,
   CadComparison,
+  CadComparisonEbomLine,
   CadComparisonGroup,
   CadComparisonRow,
   CadComparisonStatus,
@@ -13,6 +14,7 @@ import type {
 } from '../../../api/types';
 import { Button, EmptyState, LoadingState, Modal, StatusBadge, TableScroll, type BadgeTone } from '../../../components/CarbonUI';
 import { useVisibleRows } from '../../../context/PublicSettingsContext';
+import { useSession } from '../../../context/SessionContext';
 import { useScopedQuery, type QueryStatus } from '../../../hooks';
 import { authMessageLang, translate, useCurrentLocale, type Locale, type MessageKey } from '../../../i18n/I18nContext';
 import { lifecycleTone } from '../common/PdmRevisionBadge';
@@ -26,6 +28,7 @@ const FILE_TYPES = ['.csv', '.tsv', '.txt'];
 const PREVIEW_ROWS = 8;
 const PREVIEW_COLUMNS = 10;
 const MAX_VIOLATIONS = 20;
+const COLUMN_ROLES = ['partNumber', 'quantity', 'unit'] as const;
 
 type ParsedList = ReturnType<typeof parseCadPartsList>;
 type ListProblemCode = 'EMPTY' | 'MALFORMED' | 'LIMIT' | 'MAPPING' | 'PART_NUMBER' | 'QUANTITY' | 'UNIT';
@@ -69,17 +72,26 @@ const isExpected = (
     (group) => STATUSES.includes(group.status) && Array.isArray(group.cad) && Array.isArray(group.ebom),
   );
 
+/** 다시 조회한 응답이 비교하던 바로 그 EBOM 개정인지 본다. */
+const isSameRevision = (response: PdmItemResponse<BomDetail> | undefined, bomId: string, revisionId: string) =>
+  Number.isInteger(response?.scopeVersion) &&
+  response?.item?.id === bomId &&
+  response.item.usage === 'EBOM' &&
+  response.item.revision?.revisionId === revisionId &&
+  Array.isArray(response.item.lines);
+
 /** 한 행씩 마주 본 품번인데 한쪽에 단위가 없어 수량만 비교한 경우. */
 const isUnitUnchecked = ({ status, cad, ebom }: CadComparisonGroup) =>
   (status === 'MATCH' || status === 'QUANTITY_DIFFERENCE') && [...cad, ...ebom].some((row) => !row.unit?.trim());
 
 interface CadComparisonModalProps {
   scopeId: string;
-  /** 비교할 저장된 EBOM 개정. 바뀌면 부모가 key로 창을 새로 만든다. */
+  /** 비교할 저장된 EBOM 개정. 다른 개정으로 바뀌면 고른 파일을 버리고 새로 시작한다. */
   detail: BomDetail;
   /** 화면의 BOM 상세를 읽은 범위 버전. If-Match로 보낸다. */
   scopeVersion: number;
   bomStatus: QueryStatus;
+  /** 뒤의 BOM 화면 조회가 실패했을 때만 부른다. 버전 충돌은 이 창이 같은 개정을 직접 다시 읽어 푼다. */
   onReload: () => void;
   onClose: () => void;
   onReadDenied?: () => void;
@@ -89,11 +101,24 @@ interface CadComparisonModalProps {
  * CAD에서 내보낸 단일 레벨 목록을 저장된 EBOM 개정의 직속 행과 비교한다. 읽기만 하며 파일은 브라우저 밖으로 나가지 않는다.
  *
  * 파일이나 열 선택, BOM의 범위 버전이 바뀌면 이전 결과를 버리고, 사용자가 비교를 다시 눌러야 새로 요청한다.
+ * 409 뒤에는 파일과 열 선택을 두고 같은 개정만 다시 조회한다. 최신 개정으로 바꾸거나 비교를 자동으로 다시 보내지 않는다.
+ * 계정, 범위, BOM, 개정 중 하나라도 바뀌면 key가 달라져 모두 버린다.
  */
-export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
+export const CadComparisonModal: React.FC<CadComparisonModalProps> = (props) => {
+  const { currentLogin, sessionEpoch } = useSession();
+  const { scopeId, detail } = props;
+  return (
+    <CadComparisonDialog
+      key={JSON.stringify([currentLogin, sessionEpoch, scopeId, detail.id, detail.revision.revisionId])}
+      {...props}
+    />
+  );
+};
+
+const CadComparisonDialog: React.FC<CadComparisonModalProps> = ({
   scopeId,
-  detail,
-  scopeVersion,
+  detail: shownDetail,
+  scopeVersion: shownVersion,
   bomStatus,
   onReload,
   onClose,
@@ -101,9 +126,8 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
 }) => {
   const locale = useCurrentLocale();
   const t = (key: MessageKey, params?: Record<string, string | number>) => translate(locale, key, params);
-  const bomId = detail.id;
-  const { revision } = detail;
-  const revisionId = revision.revisionId;
+  const bomId = shownDetail.id;
+  const revisionId = shownDetail.revision.revisionId;
 
   const [file, setFile] = useState<{ name: string; size: number } | null>(null);
   const [reading, setReading] = useState(false);
@@ -113,6 +137,10 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
   const [request, setRequest] = useState<{ version: number; rows: CadComparisonRow[] } | null>(null);
   /** 비교를 누를 때마다 오른다. 요청의 대상 키에 넣어 이전 파일·열의 늦은 응답을 버린다. */
   const [sequence, setSequence] = useState(0);
+  /** 서버가 409로 거절한 버전. 파일이나 열을 바꿔도 더 새 버전을 읽기 전에는 남는다. */
+  const [rejectedVersion, setRejectedVersion] = useState<number | null>(null);
+  const [refreshWanted, setRefreshWanted] = useState(false);
+  const [accessLost, setAccessLost] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const outcomeRef = useRef<HTMLDivElement | null>(null);
   const readerRef = useRef<FileReader | null>(null);
@@ -124,29 +152,69 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
   };
   useEffect(() => cancelRead, []);
 
+  // 개정 ID를 언제나 지정하므로 그 사이 새 개정이 생겨도 최신본이 대신 오지 않는다.
+  const refreshQuery = useScopedQuery<PdmItemResponse<BomDetail>>({
+    scopeId,
+    targetId: JSON.stringify(['cad-comparison-target', bomId, revisionId]),
+    enabled: refreshWanted,
+    load: async (ctx) => {
+      const response = await pdmApi.getBom(scopeId, bomId, revisionId, ctx);
+      if (!isSameRevision(response, bomId, revisionId)) throw new ComparisonMismatch();
+      return response;
+    },
+  });
+  const refreshing = refreshQuery.status === 'loading' || refreshQuery.status === 'refreshing';
+  const refreshed = refreshQuery.data && refreshQuery.data.scopeVersion > shownVersion ? refreshQuery.data : null;
+  const detail = refreshed?.item ?? shownDetail;
+  const scopeVersion = refreshed?.scopeVersion ?? shownVersion;
+  const { revision } = detail;
+  const refresh = () => {
+    if (refreshing) return;
+    if (refreshWanted) void refreshQuery.reload();
+    else setRefreshWanted(true);
+  };
+
   const active = request?.version === scopeVersion ? request : null;
-  const outdated = !!request && !active;
+  const comparedVersion = request?.version ?? rejectedVersion;
+  const outdated = comparedVersion !== null && comparedVersion < scopeVersion;
   const query = useScopedQuery<PdmItemResponse<CadComparison>>({
     scopeId,
     targetId: JSON.stringify(['cad-comparison', bomId, revisionId, scopeVersion, sequence]),
     enabled: !!active,
     load: async (ctx) => {
-      const response = await pdmApi.compareCadParts(scopeId, bomId, { bomRevisionId: revisionId, rows: active!.rows }, scopeVersion, ctx);
+      const response = await pdmApi
+        .compareCadParts(scopeId, bomId, { bomRevisionId: revisionId, rows: active!.rows }, scopeVersion, ctx)
+        .catch((error: unknown) => {
+          if (isStaleVersion(error) && !ctx.signal?.aborted) setRejectedVersion(scopeVersion);
+          throw error;
+        });
       if (!isExpected(response, bomId, revisionId, scopeVersion)) throw new ComparisonMismatch();
       return response;
     },
   });
   const comparing = query.status === 'loading' || query.status === 'refreshing';
   const result = query.status === 'ready' ? query.data : null;
-  const stale = isStaleVersion(query.error);
+  const stale = !comparing && rejectedVersion !== null && rejectedVersion >= scopeVersion;
 
-  const denied = isReadDenied(query.error);
+  const denied = accessLost || [query.error, refreshQuery.error].some(isReadDenied);
   React.useLayoutEffect(() => {
-    if (denied) onReadDenied?.();
+    if (!denied) return;
+    // 권한을 잃으면 안내만 남기고 고른 파일과 결과를 모두 지운다.
+    cancelRead();
+    setAccessLost(true);
+    setFile(null);
+    setReading(false);
+    setParsed(null);
+    setMapping(null);
+    setProblem(null);
+    setRequest(null);
+    setRefreshWanted(false);
+    onReadDenied?.();
   }, [denied, onReadDenied]);
 
   // 누른 버튼이 사라지거나 잠기면 초점을 결과로 옮긴다. 다른 곳을 쓰고 있으면 옮기지 않는다.
-  const outcomeKey = problem ? 'problem' : outdated ? 'outdated' : query.error ? 'error' : result ? 'result' : null;
+  // 비교 버튼은 끝나는 렌더에서 바로 다시 켜지므로, 잠긴 동안인 비교 중에도 확인한다.
+  const outcomeKey = problem ? 'problem' : outdated ? 'outdated' : comparing ? 'comparing' : stale || query.error ? 'error' : result ? 'result' : null;
   useEffect(() => {
     const focused = document.activeElement;
     if (outcomeKey && (!focused || focused === document.body || focused.matches(':disabled'))) outcomeRef.current?.focus();
@@ -201,9 +269,11 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
   };
 
   const canCompare = !!parsed && !!mapping && mapping.partNumber >= 0 && mapping.quantity >= 0;
+  const blocked = comparing || refreshing || stale || bomStatus !== 'ready';
   const compare = () => {
-    if (!parsed || !mapping || !canCompare || comparing || bomStatus !== 'ready') return;
+    if (!parsed || !mapping || !canCompare || blocked) return;
     setRequest(null);
+    setRejectedVersion(null);
     setProblem(null);
     try {
       // 계약의 네 값만 보낸다. 파일 이름과 나머지 열은 보내지 않는다.
@@ -221,13 +291,18 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
   };
 
   const revisionLabel = formatPdmRevisionLabel(revision.revisionLabel, revision.iteration);
+  const refreshProblem: MessageKey | null = !refreshQuery.error
+    ? null
+    : refreshQuery.error instanceof ApiError && refreshQuery.error.status === 404
+      ? 'cadCompare.fail.notFound'
+      : 'cadCompare.refreshFailed';
   const problemText = problem && t(`cadCompare.bad.${problem.code}`);
 
   return (
     <Modal
       open
       title={t('cadCompare.title')}
-      subtitle={`${detail.rootPartNumber} · ${revisionLabel}`}
+      subtitle={denied ? undefined : `${detail.rootPartNumber} · ${revisionLabel}`}
       onClose={onClose}
       closeLabel={t('cadCompare.close')}
       lang={locale}
@@ -304,7 +379,7 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
                 <p className="text-xs text-carbon-ink-muted">{t('cadCompare.columnGuide')}</p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {(['partNumber', 'quantity', 'unit'] as const).map((field) => (
+                {COLUMN_ROLES.map((field) => (
                   <div key={field} className="min-w-0">
                     <label htmlFor={`cad-compare-${field}`} className="block text-xs font-semibold mb-1">
                       {t(`cadCompare.${field}`)}
@@ -319,20 +394,28 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
                       <option value={-1}>{t(field === 'unit' ? 'cadCompare.noUnit' : 'cadCompare.selectColumn')}</option>
                       {parsed.headers.map((header, index) => (
                         <option key={index} value={index}>
-                          {index + 1}. {header.trim() || t('cadCompare.unnamed')}
+                          {columnOption(locale, header, index, field, mapping)}
                         </option>
                       ))}
                     </select>
                   </div>
                 ))}
               </div>
+              <p role="status" data-testid="cad-compare-roles" className="text-xs [overflow-wrap:anywhere]">
+                {COLUMN_ROLES.map((role) =>
+                  t('cadCompare.roleAssigned', {
+                    role: t(`cadCompare.role.${role}`),
+                    column: mapping[role] < 0 ? t('cadCompare.roleMissing') : columnName(locale, parsed.headers[mapping[role]], mapping[role]),
+                  }),
+                ).join(' · ')}
+              </p>
               <FilePreview parsed={parsed} mapping={mapping} locale={locale} />
               <div className="flex flex-wrap items-center gap-3">
                 <Button
                   size="md"
                   data-testid="cad-compare-run"
-                  disabled={!canCompare || comparing || bomStatus !== 'ready'}
-                  aria-describedby={canCompare ? undefined : 'cad-compare-map-first'}
+                  disabled={!canCompare || blocked}
+                  aria-describedby={!canCompare ? 'cad-compare-map-first' : stale ? 'cad-compare-stale-note' : undefined}
                   onClick={compare}
                 >
                   <GitCompare className="w-4 h-4" aria-hidden="true" />
@@ -361,33 +444,47 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
             )}
             {outdated && (
               <p role="status" data-testid="cad-compare-outdated" className="border-l-4 border-carbon-warning bg-carbon-surface-1 p-3 text-sm">
-                {t('cadCompare.outdated')}
+                {t('cadCompare.outdated', { revision: revisionLabel, version: scopeVersion })}
+                {refreshed && ` ${t('cadCompare.screenBehind')}`}
               </p>
             )}
             {comparing && <LoadingState label={t('cadCompare.comparing')} />}
-            {query.error != null && !stale && !comparing && (
+            {query.error != null && !isStaleVersion(query.error) && !comparing && (
               <Failure error={query.error} rows={active?.rows ?? []} locale={locale} onRetry={() => void query.reload()} />
             )}
-            {/* 낡은 버전은 자동으로 다시 보내지 않는다. 다시 조회해 버전이 바뀌면 사용자가 비교를 새로 누른다. */}
-            {(stale || bomStatus === 'error') && (
+            {/* 낡은 버전은 자동으로 다시 보내지 않는다. 같은 개정을 다시 조회해 버전이 바뀌면 사용자가 비교를 새로 누른다. */}
+            {stale && (
               <div
                 role="alert"
                 data-testid="cad-compare-stale"
                 className="border-l-4 border-carbon-warning bg-carbon-surface-1 p-3 text-sm space-y-2"
               >
-                {stale && <p>{t('cadCompare.stale', { version: scopeVersion })}</p>}
-                {bomStatus === 'error' && <p>{t('cadCompare.reloadFailed')}</p>}
+                <p id="cad-compare-stale-note">{t('cadCompare.stale', { revision: revisionLabel, version: scopeVersion })}</p>
+                {refreshProblem && !refreshing && (
+                  <p data-testid="cad-compare-refresh-failed">{t(refreshProblem, { revision: revisionLabel })}</p>
+                )}
                 <Button
                   variant="tertiary"
                   size="sm"
-                  data-testid="cad-compare-reload"
-                  aria-disabled={bomStatus === 'refreshing'}
-                  onClick={() => {
-                    if (bomStatus !== 'refreshing') onReload();
-                  }}
+                  data-testid="cad-compare-refresh"
+                  aria-disabled={refreshing}
+                  onClick={refresh}
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  {t(bomStatus === 'refreshing' ? 'cadCompare.reloading' : 'cadCompare.reload')}
+                  {t(refreshing ? 'cadCompare.reloading' : 'cadCompare.refresh')}
+                </Button>
+              </div>
+            )}
+            {bomStatus === 'error' && (
+              <div
+                role="alert"
+                data-testid="cad-compare-screen-error"
+                className="border-l-4 border-carbon-warning bg-carbon-surface-1 p-3 text-sm space-y-2"
+              >
+                <p>{t('cadCompare.reloadFailed')}</p>
+                <Button variant="tertiary" size="sm" data-testid="cad-compare-reload" onClick={onReload}>
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t('cadCompare.reload')}
                 </Button>
               </div>
             )}
@@ -401,9 +498,36 @@ export const CadComparisonModal: React.FC<CadComparisonModalProps> = ({
   );
 };
 
+/** 열 이름이 비었거나 겹쳐도 구분되도록 원본 파일의 열 번호를 언제나 앞에 적는다. */
+const columnName = (locale: Locale, header: string, index: number) =>
+  translate(locale, 'cadCompare.column', { column: index + 1, name: header.trim() || translate(locale, 'cadCompare.unnamed') });
+
+/** 다른 항목이 이미 쓰는 열이면 선택지에 그 항목을 함께 적는다. */
+const columnOption = (locale: Locale, header: string, index: number, field: keyof CadColumnMapping, mapping: CadColumnMapping) => {
+  const column = columnName(locale, header, index);
+  const used = COLUMN_ROLES.filter((role) => role !== field && mapping[role] === index);
+  if (used.length === 0) return column;
+  return translate(locale, 'cadCompare.columnUsed', {
+    column,
+    role: used.map((role) => translate(locale, `cadCompare.role.${role}`)).join(', '),
+  });
+};
+
+/** 미리보기에서 빠진 열 번호를 `11–23, 25`처럼 적는다. */
+const omittedColumns = (columns: number[], count: number) => {
+  const ranges: string[] = [];
+  let next = 0;
+  for (const shown of [...columns, count]) {
+    if (shown > next) ranges.push(shown - next === 1 ? `${shown}` : `${next + 1}–${shown}`);
+    next = shown + 1;
+  }
+  return ranges.join(', ');
+};
+
 const FilePreview: React.FC<{ parsed: ParsedList; mapping: CadColumnMapping; locale: Locale }> = ({ parsed, mapping, locale }) => {
   const mapped = [mapping.partNumber, mapping.quantity, mapping.unit];
   const columns = parsed.headers.map((_, index) => index).filter((index) => index < PREVIEW_COLUMNS || mapped.includes(index));
+  const omitted = omittedColumns(columns, parsed.headers.length);
   const rows = parsed.rows.slice(0, PREVIEW_ROWS);
   const cellClass = (index: number) =>
     `p-2 align-top min-w-[6rem] max-w-[18rem] [overflow-wrap:anywhere] ${mapped.includes(index) ? 'bg-carbon-selected font-semibold' : ''}`;
@@ -416,8 +540,23 @@ const FilePreview: React.FC<{ parsed: ParsedList; mapping: CadColumnMapping; loc
             <tr>
               <th scope="col" className="p-2">{translate(locale, 'cadCompare.row')}</th>
               {columns.map((index) => (
-                <th key={index} scope="col" title={parsed.headers[index]} className="p-2 max-w-[18rem] truncate">
-                  {parsed.headers[index].trim() || translate(locale, 'cadCompare.unnamed')}
+                <th key={index} scope="col" data-testid={`cad-compare-preview-column-${index + 1}`} className="p-2 align-top min-w-[6rem] max-w-[18rem]">
+                  <span className="block font-mono-num font-normal whitespace-nowrap">
+                    {translate(locale, 'cadCompare.columnNumber', { column: index + 1 })}
+                  </span>{' '}
+                  <span className="block [overflow-wrap:anywhere]">
+                    {parsed.headers[index].trim() || translate(locale, 'cadCompare.unnamed')}
+                  </span>{' '}
+                  {/* 고른 열은 색뿐 아니라 글자로도 알린다. 두 항목이 같은 열을 가리키면 둘 다 적는다. */}
+                  {COLUMN_ROLES.filter((role) => mapping[role] === index).map((role) => (
+                    <span
+                      key={role}
+                      data-testid={`cad-compare-role-${role}`}
+                      className="mt-1 mr-1 inline-block border border-carbon-ink bg-carbon-canvas px-1.5 py-0.5 text-carbon-ink whitespace-nowrap"
+                    >
+                      {translate(locale, `cadCompare.role.${role}`)}
+                    </span>
+                  ))}
                 </th>
               ))}
             </tr>
@@ -442,6 +581,11 @@ const FilePreview: React.FC<{ parsed: ParsedList; mapping: CadColumnMapping; loc
           allColumns: parsed.headers.length,
         })}
       </p>
+      {omitted && (
+        <p className="text-xs text-carbon-ink-muted" data-testid="cad-compare-preview-omitted">
+          {translate(locale, 'cadCompare.previewOmitted', { columns: omitted })}
+        </p>
+      )}
     </div>
   );
 };
@@ -530,11 +674,12 @@ const ComparisonResult: React.FC<{ comparison: CadComparison; lines: BomLineView
   const unchecked = useMemo(() => groups.filter(isUnitUnchecked).length, [groups]);
   const lineByKey = useMemo(() => new Map(lines.map((line) => [line.lineKey, line])), [lines]);
 
-  const needle = search.trim().toLowerCase();
+  const needle = search.trim().toUpperCase();
   const matching = groups.filter(
     (group) =>
       (filter === 'ALL' || (filter === 'DIFFERENCES' ? group.status !== 'MATCH' : group.status === filter)) &&
-      (!needle || group.partNumber.toLowerCase().includes(needle)),
+      (!needle ||
+        [group.partNumber, ...group.cad.map((row) => row.partNumber)].some((number) => number?.toUpperCase().includes(needle))),
   );
   const visible = matching.slice(0, visibleCount);
   const clean = counts.DIFFERENCES === 0 && filter === 'DIFFERENCES' && !needle;
@@ -633,6 +778,23 @@ const MoreRows: React.FC<{
     </div>
   );
 
+/** 응답에 값이 없으면 추측하거나 최신 개정으로 채우지 않고 확인할 수 없다고 적는다. */
+const ebomReferences = (row: CadComparisonEbomLine, groupPartNumber: string, locale: Locale): string[] => {
+  const unavailable = translate(locale, 'cadCompare.unavailable');
+  const hasRevision = !!row.childPartRevisionLabel && Number.isInteger(row.childPartIteration);
+  return [
+    translate(locale, 'cadCompare.ebomLine', { order: Number.isInteger(row.sortNo) ? row.sortNo : unavailable }),
+    translate(locale, 'cadCompare.ebomKey', { key: row.lineKey || unavailable }),
+    translate(locale, 'cadCompare.childRevision', {
+      revision: hasRevision ? formatPdmRevisionLabel(row.childPartRevisionLabel, row.childPartIteration) : unavailable,
+    }),
+    ...(row.partNumber && row.partNumber !== groupPartNumber
+      ? [translate(locale, 'cadCompare.original', { partNumber: row.partNumber })]
+      : []),
+    ...(row.note === null || row.note === '' ? [] : [translate(locale, 'cadCompare.lineNote', { note: row.note ?? unavailable })]),
+  ];
+};
+
 const ComparisonGroup: React.FC<{
   group: CadComparisonGroup;
   lineByKey: Map<string, BomLineView>;
@@ -640,6 +802,7 @@ const ComparisonGroup: React.FC<{
 }> = ({ group, lineByKey, locale }) => {
   const { partNumber, status } = group;
   const name = group.ebom.map((row) => lineByKey.get(row.lineKey)?.childPartName).find(Boolean);
+  const respelled = [...group.cad, ...group.ebom].some((row) => !!row.partNumber && row.partNumber.trim() !== partNumber);
   const note: MessageKey | null =
     status === 'DUPLICATE' ? 'cadCompare.duplicateNote' : status === 'UNIT_DIFFERENCE' ? 'cadCompare.unitNote' : null;
   return (
@@ -661,25 +824,24 @@ const ComparisonGroup: React.FC<{
           )}
         </div>
         {note && <p>{translate(locale, note)}</p>}
+        {respelled && <p data-testid="cad-compare-spelling">{translate(locale, 'cadCompare.spellingNote')}</p>}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
         <SourceRows
           title={translate(locale, 'cadCompare.cad')}
           locale={locale}
-          rows={group.cad.map((row) => ({ ...row, reference: translate(locale, 'cadCompare.cadRow', { row: row.rowNumber }) }))}
+          rows={group.cad.map((row) => ({
+            ...row,
+            references: [
+              translate(locale, 'cadCompare.cadRow', { row: row.rowNumber }),
+              translate(locale, 'cadCompare.original', { partNumber: row.partNumber || translate(locale, 'cadCompare.unavailable') }),
+            ],
+          }))}
         />
         <SourceRows
           title={translate(locale, 'cadCompare.ebom')}
           locale={locale}
-          rows={group.ebom.map((row) => {
-            const line = lineByKey.get(row.lineKey);
-            return {
-              ...row,
-              reference: line
-                ? translate(locale, 'cadCompare.ebomLine', { order: line.sortNo })
-                : translate(locale, 'cadCompare.ebomKey', { key: row.lineKey }),
-            };
-          })}
+          rows={group.ebom.map((row) => ({ ...row, references: ebomReferences(row, partNumber, locale) }))}
         />
       </div>
     </li>
@@ -690,7 +852,8 @@ const ComparisonGroup: React.FC<{
 const SourceRows: React.FC<{
   title: string;
   locale: Locale;
-  rows: Array<{ reference: string; quantity: string; unit: string | null }>;
+  /** references는 원본 위치를 가리키는 줄들이다. 첫 줄이 기본이고 나머지는 같은 값의 행을 구분한다. */
+  rows: Array<{ references: string[]; quantity: string; unit: string | null }>;
 }> = ({ title, locale, rows }) => {
   const { listRef, visibleCount, showMore } = useVisibleRows<HTMLUListElement>();
   const visible = rows.slice(0, visibleCount);
@@ -700,10 +863,14 @@ const SourceRows: React.FC<{
       {rows.length === 0 ? (
         <p>{translate(locale, 'cadCompare.absent')}</p>
       ) : (
-        <ul ref={listRef} aria-label={title} className="space-y-1">
+        <ul ref={listRef} aria-label={title} className="divide-y divide-carbon-hairline">
           {visible.map((row, index) => (
-            <li key={index} tabIndex={-1} className="flex flex-wrap justify-between gap-x-3 [overflow-wrap:anywhere]">
-              <span className="text-carbon-ink-muted min-w-0">{row.reference}</span>
+            <li key={index} tabIndex={-1} className="flex flex-wrap justify-between gap-x-3 py-1 [overflow-wrap:anywhere]">
+              <span className="text-carbon-ink-muted min-w-0">
+                {row.references.map((reference, line) => (
+                  <span key={line} className="block whitespace-pre-wrap">{reference}</span>
+                ))}
+              </span>
               <span className="font-mono-num font-semibold min-w-0">
                 {row.quantity} {row.unit ?? '—'}
               </span>

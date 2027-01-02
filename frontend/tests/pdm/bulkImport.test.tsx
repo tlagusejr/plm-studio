@@ -10,12 +10,11 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
   makeScope,
-  makeTreeNode,
   removeBlobUrlMocksAfterTest,
   renderWithProviders,
   TestBomView,
@@ -82,7 +81,7 @@ function install(override: (req: MockRequest) => Response | Promise<Response> | 
     if (req.pathname.endsWith('/boms')) return jsonResponse({ scopeVersion, items: [detail] });
     if (req.pathname === `${BASE}/boms/bom-1/revisions`) return jsonResponse({ scopeVersion, items: [detail.revision] });
     if (req.pathname === `${BASE}/boms/bom-1/tree`) {
-      return jsonResponse({ scopeVersion, item: makeBomTree({ nodes: [makeTreeNode({ path: ['k1'], line })] }) });
+      return jsonResponse({ scopeVersion, item: bomTreeOf(detail) });
     }
     if (req.pathname === `${BASE}/boms/bom-1`) return jsonResponse({ scopeVersion, item: detail });
     if (req.pathname === `${BASE}/parts/part-root`) return jsonResponse({ scopeVersion, item: root });
@@ -348,6 +347,7 @@ describe('품목·BOM 엑셀 일괄 등록', () => {
     const saving = deferred();
     const reload = deferred();
     const path = BASE + '/boms/bom-1';
+    const detail = makeBomDetail({ rootPartNumber: 'ACT-100', rootPartId: 'part-root', rootPartRevisionId: 'rev-root', lines: [makeLine({ quantity: '55' })] });
     let sent = false;
     const server = install((req) => {
       if (req.pathname === PREVIEW) return jsonResponse(withUpdate());
@@ -356,6 +356,7 @@ describe('품목·BOM 엑셀 일괄 등록', () => {
         return saving.promise;
       }
       if (req.pathname === path && sent) return reload.promise;
+      if (req.pathname === path + '/tree' && sent) return jsonResponse({ scopeVersion: 6, item: bomTreeOf(detail) });
     });
     const user = await open('&bom=bom-1');
     await user.click(screen.getByTestId('pdm-import-close-btn'));
@@ -364,7 +365,7 @@ describe('품목·BOM 엑셀 일괄 등록', () => {
     await user.click(screen.getByTestId('pdm-open-import-btn'));
     await previewFile(user);
     expect(await screen.findByTestId('pdm-import-draft')).toHaveTextContent('ACT-100');
-    const detail = makeBomDetail({ rootPartNumber: 'ACT-100', rootPartId: 'part-root', lines: [makeLine({ quantity: '55' })] });
+    server.state.scopeVersion = 6;
     await act(async () => saving.resolve(jsonResponse({ scopeVersion: 6, result: detail })));
     expect(screen.getByTestId('pdm-import-commit-btn')).toBeDisabled();
     expect(screen.getByTestId('pdm-import-draft')).toBeInTheDocument();
@@ -381,14 +382,17 @@ describe('품목·BOM 엑셀 일괄 등록', () => {
 
   it('does not expose pre-import lines to editing while the affected BOM reloads', async () => {
     const pending = deferred();
+    const item = makeBomDetail({ rootPartNumber: 'ACT-100', rootPartId: 'part-root', rootPartRevisionId: 'rev-root', lines: [makeLine({ quantity: '2.25' })] });
     let imported = false;
-    install((req) => {
+    const server = install((req) => {
       if (req.pathname === PREVIEW) return jsonResponse(withUpdate());
       if (req.pathname === COMMIT) {
         imported = true;
+        server.state.scopeVersion = 8;
         return saved();
       }
       if (imported && req.pathname === BASE + '/boms/bom-1') return pending.promise;
+      if (imported && req.pathname === BASE + '/boms/bom-1/tree') return jsonResponse({ scopeVersion: 8, item: bomTreeOf(item) });
     });
     const user = await open('&bom=bom-1');
     await screen.findByTestId('bom-qty-/k1');
@@ -398,7 +402,6 @@ describe('품목·BOM 엑셀 일괄 등록', () => {
     await screen.findByTestId('pdm-import-result');
     await user.click(screen.getByTestId('pdm-import-close-btn'));
     expect(screen.getByTestId('bom-qty-/k1')).not.toBeVisible();
-    const item = makeBomDetail({ rootPartNumber: 'ACT-100', rootPartId: 'part-root', lines: [makeLine({ quantity: '2.25' })] });
     await act(async () => pending.resolve(jsonResponse({ scopeVersion: 8, item })));
     await waitFor(() => expect(screen.getByTestId('bom-qty-/k1')).toBeVisible());
     expect(screen.getByTestId('bom-qty-/k1')).toHaveValue('2.25');
@@ -460,6 +463,8 @@ function installServer(commit: () => Response | Promise<Response>, parentNumber 
       return jsonResponse(makePreview({ scopeVersion: store.version, rows: [{ ...UPDATE_ROW, after: { ...UPDATE_ROW.after, parentNumber } }] }));
     }
     if (req.pathname === COMMIT) return commit();
+    // 상세와 트리는 같은 저장소의 같은 시점에서 만든다. 지연과 실패는 먼저 읽는 상세에서 정한다.
+    if (req.pathname === `${DETAIL}/tree`) return jsonResponse({ scopeVersion: store.version, item: bomTreeOf(detail()) });
     if (req.pathname !== DETAIL) return undefined;
     if (req.method === 'PUT') {
       if (req.headers.get('If-Match') !== `"${store.version}"`) return apiErrorResponse(409, 'STALE_VERSION');

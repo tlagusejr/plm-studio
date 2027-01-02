@@ -15,6 +15,7 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { useEcnReadAccess } from '../change/ecnReadAccess';
 import { lifecycleTone } from '../common/PdmRevisionBadge';
 import { formatFileSize, formatPdmRevisionLabel, toDisplayError, triggerBrowserDownload } from '../common/pdmHelpers';
 
@@ -104,6 +105,7 @@ const Attachments: React.FC<Props> = ({
     targetId: `part-attachments:${partId}:${revisionId}`,
     load: (ctx) => pdmApi.listPartAttachments(scopeId, partId, revisionId, ctx),
   });
+  useEcnReadAccess(query.error);
   const listVersion = query.data?.scopeVersion;
   const reload = query.reload;
   useEffect(() => {

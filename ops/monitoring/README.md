@@ -61,6 +61,7 @@ ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 <server-user>@<oracle-serve
   - Slow Requests (`plm_http_slow_requests_total`)
   - Cache Hit Ratio
 - Prometheus: `http://127.0.0.1:9090` (Targets에서 `plm-studio` 상태가 `UP`인지 확인)
+- 버전 충돌(409 `STALE_VERSION`) 횟수는 대시보드에 없습니다. Prometheus에서 `plm_conflict_stale_total`로 확인합니다([설명](../../docs/pdm/large-lists-and-conflicts.md)).
 
 ## 5. 동작 확인 및 종료
 

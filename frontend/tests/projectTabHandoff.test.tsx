@@ -21,6 +21,11 @@ let user: UserEvent;
 let backend: FakeBackend;
 
 const click = (testId: string) => user.click(screen.getByTestId(testId));
+/** 행의 삭제 버튼을 누르고 확인 창에서 확정한다. */
+const removeTask = async (id: string) => {
+  await click(`wbs-delete-${id}`);
+  await click('confirm-delete-task-btn');
+};
 const version = () => screen.getByTestId('project-header-version');
 
 beforeEach(() => {
@@ -154,7 +159,7 @@ const WRITES: TabWrite[] = [
     name: '작업 삭제',
     method: 'DELETE',
     path: '/projects/pa/tasks/pa-t1',
-    write: () => click('wbs-delete-pa-t1'),
+    write: () => removeTask('pa-t1'),
     next: 'deliverables',
   },
   {
@@ -269,7 +274,7 @@ const NEXT_WRITE: Record<Tab, { method: string; path: string; write: () => Promi
       await click('confirm-submit-gate-btn');
     },
   },
-  wbs: { method: 'DELETE', path: '/projects/pa/tasks/pa-t2', write: () => click('wbs-delete-pa-t2') },
+  wbs: { method: 'DELETE', path: '/projects/pa/tasks/pa-t2', write: () => removeTask('pa-t2') },
   deliverables: {
     method: 'PATCH',
     path: '/projects/pa/deliverables/pa-d1',
@@ -444,7 +449,7 @@ describe('저장 중 타 메뉴 이탈 후 복귀 시 최신 버전 자동 동�
       to: 'gates',
       method: 'DELETE',
       path: '/projects/pa/tasks/pa-t1',
-      write: () => click('wbs-delete-pa-t1'),
+      write: () => removeTask('pa-t1'),
     },
     {
       from: 'deliverables',

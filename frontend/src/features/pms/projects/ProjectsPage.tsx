@@ -1,15 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import { formatPercent, PROJECT_STATUS_LABELS, ROLE_LABELS, STAGE_SHORT } from '../../../api/labels';
 import type { Project, ProjectMemberInput, ProjectRole, ProjectStatus } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { useProjectSave } from '../common/useProjectSave';
 
+/**
+ * 사용자나 세션이 바뀌면 같은 렌더에서 새로 시작한다. 이전 사용자의 행·역할·검색어·생성 폼·오류가 한 프레임도 남지 않고,
+ * 늦은 응답은 사라진 화면에만 도착한다. 데모 사용자 보정은 세대 없이 로그인만 바꾸므로 둘 다 넣는다.
+ */
 export const ProjectsPage: React.FC = () => {
-  const { currentUser, demoUsers, sessionEpoch, getRequestContext, refreshProjects } = useSession();
+  const { sessionEpoch, currentLogin } = useSession();
+  return <ProjectsView key={`${sessionEpoch}:${currentLogin}`} />;
+};
+
+const ProjectsView: React.FC = () => {
+  const locale = useCurrentLocale();
+  const { currentUser, demoUsers, getRequestContext, refreshProjects } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -31,42 +42,48 @@ export const ProjectsPage: React.FC = () => {
   const [newMemberRole, setNewMemberRole] = useState<ProjectRole>('MEMBER');
   const [formError, setFormError] = useState<ApiError | string | null>(null);
 
-  const epochRef = useRef(sessionEpoch);
-  epochRef.current = sessionEpoch;
+  const mountedRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   // Restarted when the create form opens or closes and on leaving the page: a late response must not navigate then
   const form = useProjectSave({ setError: setFormError });
-  useEffect(() => () => form.startForm(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      form.startForm();
+    };
+  }, []);
   const setCreateForm = (open: boolean) => {
     form.startForm();
     setCreateOpen(open);
   };
 
-  // Close open modal immediately when user switches
-  useEffect(() => {
-    setCreateForm(false);
-  }, [sessionEpoch]);
-
   const loadProjects = useCallback(async () => {
-    const requestEpoch = epochRef.current;
+    // 떠난 화면의 늦은 저장이 지금 사용자의 이름으로 다시 조회하지 않는다.
+    if (!mountedRef.current) return;
+    const seq = ++loadSeqRef.current;
+    const isCurrent = () => mountedRef.current && loadSeqRef.current === seq;
     setLoading(true);
     setError(null);
     try {
       const res = await plmApi.listProjects(getRequestContext());
-      if (epochRef.current !== requestEpoch) return;
+      if (!isCurrent()) return;
       setProjects(res.items);
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== requestEpoch) return;
+      if (isAbortError(err) || !isCurrent()) return;
+      // 다시 읽지 못한 행은 권한이나 상태가 달라졌을 수 있다. 남겨 두지 않는다.
+      setProjects([]);
       setError(toApiError(err));
     } finally {
-      if (epochRef.current === requestEpoch) {
-        setLoading(false);
-      }
+      if (isCurrent()) setLoading(false);
     }
   }, [getRequestContext]);
 
   useEffect(() => {
     void loadProjects();
-  }, [loadProjects, sessionEpoch]);
+  }, [loadProjects]);
 
   const filteredProjects = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -94,6 +111,7 @@ export const ProjectsPage: React.FC = () => {
       setFormError('프로젝트 코드와 이름을 입력하세요.');
       return;
     }
+    if (form.saving) return;
     void form.save(
       async (ctx) => {
         const created = await plmApi.createProject(
@@ -107,7 +125,8 @@ export const ProjectsPage: React.FC = () => {
           ctx,
         );
         // 옮겨 가기 전에 상단의 프로젝트 목록부터 맞춘다.
-        await refreshProjects();
+        // 그사이 사용자가 바뀌었으면 새 사용자의 목록은 그 세션이 직접 읽는다.
+        if (!ctx.signal?.aborted) await refreshProjects();
         return created;
       },
       {
@@ -137,6 +156,8 @@ export const ProjectsPage: React.FC = () => {
           variant="primary"
           size="md"
           data-testid="open-create-project-btn"
+          disabled={error !== null}
+          aria-describedby={error ? 'projects-failed-hint' : undefined}
           onClick={() => setCreateForm(true)}
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
@@ -144,7 +165,7 @@ export const ProjectsPage: React.FC = () => {
         </Button>
       </div>
 
-      <ErrorBanner error={error} onReload={() => void loadProjects()} />
+      <ErrorBanner error={error} />
 
       {/* Search & Status Filter */}
       <div className="flex flex-wrap items-center gap-3 bg-carbon-surface-1 border border-carbon-hairline p-3">
@@ -154,6 +175,7 @@ export const ProjectsPage: React.FC = () => {
             프로젝트 검색
           </label>
           <input
+            ref={searchRef}
             id="project-search"
             type="text"
             value={query}
@@ -192,13 +214,56 @@ export const ProjectsPage: React.FC = () => {
         </div>
       </div>
 
+      <div ref={resultsRef} tabIndex={-1} className="focus:outline-none">
       {loading ? (
         <LoadingState label="프로젝트 목록을 불러오는 중입니다..." />
+      ) : error ? (
+        <div lang={locale} data-testid="projects-load-failed" className="border border-carbon-hairline bg-carbon-surface-1 px-6 py-8 text-center space-y-2">
+          <p className="text-sm font-semibold text-carbon-ink">{translate(locale, 'projects.failedTitle')}</p>
+          <p id="projects-failed-hint" className="text-xs text-carbon-ink-muted">{translate(locale, 'projects.failedHint')}</p>
+          <div className="pt-2">
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="projects-retry-btn"
+              onClick={() => {
+                // 누른 버튼은 불러오는 동안 사라진다.
+                resultsRef.current?.focus();
+                void loadProjects();
+              }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              {translate(locale, 'projects.retry')}
+            </Button>
+          </div>
+        </div>
+      ) : projects.length === 0 ? (
+        <div lang={locale} data-testid="projects-none">
+          <EmptyState title={translate(locale, 'projects.noneTitle')} description={translate(locale, 'projects.noneHint')} />
+        </div>
       ) : filteredProjects.length === 0 ? (
-        <EmptyState
-          title="표시할 프로젝트가 없습니다."
-          description="검색 조건을 바꾸거나 새 프로젝트를 생성해 시작하세요."
-        />
+        <div lang={locale} data-testid="projects-no-match">
+          <EmptyState
+            title={translate(locale, 'projects.noMatchTitle')}
+            description={translate(locale, 'projects.noMatchHint', { count: projects.length })}
+            action={
+              <Button
+                variant="tertiary"
+                size="sm"
+                data-testid="projects-reset-filters"
+                onClick={() => {
+                  setQuery('');
+                  const next = new URLSearchParams(searchParams);
+                  next.delete('status');
+                  setSearchParams(next);
+                  searchRef.current?.focus();
+                }}
+              >
+                {translate(locale, 'projects.resetFilters')}
+              </Button>
+            }
+          />
+        </div>
       ) : (
         <TableScroll label="프로젝트 표" className="border border-carbon-hairline bg-carbon-canvas">
           <table className="w-full text-left border-collapse text-sm">
@@ -257,6 +322,7 @@ export const ProjectsPage: React.FC = () => {
           </table>
         </TableScroll>
       )}
+      </div>
 
       {/* Create Project Modal */}
       <Modal

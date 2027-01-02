@@ -11,9 +11,11 @@ import org.springframework.transaction.annotation.Transactional
 import studio.plm.core.revision.RevisionService
 import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.shared.SharedVolumeSettings
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.READ
 import java.time.Clock
 import java.time.Duration
 
@@ -21,6 +23,9 @@ data class VolumeReference(val id: String, val key: String?, val size: Long)
 
 fun interface VolumeReferences {
     fun visit(check: (VolumeReference) -> Unit)
+
+    /** 지정한 문서의 이력 파일만 확인한다. 한정할 수 없는 구현은 전체를 확인한다. */
+    fun visit(documentIds: Collection<String>, check: (VolumeReference) -> Unit) = visit(check)
 }
 
 /** 이력이나 본문을 적재하지 않고 불변 메타데이터만 키 순서로 나눠 읽는다. */
@@ -37,6 +42,11 @@ class DocumentVolumeReferences(private val documents: PdmDocumentRepository) : V
             after = batch.last().id
         } while (true)
     }
+
+    @Transactional(readOnly = true)
+    override fun visit(documentIds: Collection<String>, check: (VolumeReference) -> Unit) {
+        if (documentIds.isNotEmpty()) documents.volumeReferencesOf(documentIds.toSortedSet()).forEach(check)
+    }
 }
 
 /** 명시적으로 요청한 기동에서만 대조한다. 파일·키를 출력하거나 변경하지 않는다. */
@@ -51,9 +61,23 @@ class VolumeInventory(
 ) : ApplicationRunner {
     data class Counts(val missing: Int, val unreferenced: Int, val unfinished: Int)
 
+    enum class DamageReason { KEY_INVALID, MISSING, ATTRIBUTES_CHANGED, SIZE_CHANGED, UNREADABLE }
+
+    /** 복구할 개정 한 건. 파일 이름·저장 키·경로는 담지 않는다. */
+    data class Damage(val scopeId: String, val documentId: String, val revisionId: String, val reason: DamageReason)
+
     override fun run(args: ApplicationArguments) {
         if (env.getProperty("plm.pdm.volume.inspect", Boolean::class.java, false)) {
-            LoggerFactory.getLogger(javaClass).info("공유 문서 저장소 대조 결과 {}", inspect())
+            val log = LoggerFactory.getLogger(javaClass)
+            log.info("공유 문서 저장소 대조 결과 {}", inspect())
+            val damaged = damaged()
+            damaged.take(MAX_REPORTED).forEach {
+                log.warn(
+                    "공유 문서 저장소 복구 대상 reason={} scopeId={} documentId={} revisionId={}",
+                    it.reason, it.scopeId, it.documentId, it.revisionId,
+                )
+            }
+            if (damaged.isNotEmpty()) log.warn("공유 문서 저장소 복구 대상 합계 {} (표시 {})", damaged.size, minOf(damaged.size, MAX_REPORTED))
         }
     }
 
@@ -88,5 +112,40 @@ class VolumeInventory(
         } catch (_: Exception) {
             throw IllegalStateException("공유 문서 저장소 대조를 완료하지 못했습니다.")
         }
+    }
+
+    /** 쓰기 확인과 같은 조건으로 모든 이력 파일을 대조한다. 본문 해시는 내려받을 때 확인하므로 읽지 않는다. */
+    @Transactional(readOnly = true)
+    fun damaged(): List<Damage> = try {
+        val volume = SharedVolume(settings)
+        val found = documents.findAll().sortedBy { it.id }.flatMap { doc ->
+            revisions.history(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id)).mapNotNull { revision ->
+                revision.file?.let { file -> reason(volume, file.storageKey, file.sizeBytes) }?.let { Damage(doc.scopeId, doc.id, revision.id, it) }
+            }
+        }
+        volume.verify()
+        found
+    } catch (_: Exception) {
+        throw IllegalStateException("공유 문서 저장소 대조를 완료하지 못했습니다.")
+    }
+
+    private fun reason(volume: SharedVolume, key: String?, size: Long): DamageReason? {
+        if (key == null || !SharedDocumentStorage.KEY.matches(key)) return DamageReason.KEY_INVALID
+        val path = volume.objects.resolve(key)
+        if (Files.notExists(path, NOFOLLOW_LINKS)) return DamageReason.MISSING
+        try {
+            volume.checkObject(path)
+        } catch (_: Exception) {
+            return DamageReason.ATTRIBUTES_CHANGED
+        }
+        return try {
+            if (FileChannel.open(path, READ, NOFOLLOW_LINKS).use { it.size() } == size) null else DamageReason.SIZE_CHANGED
+        } catch (_: Exception) {
+            DamageReason.UNREADABLE
+        }
+    }
+
+    private companion object {
+        const val MAX_REPORTED = 200
     }
 }

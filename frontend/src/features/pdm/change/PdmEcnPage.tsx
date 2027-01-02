@@ -4,16 +4,18 @@ import { ArrowRight, RefreshCw } from 'lucide-react';
 import { formatUtcDateTime, LIFECYCLE_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type { Ecn, PdmItemResponse, PdmItemsResponse, PdmScope } from '../../../api/types';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedQuery } from '../../../hooks';
+import { MissingFileNotice } from '../common/MissingFileNotice';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, toDisplayError } from '../common/pdmHelpers';
 import { ecoUrl } from '../common/pdmLinks';
 import { usePdmScope, type PdmScopeState } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
-import { EcnDenial, useEcnPageDenial, useEcnReadAccess } from './ecnReadAccess';
+import { EcnDenial, isReadDenial, useEcnPageDenial, useEcnReadAccess } from './ecnReadAccess';
 import { EcnSourcePanel } from './EcnSourcePanel';
 import { EcnImpactEvidence } from './EcoImpactEvidence';
 
@@ -63,7 +65,7 @@ export const PdmEcnPage: React.FC = () => {
         <ErrorBanner error={denial.error} />
       ) : scope ? (
         <EcnDenial.Provider key={key} value={denial.deny}>
-          <EcnWorkspace scope={scope} scopeReady={query.status === 'ready'} />
+          <EcnWorkspace scope={scope} scopeStatus={query.status} onRetryScope={() => void denial.reloadScopes()} />
         </EcnDenial.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
@@ -72,7 +74,12 @@ export const PdmEcnPage: React.FC = () => {
   );
 };
 
-const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scope, scopeReady }) => {
+const EcnWorkspace: React.FC<{
+  scope: PdmScope;
+  scopeStatus: PdmScopeState['query']['status'];
+  onRetryScope: () => void;
+}> = ({ scope, scopeStatus, onRetryScope }) => {
+  const locale = useCurrentLocale();
   const { userDisplayName } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const ecnParam = searchParams.get('ecn');
@@ -84,6 +91,8 @@ const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scop
   });
   useEcnReadAccess(listQuery.error);
   const ecns = listQuery.data?.items ?? [];
+  // A transient list failure says nothing about the separately authorized notice. A denial still hides everything.
+  const listSettled = listQuery.status === 'ready' || (listQuery.status === 'error' && !isReadDenial(listQuery.error));
 
   const selectEcn = (ecnId: string) => {
     const next = new URLSearchParams(searchParams);
@@ -107,6 +116,8 @@ const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scop
           <div className="p-3">
             <LoadingState label="ECN 목록을 불러오는 중입니다..." />
           </div>
+        ) : listQuery.status === 'error' && ecns.length === 0 ? (
+          <p className="p-3 text-xs text-carbon-ink-muted" data-testid="pdm-ecn-list-failed">{translate(locale, 'ecn.list.failed')}</p>
         ) : ecns.length === 0 ? (
           <div className="p-3">
             <EmptyState
@@ -148,7 +159,8 @@ const EcnWorkspace: React.FC<{ scope: PdmScope; scopeReady: boolean }> = ({ scop
       <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="ECN 상세">
         {ecnParam ? (
           <EcnDetail
-            historyEnabled={scopeReady && listQuery.status === 'ready'}
+            historyEnabled={scopeStatus === 'ready' && listSettled}
+            onRetryScope={scopeStatus === 'error' ? onRetryScope : undefined}
             scope={scope}
             ecnId={ecnParam}
             userDisplayName={userDisplayName}
@@ -168,8 +180,11 @@ const EcnDetail: React.FC<{
   scope: PdmScope;
   ecnId: string;
   historyEnabled: boolean;
+  /** Set only while the scope check itself has failed. */
+  onRetryScope?: () => void;
   userDisplayName: (id: string | null | undefined) => string;
-}> = ({ scope, ecnId, userDisplayName, historyEnabled }) => {
+}> = ({ scope, ecnId, userDisplayName, historyEnabled, onRetryScope }) => {
+  const locale = useCurrentLocale();
   const detailQuery = useScopedQuery<PdmItemResponse<Ecn>>({
     scopeId: scope.id,
     targetId: `ecn:${ecnId}`,
@@ -234,7 +249,8 @@ const EcnDetail: React.FC<{
                         : '—'}
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap">
-                      {formatPdmRevisionLabel(entry.to.revisionLabel, entry.to.iteration)} · {LIFECYCLE_LABELS[entry.to.state]}
+                      {formatPdmRevisionLabel(entry.to.revisionLabel, entry.to.iteration)} · {LIFECYCLE_LABELS[entry.to.state]}{' '}
+                      <MissingFileNotice fileAttached={entry.fileAttached} />
                     </td>
                   </tr>
                 ))}
@@ -244,6 +260,12 @@ const EcnDetail: React.FC<{
           <p className="text-[11px] text-carbon-ink-muted">
             ECN은 ECO당 한 건만 생성되며 발행된 개정과 ECN 내용은 이후 바뀌지 않습니다.
           </p>
+          {onRetryScope && ecn.items.some((item) => item.usage === 'MBOM') && (
+            <div role="alert" className="space-y-2 text-sm" data-testid="ecn-source-paused">
+              <p>{translate(locale, 'ecn.source.paused')}</p>
+              <Button variant="tertiary" size="sm" onClick={onRetryScope}>{translate(locale, 'ecn.source.retry')}</Button>
+            </div>
+          )}
           {historyEnabled && detailQuery.status === 'ready' && ecn.items.some((item) => item.usage === 'MBOM') && (
             <EcnSourcePanel scopeId={scope.id} ecnId={ecn.id} />
           )}

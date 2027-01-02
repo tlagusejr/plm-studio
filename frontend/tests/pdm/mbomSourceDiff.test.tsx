@@ -10,7 +10,7 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
@@ -162,7 +162,7 @@ describe('MBOM 원본 비교 패널', () => {
         if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope()] });
         if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: 9, items: [] });
         if (req.pathname === bom) return jsonResponse({ scopeVersion: 9, item: detail });
-        if (req.pathname === `${bom}/tree`) return jsonResponse({ scopeVersion: 9, item: makeBomTree({ bomId: 'mbom-1' }) });
+        if (req.pathname === `${bom}/tree`) return jsonResponse({ scopeVersion: 9, item: bomTreeOf(detail) });
         if (req.pathname === `${bom}/revisions`) return jsonResponse({ scopeVersion: 9, items: [detail.revision] });
         if (req.pathname === `${BASE}/parts/part-root`) {
           return jsonResponse({ scopeVersion: 9, item: makePart({ id: 'part-root', number: 'P-ROOT', revision: root }) });
@@ -367,7 +367,7 @@ describe('MBOM 원본 비교 패널', () => {
         if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope({ scopeVersion: 9 })] });
         if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: 9, items: [] });
         if (req.pathname === bom) return jsonResponse({ scopeVersion: 9, item: detail });
-        if (req.pathname === `${bom}/tree`) return jsonResponse({ scopeVersion: 9, item: makeBomTree({ bomId: 'mbom-1' }) });
+        if (req.pathname === `${bom}/tree`) return jsonResponse({ scopeVersion: 9, item: bomTreeOf(detail) });
         if (req.pathname === `${bom}/revisions`) return jsonResponse({ scopeVersion: 9, items: [detail.revision] });
         if (req.pathname === `${BASE}/parts/part-root`) {
           return jsonResponse({ scopeVersion: 9, item: makePart({ id: 'part-root', number: 'P-ROOT', revision: root }) });

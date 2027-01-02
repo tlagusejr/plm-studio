@@ -17,7 +17,7 @@ import studio.plm.core.user.UserWorkRow
 import studio.plm.pdm.api.EcoStatus
 import java.time.Instant
 
-/** ECO 마스터. 번호는 범위 안에서 유일하고 상태는 DRAFT → IN_REVIEW → RELEASED만 쓴다. */
+/** ECO 마스터. 번호는 범위 안에서 유일하고 상태는 DRAFT → IN_REVIEW → RELEASED다. 쓰지 않은 초안만 CANCELLED로 닫을 수 있다. */
 @Entity
 @Table(name = "pdm_eco")
 class PdmEco(

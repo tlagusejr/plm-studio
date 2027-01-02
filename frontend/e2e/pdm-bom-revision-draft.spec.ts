@@ -55,10 +55,11 @@ for (const mode of ['latest', 'fixed', 'return', 'stale', 'away', 'user'] as con
     const fixed = bom.revision.revisionId;
     const narrow = mode === 'return' || mode === 'fixed';
     await page.setViewportSize({ width: narrow ? 375 : 1440, height: narrow ? 667 : 900 });
+    const language = mode === 'return' || mode === 'stale' ? 'en' : 'ko';
     await page.addInitScript((lang) => {
       sessionStorage.setItem('plm_studio_demo_user', 'engineer');
       localStorage.setItem('plm_studio_locale', lang);
-    }, mode === 'return' || mode === 'stale' ? 'en' : 'ko');
+    }, language);
     await page.goto(`/pdm/bom?scope=${id}&bom=${bom.id}` + (mode === 'fixed' || mode === 'stale' ? '' : '&bomRev=' + fixed));
     const select = page.getByTestId('pdm-bom-revision-select');
     const scope = page.getByTestId('pdm-scope-select');
@@ -132,7 +133,7 @@ for (const mode of ['latest', 'fixed', 'return', 'stale', 'away', 'user'] as con
         return;
       }
       await expect(row).toContainText('A.2');
-      await expect(select.locator('option[value="latest"]')).toHaveText('최신 (A.2)');
+      await expect(select.locator('option[value="latest"]')).toHaveText(language === 'en' ? 'Latest (A.2)' : '최신 (A.2)');
       for (const url of [base + '/boms', base + path, base + path + '/revisions']) {
         expect(reads.filter(read => read === url)).toHaveLength(1);
       }

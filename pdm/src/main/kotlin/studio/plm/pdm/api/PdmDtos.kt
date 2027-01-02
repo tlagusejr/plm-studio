@@ -28,6 +28,14 @@ data class PdmScopeView(
     val myRole: PdmRole?,
     val scopeVersion: Long,
     val ownerChangeRule: PdmOwnerChangeRule,
+    val policies: PdmScopePolicies = PdmScopePolicies(),
+)
+
+/** 이 범위에서 켜진 선택 정책. 서버 설정으로만 바뀌며 기본은 모두 꺼짐이다. */
+data class PdmScopePolicies(
+    val documentFileRequired: Boolean = false,
+    val checkoutRecovery: Boolean = false,
+    val ecoCancellation: Boolean = false,
 )
 
 data class PdmScopeCreate(val code: String, val name: String)
@@ -300,6 +308,8 @@ data class MbomSourceDiff(
     val entries: List<MbomSourceDiffEntry>,
     val sourceRootPartRevisionId: String,
     val targetRootPartRevisionId: String,
+    /** 서버가 작성 중 MBOM의 원본 정정을 켰는지. 이 사용자가 쓸 수 있다는 뜻은 아니다. */
+    val draftCorrectionEnabled: Boolean,
 )
 
 data class MbomSourceRevisionCreate(
@@ -307,6 +317,15 @@ data class MbomSourceRevisionCreate(
     val sourceEbomRevisionId: String,
     val targetEbomRevisionId: String,
     val acknowledgeLostLinks: Boolean = false,
+)
+
+/** 작성 중인 최신 MBOM의 새 반복에 더 나중에 발행된 원본을 고정한다. 기본으로 꺼진 기능이며 두 확인을 대신 채우지 않는다. */
+data class MbomDraftSourceCorrection(
+    val mbomRevisionId: String,
+    val sourceEbomRevisionId: String,
+    val targetEbomRevisionId: String,
+    val acknowledgeLostLinks: Boolean = false,
+    val acknowledgeCorrection: Boolean = false,
 )
 
 /** CAD에서 내보낸 한 단계 부품 목록의 행. 저장하지 않는다. */
@@ -326,13 +345,27 @@ data class CadComparisonRequest(val bomRevisionId: String, val rows: List<CadCom
 /** DUPLICATE는 어느 한쪽에서라도 품번이 반복된 묶음이며 행을 짝짓거나 합치지 않는다. */
 enum class CadComparisonStatus { MATCH, QUANTITY_DIFFERENCE, UNIT_DIFFERENCE, CAD_ONLY, EBOM_ONLY, DUPLICATE }
 
-/** 수량과 단위는 요청의 원문이다. */
-data class CadComparisonCadRow(val rowNumber: Int, val quantity: String, val unit: String?)
+/** 품번, 수량, 단위는 요청의 원문이다. */
+data class CadComparisonCadRow(val rowNumber: Int, val partNumber: String, val quantity: String, val unit: String?)
 
-data class CadComparisonEbomLine(val lineKey: String, val quantity: String, val unit: String?)
+/** 저장된 EBOM 개정의 직접 라인 하나. 자품목 개정은 그 라인이 고정한 것이며 최신 개정이 아니다. */
+data class CadComparisonEbomLine(
+    /** 품번, 수량, 단위가 같은 라인도 구분하는 불변 계보 키. */
+    val lineKey: String,
+    val sortNo: Int,
+    /** 저장된 품번의 원문. */
+    val partNumber: String,
+    val childPartRevisionId: String,
+    val childPartRevisionLabel: String,
+    val childPartIteration: Int,
+    val quantity: String,
+    val unit: String?,
+    val note: String?,
+)
 
-/** 앞뒤 공백을 뗀 품번 하나의 비교 결과. 대소문자와 앞자리 0을 구분한다. */
+/** [PdmNumbers.canonical]이 같은 품번 하나의 비교 결과. 대소문자만 다른 표기는 한 묶음이고 앞자리 0은 구분한다. */
 data class CadComparisonGroup(
+    /** 비교에 쓴 표기. 원문은 각 행에 있다. */
     val partNumber: String,
     val status: CadComparisonStatus,
     val cad: List<CadComparisonCadRow>,
@@ -348,6 +381,16 @@ data class CadComparison(val bomId: String, val bomRevisionId: String, val rows:
 data class DocumentFileView(val fileName: String, val sizeBytes: Long, val sha256: String, val mimeType: String?)
 
 data class DocumentCheckoutView(val userId: String, val checkedOutAt: Instant, val baseRevisionId: String)
+
+/** 요청자가 화면에서 본 체크아웃을 그대로 보낸다. 잠근 뒤의 값과 다르면 아무것도 풀지 않는다. */
+data class DocumentCheckoutRecovery(
+    val holderId: String,
+    val baseRevisionId: String,
+    val checkedOutAt: Instant,
+    val reason: String,
+    /** 요청자가 직접 입력한 문서 번호. */
+    val confirmNumber: String,
+)
 
 data class DocumentView(
     val id: String,
@@ -386,6 +429,8 @@ data class EcoItemView(
     val usage: BomUsage?,
     val from: EcoRevisionRef?,
     val to: EcoRevisionRef,
+    /** [to] 개정에 체크인한 파일이 있는지. 문서가 아니거나 이 값을 기록하기 전의 상신 기록이면 null이다. */
+    val fileAttached: Boolean? = null,
 )
 
 data class EcoView(
@@ -399,8 +444,18 @@ data class EcoView(
     /** 진행 중이거나 마지막이었던 결재. /approvals/{id}로 조회한다. */
     val lastApprovalId: String?,
     val ecnId: String?,
-    /** 이 ECO를 만든 ECR. ECR 없이 직접 만든 ECO는 null이다. */
+    /** 이 ECO를 만든 ECR. ECR 없이 직접 만든 ECO는 null이다. 취소한 ECO도 원래 ECR을 그대로 보여 준다. */
     val ecrId: String?,
+    /** 취소한 ECO만 값이 있다. */
+    val cancellation: EcoCancellationView? = null,
+)
+
+data class EcoCancellationView(val reason: String, val cancelledBy: String, val cancelledAt: Instant)
+
+data class EcoCancel(
+    val reason: String,
+    /** 요청자가 직접 입력한 ECO 번호. */
+    val confirmNumber: String,
 )
 
 data class EcoCreate(val number: String, val title: String, val reason: String? = null)
@@ -452,7 +507,11 @@ data class EcrView(
     val ecoNumber: String?,
     /** 연결한 ECO의 현재 상태. ECO의 진행은 ECR의 status를 바꾸지 않는다. */
     val ecoStatus: EcoStatus?,
+    /** 이 ECR로 만들었다가 취소한 ECO. 취소한 순서다. */
+    val cancelledEcos: List<EcrCancelledEco> = emptyList(),
 )
+
+data class EcrCancelledEco(val ecoId: String, val ecoNumber: String, val cancelledAt: Instant)
 
 data class EcrCreate(val number: String, val title: String, val reason: String)
 

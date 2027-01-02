@@ -17,7 +17,7 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
@@ -116,7 +116,8 @@ function setup(options: { mbom?: Partial<BomDetail>; role?: 'MANAGER' | 'VIEWER'
     }
     if (req.pathname === mbom) return ok(server.mbom);
     if (req.pathname === `${BASE}/boms/ebom-1`) return ok(ebom);
-    if (req.pathname === `${mbom}/tree`) return ok(makeBomTree({ bomId: 'mbom-1', nodes: [] }));
+    if (req.pathname === `${mbom}/tree`) return ok(bomTreeOf(server.mbom));
+    if (req.pathname === `${BASE}/boms/ebom-1/tree`) return ok(bomTreeOf(ebom));
     if (req.pathname === `${mbom}/revisions`) return items([server.mbom.revision]);
     if (req.pathname === `${BASE}/boms/ebom-1/revisions`) return items([ebom.revision]);
     if (req.pathname === `${mbom}/source-diff`) {
@@ -1219,15 +1220,17 @@ it.each([
 it('ignores late unavailable detail after selecting a different BOM', async () => {
   let late!: (res: Response) => void;
   let delay = false;
+  const fresh = makeBomDetail({ id: 'ebom-1', lines: [x('fresh', '8')] });
   const { server } = setup({ extra: req => {
     if (delay && req.pathname.endsWith('/boms/mbom-1')) return new Promise<Response>(done => { late = done; });
-    if (req.pathname.endsWith('/ebom-1/tree')) return jsonResponse({ scopeVersion: 10, item: makeBomTree({ bomId: 'ebom-1', nodes: [] }) });
-    if (req.pathname.endsWith('/boms/ebom-1')) return jsonResponse({ scopeVersion: 10, item: makeBomDetail({ id: 'ebom-1', lines: [x('fresh', '8')] }) });
+    if (req.pathname.endsWith('/ebom-1/tree')) return jsonResponse({ scopeVersion: 10, item: bomTreeOf(fresh) });
+    if (req.pathname.endsWith('/boms/ebom-1')) return jsonResponse({ scopeVersion: 10, item: fresh });
   } });
   renderGuardedMbom();
   await screen.findByTestId('bom-row-/m1');
   delay = true;
   await reloadDetail();
+  await userEvent.selectOptions(screen.getByTestId('pdm-bom-usage-filter'), 'EBOM');
   await userEvent.click(await screen.findByTestId('pdm-bom-row-ebom-1'));
   await userEvent.click(await screen.findByTestId('bom-row-/fresh'));
   await act(async () => late(jsonResponse({ scopeVersion: 10, item: { ...server.mbom, source: null, lineMappings: null } })));
@@ -1433,7 +1436,6 @@ async function mixedRefresh(first: 'tree' | 'root', denialFirst: boolean, dirty 
   const retry = pendingReply();
   const transient = () => apiErrorResponse(503, 'UNAVAILABLE', 'Partial refresh failed');
   const { server, writes, requests } = setup({ extra: req => {
-    if (req.pathname.endsWith('/ebom-1/tree')) return jsonResponse({ scopeVersion: 10, item: makeBomTree({ bomId: 'ebom-1', nodes: [] }) });
     if (waiting && req.pathname.endsWith('/boms/mbom-1')) return retry.response;
     if (!mixed) return;
     const side = req.pathname.endsWith('/mbom-1/tree') ? 'tree' : req.pathname.endsWith('/parts/part-root') ? 'root' : null;
@@ -1507,6 +1509,7 @@ it('retains authorized draft when a mixed refresh denial arrives after retry sta
 
 it('ignores a mixed refresh denial after leaving and reopening the same BOM', async () => {
   const { late, server, valid } = await mixedRefresh('root', false, false);
+  await userEvent.selectOptions(screen.getByTestId('pdm-bom-usage-filter'), 'EBOM');
   await userEvent.click(await screen.findByTestId('pdm-bom-row-ebom-1'));
   await screen.findByTestId('bom-row-/e1');
   server.mbom = valid;

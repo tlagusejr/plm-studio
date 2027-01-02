@@ -212,15 +212,17 @@ paths:
       tags: [parts]
       operationId: listParts
       summary: 품목 목록
-      description: 'q는 품번·이름 부분 일치(대소문자 무시). number 순. 각 항목은 최신 개정이다.'
+      description: 'q는 품번·이름 부분 일치(대소문자 무시). number 순. 각 항목은 최신 개정이다. page를 보내면 그 쪽만 돌려주고 page·size·totalItems·totalPages가 함께 온다. 보내지 않으면 지금까지처럼 전체이며 네 필드는 없다(size만 보내도 전체다). 순서는 number, id다. 마지막을 넘은 쪽은 빈 items와 실제 건수다. 쪽마다 scopeVersion이 다르면 그사이 범위가 바뀐 것이므로 합치지 않는다.'
       parameters:
         - {name: q, in: query, required: false, schema: {type: string}}
+        - {$ref: '#/components/parameters/ListPage'}
+        - {$ref: '#/components/parameters/ListPageSize'}
       responses:
         '200':
           description: 성공
           content:
             application/json:
-              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/PartView'}}}}
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/PartView'}}, page: {type: integer, minimum: 0}, size: {type: integer, minimum: 1, maximum: 200}, totalItems: {type: integer, format: int64}, totalPages: {type: integer}}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -453,15 +455,19 @@ paths:
       tags: [boms]
       operationId: listBoms
       summary: BOM 목록
+      description: 'page를 보내면 한 쪽과 page, size, totalItems, totalPages를 돌려준다. 없으면 전체 목록이며 q와 size를 쓰지 않는다. q는 루트 품번, 최신 개정의 루트 품목 이름, BOM ID의 부분 일치다.'
       parameters:
         - {name: partId, in: query, required: false, schema: {type: string}}
         - {$ref: '#/components/parameters/BomUsageFilter'}
+        - {name: q, in: query, required: false, description: page와 함께 보낼 때만 쓴다., schema: {type: string}}
+        - {$ref: '#/components/parameters/ListPage'}
+        - {$ref: '#/components/parameters/ListPageSize'}
       responses:
         '200':
           description: 성공
           content:
             application/json:
-              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/BomSummary'}}}}
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/BomSummary'}}, page: {type: integer, minimum: 0}, size: {type: integer, minimum: 1, maximum: 200}, totalItems: {type: integer, format: int64}, totalPages: {type: integer}}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -724,6 +730,33 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/boms/{bomId}/draft-source-corrections:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: bomId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [boms]
+      operationId: correctMbomDraftSource
+      summary: Opt-in. Pin a later EBOM release on a new iteration of the latest IN_WORK MBOM
+      description: 'Off by default (plm.pdm.bom.draft-source-correction-enabled). While off, an authorized current request returns 409 INVALID_TRANSITION. Only the editing owner can confirm. acknowledgeCorrection must be true, and acknowledgeLostLinks must be true when links are excluded. The corrected iteration, its pin and its links never change. Nothing is released. Stale version, base or pin returns 409.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MbomDraftSourceCorrection'}
+      responses:
+        '201':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/BomDetail'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /pdm/scopes/{scopeId}/boms/{bomId}/source-diff:
     parameters:
       - {name: scopeId, in: path, required: true, schema: {type: string}}
@@ -754,7 +787,7 @@ paths:
       tags: [boms]
       operationId: compareCadPartsList
       summary: CAD 부품 목록과 EBOM 개정 비교
-      description: 'CAD에서 내보낸 한 단계 부품 목록을 지정한 EBOM 개정의 직접 라인과 비교한다. 본문이 필요해 POST지만 읽기만 한다. If-Match는 화면이 보여 준 scopeVersion이며 현재 버전과 다르면 409 STALE_VERSION이다. 성공해도 scopeVersion은 그대로이고 목록을 저장하거나 감사를 남기지 않는다. 읽기 권한과 404 규칙은 BOM 상세와 같고 개정은 상태와 관계없이 지정한 것만 쓴다. 없거나 다른 BOM의 개정은 404, MBOM은 400 OUT_OF_RANGE(field=usage)다. 잘못된 행이 하나라도 있으면 전체가 400이며 field=rows[순번].필드와 원본 행 번호가 든 문구를 준다. 묶음은 품번 순이다.'
+      description: 'CAD에서 내보낸 한 단계 부품 목록을 지정한 EBOM 개정의 직접 라인과 비교한다. 본문이 필요해 POST지만 읽기만 한다. If-Match는 화면이 보여 준 scopeVersion이며 현재 버전과 다르면 409 STALE_VERSION이다. 성공해도 scopeVersion은 그대로이고 목록을 저장하거나 감사를 남기지 않는다. 읽기 권한과 404 규칙은 BOM 상세와 같고 개정은 상태와 관계없이 지정한 것만 쓴다. 없거나 다른 BOM의 개정은 404, MBOM은 400 OUT_OF_RANGE(field=usage)다. 잘못된 행이 하나라도 있으면 전체가 400이며 field=rows[순번].필드와 원본 행 번호가 든 문구를 준다. 품번은 PLM 품번처럼 앞뒤 공백을 떼고 대문자로 맞춰 묶고 원문은 각 행에 담는다. 묶음은 품번 순이다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -765,7 +798,7 @@ paths:
             example:
               bomRevisionId: 7d0c2f5e-3b1a-4c8e-9f60-2a5b8c1d4e7f
               rows:
-                - {rowNumber: 2, partNumber: 'ACT-110', quantity: '1.0', unit: ea}
+                - {rowNumber: 2, partNumber: 'act-110', quantity: '1.0', unit: ea}
                 - {rowNumber: 3, partNumber: 'ACT-130', quantity: '4', unit: null}
                 - {rowNumber: 4, partNumber: '00120', quantity: '2', unit: EA}
       responses:
@@ -780,9 +813,9 @@ paths:
                   bomId: 1f4e6a90-5c2d-4b7f-8a13-6d9e0b3c5f21
                   bomRevisionId: 7d0c2f5e-3b1a-4c8e-9f60-2a5b8c1d4e7f
                   rows:
-                    - {partNumber: '00120', status: CAD_ONLY, cad: [{rowNumber: 4, quantity: '2', unit: EA}], ebom: []}
-                    - {partNumber: 'ACT-110', status: MATCH, cad: [{rowNumber: 2, quantity: '1.0', unit: ea}], ebom: [{lineKey: c2a7e4d1-0b6f-4e39-8d52-7f1a3c9b6e04, quantity: '1', unit: EA}]}
-                    - {partNumber: 'ACT-130', status: QUANTITY_DIFFERENCE, cad: [{rowNumber: 3, quantity: '4', unit: null}], ebom: [{lineKey: e9b3d6f8-4a1c-4d75-b208-5c7e2f0a9d16, quantity: '2', unit: EA}]}
+                    - {partNumber: '00120', status: CAD_ONLY, cad: [{rowNumber: 4, partNumber: '00120', quantity: '2', unit: EA}], ebom: []}
+                    - {partNumber: 'ACT-110', status: MATCH, cad: [{rowNumber: 2, partNumber: 'act-110', quantity: '1.0', unit: ea}], ebom: [{lineKey: c2a7e4d1-0b6f-4e39-8d52-7f1a3c9b6e04, sortNo: 10, partNumber: 'ACT-110', childPartRevisionId: 3a9d5c70-81e4-4f2b-a6c3-0e7b2d4f9a18, childPartRevisionLabel: A, childPartIteration: 2, quantity: '1', unit: EA, note: null}]}
+                    - {partNumber: 'ACT-130', status: QUANTITY_DIFFERENCE, cad: [{rowNumber: 3, partNumber: 'ACT-130', quantity: '4', unit: null}], ebom: [{lineKey: e9b3d6f8-4a1c-4d75-b208-5c7e2f0a9d16, sortNo: 20, partNumber: 'ACT-130', childPartRevisionId: 94c1e7b2-5d08-4a63-b9f7-6e2a0c8d3b51, childPartRevisionLabel: B, childPartIteration: 1, quantity: '2', unit: EA, note: 왼쪽 조립 위치}]}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -795,14 +828,17 @@ paths:
       tags: [documents]
       operationId: listDocuments
       summary: 문서 목록
+      description: 'q는 문서번호·제목 부분 일치(대소문자 무시). number 순. 각 항목은 최신 개정이다. page를 보내면 그 쪽만 돌려주고 page·size·totalItems·totalPages가 함께 온다. 보내지 않으면 지금까지처럼 전체이며 네 필드는 없다(size만 보내도 전체다). 순서는 number, id다. 마지막을 넘은 쪽은 빈 items와 실제 건수다. 쪽마다 scopeVersion이 다르면 그사이 범위가 바뀐 것이므로 합치지 않는다.'
       parameters:
         - {name: q, in: query, required: false, schema: {type: string}}
+        - {$ref: '#/components/parameters/ListPage'}
+        - {$ref: '#/components/parameters/ListPageSize'}
       responses:
         '200':
           description: 성공
           content:
             application/json:
-              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/DocumentView'}}}}
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/DocumentView'}}, page: {type: integer, minimum: 0}, size: {type: integer, minimum: 1, maximum: 200}, totalItems: {type: integer, format: int64}, totalPages: {type: integer}}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
@@ -903,9 +939,36 @@ paths:
       tags: [documents]
       operationId: cancelCheckout
       summary: 체크아웃 취소
-      description: '편집 역할인 체크아웃 본인만. 아니면 403이며 MANAGER·ADMIN·문서 소유자의 강제 취소는 없다. 체크아웃 상태가 아니면 409 INVALID_TRANSITION.'
+      description: '편집 역할인 체크아웃 본인만. 아니면 403이며 MANAGER·ADMIN·문서 소유자의 강제 취소는 없다(따로 켠 범위의 recover-checkout은 별개다). 체크아웃 상태가 아니면 409 INVALID_TRANSITION.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/DocumentView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/documents/{documentId}/recover-checkout:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: documentId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [documents]
+      operationId: recoverCheckout
+      summary: 다른 사용자의 체크아웃 풀기
+      description: '기본은 꺼짐이며 서버 설정으로 켠 범위의 MANAGER만. 아니면 403이고 ADMIN도 멤버 역할을 따른다. 체크아웃 한 건만 풀고 개정·파일은 바꾸지 않는다. confirmNumber가 문서 번호와 다르거나 사유가 비거나 500자를 넘으면 400. holderId·baseRevisionId·checkedOutAt 가운데 하나라도 현재 체크아웃과 다르면 409 STALE_VERSION. 체크아웃이 없거나 본인의 체크아웃이면 409 INVALID_TRANSITION.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DocumentCheckoutRecovery'}
       responses:
         '200':
           description: 성공
@@ -1015,12 +1078,18 @@ paths:
       tags: [changes]
       operationId: listEcos
       summary: ECO 목록
+      description: 'page를 보내면 한 쪽과 page, size, totalItems, totalPages를 돌려준다. 없으면 전체 목록이다. 근거를 확인할 수 없어 감춘 발행 ECO는 건수에도 넣지 않는다. page 없이 after를 보내면 건수를 세지 않고 그 번호 다음의 항목과 hasNext만 돌려준다.'
+      parameters:
+        - {$ref: '#/components/parameters/ListPage'}
+        - {name: after, in: query, required: false, description: '앞 응답의 마지막 ECO 번호. 빈 값이면 처음부터다. page와 함께 보내면 page를 따른다.', schema: {type: string, maxLength: 64}}
+        - {$ref: '#/components/parameters/ListPageSize'}
       responses:
         '200':
           description: 성공
           content:
             application/json:
-              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/EcoView'}}}}
+              schema: {type: object, required: [scopeVersion, items], properties: {scopeVersion: {type: integer, format: int64}, items: {type: array, items: {$ref: '#/components/schemas/EcoView'}}, page: {type: integer, minimum: 0}, size: {type: integer, minimum: 1, maximum: 200}, totalItems: {type: integer, format: int64}, totalPages: {type: integer}, hasNext: {type: boolean, description: after를 보냈을 때만 있다.}}}
+        '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
@@ -1095,7 +1164,7 @@ paths:
       tags: [changes]
       operationId: submitEco
       summary: 결재 상신
-      description: '소유자만. 대상을 동결하고 공통 결재를 만든다. 부적격 결재자는 400, 조건 미충족은 409 RELEASE_BLOCKED. 활성 체크아웃이 있는 문서가 대상이면 409 RELEASE_BLOCKED + MEMBER_HAS_CHECKOUTS(field=items, entityId=문서 ID)이며 최종 승인 때도 같다. 체크아웃 본인이 정리할 때까지 상신과 발행이 보류된다. 발행된 적이 있는 대상의 fromRevisionId는 가장 최근에 발행된 개정이어야 한다. 비면 REQUIRED, 더 오래된 발행 개정이면 REVISION_NOT_LATEST다. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
+      description: '소유자만. 대상을 동결하고 공통 결재를 만든다. 부적격 결재자는 400, 조건 미충족은 409 RELEASE_BLOCKED. 활성 체크아웃이 있는 문서가 대상이면 409 RELEASE_BLOCKED + MEMBER_HAS_CHECKOUTS(field=items, entityId=문서 ID)이며 최종 승인 때도 같다. 체크아웃 본인이 정리할 때까지 상신과 발행이 보류된다. 파일 필수를 켠 범위에서 체크인한 파일이 없는 문서 개정이 대상이면 상신과 최종 승인 모두 409 RELEASE_BLOCKED + DOCUMENT_FILE_REQUIRED(field=items, entityId=문서 ID)다. 발행된 적이 있는 대상의 fromRevisionId는 가장 최근에 발행된 개정이어야 한다. 비면 REQUIRED, 더 오래된 발행 개정이면 REVISION_NOT_LATEST다. 승인·반려·회수는 POST /approvals/{id}/approve|reject|withdraw다.'
       parameters:
         - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
@@ -1103,6 +1172,33 @@ paths:
         content:
           application/json:
             schema: {$ref: '#/components/schemas/EcoSubmit'}
+      responses:
+        '200':
+          description: 성공
+          content:
+            application/json:
+              schema: {type: object, required: [scopeId, scopeVersion, result], properties: {scopeId: {type: string}, scopeVersion: {type: integer, format: int64}, result: {$ref: '#/components/schemas/EcoView'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /pdm/scopes/{scopeId}/ecos/{ecoId}/cancel:
+    parameters:
+      - {name: scopeId, in: path, required: true, schema: {type: string}}
+      - {name: ecoId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [changes]
+      operationId: cancelEco
+      summary: 쓰지 않은 ECO 초안 취소
+      description: '기본은 꺼짐이며 선택 마이그레이션을 적용하고 서버 설정으로 켠 범위의 초안 소유자만. 아니면 403. 한 번도 상신하지 않았고 대상이 없는 DRAFT만 취소하며 아니면 409 INVALID_TRANSITION, 다른 업무가 연결했으면 409 REFERENCE_IN_USE. ECO와 번호는 CANCELLED로 남고 연결된 ECR은 APPROVED 그대로 현재 연결만 비워 새 ECO를 만들 수 있다. 사유는 500자 이하로 필수다.'
+      parameters:
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EcoCancel'}
       responses:
         '200':
           description: 성공
@@ -1351,6 +1447,18 @@ components:
       required: true
       description: 큰따옴표로 감싼 마지막 scopeVersion
       schema: {type: string, pattern: '^"(0|[1-9][0-9]{0,18})"$'}
+    ListPage:
+      name: page
+      in: query
+      required: false
+      description: 0부터 세는 쪽 번호. 없으면 전체 목록이다.
+      schema: {type: integer, minimum: 0, maximum: 1000000}
+    ListPageSize:
+      name: size
+      in: query
+      required: false
+      description: 쪽 크기. page나 ECO 목록의 after와 함께 보낼 때만 쓴다.
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
     BomUsageFilter:
       name: usage
       in: query
@@ -1424,6 +1532,7 @@ components:
         - DRAFT
         - IN_REVIEW
         - RELEASED
+        - CANCELLED
     EcrStatus:
       type: string
       enum:
@@ -1472,6 +1581,7 @@ components:
         - BOM_CYCLE
         - CHECKOUT_CONFLICT
         - RELEASE_BLOCKED
+        - STORED_FILE_UNAVAILABLE
         - INTERNAL_ERROR
     ViolationCode:
       type: string
@@ -1522,6 +1632,7 @@ components:
         - REVISION_NOT_LATEST
         - REVISION_NOT_EDITABLE
         - FILE_TOO_LARGE
+        - DOCUMENT_FILE_REQUIRED
     PdmScopeList:
       type: object
       required: [items]
@@ -1538,6 +1649,14 @@ components:
         myRole: {nullable: true, allOf: [{$ref: '#/components/schemas/PdmRole'}]}
         scopeVersion: {type: integer, format: int64}
         ownerChangeRule: {$ref: '#/components/schemas/PdmOwnerChangeRule'}
+        policies: {$ref: '#/components/schemas/PdmScopePolicies'}
+    PdmScopePolicies:
+      type: object
+      description: '서버 설정으로만 켜는 범위별 선택 정책. 기본은 모두 false다.'
+      properties:
+        documentFileRequired: {type: boolean}
+        checkoutRecovery: {type: boolean}
+        ecoCancellation: {type: boolean}
     PdmScopeCreate:
       type: object
       required: [code, name]
@@ -1879,10 +1998,20 @@ components:
         sourceEbomRevisionId: {type: string}
         targetEbomRevisionId: {type: string}
         acknowledgeLostLinks: {type: boolean, default: false}
+    MbomDraftSourceCorrection:
+      type: object
+      required: [mbomRevisionId, sourceEbomRevisionId, targetEbomRevisionId]
+      properties:
+        mbomRevisionId: {type: string}
+        sourceEbomRevisionId: {type: string}
+        targetEbomRevisionId: {type: string}
+        acknowledgeLostLinks: {type: boolean, default: false}
+        acknowledgeCorrection: {type: boolean, default: false}
     MbomSourceDiff:
       type: object
-      required: [bomId, mbomRevisionId, source, target, status, entries, sourceRootPartRevisionId, targetRootPartRevisionId]
+      required: [bomId, mbomRevisionId, source, target, status, entries, sourceRootPartRevisionId, targetRootPartRevisionId, draftCorrectionEnabled]
       properties:
+        draftCorrectionEnabled: {type: boolean, description: '서버가 작성 중 MBOM의 원본 정정을 켰는지. 이 사용자가 쓸 수 있다는 뜻은 아니다.'}
         sourceRootPartRevisionId: {type: string}
         targetRootPartRevisionId: {type: string}
         bomId: {type: string}
@@ -1896,7 +2025,7 @@ components:
       required: [rowNumber, partNumber, quantity]
       properties:
         rowNumber: {type: integer, format: int32, minimum: 1, description: '원본 파일의 행 번호. 요청 안에서 유일하다.'}
-        partNumber: {type: string, description: '앞뒤 공백을 떼고 1~128자. 대소문자와 앞자리 0을 구분한다.'}
+        partNumber: {type: string, description: '앞뒤 공백을 떼고 1~128자. 비교할 때 로캘과 무관하게 대문자로 맞추며 앞자리 0은 구분한다.'}
         quantity: {type: string, pattern: '^[0-9]{1,18}(\.[0-9]{1,9})?$', description: '0보다 큰 10진 문자열'}
         unit: {nullable: true, type: string, description: '앞뒤 공백을 떼고 32자 이하. 없거나 비어 있으면 단위를 비교하지 않는다.'}
     CadComparisonRequest:
@@ -1907,7 +2036,7 @@ components:
         rows: {type: array, minItems: 1, maxItems: 2000, items: {$ref: '#/components/schemas/CadComparisonRowInput'}}
     CadComparisonStatus:
       type: string
-      description: 'DUPLICATE, CAD_ONLY·EBOM_ONLY, UNIT_DIFFERENCE, QUANTITY_DIFFERENCE, MATCH 순으로 판정한다. DUPLICATE는 어느 한쪽에서라도 품번이 반복된 묶음이다.'
+      description: 'DUPLICATE, CAD_ONLY·EBOM_ONLY, UNIT_DIFFERENCE, QUANTITY_DIFFERENCE, MATCH 순으로 판정한다. DUPLICATE는 어느 한쪽에서라도 대문자로 맞춘 품번이 반복된 묶음이다.'
       enum:
         - MATCH
         - QUANTITY_DIFFERENCE
@@ -1917,23 +2046,31 @@ components:
         - DUPLICATE
     CadComparisonCadRow:
       type: object
-      required: [rowNumber, quantity, unit]
+      required: [rowNumber, partNumber, quantity, unit]
       properties:
         rowNumber: {type: integer, format: int32}
+        partNumber: {type: string, description: '요청의 원문'}
         quantity: {type: string, description: '요청의 원문'}
         unit: {nullable: true, type: string, description: '요청의 원문. null이면 단위를 확인하지 않았다.'}
     CadComparisonEbomLine:
       type: object
-      required: [lineKey, quantity, unit]
+      description: '저장된 EBOM 개정의 직접 라인. 값은 BOM 상세의 라인과 같다.'
+      required: [lineKey, sortNo, partNumber, childPartRevisionId, childPartRevisionLabel, childPartIteration, quantity, unit, note]
       properties:
-        lineKey: {type: string}
+        lineKey: {type: string, description: '라인을 구분하는 불변 계보 키. 순서, 수량, 단위가 같은 라인도 다르다.'}
+        sortNo: {type: integer, format: int32}
+        partNumber: {type: string, description: '저장된 품번의 원문'}
+        childPartRevisionId: {type: string, description: '이 라인이 고정한 자품목 개정. 최신 개정이 아니다.'}
+        childPartRevisionLabel: {type: string}
+        childPartIteration: {type: integer, format: int32}
         quantity: {type: string}
         unit: {nullable: true, type: string}
+        note: {nullable: true, type: string}
     CadComparisonGroup:
       type: object
       required: [partNumber, status, cad, ebom]
       properties:
-        partNumber: {type: string}
+        partNumber: {type: string, description: '앞뒤 공백을 떼고 대문자로 맞춘 비교용 품번'}
         status: {$ref: '#/components/schemas/CadComparisonStatus'}
         cad: {type: array, description: 'CAD 행 번호순', items: {$ref: '#/components/schemas/CadComparisonCadRow'}}
         ebom: {type: array, description: 'BOM의 행 순서', items: {$ref: '#/components/schemas/CadComparisonEbomLine'}}
@@ -1977,6 +2114,15 @@ components:
       properties:
         number: {type: string}
         title: {type: string}
+    DocumentCheckoutRecovery:
+      type: object
+      required: [holderId, baseRevisionId, checkedOutAt, reason, confirmNumber]
+      properties:
+        holderId: {type: string}
+        baseRevisionId: {type: string}
+        checkedOutAt: {type: string, format: date-time}
+        reason: {type: string}
+        confirmNumber: {type: string}
     DocumentPut:
       type: object
       required: [title]
@@ -2015,6 +2161,7 @@ components:
         usage: {nullable: true, description: 'BOM만 값이 있다.', allOf: [{$ref: '#/components/schemas/BomUsage'}]}
         from: {nullable: true, allOf: [{$ref: '#/components/schemas/EcoRevisionRef'}]}
         to: {$ref: '#/components/schemas/EcoRevisionRef'}
+        fileAttached: {nullable: true, type: boolean, description: 'to 개정에 체크인한 파일이 있는지. 문서가 아니거나 이 값을 기록하기 전의 상신 근거면 null이다.'}
     EcoView:
       type: object
       required: [id, number, title, reason, ownerId, status, items, lastApprovalId, ecnId, ecrId]
@@ -2029,6 +2176,20 @@ components:
         lastApprovalId: {nullable: true, type: string}
         ecnId: {nullable: true, type: string}
         ecrId: {nullable: true, type: string}
+        cancellation: {nullable: true, description: '취소한 ECO만 값이 있다.', allOf: [{$ref: '#/components/schemas/EcoCancellationView'}]}
+    EcoCancellationView:
+      type: object
+      required: [reason, cancelledBy, cancelledAt]
+      properties:
+        reason: {type: string}
+        cancelledBy: {type: string}
+        cancelledAt: {type: string, format: date-time}
+    EcoCancel:
+      type: object
+      required: [reason, confirmNumber]
+      properties:
+        reason: {type: string}
+        confirmNumber: {type: string}
     EcoImpactStatus:
       type: string
       description: 'CALCULATED는 모두 계산함(usedIn이 비면 어떤 BOM의 최신 발행본도 직접이나 하위를 거쳐 쓰지 않음), PARTIAL은 상한에 걸려 일부만 계산함, FIRST_RELEASE는 저장된 변경 전 개정이 없음(첫 발행. 발행된 대상을 비워 둔 초안도 같으며 상신할 때 거절됨), NOT_APPLICABLE은 계산하지 않는 유형(문서)이다.'
@@ -2179,6 +2340,14 @@ components:
         ecoId: {nullable: true, type: string}
         ecoNumber: {nullable: true, type: string}
         ecoStatus: {nullable: true, allOf: [{$ref: '#/components/schemas/EcoStatus'}]}
+        cancelledEcos: {type: array, description: '이 ECR로 만들었다가 취소한 ECO. 취소한 순서다.', items: {$ref: '#/components/schemas/EcrCancelledEco'}}
+    EcrCancelledEco:
+      type: object
+      required: [ecoId, ecoNumber, cancelledAt]
+      properties:
+        ecoId: {type: string}
+        ecoNumber: {type: string}
+        cancelledAt: {type: string, format: date-time}
     EcrCreate:
       type: object
       required: [number, title, reason]

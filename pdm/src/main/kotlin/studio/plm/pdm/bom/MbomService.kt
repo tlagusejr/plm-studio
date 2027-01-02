@@ -31,6 +31,7 @@ import studio.plm.pdm.api.BomUsage
 import studio.plm.pdm.api.BomUsageFilter
 import studio.plm.pdm.api.MbomCreate
 import studio.plm.pdm.api.MbomCreatedLine
+import studio.plm.pdm.api.MbomDraftSourceCorrection
 import studio.plm.pdm.api.MbomLineInput
 import studio.plm.pdm.api.MbomLineMapping
 import studio.plm.pdm.api.MbomMappingInput
@@ -69,6 +70,7 @@ class MbomService(
     private val partRevisions: PdmPartRevisionRepository,
     private val revisions: RevisionService,
     private val audit: AuditLogService,
+    private val properties: PdmBomProperties,
 ) {
     private val structure = MbomStructure(boms, bomRevisions, lines, sources, revisions)
 
@@ -190,6 +192,42 @@ class MbomService(
         actor: Actor,
         expected: Long,
         input: MbomSourceRevisionCreate,
+    ): PdmWriteResponse<BomDetail> = pinNewSource(scopeId, bomId, actor, expected, input, RevisionChange.NEW_REVISION)
+
+    /**
+     * Opt-in correction of an unreleased MBOM. It pins the reviewed later release on a NEW iteration of the latest IN_WORK revision.
+     * The corrected iteration, its pin and its links are never rewritten, and nothing is released.
+     */
+    @Transactional
+    fun correctDraftSource(
+        scopeId: String,
+        bomId: String,
+        actor: Actor,
+        expected: Long,
+        input: MbomDraftSourceCorrection,
+    ): PdmWriteResponse<BomDetail> = pinNewSource(
+        scopeId, bomId, actor, expected,
+        MbomSourceRevisionCreate(input.mbomRevisionId, input.sourceEbomRevisionId, input.targetEbomRevisionId, input.acknowledgeLostLinks),
+        RevisionChange.NEW_ITERATION,
+    ) {
+        // After 404, 403 and 409 version checks, so the switch does not reveal hidden records.
+        if (!properties.draftSourceCorrectionEnabled) {
+            throw PlmException.invalidTransition("작성 중인 MBOM의 원본 정정 기능이 꺼져 있습니다. MBOM을 발행한 뒤 새 개정에서 원본을 바꾸세요.")
+        }
+        if (!input.acknowledgeCorrection) {
+            throw PlmException.invalidInput(ViolationCode.REQUIRED, "acknowledgeCorrection", "새 반복의 원본 개정과 대응 변경을 확인하세요.")
+        }
+    }
+
+    /** [change] decides the eligible base: NEW_REVISION needs a RELEASED latest revision and NEW_ITERATION an IN_WORK one. */
+    private fun pinNewSource(
+        scopeId: String,
+        bomId: String,
+        actor: Actor,
+        expected: Long,
+        input: MbomSourceRevisionCreate,
+        change: RevisionChange,
+        requireAllowed: () -> Unit = {},
     ): PdmWriteResponse<BomDetail> {
         lateinit var bom: PdmBomView
         lateinit var base: PdmBomRevision
@@ -207,6 +245,7 @@ class MbomService(
             target = scoped[input.targetEbomRevisionId] ?: throw PlmException.notFound("대상 개정을 찾을 수 없습니다.")
             locked.requireDraftOwner(bom.ownerId, actor)
         }
+        requireAllowed()
         if (bom.usage != BomUsage.MBOM) {
             throw PlmException.invalidInput(ViolationCode.COMPONENT_MISMATCH, "bomId", "MBOM만 원본을 바꿀 수 있습니다.")
         }
@@ -217,7 +256,7 @@ class MbomService(
             lines.findAllByBomRevisionIdIn(setOf(source.id, target.id)),
         )
         val created = service.createLockedRevision(
-            scopeId, bom, actor, BomRevisionCreate(RevisionChange.NEW_REVISION, base.rootPartRevisionId),
+            scopeId, bom, actor, BomRevisionCreate(change, base.rootPartRevisionId),
             prepareMbom = { _ -> { id ->
                 sources.saveAndFlush(PdmMbomSource(id, target.id))
                 maps.saveAllAndFlush(plan.kept.map {
@@ -456,6 +495,16 @@ class MbomController(private val service: MbomService) {
         expected: ExpectedVersion,
         @RequestBody input: MbomSourceRevisionCreate,
     ) = service.switchSource(scopeId, bomId, actor, expected.value, input)
+
+    @PostMapping("/{bomId}/draft-source-corrections")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun correctDraftSource(
+        @PathVariable scopeId: String,
+        @PathVariable bomId: String,
+        actor: Actor,
+        expected: ExpectedVersion,
+        @RequestBody input: MbomDraftSourceCorrection,
+    ) = service.correctDraftSource(scopeId, bomId, actor, expected.value, input)
 
     @PutMapping("/{bomId}/mbom")
     fun put(@PathVariable scopeId: String, @PathVariable bomId: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: MbomPut) =

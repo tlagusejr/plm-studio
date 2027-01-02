@@ -15,10 +15,9 @@
 | `DEMO-LABEL` | 없음 | demo-line-40: 1 EA | `EBOM_ONLY` | EBOM에만 있다. |
 | `DEMO-WASHER` | 7: 4 EA, 9: 4 EA | demo-line-50: 8 EA | `DUPLICATE` | CAD에 두 번 나온다. 4와 4를 더해 8과 맞추지 않는다. |
 | `DEMO-GASKET` | 10: 1 (단위 없음) | demo-line-60: 1 EA | `MATCH` | 수량만 비교했고 단위는 확인하지 않았다. |
-| `demo-clip` | 11: 2 EA | 없음 | `CAD_ONLY` | 품번은 대소문자를 구분한다. |
-| `DEMO-CLIP` | 없음 | demo-line-70: 2 EA | `EBOM_ONLY` | 위 `demo-clip`과 다른 품번이다. |
+| `DEMO-CLIP` | 11: 2 EA (원문 `demo-clip`) | demo-line-70: 2 EA | `MATCH` | 품번을 대문자로 맞춰 비교한다. CAD 행에는 원문이 나온다. |
 
-상태별 묶음 수: `MATCH` 2, `QUANTITY_DIFFERENCE` 1, `UNIT_DIFFERENCE` 1, `CAD_ONLY` 2, `EBOM_ONLY` 2, `DUPLICATE` 1. 모두 9묶음이다.
+상태별 묶음 수: `MATCH` 3, `QUANTITY_DIFFERENCE` 1, `UNIT_DIFFERENCE` 1, `CAD_ONLY` 1, `EBOM_ONLY` 1, `DUPLICATE` 1. 모두 8묶음이다.
 
 ## `sample-cad-en.tsv` (단위 열 없음)
 
@@ -28,4 +27,4 @@
 |---|---|---|---|---|
 | `DEMO-SEAL` | 4: 1.5 | demo-line-30: 1500 MM | `QUANTITY_DIFFERENCE` | 단위를 확인할 수 없어 1.5와 1500을 그대로 비교한다. |
 
-상태별 묶음 수: `MATCH` 2, `QUANTITY_DIFFERENCE` 2, `CAD_ONLY` 2, `EBOM_ONLY` 2, `DUPLICATE` 1. 모두 9묶음이다. 양쪽에 다 있는 품번은 모두 단위를 확인하지 않은 결과다.
+상태별 묶음 수: `MATCH` 3, `QUANTITY_DIFFERENCE` 2, `CAD_ONLY` 1, `EBOM_ONLY` 1, `DUPLICATE` 1. 모두 8묶음이다. 양쪽에 다 있는 품번은 모두 단위를 확인하지 않은 결과다.

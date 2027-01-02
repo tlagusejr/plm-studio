@@ -33,7 +33,7 @@ class CadPartsListComparisonHttpTest(@Autowired private val jdbc: JdbcTemplate) 
         val captured = sql.capture {
             json = compare(
                 root,
-                cad(2, " SUB ", "1.000", "ea"), cad(3, "0012", "2.5", null), cad(4, "UNIT", "3", "M"),
+                cad(2, " sub ", "1.000", "ea"), cad(3, "0012", "2.5", null), cad(4, "UNIT", "3", "M"),
                 cad(7, "TWICE", "3"), cad(6, "TWICE", "2"), cad(8, "12"),
             ).expect(200)
         }
@@ -48,9 +48,16 @@ class CadPartsListComparisonHttpTest(@Autowired private val jdbc: JdbcTemplate) 
             "TWICE" to "DUPLICATE", "UNIT" to "UNIT_DIFFERENCE",
         )
         val rows = item["rows"].associateBy { it["partNumber"].asText() }
-        assertThat(rows.getValue("SUB")["cad"]).isEqualTo(mapper.readTree("""[{"rowNumber":2,"quantity":"1.000","unit":"ea"}]"""))
+        assertThat(rows.getValue("SUB")["cad"]).isEqualTo(mapper.readTree("""[{"rowNumber":2,"partNumber":" sub ","quantity":"1.000","unit":"ea"}]"""))
         assertThat(rows.getValue("SUB")["ebom"])
-            .isEqualTo(mapper.readTree("""[{"lineKey":"${root["lines"][0]["lineKey"].asText()}","quantity":"1","unit":"EA"}]"""))
+            .isEqualTo(
+                mapper.readTree(
+                    """[{"lineKey":"${root["lines"][0]["lineKey"].asText()}","sortNo":1,"partNumber":"SUB",
+                        "childPartRevisionId":"${sub.revisionId}",
+                        "childPartRevisionLabel":"${root["lines"][0]["childPartRevisionLabel"].asText()}",
+                        "childPartIteration":1,"quantity":"1","unit":"EA","note":null}]""",
+                ),
+            )
         assertThat(rows.getValue("0012")["cad"][0]["unit"].isNull).isTrue()
         assertThat(rows.getValue("12")["ebom"]).isEmpty()
         assertThat(rows.getValue("GONE")["cad"]).isEmpty()
@@ -87,6 +94,27 @@ class CadPartsListComparisonHttpTest(@Autowired private val jdbc: JdbcTemplate) 
         assertBoth()
         release(listOf(item("BOM", second, first)))
         assertBoth()
+    }
+
+    @Test
+    fun `품목에 새 반복이 생겨도 저장된 라인이 고정한 개정을 주고 같은 값의 라인을 합치지 않는다`() {
+        val child = part("C")
+        val root = bom(part("R"), line(child) + ("note" to "왼쪽"), line(child))
+        val next = write(scope, "POST", "/parts/${child.id}/revisions", mapOf("change" to "NEW_ITERATION"), scope.editor, 201)
+        assertThat(next.revisionId).isNotEqualTo(child.revisionId)
+
+        val item = compare(root, cad(3, "c"), cad(2, "C")).expect(200)["item"]
+
+        assertThat(statuses(item)).containsExactly("C" to "DUPLICATE")
+        val group = item["rows"].single()
+        assertThat(group["cad"].map { it["rowNumber"].asInt() to it["partNumber"].asText() }).containsExactly(2 to "C", 3 to "c")
+        val lines = group["ebom"].toList()
+        assertThat(lines.map { it["lineKey"].asText() }).containsExactlyInAnyOrderElementsOf(root["lines"].map { it["lineKey"].asText() })
+        assertThat(lines.map { it["lineKey"].asText() }).doesNotHaveDuplicates()
+        assertThat(lines.map { it["childPartRevisionId"].asText() }).containsOnly(child.revisionId)
+        assertThat(lines.map { it["childPartIteration"].asInt() }).containsOnly(1)
+        assertThat(lines.count { it["note"].isNull }).isEqualTo(1)
+        assertThat(lines.count { it["note"].asText() == "왼쪽" }).isEqualTo(1)
     }
 
     @Test

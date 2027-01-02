@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Lock } from 'lucide-react';
+import { ArrowLeft, Lock, RefreshCw } from 'lucide-react';
 import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import { createLinkedAbortController } from '../../../api/dateUtils';
 import {
@@ -11,8 +11,9 @@ import {
 } from '../../../api/labels';
 import type { Gate, Member, Project, Violation } from '../../../api/types';
 import { violationToUrl } from '../../../api/violations';
-import { ErrorBanner, LoadingState, RemoteUpdateBanner, StatusBadge } from '../../../components/CarbonUI';
+import { Button, ErrorBanner, LoadingState, RemoteUpdateBanner, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import {
   nextProjectWriteSourceId,
   ProjectWriteSyncContext,
@@ -43,12 +44,16 @@ interface ReloadOptions {
   afterWbsEdit?: boolean;
 }
 
+/** 응답을 받지 못했거나 서버가 처리하지 못한 조회. 권한이나 대상이 없다는 답과 달리 다시 읽으면 풀릴 수 있다. */
+const isTransient = (error: ApiError) => error.status === 0 || error.status >= 500;
+
 export const ProjectDetailPage: React.FC = () => {
   const { id: projectId = '', tab: pathTab } = useParams<{ id: string; tab?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const { currentUser, sessionEpoch, getRequestContext, refreshProjects } = useSession();
+  const locale = useCurrentLocale();
 
   const rawTab = pathTab ?? searchParams.get('tab') ?? 'overview';
   const activeTab: ProjectTabKey = VALID_TABS.includes(rawTab as ProjectTabKey)
@@ -81,6 +86,9 @@ export const ProjectDetailPage: React.FC = () => {
   const focusLostRef = useRef(false);
   const listLinkRef = useRef<HTMLAnchorElement>(null);
   const wbsTabRef = useRef<HTMLButtonElement>(null);
+  const otherTabRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLDivElement>(null);
+  const retriedRef = useRef(false);
   const mountedVisitRef = useRef<number | null>(null);
   const loadedVersionRef = useRef<number | null>(null);
 
@@ -168,12 +176,13 @@ export const ProjectDetailPage: React.FC = () => {
 
     setLoading(true);
     setError(null);
+    const reads = [
+      plmApi.getProject(reqProjectId, ctx),
+      plmApi.listMembers(reqProjectId, ctx),
+      plmApi.listGates(reqProjectId, ctx),
+    ] as const;
     try {
-      const [proj, memRes, gateRes] = await Promise.all([
-        plmApi.getProject(reqProjectId, ctx),
-        plmApi.listMembers(reqProjectId, ctx),
-        plmApi.listGates(reqProjectId, ctx),
-      ]);
+      const [proj, memRes, gateRes] = await Promise.all(reads);
       if (!isCurrent()) return;
       afterWbsEditRef.current = false;
       if (currentWbs.afterEdit) currentWbs.afterEdit = 'wbs';
@@ -218,6 +227,19 @@ export const ProjectDetailPage: React.FC = () => {
       const failure = toApiError(err);
       if (failure.status !== 0 && failure.status < 500) setGateDateDraft(null);
       setError(failure);
+      // 같은 조회의 다른 요청이 뒤늦게 거절되면 다시 읽어도 풀리지 않으므로 그 답으로 바꾼다.
+      if (isTransient(failure)) {
+        for (const read of reads) {
+          read.catch((late: unknown) => {
+            if (isAbortError(late) || !isCurrent()) return;
+            const refusal = toApiError(late);
+            if (isTransient(refusal)) return;
+            if (retryRef.current?.contains(document.activeElement)) listLinkRef.current?.focus();
+            setGateDateDraft(null);
+            setError(refusal);
+          });
+        }
+      }
     } finally {
       cleanup();
       if (isCurrent()) setLoading(false);
@@ -241,6 +263,7 @@ export const ProjectDetailPage: React.FC = () => {
     pendingExplicitReloadRef.current = false;
     afterWbsEditRef.current = false;
     focusLostRef.current = false;
+    retriedRef.current = false;
     setProject(null);
     setMembers([]);
     setMembersVersion(null);
@@ -289,6 +312,15 @@ export const ProjectDetailPage: React.FC = () => {
     focusLostRef.current = false;
     if (lost && activeTab === 'wbs' && document.activeElement === document.body) listLinkRef.current?.focus();
   }, [error, project, activeTab]);
+
+  // 다시 읽는 동안 누른 버튼이 사라진다. 이용자가 다른 곳을 고르지 않았으면 결과가 나온 자리로 옮긴다.
+  useEffect(() => {
+    if (loading || !retriedRef.current) return;
+    retriedRef.current = false;
+    if (document.activeElement !== document.body) return;
+    if (project) (activeTab === 'wbs' ? wbsTabRef : otherTabRef).current?.focus();
+    else (retryRef.current?.querySelector('button') ?? listLinkRef.current)?.focus();
+  }, [loading, project, activeTab]);
 
   // 저장 직후의 새 버전 안내는 상세를 읽으면 저절로 사라진다.
   const headerFocusWatch = useVanishedFocus(() => {
@@ -345,10 +377,35 @@ export const ProjectDetailPage: React.FC = () => {
           프로젝트 목록으로 돌아가기
         </Link>
         <ErrorBanner error={error} onReload={() => void loadAll({ explicit: true })} />
-        {currentDraft && activeTab === 'gates' && (
-          <button type="button" className="text-sm text-carbon-accent underline" onClick={() => void loadAll()}>
-            프로젝트 다시 불러오기
-          </button>
+        {currentDraft && activeTab === 'gates' ? (
+          <div ref={retryRef}>
+            <button
+              type="button"
+              className="text-sm text-carbon-accent underline"
+              onClick={() => {
+                retriedRef.current = true;
+                void loadAll();
+              }}
+            >
+              프로젝트 다시 불러오기
+            </button>
+          </div>
+        ) : isTransient(error) && (
+          <div ref={retryRef}>
+            <Button
+              variant="tertiary"
+              size="sm"
+              lang={locale}
+              data-testid="project-detail-retry"
+              onClick={() => {
+                retriedRef.current = true;
+                void loadAll();
+              }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              {translate(locale, 'projects.retry')}
+            </Button>
+          </div>
         )}
       </div>
     );
@@ -450,7 +507,7 @@ export const ProjectDetailPage: React.FC = () => {
           return (
             <button
               key={tabKey}
-              ref={tabKey === 'wbs' ? wbsTabRef : undefined}
+              ref={tabKey === 'wbs' ? wbsTabRef : selected ? otherTabRef : undefined}
               type="button"
               role="tab"
               aria-selected={selected}

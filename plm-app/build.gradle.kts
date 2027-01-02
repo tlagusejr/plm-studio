@@ -102,9 +102,14 @@ tasks.withType<Test>().configureEach {
     systemProperty("plm.observability.client-error-log-dir", "")
     // 계약 테스트가 docs/openapi.yaml을 읽는다.
     systemProperty("plm.repo.root", rootProject.projectDir.absolutePath)
-    // 개발자 셸의 데모 스위치와 트리 깊이가 "기본값" 검증을 바꾸지 않게 한다.
-    // 마지막 이름은 문서에 없지만 Spring Boot가 plm.pdm.bom.max-tree-depth로 받아들인다.
-    listOf("PLM_DEMO", "PLM_SEED", "PLM_PDM_BOM_MAX_TREE_DEPTH", "PLM_PDM_BOM_MAXTREEDEPTH").forEach { environment.remove(it) }
+    // 개발자 셸의 데모 스위치와 BOM 설정이 "기본값" 검증을 바꾸지 않게 한다.
+    // MAXTREEDEPTH와 DRAFTSOURCECORRECTIONENABLED는 문서에 없지만 Spring Boot가 plm.pdm.bom 설정으로 받아들인다.
+    listOf(
+        "PLM_DEMO", "PLM_SEED", "PLM_PDM_BOM_MAX_TREE_DEPTH", "PLM_PDM_BOM_MAXTREEDEPTH",
+        "PLM_PDM_BOM_DRAFT_SOURCE_CORRECTION_ENABLED", "PLM_PDM_BOM_DRAFTSOURCECORRECTIONENABLED",
+    ).forEach { environment.remove(it) }
+    // 선택 정책의 기본 꺼짐 검증도 셸 설정과 분리한다.
+    listOf("PLM_PDM_REQUIRED_FILE_SCOPES", "PLM_PDM_CHECKOUT_RECOVERY_SCOPES", "PLM_PDM_ECO_CANCEL_SCOPES").forEach { environment.remove(it) }
 }
 
 tasks.named<Test>("test") {

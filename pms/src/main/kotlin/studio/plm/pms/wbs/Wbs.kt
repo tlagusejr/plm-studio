@@ -9,6 +9,7 @@ import studio.plm.core.common.*
 import studio.plm.core.common.ViolationCode.*
 import studio.plm.core.persistence.VersionedEntity
 import studio.plm.core.user.UserWorkRow
+import studio.plm.pms.api.ProjectCount
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode.HALF_UP
@@ -50,6 +51,16 @@ interface TaskRepository : JpaRepository<Task, String> {
     fun findAllByProjectId(projectId: String): List<Task>
     fun findAllByProjectIdIn(ids: Set<String>): List<Task>
     fun existsByProjectIdAndAssigneeId(projectId: String, assigneeId: String): Boolean
+
+    /** 프로젝트별 지연 리프 작업 수. 조건은 BusinessCalendar.isOverdue와 같고, 상위 작업은 progress가 null이라 빠진다. */
+    @Query(
+        """
+        select new studio.plm.pms.api.ProjectCount(t.projectId, count(t.id)) from Task t
+        where t.projectId in :projectIds and t.progress <> :complete and t.endDate < :today
+        group by t.projectId
+        """,
+    )
+    fun countOverdue(projectIds: Collection<String>, complete: Int, today: LocalDate): List<ProjectCount>
 
     /** 진행 중인 프로젝트에서 [assigneeId]가 맡은 끝나지 않은 작업. 상위 작업은 progress가 null이라 비교에서 빠진다. */
     @Query(

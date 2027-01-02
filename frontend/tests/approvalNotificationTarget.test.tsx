@@ -69,6 +69,58 @@ describe('알림이 가리킨 결재와 화면의 처리 대상', () => {
     await shows(id);
   };
 
+  it('restores only the notified draft after a late rejection and clears it on denied detail', async () => {
+    await open('/approvals?box=mine', 'A');
+    await user.type(comment(), '  A  reason ');
+    const held = backend.hold('POST', /^\/approvals\/A\/reject$/);
+    await user.click(screen.getByTestId('reject-approval-btn'));
+    await ring('B');
+    await shows('B');
+    expect(comment()).toHaveValue('');
+    await user.type(comment(), 'B reason');
+    await held.fail(500, 'INTERNAL_ERROR', 'A error');
+    expect(comment()).toHaveFocus();
+    expect(comment()).toHaveValue('B reason');
+    expect(screen.queryByText('A error')).not.toBeInTheDocument();
+    await ring('A');
+    await shows('A');
+    expect(comment()).toHaveValue('  A  reason ');
+    const denied = backend.hold('GET', /^\/approvals\/A$/);
+    await ring('A');
+    await waitFor(() => expect(denied.arrived()).toBe(true));
+    const noForm = () => {
+      expect(screen.getByTestId('approval-item-A')).toHaveAttribute('aria-current', 'true');
+      for (const id of ['approval-comment-input', 'reject-approval-btn', 'approve-approval-btn', 'withdraw-approval-btn']) {
+        expect(screen.queryByTestId(id)).not.toBeInTheDocument();
+      }
+    };
+    noForm();
+    await denied.fail(403, 'FORBIDDEN', 'No access');
+    noForm();
+    await ring('B');
+    await shows('B');
+    expect(comment()).toHaveValue('B reason');
+    await ring('A');
+    await shows('A');
+    expect(comment()).toHaveValue('');
+  });
+
+  it('does not reopen a forbidden detail when an earlier rejection succeeds', async () => {
+    await open('/approvals?box=mine', 'A');
+    await user.type(comment(), 'private reason');
+    const held = backend.hold('POST', /^\/approvals\/A\/reject$/);
+    await user.click(screen.getByTestId('reject-approval-btn'));
+    const denied = backend.hold('GET', /^\/approvals\/A$/);
+    await ring('A');
+    await waitFor(() => expect(denied.arrived()).toBe(true));
+    await denied.fail(403, 'FORBIDDEN', 'No access');
+    expect(screen.getByText('No access')).toBeInTheDocument();
+    await held.succeed();
+    expect(screen.queryByText(/private reason/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('approval-comment-input')).not.toBeInTheDocument();
+    expect(within(page()).queryByRole('heading', { name: '결재 A' })).not.toBeInTheDocument();
+  });
+
   it.each([
     { box: 'mine', linked: 'A', other: 'B', action: 'approve', result: 'APPROVED' },
     { box: 'mine', linked: 'B', other: 'A', action: 'approve', result: 'APPROVED' },

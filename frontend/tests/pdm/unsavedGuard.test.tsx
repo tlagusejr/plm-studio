@@ -9,7 +9,7 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makePart,
   makeRevision,
   makeScope,
@@ -92,7 +92,11 @@ function setupServer({ resource, item }: GuardCase) {
       }
       return jsonResponse({ scopeVersion: state.version, item: id === 'item-1' && state.saved ? state.saved : item(id) });
     }
-    if (path.endsWith('/tree')) return jsonResponse({ scopeVersion: state.version, item: makeBomTree() });
+    const treeId = /\/boms\/(item-\d)\/tree$/.exec(path)?.[1];
+    if (treeId) {
+      const bom = (treeId === 'item-1' && state.saved ? state.saved : item(treeId)) as ReturnType<typeof makeBomDetail>;
+      return jsonResponse({ scopeVersion: state.version, item: bomTreeOf(bom) });
+    }
     if (path === '/parts/part-root') {
       return jsonResponse({ scopeVersion: state.version, item: makePart({ ...HELD, id: 'part-root', number: 'P-ROOT' }) });
     }

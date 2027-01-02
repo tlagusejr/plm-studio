@@ -46,8 +46,10 @@ export const PdmScopeHeader: React.FC<{
   scopeState: PdmScopeState;
   title: string;
   description?: string;
+  /** 설명만 화면 언어로 번역했을 때 그 언어. */
+  descriptionLang?: string;
   children?: React.ReactNode;
-}> = ({ scopeState, title, description, children }) => {
+}> = ({ scopeState, title, description, descriptionLang, children }) => {
   const { sessionEpoch } = useSession();
   const [createOpen, setCreateOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
@@ -65,7 +67,7 @@ export const PdmScopeHeader: React.FC<{
         <div>
           <p className="text-xs text-carbon-ink-muted">PDM · 제품 데이터 관리</p>
           <h1 className="text-xl font-semibold text-carbon-ink mt-0.5">{title}</h1>
-          {description && <p className="text-xs text-carbon-ink-muted mt-1 max-w-3xl">{description}</p>}
+          {description && <p lang={descriptionLang} className="text-xs text-carbon-ink-muted mt-1 max-w-3xl">{description}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="pdm-scope-select" className="text-xs text-carbon-ink-muted">

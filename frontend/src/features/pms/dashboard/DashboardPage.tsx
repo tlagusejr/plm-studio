@@ -8,35 +8,49 @@ import {
   ROLE_LABELS,
   STAGE_SHORT,
 } from '../../../api/labels';
-import type { Dashboard } from '../../../api/types';
+import type { DashboardPage as DashboardData } from '../../../api/types';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, TableScroll } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
+import { PdmListPager } from '../../pdm/common/PdmListPager';
 
 export const DashboardPage: React.FC = () => {
   const { currentUser, sessionEpoch, getRequestContext } = useSession();
   const navigate = useNavigate();
 
-  const [data, setData] = useState<Dashboard | null>(null);
+  const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  /** 프로젝트 표의 다른 쪽을 부르는 중. 지표와 지금 표는 그대로 둔다. */
+  const [moving, setMoving] = useState<boolean>(false);
+  const requestRef = useRef(0);
   const [error, setError] = useState<ApiError | null>(null);
   const epochRef = useRef(sessionEpoch);
   epochRef.current = sessionEpoch;
 
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(async (page = 0, move = false) => {
     const requestEpoch = epochRef.current;
-    setLoading(true);
+    const request = ++requestRef.current;
+    const isCurrent = () => epochRef.current === requestEpoch && requestRef.current === request;
+    setLoading(!move);
+    setMoving(move);
     setError(null);
     try {
-      const res = await plmApi.getDashboard(getRequestContext());
-      if (epochRef.current !== requestEpoch) return;
+      let res = await plmApi.getDashboardPage(page, getRequestContext());
+      // 그사이 프로젝트가 줄어 없어진 쪽이면 마지막 쪽을 보여 준다.
+      if (isCurrent() && res.totalPages > 0 && res.page >= res.totalPages) {
+        res = await plmApi.getDashboardPage(res.totalPages - 1, getRequestContext());
+      }
+      if (!isCurrent()) return;
       setData(res);
     } catch (err) {
-      if (isAbortError(err) || epochRef.current !== requestEpoch) return;
-      setError(toApiError(err));
-      setData(null);
+      if (isAbortError(err) || !isCurrent()) return;
+      const failure = toApiError(err);
+      setError(failure);
+      // 쪽 이동만 실패했으면 보던 쪽을 그대로 둔다. 권한이 없어졌으면 남기지 않는다.
+      if (!move || failure.status === 401 || failure.status === 403) setData(null);
     } finally {
-      if (epochRef.current === requestEpoch) {
+      if (isCurrent()) {
         setLoading(false);
+        setMoving(false);
       }
     }
   }, [getRequestContext]);
@@ -45,8 +59,7 @@ export const DashboardPage: React.FC = () => {
     void loadDashboard();
   }, [loadDashboard, sessionEpoch]);
 
-  const firstOverdueProject = data?.projects.find((p) => p.overdueTaskCount > 0);
-  const firstBlockingProject = data?.projects.find((p) => p.blockingCount > 0);
+  const reload = () => void loadDashboard(data?.page ?? 0);
 
   return (
     <div className="space-y-6" data-testid="dashboard-page">
@@ -58,7 +71,7 @@ export const DashboardPage: React.FC = () => {
           </h1>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="tertiary" size="sm" onClick={() => void loadDashboard()}>
+          <Button variant="tertiary" size="sm" onClick={reload}>
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             새로고침
           </Button>
@@ -72,7 +85,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      <ErrorBanner error={error} onReload={() => void loadDashboard()} />
+      <ErrorBanner error={error} onReload={reload} />
 
       {loading ? (
         <LoadingState label="대시보드 집계 데이터를 불러오는 중입니다..." />
@@ -103,8 +116,8 @@ export const DashboardPage: React.FC = () => {
               data-testid="kpi-overdue-tasks"
               onClick={() =>
                 navigate(
-                  firstOverdueProject
-                    ? `/projects/${firstOverdueProject.id}?tab=wbs&filter=overdue`
+                  data.firstOverdueProjectId
+                    ? `/projects/${data.firstOverdueProjectId}?tab=wbs&filter=overdue`
                     : '/projects?status=ACTIVE',
                 )
               }
@@ -133,8 +146,8 @@ export const DashboardPage: React.FC = () => {
               data-testid="kpi-blocking-tickets"
               onClick={() =>
                 navigate(
-                  firstBlockingProject
-                    ? `/tickets?projectId=${encodeURIComponent(firstBlockingProject.id)}&blocking=true`
+                  data.firstBlockingProjectId
+                    ? `/tickets?projectId=${encodeURIComponent(data.firstBlockingProjectId)}&blocking=true`
                     : '/tickets?blocking=true',
                 )
               }
@@ -180,7 +193,7 @@ export const DashboardPage: React.FC = () => {
           {/* My Projects Table */}
           <section aria-label="내 프로젝트 목록" className="border border-carbon-hairline bg-carbon-canvas">
             <div className="px-5 py-3.5 bg-carbon-surface-1 border-b border-carbon-hairline flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-carbon-ink">내 프로젝트 ({data.projects.length})</h2>
+              <h2 className="text-sm font-semibold text-carbon-ink">내 프로젝트 ({data.totalProjects})</h2>
               <span className="text-xs text-carbon-ink-muted">접근 가능한 프로젝트 현황</span>
             </div>
 
@@ -278,6 +291,18 @@ export const DashboardPage: React.FC = () => {
                   </tbody>
                 </table>
               </TableScroll>
+            )}
+            {data.totalPages > 1 && (
+              <PdmListPager
+                paging={{
+                  info: { page: data.page, size: data.size, totalItems: data.totalProjects, totalPages: data.totalPages },
+                  loading: moving,
+                  failed: false,
+                  changed: false,
+                  goTo: (page) => void loadDashboard(page, true),
+                }}
+                selectedHidden={false}
+              />
             )}
           </section>
         </>

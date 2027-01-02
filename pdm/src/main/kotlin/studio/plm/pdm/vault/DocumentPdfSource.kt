@@ -29,8 +29,9 @@ class DocumentPdfSource(
     override fun findAll(scopeId: String, documentRevisionIds: Set<String>): Map<String, PdmDocumentFile> =
         lookup(scopeId, documentRevisionIds).mapValues { it.value.first }
 
+    /** 연결할 파일은 이어지는 [read]가 해시까지 확인하므로 좁은 확인에서는 볼륨만 본다. */
     override fun requireAvailable() {
-        if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) vault.requireEnabled() else vault.requireWritable()
+        if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) vault.requireEnabled() else vault.requireWritable(emptyList())
     }
 
     @Transactional(readOnly = true)
