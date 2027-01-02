@@ -50,23 +50,31 @@ class PdmPolicies(properties: PdmPolicyProperties, private val scopes: PdmScopeR
     /**
      * 형식은 맞지만 없는 범위 코드를 알린다. 범위는 나중에 만들 수 있으므로 기동은 막지 않는다.
      *
-     * 데모 시드가 만드는 범위까지 본 뒤에 판단하도록 기동이 끝난 다음 확인한다.
+     * 데모 시드가 만드는 범위까지 본 뒤에 판단하도록 기동이 끝난 다음 확인한다. 이때 예외가 나가면 서버가 멈추므로
+     * 조회에 실패하면 확인하지 못했다고만 알린다. 예외 문구에는 SQL이나 접속 정보가 들어갈 수 있어 종류만 적는다.
      */
     @EventListener(ApplicationReadyEvent::class)
     fun warnUnknownCodes() {
+        try {
+            findUnknownCodes()
+        } catch (e: RuntimeException) {
+            log.warn("plm.pdm.policy에 적힌 범위 코드가 있는지 확인하지 못했습니다. 서버는 계속 기동합니다. error={}", e.javaClass.simpleName)
+            return
+        }.forEach { (name, code) ->
+            log.warn(
+                "plm.pdm.policy.{}에 적힌 코드의 범위가 없습니다. 오타인지 확인하세요. 이 코드로 범위를 만들면 정책이 적용됩니다. code={}",
+                name, code,
+            )
+        }
+    }
+
+    /** 설정 이름과 그 설정에 적힌 없는 범위 코드. */
+    private fun findUnknownCodes(): List<Pair<String, String>> =
         listOf(
             "required-file-scopes" to requiredFile,
             "checkout-recovery-scopes" to checkoutRecovery,
             "eco-cancel-scopes" to ecoCancel,
-        ).forEach { (name, codes) ->
-            codes.filter { it != ALL && !scopes.existsByCode(it) }.forEach {
-                log.warn(
-                    "plm.pdm.policy.{}에 적힌 코드의 범위가 없습니다. 오타인지 확인하세요. 이 코드로 범위를 만들면 정책이 적용됩니다. code={}",
-                    name, it,
-                )
-            }
-        }
-    }
+        ).flatMap { (name, codes) -> codes.filter { it != ALL && !scopes.existsByCode(it) }.map { name to it } }
 
     private fun Set<String>.covers(code: String) = ALL in this || code in this
 
