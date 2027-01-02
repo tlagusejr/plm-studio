@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { isAbortError, plmApi, toApiError, type ApiError } from '../../../api/client';
 import { createLinkedAbortController } from '../../../api/dateUtils';
 import type { Gate, Member, Project, TicketFilter, TicketKind, TicketStatus } from '../../../api/types';
-import { EmptyState, ErrorBanner, LoadingState, RemoteUpdateBanner } from '../../../components/CarbonUI';
+import { EmptyState, ErrorBanner, isTemporaryFailure, LoadingState, RemoteUpdateBanner } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { TicketsPanel } from './TicketsPanel';
 
@@ -57,12 +57,16 @@ export const TicketsPage: React.FC = () => {
 
     setError(null);
     try {
-      const [p, g, m] = await Promise.all([
+      const reads = [
         plmApi.getProject(reqProjectId, ctx),
         plmApi.listGates(reqProjectId, ctx),
         plmApi.listMembers(reqProjectId, ctx),
-      ]);
+      ] as const;
+      // 일시적인 실패가 먼저 와도 권한이 없다는 답을 놓치지 않게 셋을 모두 기다린다.
+      const failures = (await Promise.allSettled(reads)).flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
       if (!isCurrent()) return;
+      if (failures.length > 0) throw failures.find((err) => !isTemporaryFailure(err)) ?? failures[0];
+      const [p, g, m] = await Promise.all(reads);
       setProject(p);
       setGates(g.items);
       setMembers(m.items);
@@ -70,7 +74,11 @@ export const TicketsPage: React.FC = () => {
       setRemoteDetectedVersion(maxOther > p.projectVersion ? maxOther : null);
     } catch (err) {
       if (isAbortError(err) || !isCurrent()) return;
-      setError(toApiError(err));
+      const failure = toApiError(err);
+      setError(failure);
+      setRemoteDetectedVersion(null);
+      // 잠시 읽지 못한 것이면 보던 티켓을 남긴다. 다른 프로젝트로 옮겼으면 이미 지웠다.
+      if (isTemporaryFailure(failure)) return;
       setProject(null);
       setGates([]);
       setMembers([]);
@@ -153,7 +161,7 @@ export const TicketsPage: React.FC = () => {
         </div>
       </div>
 
-      <ErrorBanner error={error} onReload={() => void loadSelectedProject()} />
+      <ErrorBanner error={error} onReload={() => void loadSelectedProject()} onRetry={loadSelectedProject} />
 
       {project && (
         <RemoteUpdateBanner
@@ -170,7 +178,7 @@ export const TicketsPage: React.FC = () => {
       {!selectedProjectId ? (
         <EmptyState title="선택된 프로젝트가 없습니다." description="접근 가능한 프로젝트가 있어야 티켓을 관리할 수 있습니다." />
       ) : !project || project.id !== selectedProjectId ? (
-        <LoadingState label="프로젝트 티켓 정보를 불러오는 중입니다..." />
+        !error && <LoadingState label="프로젝트 티켓 정보를 불러오는 중입니다..." />
       ) : (
         <TicketsPanel
           key={`${sessionEpoch}:${project.id}`}
