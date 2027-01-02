@@ -40,6 +40,8 @@ import { BomView } from './bom-view';          // C는 이 경로만 쓴다. 내
 
 대상을 떠난 뒤 이전 쓰기가 성공했고 지금 같은 범위를 보고 있으면 `onLateScopeChange`가 불린다. 범위 버전이 올랐으므로 여기서 현재 화면을 재조회한다. 편집 중이면 최신본은 `remote`로만 들어온다.
 
+읽기가 실패하면 `ErrorBanner`에 `onRetry`로 `reload`를 넘긴다. 일시적인 실패(응답 없음, 408, 429, 5xx)에만 다시 시도 단추가 나오고, 판단은 `isTemporaryFailure` 한 곳에 있다. 다시 읽는 동안에도 단추와 초점이 남도록 `loading`일 때도 `ErrorBanner`를 같은 자리에 그린다. `onReload`는 버전 충돌의 다시 불러오기에만 쓴다.
+
 편집 중에는 재조회·409·저장 실패가 초안이나 기준 버전을 바꾸지 않는다. 바꾸는 것은 `markSaved`, `discard`, `rebase`뿐이다. `rebase` 뒤에 저장하면 최신본을 덮어쓰므로 사용자가 최신 내용을 본 뒤 고르게 한다.
 
 ### 연결 예시
