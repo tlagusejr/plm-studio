@@ -157,6 +157,8 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
   const itemsRef = useRef(items);
   const detailRef = useRef(detail);
   const loadingDetailRef = useRef(loadingDetail);
+  /** 이 화면에서 내가 결정한 결과. 그 때문에 목록에서 빠진 것을 남의 변경으로 알리지 않는다. */
+  const decidedRef = useRef(new Map<string, Approval>());
   const listSeqRef = useRef(0);
   // Counts applied lists, so a detail requested before one of them is known to be possibly older
   const listReadRef = useRef(0);
@@ -253,10 +255,16 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         // Mine only lists current assignments. Confirm a vanished selection by detail
         // before discarding its draft, even if the user typed during the list read.
         const retainedMine = preserveSelection && box === 'mine' ? selected : null;
-        const missing = retainedMine && !inList(retainedMine) && itemsRef.current.some((i) => i.id === retainedMine);
+        const left = retainedMine && !inList(retainedMine) && itemsRef.current.some((i) => i.id === retainedMine);
         const removed = inbox.reconcile(box, res.items, beforeRead, retainedMine);
         const terminal = selected && res.items.some((item) => item.id === selected && item.status !== 'PENDING');
         const shown = detailRef.current?.id === selected ? detailRef.current : null;
+        const decided = selected ? decidedRef.current.get(selected) : undefined;
+        const ownDecision =
+          !!selected &&
+          (inbox.pending.has(selected) ||
+            (!!decided && (!shown || (shown.status === decided.status && shown.currentSeq === decided.currentSeq))));
+        const missing = left && !ownDecision;
         const outdated = (terminal || missing) && (loadingDetailRef.current || shown?.status === 'PENDING');
         // Still pending, but on another step or version. The draft stays until the new detail confirms the role.
         const listed = res.items.find((i) => i.id === selected);
@@ -415,6 +423,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
     setBusyKeys(new Set(session.pending));
     session.onDecision = (requestBox, id, decision) => {
       setBusyKeys(new Set(session.pending));
+      if ('result' in decision) decidedRef.current.set(id, decision.result);
       const selected = selectedIdRef.current === id;
       // A newer denied detail takes precedence over an older write response.
       if (selected && detailFailure?.id === id && ACCESS_LOST.has(detailFailure.status ?? 0)) return;
@@ -445,6 +454,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         detailSeqRef.current += 1;
         setLoadingDetail(false);
         setDetail(decision.result);
+        detailRef.current = decision.result;
         clearText();
       }
       void loadListRef.current({ preserveSelection: selectedIdRef.current !== null });
