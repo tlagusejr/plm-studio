@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { FakeBackend, makeApproval, makeProjectState, renderApp, settle } from './lateWriteHarness';
+import { FakeBackend, fillRevision, makeApproval, makeProjectState, renderApp, settle } from './lateWriteHarness';
 
 describe('CDX-R3-01: OverviewTab preserves dirty draft and starting If-Match across non-explicit reloads', () => {
   let user: UserEvent;
@@ -31,6 +31,7 @@ describe('CDX-R3-01: OverviewTab preserves dirty draft and starting If-Match acr
 
     await user.click(screen.getByTestId('new-revision-btn-pa-d1'));
     const slowReload = backend.hold('GET', /^\/projects\/pa$/);
+    await fillRevision(user);
     await user.click(screen.getByTestId('save-revision-btn'));
     await waitFor(() => expect(slowReload.arrived()).toBe(true));
 
@@ -83,6 +84,7 @@ describe('CDX-R3-01: OverviewTab preserves dirty draft and starting If-Match acr
 
     // First register a revision and let it settle at v6
     await user.click(screen.getByTestId('new-revision-btn-pa-d1'));
+    await fillRevision(user);
     await user.click(screen.getByTestId('save-revision-btn'));
     await screen.findByTestId('revision-item-v1');
     await waitFor(() => expect(version()).toHaveTextContent('v6'));
@@ -114,6 +116,7 @@ describe('CDX-R3-01: OverviewTab preserves dirty draft and starting If-Match acr
 
     await user.click(screen.getByTestId('new-revision-btn-pa-d1'));
     const slowReload = backend.hold('GET', /^\/projects\/pa$/);
+    await fillRevision(user);
     await user.click(screen.getByTestId('save-revision-btn'));
     await waitFor(() => expect(slowReload.arrived()).toBe(true));
 

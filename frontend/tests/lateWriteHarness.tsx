@@ -1,5 +1,6 @@
 import React from 'react';
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
@@ -132,6 +133,12 @@ export async function settle(): Promise<void> {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 40));
   });
+}
+
+/** 새 개정 창의 크기와 해시를 채운다. 화면은 이 값을 미리 넣어 두지 않는다. */
+export async function fillRevision(user: UserEvent): Promise<void> {
+  await user.type(screen.getByTestId('rev-size-input'), '1');
+  await user.type(screen.getByTestId('rev-sha256-input'), 'a'.repeat(64));
 }
 
 export class FakeBackend {

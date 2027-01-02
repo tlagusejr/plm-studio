@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import type { Revision } from '../src/api/types';
-import { FakeBackend, makeProjectState, renderApp, settle } from './lateWriteHarness';
+import { FakeBackend, fillRevision, makeProjectState, renderApp, settle } from './lateWriteHarness';
 
 /**
  * 프로젝트 화면의 폼마다: 닫거나 대상, 프로젝트, 사용자를 바꾼 뒤 늦게 온 결과가 새 폼을 건드리지 않고,
@@ -126,7 +126,10 @@ const FORMS: Form[] = [
     save: 'save-revision-btn',
     method: 'POST',
     path: (id, n) => `/deliverables/${id}-d${n}/revisions`,
-    open: (id, n) => click(`new-revision-btn-${id}-d${n}`),
+    open: async (id, n) => {
+      await click(`new-revision-btn-${id}-d${n}`);
+      await fillRevision(user);
+    },
   },
   {
     name: '개정 상신',

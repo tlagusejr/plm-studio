@@ -542,6 +542,8 @@ export interface Audit {
 export interface AuditList {
   projectVersion: number;
   items: Audit[];
+  /** 읽을 수 없는 PDM 객체의 기록이 빠졌는지. */
+  hasRestrictedItems: boolean;
 }
 
 /** 사용자 변경 기록. 프로젝트에 속하지 않아 projectVersion이 없다. */

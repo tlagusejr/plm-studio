@@ -14,6 +14,7 @@ import { violationToUrl } from '../../../api/violations';
 import { Button, EmptyState, ErrorBanner, LoadingState, StatusBadge, type BadgeTone } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
+import { LoadFailed } from '../common/readNotices';
 import { ApprovalImpactNotice, EcoImpactEvidenceSection, useApprovalImpactEvidence } from '../../pdm/change/EcoImpactEvidence';
 import { ApprovalMbomWarnings } from '../../pdm/change/MbomWarnings';
 import { bomUrl, documentUrl, ecnUrl, ecoUrl, ecrUrl, partUrl } from '../../pdm/common/pdmLinks';
@@ -110,6 +111,8 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
   const [changedId, setChangedId] = useState<string | null>(null);
   const [busyKeys, setBusyKeys] = useState(() => new Set(session.pending));
   const [listError, setListError] = useState<ApiError | string | null>(null);
+  // Stays after the error banner is dismissed, so an unread list never looks like an empty one
+  const [listFailed, setListFailed] = useState(false);
   const [detailError, setDetailError] = useState<ApiError | string | null>(null);
   // Stays after the error banner is dismissed, so a failed detail never looks like a loading one
   const [detailFailure, setDetailFailure] = useState<{ id: string; status?: number } | null>(null);
@@ -128,6 +131,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
     setListError(null);
     setDetailError(null);
     setDetailFailure(null);
+    setListFailed(false);
     setLoadingList(true);
   }
 
@@ -157,6 +161,8 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
   const itemsRef = useRef(items);
   const detailRef = useRef(detail);
   const loadingDetailRef = useRef(loadingDetail);
+  /** 이 화면에서 내가 결정한 결과. 그 때문에 목록에서 빠진 것을 남의 변경으로 알리지 않는다. */
+  const decidedRef = useRef(new Map<string, Approval>());
   const listSeqRef = useRef(0);
   // Counts applied lists, so a detail requested before one of them is known to be possibly older
   const listReadRef = useRef(0);
@@ -253,10 +259,16 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         // Mine only lists current assignments. Confirm a vanished selection by detail
         // before discarding its draft, even if the user typed during the list read.
         const retainedMine = preserveSelection && box === 'mine' ? selected : null;
-        const missing = retainedMine && !inList(retainedMine) && itemsRef.current.some((i) => i.id === retainedMine);
+        const left = retainedMine && !inList(retainedMine) && itemsRef.current.some((i) => i.id === retainedMine);
         const removed = inbox.reconcile(box, res.items, beforeRead, retainedMine);
         const terminal = selected && res.items.some((item) => item.id === selected && item.status !== 'PENDING');
         const shown = detailRef.current?.id === selected ? detailRef.current : null;
+        const decided = selected ? decidedRef.current.get(selected) : undefined;
+        const ownDecision =
+          !!selected &&
+          (inbox.pending.has(selected) ||
+            (!!decided && (!shown || (shown.status === decided.status && shown.currentSeq === decided.currentSeq))));
+        const missing = left && !ownDecision;
         const outdated = (terminal || missing) && (loadingDetailRef.current || shown?.status === 'PENDING');
         // Still pending, but on another step or version. The draft stays until the new detail confirms the role.
         const listed = res.items.find((i) => i.id === selected);
@@ -281,6 +293,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
           void loadDetail(selected);
         }
         setListError(null);
+        setListFailed(false);
         setItems(res.items);
         if (preserveSelection) {
           // Keep the just-decided approval selected & displayed in detail panel;
@@ -311,6 +324,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
       } catch (err) {
         if (isAbortError(err) || !isCurrent()) return;
         setListError(err instanceof ApiError ? err : String(err));
+        setListFailed(true);
       } finally {
         cleanup();
         if (isCurrent()) setLoadingList(false);
@@ -415,6 +429,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
     setBusyKeys(new Set(session.pending));
     session.onDecision = (requestBox, id, decision) => {
       setBusyKeys(new Set(session.pending));
+      if ('result' in decision) decidedRef.current.set(id, decision.result);
       const selected = selectedIdRef.current === id;
       // A newer denied detail takes precedence over an older write response.
       if (selected && detailFailure?.id === id && ACCESS_LOST.has(detailFailure.status ?? 0)) return;
@@ -445,6 +460,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         detailSeqRef.current += 1;
         setLoadingDetail(false);
         setDetail(decision.result);
+        detailRef.current = decision.result;
         clearText();
       }
       void loadListRef.current({ preserveSelection: selectedIdRef.current !== null });
@@ -498,6 +514,10 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
     [matchedDetail, selectedListItem, navigate],
   );
 
+  const unread = listFailed && items.length === 0;
+  const retryList = () => loadList({ preserveSelection: selectedId !== null });
+  const refreshRef = useRef<HTMLDivElement>(null);
+
   const subjectLink = (a: Approval): string => {
     if (a.subjectRef.module === 'PDM') {
       const { entityType, entityId, revisionId } = a.subjectRef;
@@ -532,6 +552,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
           <p className="text-xs text-carbon-ink-muted">공통 결재 엔진 · PMS / PDM</p>
           <h1 className="text-xl font-semibold text-carbon-ink mt-0.5">결재함</h1>
         </div>
+        <div ref={refreshRef}>
         <Button
           variant="tertiary"
           size="sm"
@@ -543,6 +564,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
           새로고침
         </Button>
+        </div>
       </div>
 
       {/* Tabs: mine / sent */}
@@ -579,8 +601,15 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         onDismiss={() => setListError(null)}
         onReload={() => {
           setListError(null);
-          void loadList({ preserveSelection: selectedId !== null });
+          void retryList();
         }}
+        onRetry={unread ? undefined : retryList}
+      />
+      <LoadFailed
+        title="결재 목록을 불러오지 못했습니다."
+        show={unread && !loadingList}
+        onRetry={retryList}
+        onDone={() => refreshRef.current?.querySelector('button')?.focus()}
       />
 
       {!loadingList && items.length > 0 && (
@@ -592,7 +621,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
 
       {loadingList ? (
         <LoadingState label="결재 목록을 불러오는 중입니다..." />
-      ) : items.length === 0 && !selectedId ? (
+      ) : unread && !selectedId ? null : items.length === 0 && !selectedId ? (
         <EmptyState
           title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
           description="게이트 또는 산출물 개정을 상신하면 순차 결재가 여기에 표시됩니다."
@@ -601,7 +630,7 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Approval List */}
           <div ref={listRef} className="lg:col-span-5 min-w-0 border border-carbon-hairline bg-carbon-canvas divide-y divide-carbon-hairline">
-            {items.length === 0 ? (
+            {unread ? null : items.length === 0 ? (
               <div className="p-4">
                 <EmptyState
                   title={box === 'mine' ? '현재 처리할 대기 결재가 없습니다.' : '상신한 결재 이력이 없습니다.'}
@@ -682,6 +711,8 @@ const ApprovalInbox: React.FC<{ session: ApprovalSession }> = ({ session }) => {
                 void loadList({ preserveSelection: true });
                 if (selectedId) void loadDetail(selectedId);
               }}
+              // 상세가 보이는 동안의 오류는 거절되거나 실패한 결정이다. 다시 읽는 것으로 풀 일이 아니다.
+              onRetry={selectedId && !matchedDetail ? () => loadDetail(selectedId) : undefined}
               onViolationClick={handleNavigateViolation}
             />
 

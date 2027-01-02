@@ -1,11 +1,19 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Link2 } from 'lucide-react';
 import type { ModuleLink } from '../../api/types';
 import { StatusBadge, TableScroll } from '../../components/CarbonUI';
+import { LoadFailed } from '../../features/pms/common/readNotices';
 
-export const PdmLinkCard: React.FC<{ links: ModuleLink[]; loading?: boolean }> = ({ links, loading }) => {
+export const PdmLinkCard: React.FC<{
+  links: ModuleLink[];
+  loading: boolean;
+  /** 한 번도 읽지 못했다. */
+  failed: boolean;
+  onRetry: () => Promise<unknown>;
+}> = ({ links, loading, failed, onRetry }) => {
+  const sectionRef = useRef<HTMLElement>(null);
   return (
-    <section className="border border-carbon-hairline bg-carbon-canvas p-5 space-y-3" aria-label="PDM 모듈 연결">
+    <section ref={sectionRef} tabIndex={-1} className="border border-carbon-hairline bg-carbon-canvas p-5 space-y-3" aria-label="PDM 모듈 연결">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-carbon-hairline pb-3">
         <div className="flex items-center gap-2">
           <Link2 className="w-4 h-4 text-carbon-ink" aria-hidden="true" />
@@ -14,13 +22,14 @@ export const PdmLinkCard: React.FC<{ links: ModuleLink[]; loading?: boolean }> =
         <StatusBadge tone="info" label="PDM 연동" />
       </div>
 
+      <LoadFailed title="PDM 연결을 불러오지 못했습니다." show={failed} onRetry={onRetry} onDone={() => sectionRef.current?.focus()} />
       {loading ? (
         <p className="text-xs text-carbon-ink-muted">연결 정보를 조회하는 중입니다...</p>
-      ) : links.length === 0 ? (
+      ) : failed ? null : links.length === 0 ? (
         <div className="bg-carbon-surface-1 border border-carbon-hairline p-4 space-y-1.5">
           <p className="text-sm font-medium text-carbon-ink">연결된 PDM 항목이 없습니다.</p>
           <p className="text-xs text-carbon-ink-muted">
-            연결된 PDM 항목이 없습니다. 좌측 PDM 메뉴의 품목·BOM·문서·ECO에서 범위 데이터를 만들고 연결할 수 있습니다.
+            게이트 통과의 기준이 될 품목·BOM 개정은 게이트 보드 탭의 PDM 대상에서 지정합니다.
           </p>
         </div>
       ) : (
