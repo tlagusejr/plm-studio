@@ -79,7 +79,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 }) => {
   const { currentUser, sessionEpoch, userDisplayName } = useSession();
 
-  // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 저장의 기준으로 쓰지 않는다.
+  // 목록이나 저장 응답으로 확인한 가장 새 버전. 화면의 행은 이보다 오래됐을 수 있어 행을 바꾸는 저장의 기준으로 쓰지 않는다.
   const [ticketsVersion, setTicketsVersion] = useState<number>(project.projectVersion);
   /** 마지막으로 읽은 목록의 버전. 화면의 행은 이 버전으로 저장해, 저장한 뒤 목록을 다시 읽지 못했으면 옛 행의 변경이 충돌로 거절되게 한다. */
   const [rowsVersion, setRowsVersion] = useState<number>(project.projectVersion);
@@ -235,8 +235,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
   const openCreateModal = () => {
     setEditing(null);
-    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없다. 방금 저장한 목록을 읽는 동안에는 저장으로 안 버전을 써, 내 저장과 충돌하지 않게 한다.
-    setModalBaseVersion(loading ? ticketsVersion : rowsVersion);
+    // 새로 등록하는 폼은 옛 행을 덮어쓸 일이 없어 가장 새 버전을 쓴다. 목록을 아직 읽지 못했어도 내 저장과 충돌하지 않는다.
+    setModalBaseVersion(ticketsVersion);
     setKind('ISSUE');
     setTitle('');
     setDescription('');
