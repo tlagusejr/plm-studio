@@ -38,6 +38,7 @@ import studio.plm.pdm.api.PdmRevisionView
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.requireEditor
+import studio.plm.pdm.shared.auditExcerpts
 import studio.plm.pdm.shared.displayLabel
 import studio.plm.pdm.shared.requireChangeAllowed
 import java.util.Locale
@@ -137,7 +138,8 @@ class PartService(
 
     /** 잠그고 소유자와 상태를 확인한 최신 개정의 필드를 바꾸고 감사를 남긴다. 버전은 호출자가 올린다. */
     internal fun update(scopeId: String, actor: Actor, attributes: PdmPartRevision, fields: PartFields) {
-        val before = "${attributes.name} ${attributes.unit}"
+        val (oldDescription, newDescription) = auditExcerpts(attributes.description, fields.description, MAX_AUDIT_DESCRIPTION)
+        val before = describe(attributes, oldDescription)
         attributes.name = fields.name
         attributes.description = fields.description
         attributes.unit = fields.unit
@@ -148,9 +150,12 @@ class PartService(
             PdmRefs.ref(PdmRefs.PART, attributes.partId),
             "PART_UPDATED",
             beforeState = before,
-            afterState = "${attributes.name} ${attributes.unit}",
+            afterState = describe(attributes, newDescription),
         )
     }
+
+    private fun describe(attributes: PdmPartRevision, description: String) =
+        "name=${attributes.name},unit=${attributes.unit},description=$description"
 
     @Transactional(readOnly = true)
     fun revisions(scopeId: String, partId: String, actor: Actor): PdmItemsResponse<PdmRevisionView> {
@@ -253,6 +258,11 @@ class PartService(
         revision = PdmRevisionView.of(revision),
         latestRevisionId = latestRevisionId,
     )
+
+    private companion object {
+        /** 이름과 단위가 가장 길어도 감사 열 1000자를 넘지 않는 길이. */
+        const val MAX_AUDIT_DESCRIPTION = 700
+    }
 }
 
 @RestController

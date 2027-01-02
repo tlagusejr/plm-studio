@@ -84,6 +84,11 @@ class EcoService(
         if (target.status != EcoStatus.DRAFT) throw PlmException.invalidTransition("ECO 초안일 때만 수정할 수 있습니다.")
         requireOwnedRevisions(releaseItems)
         val existing = itemsOf(target.id)
+        val (before, after) = coordinator.auditStates(
+            scopeId,
+            ChangeContent(target.title, target.reason, views.toReleaseItems(existing)),
+            ChangeContent(title, reason, releaseItems),
+        )
         val replacement = releaseItems.mapIndexed { index, item ->
             PdmEcoItem(target.id, index + 1, item.entityType, item.entityId, item.fromRevisionId, item.toRevisionId)
         }
@@ -91,13 +96,9 @@ class EcoService(
         items.flush()
         items.saveAll(replacement)
         items.flush()
-        val beforeTitle = target.title
         target.title = title
         target.reason = reason
-        audit.record(
-            actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.ECO, target.id), "PDM_ECO_PUT",
-            beforeState = "items=${existing.size}", afterState = "items=${replacement.size}:$beforeTitle->$title",
-        )
+        audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.ECO, target.id), "PDM_ECO_PUT", before, after)
         val version = access.finishWrite(scopeId)
         return PdmWriteResponse(scopeId, version, views.ecoView(target, replacement))
     }

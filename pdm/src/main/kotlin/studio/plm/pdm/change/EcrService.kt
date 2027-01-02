@@ -98,6 +98,11 @@ class EcrService(
         if (ecr.status != EcrStatus.DRAFT) throw PlmException.invalidTransition("ECR 초안일 때만 수정할 수 있습니다.")
         requireReleased(targets)
         val existing = itemsOf(ecr.id)
+        val (before, after) = coordinator.auditStates(
+            scopeId,
+            ChangeContent(ecr.title, ecr.reason, existing.map(::pinned)),
+            ChangeContent(title, reason, targets),
+        )
         val replacement = targets.mapIndexed { index, item ->
             PdmEcrItem(ecr.id, index + 1, item.entityType, item.entityId, item.toRevisionId)
         }
@@ -105,13 +110,9 @@ class EcrService(
         items.flush()
         items.saveAll(replacement)
         items.flush()
-        val beforeTitle = ecr.title
         ecr.title = title
         ecr.reason = reason
-        audit.record(
-            actor.userId, PdmRefs.scope(scopeId), ref(ecr), "PDM_ECR_PUT",
-            beforeState = "items=${existing.size}", afterState = "items=${replacement.size}:$beforeTitle->$title",
-        )
+        audit.record(actor.userId, PdmRefs.scope(scopeId), ref(ecr), "PDM_ECR_PUT", before, after)
         val version = access.finishWrite(scopeId)
         return PdmWriteResponse(scopeId, version, views.ecrView(ecr, replacement))
     }
@@ -125,7 +126,7 @@ class EcrService(
         if (ecr.status != EcrStatus.DRAFT) throw PlmException.invalidTransition("ECR 초안일 때만 상신할 수 있습니다.")
         val current = itemsOf(ecr.id)
         if (current.isEmpty()) throw PlmException.invalidInput(ViolationCode.REQUIRED, "items", "변경 대상이 하나 이상 필요합니다.")
-        requireReleased(current.map { ReleaseItem(it.entityType, it.entityId, null, it.revisionId) })
+        requireReleased(current.map(::pinned))
         requireNoSelfApproval(actor, input.approverIds)
         access.requireApprovers(scopeId, input.approverIds)
         engine.submit(
@@ -179,6 +180,8 @@ class EcrService(
         }
         ReleaseItem(item.entityType, item.entityId, null, item.revisionId)
     }
+
+    private fun pinned(item: PdmEcrItem) = ReleaseItem(item.entityType, item.entityId, null, item.revisionId)
 
     private fun requireReleased(targets: List<ReleaseItem>) {
         val found = revisions.findAll(targets.map { it.toRevisionId })
