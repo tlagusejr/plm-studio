@@ -83,7 +83,9 @@ export function isReadDenied(error: unknown): error is ApiError {
 /** 최신 내용을 읽어야 다음 행동을 정할 수 있는 거절. */
 export function needsLatest(error: unknown): error is ApiError {
   return error instanceof ApiError &&
-    (error.isStaleVersion || isAccessRefusal(error) || (error.status === 409 && error.code === 'INVALID_TRANSITION'));
+    (error.isStaleVersion || isAccessRefusal(error) ||
+      // 진행 중인 작업을 그룹으로 만들려는 거절도 코드가 같다. 버전은 맞으므로 다시 읽어도 달라지지 않는다.
+      (error.status === 409 && error.code === 'INVALID_TRANSITION' && !error.violations.some((v) => v.code === 'NOT_A_LEAF')));
 }
 
 export function blockedReason(

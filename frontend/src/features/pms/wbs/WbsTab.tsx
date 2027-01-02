@@ -1760,7 +1760,16 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             <Button variant="tertiary" onClick={dismissTaskModal}>
               취소
             </Button>
-            <Button type="submit" variant="primary" disabled={form.saving || deletingThis || conflict !== null || rechooseAssignee !== null} data-testid="save-task-btn">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={form.saving || deletingThis || conflict !== null || rechooseAssignee !== null}
+              data-testid="save-task-btn"
+              onKeyDown={(e) => {
+                // 충돌 안내에서 누르고 있던 Enter가 초점을 받은 저장까지 누르지 않게 한다.
+                if (e.key === 'Enter' && e.repeat) e.preventDefault();
+              }}
+            >
               {form.saving ? '저장 중...' : editingTask ? '작업 저장' : '작업 생성'}
             </Button>
           </div>
