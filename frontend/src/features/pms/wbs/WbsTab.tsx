@@ -888,10 +888,22 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         visit.defer(() => onReloadProject({ afterWbsEdit: true }));
       }
       const task = editingTask ? latest.wbs.tasks.find((row) => row.id === editingTask.id) ?? null : null;
+      // 화면을 연 뒤 추가된 멤버일 수 있다. 고르기 전에 이름을 찾고, 찾지 못해도 비교는 보인다.
+      let latestMembers: Member[] | undefined;
+      const assignee = !reason && editsAsPm ? task?.assigneeId : null;
+      if (assignee && !taskMembers.some((m) => m.userId === assignee)) {
+        const seq = checkSeq.current;
+        try {
+          latestMembers = (await plmApi.listMembers(project.id, getRequestContext())).items;
+        } catch {
+          // 비교 화면이 이름을 확인하지 못했다고 알린다.
+        }
+        if (checkSeq.current !== seq) return;
+      }
       // 다시 확인하면 서버 값이 달라졌을 수 있으므로 앞서 고른 값도 새로 고르게 한다.
       setConflict(reason
         ? { phase: 'blocked', reason, choices: {} }
-        : { phase: 'review', latest: { wbs: latest.wbs, task }, choices: {} });
+        : { phase: 'review', latest: { wbs: latest.wbs, task, members: latestMembers }, choices: {} });
     } catch (err) {
       setConflict((prev) => prev && { ...prev, phase: 'failed', failure: err === SNAPSHOT_MISMATCH ? undefined : toBannerError(err) });
     }
@@ -939,6 +951,8 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     save?.scrollIntoView?.({ block: 'nearest' });
   }, [conflict]);
 
+  const assigneeName = (userId: string) =>
+    [...taskMembers, ...(conflict?.latest?.members ?? [])].find((m) => m.userId === userId && m.displayName.trim())?.displayName;
   const fieldValueText = (field: TaskField, value: string): string => {
     if (field === 'parentId') {
       if (!value) return t('wbs.value.root');
@@ -946,7 +960,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     }
     if (field === 'assigneeId') {
       if (!value) return t('wbs.value.unassigned');
-      return taskMembers.find((m) => m.userId === value)?.displayName || t('wbs.value.unknownMember');
+      return assigneeName(value) ?? t('wbs.value.unknownMember');
     }
     return value || t('wbs.value.empty');
   };
@@ -1572,6 +1586,7 @@ export const WbsTab: React.FC<WbsTabProps> = ({
                   parentGone={Boolean(conflict.latest && isGoneParent(parentId, conflict.latest.wbs))}
                   sameTitle={Boolean(title.trim() && conflict.latest?.wbs.tasks.some((row) => row.title.trim() === title.trim()))}
                   missing={missingChoices}
+                  assigneeUnknown={reviews.some(({ field, server }) => field === 'assigneeId' && server !== '' && !assigneeName(server))}
                   valueText={fieldValueText}
                   onCheck={() => void checkLatest()}
                   onChoose={(field: TaskField, choice: FieldChoice) =>

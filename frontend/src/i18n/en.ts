@@ -109,6 +109,7 @@ export const enMessages: Record<MessageKey, string> = {
   'wbs.conflict.server': 'Server',
   'wbs.conflict.mine': 'Yours',
   'wbs.conflict.chooseFirst': 'Choose a value for each field that was changed on both sides.',
+  'wbs.conflict.assigneeUnknown': 'The name of the server assignee could not be found. You can continue, or check the latest again.',
   'wbs.conflict.apply': 'Continue editing with this',
   'wbs.conflict.useServer': 'Discard my edits and use server values',
   'wbs.conflict.notSaved': 'This does not save anything. Review the form, then save it yourself.',

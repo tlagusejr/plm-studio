@@ -108,6 +108,7 @@ export const koMessages = {
   'wbs.conflict.server': '서버 값',
   'wbs.conflict.mine': '내 입력',
   'wbs.conflict.chooseFirst': '양쪽이 다르게 바꾼 항목마다 사용할 값을 고르세요.',
+  'wbs.conflict.assigneeUnknown': '서버 담당자의 이름을 확인하지 못했습니다. 그대로 계속하거나 최신 내용을 다시 확인하세요.',
   'wbs.conflict.apply': '이 내용으로 계속 편집',
   'wbs.conflict.useServer': '내 입력을 버리고 서버 값 사용',
   'wbs.conflict.notSaved': '아직 저장되지 않습니다. 계속 편집한 뒤 저장 버튼을 직접 누르세요.',
