@@ -10,6 +10,7 @@ import studio.plm.PlmStudioApplication
 import studio.plm.core.testkit.SqlCaptureConfiguration
 import studio.plm.pms.api.fake.EnableApprovalScopeProbe
 import studio.plm.pms.api.fake.EnablePmsPortFakes
+import java.util.UUID
 
 /** WBS와 멤버 규칙의 거절. 위반 코드를 확인하고, 거절한 요청이 버전·데이터·감사를 바꾸지 않는지 본다. */
 @SpringBootTest(classes = [PlmStudioApplication::class], properties = ["plm.demo-mode.enabled=true"])
@@ -96,6 +97,16 @@ class WbsRefusalHttpTest : ProjectFixture() {
         val edges = mapOf("title" to "가".repeat(200), "sortNo" to 0, "startDate" to "2027-01-01", "endDate" to "2027-12-31", "progress" to 100)
         write("$path/tasks", edges + ("weight" to 0.01))
         write("$path/tasks/$existing", edges + ("weight" to 99_999_999.99), 200, "PATCH")
+    }
+
+    @Test
+    fun `멤버가 아닌 담당자는 assigneeId 위반으로 알린다`() {
+        val existing = task("기존")
+        listOf(uid(outsider), UUID.randomUUID().toString()).forEach { stranger ->
+            val refusal = Refusal("REFERENCE_NOT_FOUND", "assigneeId")
+            refused(400, "INVALID_INPUT", refusal, "POST", "$path/tasks", body("assigneeId" to stranger))
+            refused(400, "INVALID_INPUT", refusal, "PATCH", "$path/tasks/$existing", mapOf("assigneeId" to stranger))
+        }
     }
 
     /** 산출물이나 티켓, 결재가 없는 사람이라 작업 규칙만 이 거절을 만든다. */

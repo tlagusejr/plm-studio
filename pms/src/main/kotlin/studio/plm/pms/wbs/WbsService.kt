@@ -82,6 +82,10 @@ class WbsService(
         return value.movePointRight(2).intValueExact()
     }
 
+    private fun requireAssignee(id: String, userId: String) {
+        access.findMember(id, userId) ?: throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "assigneeId", "활성 멤버가 아닙니다.")
+    }
+
     private fun validate(row: Task, scope: LockedProjectScope) {
         if (row.title.isBlank() || row.title.length > 200) throw PlmException.invalidInput(OUT_OF_RANGE, "title", "제목은 1~200자입니다.")
         if (row.sortNo < 0) throw PlmException.invalidInput(OUT_OF_RANGE, "sortNo", "정렬 번호는 0 이상입니다.")
@@ -134,7 +138,7 @@ class WbsService(
             it.requirePm()
         }
         scope.requireActive()
-        input.assigneeId?.let { access.requireMember(id, it) }
+        input.assigneeId?.let { requireAssignee(id, it) }
         val task = Task(id, input.parentId, input.title, input.sortNo ?: throw PlmException.invalidInput("정렬 번호가 필요합니다."),
             input.assigneeId, input.startDate, input.endDate, input.weight, progress(input.progress))
         validate(task, scope)
@@ -161,7 +165,7 @@ class WbsService(
         val before = describe(row)
         val previousAssignee = row.assigneeId
         if (input.assign) {
-            input.assignee?.let { access.requireMember(id, it) }
+            input.assignee?.let { requireAssignee(id, it) }
             row.assigneeId = input.assignee
         }
         if (input.move) row.parentId = input.parent
