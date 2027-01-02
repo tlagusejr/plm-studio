@@ -776,14 +776,15 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
           <div>
             <label htmlFor="rev-sha256-input" className="block text-xs font-semibold text-carbon-ink mb-1">
-              SHA-256 해시 * (소문자 16진수 64자리)
+              SHA-256 해시 * (16진수 64자리)
             </label>
             <input
               id="rev-sha256-input"
               data-testid="rev-sha256-input"
               type="text"
               required
-              pattern="[0-9a-f]{64}"
+              pattern="\s*[0-9a-fA-F]{64}\s*"
+              title="숫자와 a~f로 된 16진수 64자리를 입력하세요. 대문자도 됩니다."
               value={revSha256}
               onChange={(e) => setRevSha256(e.target.value)}
               className="carbon-input font-mono-num text-xs"
