@@ -1034,6 +1034,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
                 ownerId={detail.ownerId}
                 version={data.detailScopeVersion}
                 disabledReason={revisionCreateDisabledReason}
+                // 다른 BOM으로 옮기면 이 작업 화면도 사라진다. 그때는 지금 열린 화면을 새로 읽는다.
+                onLateScopeChange={() => (containerRef.current ? onLateScopeChange() : refreshRemounted())}
                 onChanged={async () => {
                   await dataQuery.reload();
                   onListChanged();

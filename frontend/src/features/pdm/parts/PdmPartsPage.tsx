@@ -717,6 +717,7 @@ const PartDetailPanel: React.FC<{
                   await listQuery.reload();
                 }}
                 watchAnswer={watchSaved}
+                onLateScopeChange={onLateScopeChange}
               />
               {canIterate && (
                 <Button
