@@ -1000,7 +1000,7 @@ paths:
               required: [file]
               properties:
                 file: {type: string, format: binary}
-                note: {type: string, maxLength: 1000}
+                note: {type: string, maxLength: 1000, description: '파일이 들어간 개정의 메모로 남는다. 파일 없는 개정에 이미 메모가 있으면 그 뒤에 줄을 바꿔 덧붙이고(같으면 한 번만), 합쳐서 1000자를 넘으면 400 OUT_OF_RANGE(field=note)다.'}
       responses:
         '200':
           description: 성공

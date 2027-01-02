@@ -92,6 +92,7 @@ class PdmScopeService(
         )
     }
 
+    /** 같은 역할 저장도 범위 버전은 올리지만 감사는 남기지 않는다. */
     @Transactional
     fun putMember(scopeId: String, userId: String, role: PdmRole, actor: Actor, expected: Long): PdmWriteResponse<PdmMemberView> {
         val scope = access.lockForWrite(scopeId, actor, expected) { it.requireManager() }
@@ -107,8 +108,8 @@ class PdmScopeService(
                 requireReleasable(scope.ownerId, existing, keepsEditing = role.canEdit)
                 existing.role = role
             }
+            audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.MEMBER, userId), "PDM_MEMBER_PUT", before?.name, role.name)
         }
-        audit.record(actor.userId, PdmRefs.scope(scopeId), PdmRefs.ref(PdmRefs.MEMBER, userId), "PDM_MEMBER_PUT", before?.name, role.name)
         val view = PdmMemberView(userId, users.findViews(listOf(userId)).getValue(userId).displayName, role)
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), view)
     }

@@ -82,6 +82,10 @@ class WbsService(
         return value.movePointRight(2).intValueExact()
     }
 
+    private fun requireAssignee(id: String, userId: String) {
+        access.findMember(id, userId) ?: throw PlmException.invalidInput(REFERENCE_NOT_FOUND, "assigneeId", "활성 멤버가 아닙니다.")
+    }
+
     private fun validate(row: Task, scope: LockedProjectScope) {
         if (row.title.isBlank() || row.title.length > 200) throw PlmException.invalidInput(OUT_OF_RANGE, "title", "제목은 1~200자입니다.")
         if (row.sortNo < 0) throw PlmException.invalidInput(OUT_OF_RANGE, "sortNo", "정렬 번호는 0 이상입니다.")
@@ -118,6 +122,14 @@ class WbsService(
         "progress" to row.progress?.let { BigDecimal.valueOf(it.toLong(), 2).stripTrailingZeros().toPlainString() },
     ).joinToString(",") { (name, value) -> "$name=${value ?: "-"}" }
 
+    /** 감사에 남길 의존선. 작업이 나중에 지워져도 무엇을 이었는지 알 수 있게 양쪽 작업을 적는다. */
+    private fun describe(edge: Dependency, rows: Map<String, Task>): String {
+        fun end(id: String) = rows.getValue(id).let {
+            "(id=$id,title=${it.title},startDate=${it.startDate},endDate=${it.endDate},assignee=${it.assigneeId ?: "-"})"
+        }
+        return "predecessor=${end(edge.predecessorId)},successor=${end(edge.successorId)}"
+    }
+
     fun create(id: String, actor: Actor, version: Long, input: TaskCreate): ProjectWriteResponse<TaskView> {
         lateinit var tree: Wbs
         val scope = access.lockForWrite(id, actor, version) {
@@ -126,7 +138,7 @@ class WbsService(
             it.requirePm()
         }
         scope.requireActive()
-        input.assigneeId?.let { access.requireMember(id, it) }
+        input.assigneeId?.let { requireAssignee(id, it) }
         val task = Task(id, input.parentId, input.title, input.sortNo ?: throw PlmException.invalidInput("정렬 번호가 필요합니다."),
             input.assigneeId, input.startDate, input.endDate, input.weight, progress(input.progress))
         validate(task, scope)
@@ -134,7 +146,7 @@ class WbsService(
         val result = settle(tree, version, task.id)
         tasks.save(task)
         notifications.assigned(actor, null, task.assigneeId, PmsRefs.task(task.id), PmsRefs.scope(id), version)
-        return finish(id, actor, task.id, "TASK_CREATED", result)
+        return finish(id, actor, task.id, "TASK_CREATED", result, after = describe(task))
     }
 
     fun patch(id: String, taskId: String, actor: Actor, version: Long, input: TaskPatch): ProjectWriteResponse<TaskView> {
@@ -153,7 +165,7 @@ class WbsService(
         val before = describe(row)
         val previousAssignee = row.assigneeId
         if (input.assign) {
-            input.assignee?.let { access.requireMember(id, it) }
+            input.assignee?.let { requireAssignee(id, it) }
             row.assigneeId = input.assignee
         }
         if (input.move) row.parentId = input.parent
@@ -185,9 +197,10 @@ class WbsService(
             conflict(ErrorCode.REFERENCE_IN_USE, TASK_HAS_CHILDREN, taskId, "하위 작업이 있습니다.")
         if (tree.dependencies.any { it.touches(taskId) })
             conflict(ErrorCode.REFERENCE_IN_USE, TASK_HAS_DEPENDENCIES, taskId, "의존선이 있습니다.")
+        val before = describe(tree.task(taskId))
         em.remove(tree.tasks.remove(taskId))
         tree.view(version, true)
-        return finish(id, actor, taskId, "TASK_DELETED", DeletedResult(taskId))
+        return finish(id, actor, taskId, "TASK_DELETED", DeletedResult(taskId), before)
     }
 
     fun link(id: String, actor: Actor, version: Long, input: DependencyCreate): ProjectWriteResponse<DependencyView> {
@@ -204,7 +217,7 @@ class WbsService(
         tree.dependencies.add(edge)
         tree.validateFs()
         em.persist(edge)
-        return finish(id, actor, edge.successorId, "DEPENDENCY_CREATED", edge.view())
+        return finish(id, actor, edge.successorId, "DEPENDENCY_CREATED", edge.view(), after = describe(edge, tree.tasks))
     }
 
     fun unlink(id: String, edgeId: String, actor: Actor, version: Long): ProjectWriteResponse<DeletedResult> {
@@ -214,8 +227,9 @@ class WbsService(
                 ?.takeIf { it.projectId == id } ?: throw PlmException.notFound()
             scope.requirePm()
         }.requireActive()
+        val before = describe(edge, tasks.findAllById(listOf(edge.predecessorId, edge.successorId)).associateBy { it.id })
         em.remove(edge)
-        return finish(id, actor, edge.successorId, "DEPENDENCY_DELETED", DeletedResult(edgeId))
+        return finish(id, actor, edge.successorId, "DEPENDENCY_DELETED", DeletedResult(edgeId), before)
     }
 }
 

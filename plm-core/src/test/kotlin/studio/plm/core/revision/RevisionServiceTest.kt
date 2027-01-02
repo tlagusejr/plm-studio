@@ -117,6 +117,27 @@ class RevisionServiceTest(
     }
 
     @Test
+    fun `파일을 붙이며 적는 메모는 작성 중인 리비전에만 남는다`() {
+        val actor = data.newActor()
+        val scope = data.newScope()
+        val draft = data.draft(actor, scope, file = null)
+        assertThat(data.inTx { revisions.attachFile(draft.id, scope, CoreTestData.SAMPLE_FILE, actor, "첫 파일") }.note).isEqualTo("첫 파일")
+        assertThat(revisions.find(draft.id)!!.note).isEqualTo("첫 파일")
+
+        listOf(LifecycleState.IN_REVIEW, LifecycleState.RELEASED).forEach { state ->
+            val frozen = data.draft(actor, scope, file = null)
+            data.inTx {
+                revisions.transition(frozen.id, LifecycleState.IN_REVIEW, scope, actor)
+                if (state != LifecycleState.IN_REVIEW) revisions.transition(frozen.id, state, scope, actor)
+            }
+            val before = revisions.find(frozen.id)
+            assertThatThrownBy { data.inTx { revisions.attachFile(frozen.id, scope, CoreTestData.SAMPLE_FILE, actor, "늦은 메모") } }
+                .hasCode(ErrorCode.INVALID_TRANSITION)
+            assertThat(revisions.find(frozen.id)).isEqualTo(before)
+        }
+    }
+
+    @Test
     fun `서비스를 우회한 RELEASED 행의 수정과 삭제도 거부한다`() {
         val actor = data.newActor()
         val released = data.released(actor, data.newScope())

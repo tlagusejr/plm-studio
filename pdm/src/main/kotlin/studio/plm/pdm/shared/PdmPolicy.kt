@@ -1,6 +1,9 @@
 package studio.plm.pdm.shared
 
+import org.slf4j.LoggerFactory
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 import studio.plm.core.common.PlmException
 import studio.plm.pdm.api.PdmNumbers
@@ -25,6 +28,7 @@ data class PdmPolicyProperties(
 /** 범위별 정책의 단일 판정. 목록이 비어 있으면 범위를 조회하지 않는다. */
 @Component
 class PdmPolicies(properties: PdmPolicyProperties, private val scopes: PdmScopeRepository) {
+    private val log = LoggerFactory.getLogger(javaClass)
     private val requiredFile = codes("required-file-scopes", properties.requiredFileScopes)
     private val checkoutRecovery = codes("checkout-recovery-scopes", properties.checkoutRecoveryScopes)
     private val ecoCancel = codes("eco-cancel-scopes", properties.ecoCancelScopes)
@@ -42,6 +46,27 @@ class PdmPolicies(properties: PdmPolicyProperties, private val scopes: PdmScopeR
     fun checkoutRecovery(scopeId: String): Boolean = checkoutRecovery.coversScope(scopeId)
 
     fun ecoCancellation(scopeId: String): Boolean = ecoCancel.coversScope(scopeId)
+
+    /**
+     * 형식은 맞지만 없는 범위 코드를 알린다. 범위는 나중에 만들 수 있으므로 기동은 막지 않는다.
+     *
+     * 데모 시드가 만드는 범위까지 본 뒤에 판단하도록 기동이 끝난 다음 확인한다.
+     */
+    @EventListener(ApplicationReadyEvent::class)
+    fun warnUnknownCodes() {
+        listOf(
+            "required-file-scopes" to requiredFile,
+            "checkout-recovery-scopes" to checkoutRecovery,
+            "eco-cancel-scopes" to ecoCancel,
+        ).forEach { (name, codes) ->
+            codes.filter { it != ALL && !scopes.existsByCode(it) }.forEach {
+                log.warn(
+                    "plm.pdm.policy.{}에 적힌 코드의 범위가 없습니다. 오타인지 확인하세요. 이 코드로 범위를 만들면 정책이 적용됩니다. code={}",
+                    name, it,
+                )
+            }
+        }
+    }
 
     private fun Set<String>.covers(code: String) = ALL in this || code in this
 

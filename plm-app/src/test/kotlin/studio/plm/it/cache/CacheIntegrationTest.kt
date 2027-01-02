@@ -504,10 +504,6 @@ class CacheIntegrationTest(
             "delete from core_audit_log where subject_id in (${stressTargetIds.joinToString(",") { "?" }})",
             *stressTargetIds.toTypedArray(),
         )
-        println(
-            "CACHE_STRESS_RESULT elapsedMs=$elapsedMs writes=${completedWrites.get()} reads=${completedReads.get()} " +
-                "serverErrors=${serverErrors.get()} unexpected=${unexpectedStatuses.get()}",
-        )
         assertThat(serverErrors.get()).describedAs("HTTP 5xx count (elapsed=${elapsedMs}ms)").isZero()
         assertThat(unexpectedStatuses.get()).describedAs("unexpected non-200 count (elapsed=${elapsedMs}ms)").isZero()
         assertThat(completedWrites.get()).describedAs("completed writes (elapsed=${elapsedMs}ms)").isGreaterThan(0)

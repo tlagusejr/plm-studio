@@ -237,6 +237,35 @@ class ProjectHttpTest : ProjectFixture() {
         assertThat(last("PROJECT_CANCELLED")).isEqualTo("ACTIVE" to "CANCELLED: 사업 종료")
     }
 
+    @Test fun auditNamesCreatedAndDeletedTasksAndLinks() {
+        // 테스트 시계가 멈춰 있어 시각으로는 순서를 알 수 없다. 앞에서 본 기록을 빼고 고른다.
+        val seen = mutableSetOf<String>()
+        fun last(action: String) = get("$path/audit")["items"].single { it["action"].asText() == action && it["id"].asText() !in seen }
+            .also { seen += it["id"].asText() }
+            .let { it["beforeState"].textValue() to it["afterState"].textValue() }
+        val assignee = uid(engineer)
+        val a = task("선행")
+        val created = "title=선행,parent=-,sortNo=1,assignee=$assignee,startDate=2027-01-01,endDate=2027-01-10,weight=1,progress=0"
+        assertThat(last("TASK_CREATED")).isEqualTo(null to created)
+
+        val long = "후".repeat(200)
+        val b = write("$path/tasks", mapOf("title" to long, "sortNo" to 2, "startDate" to "2027-01-11", "endDate" to "2027-01-15"))["id"].asText()
+        val edge = write("$path/dependencies", mapOf("predecessorId" to a, "successorId" to b))["id"].asText()
+        val link = "predecessor=(id=$a,title=선행,startDate=2027-01-01,endDate=2027-01-10,assignee=$assignee)," +
+            "successor=(id=$b,title=$long,startDate=2027-01-11,endDate=2027-01-15,assignee=-)"
+        assertThat(last("DEPENDENCY_CREATED")).isEqualTo(null to link)
+        write("$path/dependencies/$edge", emptyMap<String, String>(), 200, "DELETE")
+        assertThat(last("DEPENDENCY_DELETED")).isEqualTo(link to null)
+
+        write("$path/tasks/$a", emptyMap<String, String>(), 200, "DELETE")
+        assertThat(last("TASK_DELETED")).isEqualTo(created to null)
+
+        // 제목이 둘 다 가장 길어도 잘리지 않는다.
+        val c = write("$path/tasks", mapOf("title" to long, "sortNo" to 3, "assigneeId" to assignee, "startDate" to "2027-01-16", "endDate" to "2027-01-20"))["id"].asText()
+        write("$path/dependencies", mapOf("predecessorId" to b, "successorId" to c))
+        assertThat(last("DEPENDENCY_CREATED").second).endsWith("endDate=2027-01-20,assignee=$assignee)")
+    }
+
     @Test fun ownerAndMemberErrorsIdentifyTheirOwnInputFields() {
         val ownerError = call("PUT", "$path/owner", body = mapOf("ownerId" to uid(outsider))).expect(400)
         val memberError = call("PUT", "$path/members/${UUID.randomUUID()}", body = mapOf("role" to "PM")).expect(400)

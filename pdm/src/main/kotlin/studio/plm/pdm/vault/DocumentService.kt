@@ -160,7 +160,8 @@ class DocumentService(
         if (checkout.baseRevisionId != latest.id || latest.lifecycleState != LifecycleState.IN_WORK) {
             throw PlmException.invalidTransition("체크아웃 기준의 작성 중 개정만 체크인할 수 있습니다.")
         }
-        val normalizedNote = normalizeNote(note)
+        val checkinNote = normalizeNote(note)
+        val revisionNote = if (latest.file == null) joinNotes(latest.note, checkinNote) else checkinNote
         val fileName = requireFileName(file.originalFilename)
         requireWithinLimit(file.size)
         val mimeType = file.contentType?.trim()?.takeIf { it.isNotEmpty() }
@@ -173,10 +174,10 @@ class DocumentService(
         val meta = FileMetaInput(fileName, published.size, published.sha256, mimeType, published.key)
         val scope = PdmRefs.scope(scopeId)
         val target = if (latest.file == null) {
-            revisions.attachFile(latest.id, scope, meta, actor)
+            revisions.attachFile(latest.id, scope, meta, actor, revisionNote)
         } else {
             revisions.create(
-                CreateRevisionCommand(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), scope, normalizedNote, meta, actor, RevisionChange.NEW_ITERATION),
+                CreateRevisionCommand(PdmRefs.ref(PdmRefs.DOCUMENT, doc.id), scope, revisionNote, meta, actor, RevisionChange.NEW_ITERATION),
             )
         }
         checkouts.delete(checkout)
@@ -299,9 +300,23 @@ class DocumentService(
     }
 
     private fun normalizeNote(raw: String?): String? {
-        val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        // 브라우저는 multipart로 보내는 글의 줄바꿈을 CRLF로 바꾼다. 화면이 센 길이와 JSON으로 받은 메모에 맞춘다.
+        val value = raw?.replace("\r\n", "\n")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         if (value.length > MAX_NOTE_LENGTH) throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "note", "사유는 ${MAX_NOTE_LENGTH}자 이하입니다.")
         return value
+    }
+
+    /** 파일 없는 개정에 첫 파일을 붙일 때 남길 메모. 개정에 있던 메모와 체크인 메모를 모두 지킨다. */
+    private fun joinNotes(existing: String?, added: String?): String? {
+        if (existing == null || added == null || existing == added) return existing ?: added
+        val joined = "$existing\n$added"
+        if (joined.length > MAX_NOTE_LENGTH) {
+            throw PlmException.invalidInput(
+                ViolationCode.OUT_OF_RANGE, "note",
+                "메모는 이 개정에 이미 있는 메모 ${existing.length}자와 합쳐 ${MAX_NOTE_LENGTH}자 이하여야 합니다.",
+            )
+        }
+        return joined
     }
 
     private fun requireWithinLimit(size: Long) {
