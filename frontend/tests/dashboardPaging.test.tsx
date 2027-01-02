@@ -90,6 +90,25 @@ it('쪽 이동이 실패하면 보던 쪽을 남기고, 권한이 없으면 지�
   await waitFor(() => expect(screen.queryByText('NPD-0')).not.toBeInTheDocument());
 });
 
+it('쪽 이동이 실패하면 오류를 쪽 이동 단추 곁에 보이고, 보이는 범위를 새로 읽은 것처럼 적지 않는다', async () => {
+  const { state, user } = open();
+  await screen.findByText('NPD-0');
+  expect(screen.getByTestId('pdm-list-count')).toHaveTextContent('120');
+  state.fail = 500;
+  await user.click(screen.getByTestId('pdm-list-next'));
+  const alert = (await screen.findByText('쪽 실패')).closest('[role="alert"]');
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(screen.getByRole('region', { name: '내 프로젝트 목록' })).toContainElement(alert as HTMLElement);
+  expect(screen.getByTestId('pdm-list-count').textContent).toBe('1 / 3쪽');
+  expect(screen.getByTestId('pdm-list-next')).toHaveFocus();
+
+  state.fail = 0;
+  await user.click(screen.getByTestId('pdm-list-next'));
+  await screen.findByText('NPD-50');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByTestId('pdm-list-count')).toHaveTextContent('120');
+});
+
 it('프로젝트가 줄어 없어진 쪽 대신 마지막 쪽을 보여 준다', async () => {
   const first = open();
   await screen.findByText('NPD-0');

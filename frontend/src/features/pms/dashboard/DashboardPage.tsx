@@ -23,6 +23,8 @@ export const DashboardPage: React.FC = () => {
   const [moving, setMoving] = useState<boolean>(false);
   const requestRef = useRef(0);
   const [error, setError] = useState<ApiError | null>(null);
+  /** 부르지 못한 쪽. 오류를 쪽 이동 단추 곁에 보인다. */
+  const [failedPage, setFailedPage] = useState<number | null>(null);
   const epochRef = useRef(sessionEpoch);
   epochRef.current = sessionEpoch;
 
@@ -33,6 +35,7 @@ export const DashboardPage: React.FC = () => {
     setLoading(!move);
     setMoving(move);
     setError(null);
+    setFailedPage(null);
     try {
       let res = await plmApi.getDashboardPage(page, getRequestContext());
       // 그사이 프로젝트가 줄어 없어진 쪽이면 마지막 쪽을 보여 준다.
@@ -47,6 +50,7 @@ export const DashboardPage: React.FC = () => {
       setError(failure);
       // 쪽 이동만 실패했으면 보던 쪽을 그대로 둔다. 권한이 없어졌으면 남기지 않는다.
       if (!move || failure.status === 401 || failure.status === 403) setData(null);
+      else setFailedPage(page);
     } finally {
       if (isCurrent()) {
         setLoading(false);
@@ -85,7 +89,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      <ErrorBanner error={error} onReload={reload} />
+      {failedPage === null && <ErrorBanner error={error} onReload={reload} />}
 
       {loading ? (
         <LoadingState label="대시보드 집계 데이터를 불러오는 중입니다..." />
@@ -292,12 +296,13 @@ export const DashboardPage: React.FC = () => {
                 </table>
               </TableScroll>
             )}
+            {failedPage !== null && <ErrorBanner error={error} onReload={reload} />}
             {data.totalPages > 1 && (
               <PdmListPager
                 paging={{
                   info: { page: data.page, size: data.size, totalItems: data.totalProjects, totalPages: data.totalPages },
                   loading: moving,
-                  failed: false,
+                  failed: failedPage !== null,
                   changed: false,
                   goTo: (page) => void loadDashboard(page, true),
                 }}
