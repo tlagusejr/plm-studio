@@ -259,7 +259,7 @@ it.each(['e', 'm'])('opens the historical %s detail and tree from the issued not
   const name = id === 'm' ? 'P, Before, MBOM C.1' : 'P, Before, EBOM A.1';
   await user.click(panel.getByRole('link', { name }));
   const pin = id + '1';
-  expect(await screen.findByRole('heading', { name: 'Assembly at ' + pin }, { timeout: 3000 })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'Assembly at ' + pin })).toBeVisible();
   expect(screen.getByTestId('actual-route').textContent).toBe('/pdm/bom?scope=s&bom=' + id + '&bomRev=' + pin);
   await waitFor(() => expect(screen.getByTestId('pdm-bom-revision-select')).toHaveValue(pin));
   const tree = within(await screen.findByTestId('bom-tree'));
