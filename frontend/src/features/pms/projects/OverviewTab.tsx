@@ -477,6 +477,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         links={linkQuery.data?.items ?? []}
         loading={linkQuery.loading}
         failed={linkQuery.status === 'error' && linkQuery.data === null}
+        error={linkQuery.error}
         onRetry={linkQuery.reload}
       />
 
@@ -490,6 +491,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         <LoadFailed
           title="감사 기록을 불러오지 못했습니다."
           show={auditFailed}
+          error={auditQuery.error}
           onRetry={auditQuery.reload}
           onDone={() => auditRef.current?.focus()}
         />

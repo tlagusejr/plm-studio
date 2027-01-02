@@ -121,6 +121,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
   const {
     data: list,
     status: listStatus,
+    error: listError,
     loading,
     reload: loadDeliverables,
   } = useProjectQuery({
@@ -409,12 +410,14 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
       <SavedUnreadNotice
         show={savedUnread}
+        error={listError}
         onRetry={loadDeliverables}
         onDone={focusRefresh}
       />
       <LoadFailed
         title="산출물 목록을 불러오지 못했습니다."
         show={unread && !savedUnread}
+        error={listError}
         onRetry={loadDeliverables}
         onDone={focusRefresh}
       />
@@ -562,6 +565,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
               <LoadFailed
                 title="개정 이력을 불러오지 못했습니다."
                 show={selectedDeliverable !== null && revisionsQuery.status === 'error'}
+                error={revisionsQuery.error}
                 onRetry={revisionsQuery.reload}
                 onDone={() => revisionsRef.current?.focus()}
               />

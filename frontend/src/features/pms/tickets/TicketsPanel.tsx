@@ -142,6 +142,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   const {
     data: ticketList,
     status: listStatus,
+    error: listError,
     loading,
     reload: loadTickets,
   } = useProjectQuery({
@@ -441,10 +442,11 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
         />
       )}
 
-      <SavedUnreadNotice show={savedUnread} onRetry={loadTickets} onDone={focusRefresh} />
+      <SavedUnreadNotice show={savedUnread} error={listError} onRetry={loadTickets} onDone={focusRefresh} />
       <LoadFailed
         title="이슈/리스크 목록을 불러오지 못했습니다."
         show={unread && !savedUnread}
+        error={listError}
         onRetry={loadTickets}
         onDone={focusRefresh}
       />
