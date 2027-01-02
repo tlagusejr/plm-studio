@@ -292,7 +292,7 @@ describe('K02: the read that confirms a saved check-in fails once', () => {
     const alert = await screen.findByTestId('pdm-doc-checkout-unconfirmed');
     await waitFor(() => expect(alert).toHaveFocus());
     expect(alert).toHaveAttribute('role', 'alert');
-    expect(alert).toHaveTextContent('The latest checkout status could not be loaded.');
+    expect(alert).toHaveTextContent('The file was checked in, but the latest status could not be loaded.');
     expect(within(alert).getByRole('button', { name: 'Reload the latest status' })).toBe(screen.getByTestId(RETRY));
     // Enter on the alert itself is not a Retry.
     await user.keyboard('{Enter}');

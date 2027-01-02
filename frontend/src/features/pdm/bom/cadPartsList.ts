@@ -11,10 +11,14 @@ export type CadPartsListErrorCode =
   | 'MAPPING'
   | 'PART_NUMBER'
   | 'QUANTITY'
+  | 'PERIOD'
   | 'UNIT';
 
 /** Zero-based column indexes. -1 means the column is not mapped. */
 export type CadColumnMapping = { partNumber: number; quantity: number; unit: number };
+
+/** What a period means in the quantities of one file. */
+export type CadPeriodMeaning = 'DECIMAL' | 'THOUSANDS';
 
 export interface ParsedCadPartsList {
   headers: string[];
@@ -22,6 +26,7 @@ export interface ParsedCadPartsList {
   rows: { rowNumber: number; cells: string[] }[];
   /** Suggested mapping. A missing or ambiguous header is left at -1 for the user to choose. */
   mapping: CadColumnMapping;
+  delimiter: string;
 }
 
 export interface CadPartsListRow {
@@ -50,6 +55,9 @@ const MAX_PART_NUMBER_LENGTH = 128;
 const MAX_UNIT_LENGTH = 32;
 const DELIMITERS = [',', ';', '\t'];
 const PLAIN_DECIMAL = /^[0-9]{1,18}(\.[0-9]{1,9})?$/;
+/** 1.000 or 12.500: one or one thousand. A leading zero, as in 0.125, rules out thousands. */
+const AMBIGUOUS_PERIOD = /^[1-9][0-9]{0,2}\.[0-9]{3}$/;
+const THOUSANDS = /^[1-9][0-9]{0,2}(\.[0-9]{3})+$/;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 
 /** Names after normalizeHeader. Item and position numbers are deliberately not part numbers. */
@@ -233,7 +241,7 @@ export function parseCadPartsList(text: string): ParsedCadPartsList {
     rows.push({ rowNumber, cells });
   }
   if (rows.length === 0) throw new CadPartsListError('EMPTY', 'The file has headers but no part rows.');
-  return { headers: header.cells, rows, mapping };
+  return { headers: header.cells, rows, mapping, delimiter };
 }
 
 function requireMapping(mapping: CadColumnMapping, columnCount: number): void {
@@ -247,15 +255,49 @@ function requireMapping(mapping: CadColumnMapping, columnCount: number): void {
   }
 }
 
-/** Builds the request rows. Values are edge-trimmed text, and unselected columns are left out. */
+/**
+ * The first quantity whose period may separate thousands, or null if the period is certainly a decimal point.
+ * Only semicolon-separated files are in doubt: there, CAD systems may write one thousand as 1.000. One other quantity
+ * with a period that cannot separate thousands settles it for the file.
+ */
+export function findAmbiguousQuantity(
+  parsed: ParsedCadPartsList,
+  mapping: CadColumnMapping,
+): { rowNumber: number; quantity: string } | null {
+  if (parsed.delimiter !== ';') return null;
+  const quantities = parsed.rows.map(({ rowNumber, cells }) => ({
+    rowNumber,
+    quantity: cells[mapping.quantity]?.trim() ?? '',
+  }));
+  if (quantities.some(({ quantity }) => PLAIN_DECIMAL.test(quantity) && quantity.includes('.') && !THOUSANDS.test(quantity))) {
+    return null;
+  }
+  return quantities.find(({ quantity }) => AMBIGUOUS_PERIOD.test(quantity)) ?? null;
+}
+
+/**
+ * Builds the request rows. Values are edge-trimmed text, and unselected columns are left out.
+ * [period] is the user's answer for a file in which findAmbiguousQuantity finds a row. It is ignored in any other file.
+ */
 export function mapCadPartsList(
   parsed: ParsedCadPartsList,
   mapping: CadColumnMapping,
+  period?: CadPeriodMeaning,
 ): CadPartsListRow[] {
   requireMapping(mapping, parsed.headers.length);
+  const ambiguous = findAmbiguousQuantity(parsed, mapping);
+  if (ambiguous && !period) {
+    throw new CadPartsListError(
+      'PERIOD',
+      `Row ${ambiguous.rowNumber}: the period in the quantity may be a decimal point or a thousands separator.`,
+      ambiguous.rowNumber,
+    );
+  }
+  const grouped = ambiguous !== null && period === 'THOUSANDS';
   return parsed.rows.map(({ rowNumber, cells }) => {
     const partNumber = cells[mapping.partNumber].trim();
-    const quantity = cells[mapping.quantity].trim();
+    const source = cells[mapping.quantity].trim();
+    const quantity = grouped && THOUSANDS.test(source) ? source.replaceAll('.', '') : source;
     const unit = mapping.unit === -1 ? '' : cells[mapping.unit].trim();
     if (!partNumber || partNumber.length > MAX_PART_NUMBER_LENGTH || CONTROL_CHARACTER.test(partNumber)) {
       throw new CadPartsListError(

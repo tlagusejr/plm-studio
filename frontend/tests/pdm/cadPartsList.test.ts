@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   CadPartsListError,
+  findAmbiguousQuantity,
   mapCadPartsList,
   parseCadPartsList,
   type CadColumnMapping,
@@ -43,6 +44,7 @@ describe('parseCadPartsList', () => {
         { rowNumber: 3, cells: ['001-A', '3', ''] },
       ],
       mapping: { partNumber: 0, quantity: 1, unit: 2 },
+      delimiter,
     };
     expect(parseCadPartsList(text)).toEqual(expected);
     expect(parseCadPartsList(`\uFEFF${text}${newline}`)).toEqual(expected);
@@ -195,6 +197,59 @@ describe('mapCadPartsList', () => {
     }
     for (const unit of ['u'.repeat(33), '"E\nA"']) {
       expect(failure(() => row('A', unit))).toEqual({ code: 'UNIT', rowNumber: 2 });
+    }
+  });
+});
+
+describe('a period that may separate thousands', () => {
+  const list = (quantities: string[], delimiter = ';') =>
+    parseCadPartsList(['Part Number', ...quantities.map((_, i) => `P-${i}`)]
+      .map((part, i) => `${part}${delimiter}${i === 0 ? 'Qty' : quantities[i - 1]}`).join('\n'));
+  const question = (parsed: ReturnType<typeof list>) => findAmbiguousQuantity(parsed, parsed.mapping);
+  const read = (parsed: ReturnType<typeof list>, period?: 'DECIMAL' | 'THOUSANDS') =>
+    mapCadPartsList(parsed, parsed.mapping, period).map((row) => row.quantity);
+
+  it.each([
+    [['1.000'], 2, '1.000'],
+    [['2', '12.500', '1.000'], 3, '12.500'],
+    [['4', '1.000.000', ' 999.999 '], 4, '999.999'],
+  ])('asks about %j and never picks a meaning itself', (quantities, rowNumber, quantity) => {
+    const parsed = list(quantities);
+    expect(question(parsed)).toEqual({ rowNumber, quantity });
+    expect(failure(() => read(parsed))).toEqual({ code: 'PERIOD', rowNumber });
+  });
+
+  it('reads the whole file in the chosen way', () => {
+    const parsed = list(['1.000', '12.500', '7']);
+    expect(read(parsed, 'DECIMAL')).toEqual(['1.000', '12.500', '7']);
+    expect(read(parsed, 'THOUSANDS')).toEqual(['1000', '12500', '7']);
+    expect(read(list(['1.000', '1.000.000']), 'THOUSANDS')).toEqual(['1000', '1000000']);
+  });
+
+  it.each(['2.5', '0.125', '1234.567', '001.000', '1.0000'])('takes %s in the same file as proof of a decimal point', (proof) => {
+    const parsed = list(['1.000', proof]);
+    expect(question(parsed)).toBeNull();
+    expect(read(parsed)).toEqual(['1.000', proof]);
+    // A choice made for another column of the file does not override the proof.
+    expect(read(parsed, 'THOUSANDS')).toEqual(['1.000', proof]);
+  });
+
+  it.each([',', '\t'])('keeps the decimal point in a file separated by %j', (delimiter) => {
+    const parsed = list(['1.000', '12.500'], delimiter);
+    expect(question(parsed)).toBeNull();
+    expect(read(parsed)).toEqual(['1.000', '12.500']);
+  });
+
+  it('looks only at the chosen quantity column', () => {
+    const parsed = parseCadPartsList('Part Number;Qty;Mass\nA;1.000;2.5');
+    expect(findAmbiguousQuantity(parsed, parsed.mapping)).toEqual({ rowNumber: 2, quantity: '1.000' });
+    expect(findAmbiguousQuantity(parsed, { ...parsed.mapping, quantity: 2 })).toBeNull();
+    expect(findAmbiguousQuantity(parsed, { ...parsed.mapping, quantity: -1 })).toBeNull();
+  });
+
+  it.each(['2,5', '-1', '0', '1.000,5', '1234567890123456789'])('still refuses %s, whichever meaning is chosen', (bad) => {
+    for (const period of ['DECIMAL', 'THOUSANDS'] as const) {
+      expect(failure(() => read(list(['1.000', bad]), period))).toEqual({ code: 'QUANTITY', rowNumber: 3 });
     }
   });
 });
