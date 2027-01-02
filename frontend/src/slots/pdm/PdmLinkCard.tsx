@@ -20,7 +20,7 @@ export const PdmLinkCard: React.FC<{ links: ModuleLink[]; loading?: boolean }> =
         <div className="bg-carbon-surface-1 border border-carbon-hairline p-4 space-y-1.5">
           <p className="text-sm font-medium text-carbon-ink">연결된 PDM 항목이 없습니다.</p>
           <p className="text-xs text-carbon-ink-muted">
-            연결된 PDM 항목이 없습니다. 좌측 PDM 메뉴의 품목·BOM·문서·ECO에서 범위 데이터를 만들고 연결할 수 있습니다.
+            게이트 통과의 기준이 될 품목·BOM 개정은 게이트 보드 탭의 PDM 대상에서 지정합니다.
           </p>
         </div>
       ) : (
