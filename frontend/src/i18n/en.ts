@@ -73,7 +73,7 @@ export const enMessages: Record<MessageKey, string> = {
   'projects.noneTitle': 'There are no projects you can view.',
   'projects.noneHint': 'Create a project, or ask a project PM to add you as a member.',
   'projects.noMatchTitle': 'No projects match these filters.',
-  'projects.noMatchHint': '{count} projects are hidden by the search or status filter.',
+  'projects.noMatchHint': 'Projects hidden by the search or status filter: {count}',
   'projects.resetFilters': 'Clear search and filter',
   'projects.failedTitle': 'Could not load the project list.',
   'projects.failedHint': 'This does not mean there are no projects. You cannot create a project until the list loads.',
