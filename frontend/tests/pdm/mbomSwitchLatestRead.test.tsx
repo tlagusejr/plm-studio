@@ -53,6 +53,8 @@ function setup(query = '') {
     rejectSwitch: false,
     /** How a read of the latest revision fails once the switch was sent. */
     failure: null as Failure | null,
+    /** Every read of the latest revision fails, with or without a switch. */
+    down: false,
     gate: null as Promise<void> | null,
   };
   const writes: MockRequest[] = [];
@@ -78,7 +80,7 @@ function setup(query = '') {
       if (revision) return item({ ...byRevision(revision), latestRevisionId: server.mbom.latestRevisionId });
       latestReads.push(req);
       await server.gate;
-      if (writes.length && server.failure === '503') return apiErrorResponse(503, 'SERVICE_UNAVAILABLE', 'Try later');
+      if (server.down || (writes.length && server.failure === '503')) return apiErrorResponse(503, 'SERVICE_UNAVAILABLE', 'Try later');
       if (writes.length && server.failure === '403') return apiErrorResponse(403, 'FORBIDDEN');
       return item(server.mbom);
     }
@@ -244,6 +246,43 @@ it('reports the new draft from a pinned revision when detail and tree do not mat
   expect(screen.queryByTestId('bom-error-reload-btn')).toBeNull();
   expect(status()).toHaveTextContent(SUCCESS);
   expect(writes).toHaveLength(1);
+});
+
+describe('keyboard focus after retrying a failed BOM read', () => {
+  it('goes to the switch status while a finished switch is reported', async () => {
+    const fixture = setup();
+    const { server, user } = fixture;
+    await switchThenFail(fixture, '503');
+    for (const failure of ['503', null] as const) {
+      server.failure = failure;
+      screen.getByTestId(retryId[503]).focus();
+      await user.keyboard('{Enter}');
+      expect(status()).toHaveFocus();
+      if (failure) await screen.findByTestId(retryId[503]);
+      else await screen.findByTestId('pdm-bom-new-iteration-btn');
+      expect(status()).toHaveFocus();
+    }
+  });
+
+  it.each([['the earlier revision stays on screen', false], ['nothing was read yet', true]])('goes to the BOM when there was no switch and %s', async (_name, first) => {
+    const fixture = setup();
+    const { server, user, latestReads } = fixture;
+    server.down = first;
+    if (!first) {
+      await screen.findByTestId('pdm-bom-new-revision-btn');
+      server.down = true;
+      await user.click(screen.getByTestId('pdm-bom-reload-btn'));
+    }
+    const retry = await screen.findByTestId(first ? 'bom-error-reload-btn' : retryId[503]);
+    server.down = false;
+    const reads = latestReads.length;
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(latestReads.length).toBe(reads + 1));
+    await screen.findByTestId('pdm-bom-new-revision-btn');
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    expect(screen.getByTestId('pdm-bom-container')).toHaveFocus();
+  });
 });
 
 it('never reports a draft when the switch itself was refused and the next read fails', async () => {

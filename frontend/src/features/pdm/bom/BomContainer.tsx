@@ -447,6 +447,8 @@ export const BomContainer: React.FC<BomContainerProps> = ({
   // while the Latest view keeps the earlier revision on screen after a failed read. Report the new draft in both.
   const awaitingSwitchedDraft = switched?.epoch === sessionEpoch && !revisionId && !readDenied &&
     (!data || data.detailScopeVersion < switched.version);
+  const switchReported = awaitingSwitchedDraft ||
+    (switched?.epoch === sessionEpoch && switched.id === detail?.revision.revisionId);
   useEffect(() => {
     if (revisionId) setSwitched(null);
   }, [revisionId]);
@@ -783,12 +785,13 @@ export const BomContainer: React.FC<BomContainerProps> = ({
 
   const retryFocus = useRef<string | null>(null);
   const reloadAll = () => {
+    const pressed = document.activeElement?.getAttribute('data-testid');
+    const keepsConflict = editingEbom && conflict && pressed === 'bom-refresh-retry-btn';
+    retryFocus.current = keepsConflict ? current?.key ?? null : null;
     // The read retry disappears immediately. Move focus only from that action, never on completion.
-    if (awaitingSwitchedDraft && document.activeElement?.getAttribute('data-testid') === 'bom-error-reload-btn') {
-      switchStatus.current?.focus();
+    if (!keepsConflict && (pressed === 'bom-error-reload-btn' || pressed === 'bom-refresh-retry-btn')) {
+      (switchReported ? switchStatus : containerRef).current?.focus();
     }
-    retryFocus.current = editingEbom && conflict && document.activeElement?.getAttribute('data-testid') === 'bom-refresh-retry-btn'
-      ? current?.key ?? null : null;
     setReloadSeq((seq) => seq + 1);
     void dataQuery.reload();
     void revisionsQuery.reload();
@@ -1286,7 +1289,7 @@ export const BomContainer: React.FC<BomContainerProps> = ({
         <div ref={switchStatus} role="status" tabIndex={-1} aria-live="polite" data-testid="mbom-switch-status"
           className="focus-visible:outline-2 focus-visible:outline-carbon-focus">
           {switchMutation.pending && translate(locale, 'mbomSwitch.pending')}
-          {(awaitingSwitchedDraft || (switched?.epoch === sessionEpoch && switched.id === detail?.revision.revisionId)) &&
+          {switchReported &&
             translate(locale, 'mbomSwitch.success')}
           {switchMutation.error != null && (
             <div role="alert" className="flex flex-wrap items-center gap-2">
