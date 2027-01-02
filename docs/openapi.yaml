@@ -89,13 +89,17 @@ paths:
       tags: [common]
       operationId: getDashboard
       summary: 내 대시보드
-      description: 접근 가능한 프로젝트만 집계한다. 지연은 업무 시간대(기본 Asia/Seoul)의 오늘보다 종료일이 이른 미완료 리프 작업이다.
+      description: 접근 가능한 프로젝트만 집계한다. 지연은 업무 시간대(기본 Asia/Seoul)의 오늘보다 종료일이 이른 미완료 리프 작업이다. page를 보내면 projects만 나누고, 집계와 첫 지연·차단 프로젝트는 접근 가능한 전체에서 구한다.
+      parameters:
+        - {name: page, in: query, required: false, description: 0부터 세는 쪽 번호. 없으면 projects가 전체이고 쪽 필드가 없다., schema: {type: integer, minimum: 0, maximum: 1000000}}
+        - {name: size, in: query, required: false, description: 쪽 크기. page와 함께 보낼 때만 쓴다., schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
       responses:
         '200':
           description: 집계와 프로젝트 목록
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Dashboard'}
+        '400': {$ref: '#/components/responses/InvalidInput'}
         '401': {$ref: '#/components/responses/Unauthenticated'}
 
   /projects:
@@ -1295,6 +1299,7 @@ components:
         - BOM_CYCLE
         - CHECKOUT_CONFLICT
         - RELEASE_BLOCKED
+        - STORED_FILE_UNAVAILABLE
         - INTERNAL_ERROR
     ViolationCode:
       type: string
@@ -1349,6 +1354,7 @@ components:
         - REVISION_NOT_LATEST
         - REVISION_NOT_EDITABLE
         - FILE_TOO_LARGE
+        - DOCUMENT_FILE_REQUIRED
     Violation:
       type: object
       description: field와 entityId는 해당할 때만 나타난다. MEMBER_PENDING_APPROVER는 역할 변경·해제 대상 멤버의 userId를 entityId로 반환하고 field는 생략한다.
@@ -1509,7 +1515,13 @@ components:
         overdueTaskCount: {type: integer, description: ACTIVE 프로젝트의 지연 리프 작업 수}
         blockingCount: {type: integer, description: ACTIVE 프로젝트의 미해결 blocking 티켓 수}
         pendingMyCount: {type: integer, description: 지금 내가 결정할 결재 수(box=mine과 같다)}
-        projects: {type: array, items: {$ref: '#/components/schemas/DashboardProject'}}
+        projects: {type: array, items: {$ref: '#/components/schemas/DashboardProject'}, description: 프로젝트 코드 순서}
+        page: {type: integer, minimum: 0, description: page를 보냈을 때만 있다. 아래 필드도 같다.}
+        size: {type: integer, minimum: 1, maximum: 200}
+        totalProjects: {type: integer, format: int64, description: 접근 가능한 프로젝트 수}
+        totalPages: {type: integer}
+        firstOverdueProjectId: {type: string, format: uuid, nullable: true, description: 코드 순서로 지연 작업이 있는 첫 ACTIVE 프로젝트}
+        firstBlockingProjectId: {type: string, format: uuid, nullable: true, description: 코드 순서로 차단 티켓이 있는 첫 ACTIVE 프로젝트}
       example: {activeCount: 2, overdueTaskCount: 1, blockingCount: 1, pendingMyCount: 1, projects: []}
 
     Member:

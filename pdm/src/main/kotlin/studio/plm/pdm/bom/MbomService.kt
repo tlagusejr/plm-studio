@@ -31,6 +31,7 @@ import studio.plm.pdm.api.BomUsage
 import studio.plm.pdm.api.BomUsageFilter
 import studio.plm.pdm.api.MbomCreate
 import studio.plm.pdm.api.MbomCreatedLine
+import studio.plm.pdm.api.MbomDraftSourceCorrection
 import studio.plm.pdm.api.MbomLineInput
 import studio.plm.pdm.api.MbomLineMapping
 import studio.plm.pdm.api.MbomMappingInput
@@ -38,7 +39,9 @@ import studio.plm.pdm.api.MbomPut
 import studio.plm.pdm.api.MbomQuantityComparison
 import studio.plm.pdm.api.MbomQuantityState
 import studio.plm.pdm.api.MbomSaveResult
+import studio.plm.pdm.api.MbomSourceRevisionCreate
 import studio.plm.pdm.api.MbomSourceView
+import studio.plm.pdm.api.requireDraftOwner
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmItemResponse
 import studio.plm.pdm.api.PdmItemsResponse
@@ -47,6 +50,7 @@ import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmWriteResponse
 import studio.plm.pdm.api.requireEditor
 import studio.plm.pdm.part.PdmPartRepository
+import studio.plm.pdm.part.PdmPartRevisionRepository
 import studio.plm.pdm.shared.displayLabel
 import java.math.BigDecimal
 import java.util.UUID
@@ -60,24 +64,27 @@ class MbomService(
     private val bomRevisions: PdmBomRevisionRepository,
     private val lines: PdmBomLineRepository,
     private val sources: PdmMbomSourceRepository,
+    private val issuedSources: IssuedMbomSources,
     private val maps: PdmMbomLineMapRepository,
     private val parts: PdmPartRepository,
+    private val partRevisions: PdmPartRevisionRepository,
     private val revisions: RevisionService,
     private val audit: AuditLogService,
+    private val properties: PdmBomProperties,
 ) {
     private val structure = MbomStructure(boms, bomRevisions, lines, sources, revisions)
 
     @Transactional(readOnly = true)
     fun list(scopeId: String, partId: String?, usage: BomUsageFilter, actor: Actor): PdmItemsResponse<BomSummary> {
         val found = service.list(scopeId, partId, actor, usage)
-        val views = sourceViews(found.items.filter { it.usage == BomUsage.MBOM }.map { it.revision.revisionId })
+        val views = issuedSources.sourceViews(scopeId, found.items.filter { it.usage == BomUsage.MBOM }.map { it.revision.revisionId })
         return found.copy(items = found.items.map { item -> views[item.revision.revisionId]?.let { item.copy(source = it) } ?: item })
     }
 
     @Transactional(readOnly = true)
     fun get(scopeId: String, bomId: String, revisionId: String?, actor: Actor): PdmItemResponse<BomDetail> {
         val found = service.get(scopeId, bomId, revisionId, actor)
-        return if (found.item.usage == BomUsage.MBOM) found.copy(item = withSource(found.item)) else found
+        return if (found.item.usage == BomUsage.MBOM) found.copy(item = withSource(scopeId, found.item)) else found
     }
 
     /** 원본의 직접 행을 새 라인 키로 복사하고 1:1로 대응시킨다. 원본이 고정한 하위 EBOM 개정도 그대로 고정한다. */
@@ -108,6 +115,8 @@ class MbomService(
         }
         requireAcyclic(scopeId, ebom.rootPartId, sourceLines)
 
+        issuedSources.releasedDesign(scopeId, ebom.id, source.id)
+            ?: throw PlmException.notFound("원본 BOM 개정을 찾을 수 없습니다.")
         val rootPart = parts.findByIdAndScopeId(ebom.rootPartId, scopeId) ?: throw PlmException.notFound("루트 품목을 찾을 수 없습니다.")
         val bom = boms.saveAndFlush(PdmBomView(scopeId, rootPart.id, BomUsage.MBOM, actor.userId))
         val owner = PdmRefs.ref(PdmRefs.BOM, bom.id)
@@ -137,7 +146,7 @@ class MbomService(
         val validated = service.validateLines(scopeId, lineInputs, draft)
         requireReleasedEboms(lineInputs)
         val revisionId = draft.row.id
-        val source = sources.findById(revisionId).orElseThrow { PlmException.notFound("MBOM의 원본을 찾을 수 없습니다.") }
+        val source = requireSource(scopeId, revisionId)
         val targets = requireMappings(input, lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(source.ebomRevisionId).map { it.lineKey }.toSet())
         requireAcyclic(scopeId, draft, lineInputs)
 
@@ -163,19 +172,153 @@ class MbomService(
             )
         }
         val created = input.lines.mapIndexedNotNull { index, line -> line.clientLineId?.let { MbomCreatedLine(it, saved.lineKeys[index]) } }
-        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), MbomSaveResult(withSource(saved.detail), created))
+        return PdmWriteResponse(scopeId, access.finishWrite(scopeId), MbomSaveResult(withSource(scopeId, saved.detail), created))
     }
 
     /** 새 반복이나 개정. MBOM이면 원본 개정과 대응도 같은 라인 키로 복사하며 이전 개정의 것은 그대로 둔다. */
     @Transactional
     fun createRevision(scopeId: String, bomId: String, actor: Actor, expected: Long, input: BomRevisionCreate): PdmWriteResponse<BomDetail> {
-        val created = service.createRevision(scopeId, bomId, actor, expected, input, ::copySource)
-        return if (created.result.usage == BomUsage.MBOM) created.copy(result = withSource(created.result)) else created
+        val created = service.createRevision(scopeId, bomId, actor, expected, input) { previous ->
+            val designId = requireSource(scopeId, previous).ebomRevisionId
+            { next -> copySource(previous, next, designId) }
+        }
+        return if (created.result.usage == BomUsage.MBOM) created.copy(result = withSource(scopeId, created.result)) else created
     }
 
-    private fun copySource(fromRevisionId: String, toRevisionId: String) {
-        val source = sources.findById(fromRevisionId).orElseThrow { PlmException.notFound("MBOM의 원본을 찾을 수 없습니다.") }
-        sources.saveAndFlush(PdmMbomSource(toRevisionId, source.ebomRevisionId))
+    @Transactional
+    fun switchSource(
+        scopeId: String,
+        bomId: String,
+        actor: Actor,
+        expected: Long,
+        input: MbomSourceRevisionCreate,
+    ): PdmWriteResponse<BomDetail> = pinNewSource(scopeId, bomId, actor, expected, input, RevisionChange.NEW_REVISION)
+
+    /**
+     * Opt-in correction of an unreleased MBOM. It pins the reviewed later release on a NEW iteration of the latest IN_WORK revision.
+     * The corrected iteration, its pin and its links are never rewritten, and nothing is released.
+     */
+    @Transactional
+    fun correctDraftSource(
+        scopeId: String,
+        bomId: String,
+        actor: Actor,
+        expected: Long,
+        input: MbomDraftSourceCorrection,
+    ): PdmWriteResponse<BomDetail> = pinNewSource(
+        scopeId, bomId, actor, expected,
+        MbomSourceRevisionCreate(input.mbomRevisionId, input.sourceEbomRevisionId, input.targetEbomRevisionId, input.acknowledgeLostLinks),
+        RevisionChange.NEW_ITERATION,
+    ) {
+        // After 404, 403 and 409 version checks, so the switch does not reveal hidden records.
+        if (!properties.draftSourceCorrectionEnabled) {
+            throw PlmException.invalidTransition("작성 중인 MBOM의 원본 정정 기능이 꺼져 있습니다. MBOM을 발행한 뒤 새 개정에서 원본을 바꾸세요.")
+        }
+        if (!input.acknowledgeCorrection) {
+            throw PlmException.invalidInput(ViolationCode.REQUIRED, "acknowledgeCorrection", "새 반복의 원본 개정과 대응 변경을 확인하세요.")
+        }
+    }
+
+    /** [change] decides the eligible base: NEW_REVISION needs a RELEASED latest revision and NEW_ITERATION an IN_WORK one. */
+    private fun pinNewSource(
+        scopeId: String,
+        bomId: String,
+        actor: Actor,
+        expected: Long,
+        input: MbomSourceRevisionCreate,
+        change: RevisionChange,
+        requireAllowed: () -> Unit = {},
+    ): PdmWriteResponse<BomDetail> {
+        lateinit var bom: PdmBomView
+        lateinit var base: PdmBomRevision
+        lateinit var source: PdmBomRevision
+        lateinit var target: PdmBomRevision
+        access.lockForWrite(scopeId, actor, expected) { locked ->
+            bom = EntityIds.findCanonical(bomId) { boms.findByIdAndScopeId(it, scopeId) }
+                ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
+            base = EntityIds.findCanonical(input.mbomRevisionId) { bomRevisions.findByIdAndBomId(it, bom.id) }
+                ?: throw PlmException.notFound("MBOM 개정을 찾을 수 없습니다.")
+            val ids = setOf(input.sourceEbomRevisionId, input.targetEbomRevisionId)
+            if (!ids.all(EntityIds::isCanonical)) throw PlmException.notFound("EBOM 개정을 찾을 수 없습니다.")
+            val scoped = bomRevisions.findAllInScopeByIds(scopeId, ids).associateBy { it.id }
+            source = scoped[input.sourceEbomRevisionId] ?: throw PlmException.notFound("원본 개정을 찾을 수 없습니다.")
+            target = scoped[input.targetEbomRevisionId] ?: throw PlmException.notFound("대상 개정을 찾을 수 없습니다.")
+            locked.requireDraftOwner(bom.ownerId, actor)
+        }
+        requireAllowed()
+        if (bom.usage != BomUsage.MBOM) {
+            throw PlmException.invalidInput(ViolationCode.COMPONENT_MISMATCH, "bomId", "MBOM만 원본을 바꿀 수 있습니다.")
+        }
+        if (sources.findById(base.id).orElse(null)?.ebomRevisionId != source.id) throw PlmException.staleVersion()
+        requireSwitchableDesigns(scopeId, bom, base, source, target)
+        val plan = planSourceSwitch(
+            base.id, source.id, target.id, maps.findLinks(base.id),
+            lines.findAllByBomRevisionIdIn(setOf(source.id, target.id)),
+        )
+        val created = service.createLockedRevision(
+            scopeId, bom, actor, BomRevisionCreate(change, base.rootPartRevisionId),
+            prepareMbom = { _ -> { id ->
+                sources.saveAndFlush(PdmMbomSource(id, target.id))
+                maps.saveAllAndFlush(plan.kept.map {
+                    PdmMbomLineMap(PdmMbomLineMapId(id, it.lineKey, it.sourceLineKey), target.id)
+                })
+            } },
+            switch = plan,
+            acknowledgeLostLinks = input.acknowledgeLostLinks,
+        )
+        return created.copy(result = withSource(scopeId, created.result))
+    }
+
+    /**
+     * Validate the engineering side of an explicit switch for a caller that holds the scope lock and has matched the stored pin.
+     * Check order decides which error is reported. A scoped design that is unapproved or has another root is 400. Missing or wrongly owned records are 404.
+     */
+    private fun requireSwitchableDesigns(
+        scopeId: String,
+        bom: PdmBomView,
+        base: PdmBomRevision,
+        source: PdmBomRevision,
+        target: PdmBomRevision,
+    ) {
+        val ebom = boms.findByIdAndScopeId(source.bomId, scopeId) ?: throw PlmException.notFound("원본을 찾을 수 없습니다.")
+        if (ebom.usage != BomUsage.EBOM || target.bomId != ebom.id || ebom.rootPartId != bom.rootPartId ||
+            listOf(source, target, base).any { it.rootPartId != bom.rootPartId }
+        ) {
+            throw PlmException.invalidInput(ViolationCode.COMPONENT_MISMATCH, "targetEbomRevisionId", "같은 루트의 원본 EBOM을 선택하세요.")
+        }
+        val from = revisions.find(source.id) ?: throw PlmException.notFound("원본을 찾을 수 없습니다.")
+        val to = revisions.find(target.id) ?: throw PlmException.notFound("대상을 찾을 수 없습니다.")
+        if (from.ownerRef != PdmRefs.ref(PdmRefs.BOM, ebom.id, source.id) ||
+            to.ownerRef != PdmRefs.ref(PdmRefs.BOM, ebom.id, target.id)
+        ) throw PlmException.notFound("EBOM 개정을 찾을 수 없습니다.")
+        if (from.lifecycleState != LifecycleState.RELEASED || to.lifecycleState != LifecycleState.RELEASED) {
+            throw PlmException.invalidInput(ViolationCode.COMPONENT_NOT_RELEASED, "targetEbomRevisionId", "발행된 EBOM 개정을 선택하세요.")
+        }
+        if (to.sequenceNo <= from.sequenceNo) {
+            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "targetEbomRevisionId", "원본보다 나중에 만든 발행 개정을 선택하세요.")
+        }
+        // Validate both exact pins, even when the direct engineering rows are identical.
+        val root = parts.findByIdAndScopeId(ebom.rootPartId, scopeId) ?: throw PlmException.notFound("루트 품목을 찾을 수 없습니다.")
+        requireReleasedSwitchRoot(root.id, source.rootPartRevisionId, "sourceEbomRevisionId")
+        requireReleasedSwitchRoot(root.id, target.rootPartRevisionId, "targetEbomRevisionId")
+    }
+
+    private fun requireReleasedSwitchRoot(partId: String, revisionId: String, field: String) {
+        val row = EntityIds.findCanonical(revisionId) { partRevisions.findByIdAndPartId(it, partId) }
+            ?: throw PlmException.notFound("루트 품목 개정을 찾을 수 없습니다.")
+        val core = revisions.find(row.id)?.takeIf { it.ownerRef == PdmRefs.ref(PdmRefs.PART, partId, revisionId) }
+            ?: throw PlmException.notFound("루트 품목 개정을 찾을 수 없습니다.")
+        if (core.lifecycleState != LifecycleState.RELEASED) {
+            throw PlmException.invalidInput(ViolationCode.COMPONENT_NOT_RELEASED, field, "발행된 루트 품목 개정이 필요합니다.")
+        }
+    }
+
+    private fun requireSource(scopeId: String, revisionId: String): MbomSourceView =
+        issuedSources.sourceView(scopeId, revisionId)
+            ?: throw PlmException.notFound("MBOM의 원본을 찾을 수 없습니다.")
+
+    private fun copySource(fromRevisionId: String, toRevisionId: String, ebomRevisionId: String) {
+        sources.saveAndFlush(PdmMbomSource(toRevisionId, ebomRevisionId))
         maps.saveAllAndFlush(
             maps.findAllByIdMbomRevisionId(fromRevisionId)
                 .map { PdmMbomLineMap(PdmMbomLineMapId(toRevisionId, it.id.mbomLineKey, it.id.ebomLineKey), it.ebomRevisionId) },
@@ -264,22 +407,9 @@ class MbomService(
         )
     }
 
-    /** MBOM 개정 ID → 원본. */
-    private fun sourceViews(revisionIds: List<String>): Map<String, MbomSourceView> {
-        if (revisionIds.isEmpty()) return emptyMap()
-        val found = sources.findAllById(revisionIds)
-        val rows = bomRevisions.findAllById(found.map { it.ebomRevisionId }.toSet()).associateBy { it.id }
-        val cores = revisions.findAll(rows.keys)
-        return found.mapNotNull { source ->
-            val row = rows[source.ebomRevisionId] ?: return@mapNotNull null
-            val core = cores[source.ebomRevisionId] ?: return@mapNotNull null
-            source.mbomRevisionId to MbomSourceView(row.bomId, row.id, core.revisionLabel, core.iteration)
-        }.toMap()
-    }
-
-    private fun withSource(detail: BomDetail): BomDetail {
+    private fun withSource(scopeId: String, detail: BomDetail): BomDetail {
         val revisionId = detail.revision.revisionId
-        val source = sourceViews(listOf(revisionId))[revisionId] ?: return detail
+        val source = issuedSources.sourceView(scopeId, revisionId) ?: return detail
         val sourceLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(source.ebomRevisionId)
         val mbomLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(revisionId)
         val bySource = sourceLines.withIndex().associate { (index, line) -> line.lineKey to index }
@@ -355,6 +485,26 @@ class MbomController(private val service: MbomService) {
     @ResponseStatus(HttpStatus.CREATED)
     fun create(@PathVariable scopeId: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: MbomCreate) =
         service.create(scopeId, actor, expected.value, input)
+
+    @PostMapping("/{bomId}/source-revisions")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun switchSource(
+        @PathVariable scopeId: String,
+        @PathVariable bomId: String,
+        actor: Actor,
+        expected: ExpectedVersion,
+        @RequestBody input: MbomSourceRevisionCreate,
+    ) = service.switchSource(scopeId, bomId, actor, expected.value, input)
+
+    @PostMapping("/{bomId}/draft-source-corrections")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun correctDraftSource(
+        @PathVariable scopeId: String,
+        @PathVariable bomId: String,
+        actor: Actor,
+        expected: ExpectedVersion,
+        @RequestBody input: MbomDraftSourceCorrection,
+    ) = service.correctDraftSource(scopeId, bomId, actor, expected.value, input)
 
     @PutMapping("/{bomId}/mbom")
     fun put(@PathVariable scopeId: String, @PathVariable bomId: String, actor: Actor, expected: ExpectedVersion, @RequestBody input: MbomPut) =

@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { History, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { localizedName } from '../../../i18n/codeLabel';
@@ -29,9 +29,12 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } fro
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { EcnDenial, useEcnReadAccess } from '../change/ecnReadAccess';
 import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { revisionLockedReason } from '../common/pdmDraftState';
+import { PdmListError } from '../common/PdmListError';
+import { PdmListPager } from '../common/PdmListPager';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { lifecycleTone, PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
@@ -43,7 +46,9 @@ import {
 } from '../common/pdmHelpers';
 import { bomUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
+import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
+import { usePdmPagedList } from '../common/usePdmPagedList';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { PartAttachmentsSection } from './PartAttachmentsSection';
@@ -59,16 +64,21 @@ const PART_SELECTION_KEYS = ['part', 'revision', 'q'] as const;
 export const PdmPartsPage: React.FC = () => {
   const scopeState = usePdmScope();
   useResetSelectionOnUserSwitch(PART_SELECTION_KEYS);
+  const denial = usePdmReadDenial(scopeState, PART_SELECTION_KEYS);
 
   return (
     <div className="space-y-6" data-testid="pdm-parts-page">
       <PdmScopeHeader
-        scopeState={scopeState}
+        scopeState={{ ...scopeState, reloadScopes: denial.reloadScopes }}
         title="품목 (Part)"
         description="품목 마스터와 개정(A.1, A.2, B.1)을 관리합니다. 편집은 소유자만, 결재·발행은 ECO를 통해서만 진행됩니다."
       />
-      {scopeState.scope ? (
-        <PartsWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+      {denial.hidden ? null : denial.error ? (
+        <ErrorBanner error={denial.error} />
+      ) : scopeState.scope ? (
+        <EcnDenial.Provider value={denial.deny}>
+          <PartsWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+        </EcnDenial.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
       )}
@@ -99,12 +109,13 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
     setCreatedNotice(null);
   }, [sessionEpoch, partParam, revisionParam, q]);
 
-  const listQuery = useScopedQuery<PdmItemsResponse<Part>>({
+  const { query: listQuery, paging } = usePdmPagedList<Part>({
     scopeId: scope.id,
-    targetId: `parts:${q}`,
-    load: (ctx) => pdmApi.listParts(scope.id, q, ctx),
+    listId: `parts:${q}`,
+    load: (page, ctx) => pdmApi.listPartsPage(scope.id, q, page, ctx),
   });
   useReloadListBehindScope(scope, listQuery);
+  useEcnReadAccess(listQuery.error);
   const parts = listQuery.data?.items ?? [];
 
   const updateParams = (change: (next: URLSearchParams) => void) => {
@@ -131,10 +142,10 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="품목 목록">
-        <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] space-y-2">
+      <section tabIndex={-1} className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0 focus-visible:outline-2 focus-visible:outline-carbon-focus" aria-label="품목 목록">
+        <div className="p-3 border-b border-carbon-hairline bg-carbon-surface-1 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#161616]">품목 목록</h2>
+            <h2 className="text-sm font-semibold text-carbon-ink">품목 목록</h2>
             <Button
               variant="primary"
               size="sm"
@@ -156,7 +167,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
           </div>
           <form onSubmit={submitSearch} className="flex items-center gap-2">
             <div className="relative flex-1 min-w-0">
-              <Search className="w-3.5 h-3.5 text-[#525252] absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <Search className="w-3.5 h-3.5 text-carbon-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
               <label htmlFor="pdm-part-search" className="sr-only">
                 품번·이름 검색
               </label>
@@ -165,7 +176,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                 data-testid="pdm-part-search-input"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                className="w-full bg-white border border-[#e0e0e0] pl-8 pr-2 py-1.5 text-xs text-[#161616]"
+                className="w-full bg-carbon-canvas border border-carbon-hairline pl-8 pr-2 py-1.5 text-xs text-carbon-ink"
                 placeholder="품번·이름 검색"
               />
             </div>
@@ -174,7 +185,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             </Button>
           </form>
           {!permissions.canEdit && (
-            <p className="text-[11px] text-[#525252]" data-testid="pdm-part-readonly-note">
+            <p className="text-[11px] text-carbon-ink-muted" data-testid="pdm-part-readonly-note">
               현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. 품목 생성·편집은 EDITOR·MANAGER만 할 수 있습니다.
             </p>
           )}
@@ -185,13 +196,13 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             role="status"
             aria-live="polite"
             data-testid="pdm-part-created-notice"
-            className="mx-3 mt-3 flex items-start justify-between gap-2 border border-[#e0e0e0] border-l-4 border-l-[#0f62fe] bg-[#edf5ff] px-3 py-2 text-xs text-[#161616]"
+            className="mx-3 mt-3 flex items-start justify-between gap-2 border border-carbon-hairline border-l-4 border-l-carbon-accent bg-carbon-selected px-3 py-2 text-xs text-carbon-ink"
           >
             <span>{createdNotice}</span>
             <button
               type="button"
               onClick={() => setCreatedNotice(null)}
-              className="shrink-0 text-[#0f62fe] hover:underline"
+              className="shrink-0 text-carbon-accent hover:underline"
               aria-label="생성 안내 닫기"
             >
               닫기
@@ -199,13 +210,13 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
           </div>
         )}
 
-        <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
+        <PdmListError query={listQuery} />
 
         {listQuery.status === 'loading' ? (
           <div className="p-3">
             <LoadingState label="품목 목록을 불러오는 중입니다..." />
           </div>
-        ) : parts.length === 0 ? (
+        ) : listQuery.data === null ? null : parts.length === 0 ? (
           <div className="p-3">
             <EmptyState
               title={q ? '검색 결과가 없습니다.' : '등록된 품목이 없습니다.'}
@@ -213,7 +224,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             />
           </div>
         ) : (
-          <ul className="divide-y divide-[#e0e0e0]" data-testid="pdm-part-list">
+          <ul className="divide-y divide-carbon-hairline" data-testid="pdm-part-list">
             {parts.map((part) => {
               const selected = part.id === partParam;
               return (
@@ -224,15 +235,15 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                     aria-current={selected ? 'true' : undefined}
                     onClick={() => selectPart(part.id)}
                     className={`w-full text-left p-3 space-y-1 transition-colors ${
-                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                      selected ? 'bg-carbon-selected border-l-4 border-l-carbon-accent' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{part.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{part.number}</span>
                       <PdmRevisionBadge revision={part.revision} />
                     </div>
-                    <p className="text-xs text-[#161616]">{part.name}</p>
-                    <p className="text-[11px] text-[#525252]">
+                    <p className="text-xs text-carbon-ink">{part.name}</p>
+                    <p className="text-[11px] text-carbon-ink-muted">
                       단위 {part.unit} · 소유자 {userDisplayName(part.ownerId)}
                     </p>
                   </button>
@@ -241,9 +252,10 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             })}
           </ul>
         )}
+        <PdmListPager paging={paging} selectedHidden={partParam !== null && !parts.some((item) => item.id === partParam)} />
       </section>
 
-      <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="품목 상세">
+      <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="품목 상세">
         {partParam ? (
           <PartDetailPanel
             scoped={scope}
@@ -354,12 +366,12 @@ const CreatePartModal: React.FC<{
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <ErrorBanner error={toDisplayError(create.error || listQuery.error)} onReload={reloadLatest} />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-part-error">
+          <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-part-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-part-number-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-part-number-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             품번
           </label>
           <input
@@ -378,10 +390,10 @@ const CreatePartModal: React.FC<{
             onNumber={setNumber}
             testId="pdm-part-auto-number"
           />
-          <p className="text-[11px] text-[#525252] mt-1">범위 안에서 유일하며 영문 대문자·숫자로 정규화됩니다.</p>
+          <p className="text-[11px] text-carbon-ink-muted mt-1">범위 안에서 유일하며 영문 대문자·숫자로 정규화됩니다.</p>
         </div>
         <div>
-          <label htmlFor="pdm-part-name-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-part-name-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             이름
           </label>
           <input
@@ -395,7 +407,7 @@ const CreatePartModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="pdm-part-description-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-part-description-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             설명 (선택)
           </label>
           <textarea
@@ -408,7 +420,7 @@ const CreatePartModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="pdm-part-unit-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-part-unit-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             단위
           </label>
           <input
@@ -456,7 +468,7 @@ const UnitSuggestions: React.FC<{
   const items = query.data?.items.filter((item) => item.active && item.code.length <= 16) ?? [];
   if (!items.length) {
     return (
-      <p role="status" className="mt-1 text-xs text-[#525252]">
+      <p role="status" className="mt-1 text-xs text-carbon-ink-muted">
         {query.status === 'loading'
           ? '추천 단위를 불러오는 중입니다. 직접 입력할 수도 있습니다.'
           : query.status === 'error'
@@ -467,7 +479,7 @@ const UnitSuggestions: React.FC<{
   }
   return (
     <div className="mt-2 flex items-center gap-2">
-      <label htmlFor="pdm-unit-suggestions" className="shrink-0 text-xs text-[#525252]">추천 단위</label>
+      <label htmlFor="pdm-unit-suggestions" className="shrink-0 text-xs text-carbon-ink-muted">추천 단위</label>
       <select
         id="pdm-unit-suggestions"
         className="carbon-input min-w-0"
@@ -531,6 +543,10 @@ const PartDetailPanel: React.FC<{
     load: (ctx) => pdmApi.listWhereUsed(scoped.id, partId, revisionParam, ctx, whereUsedUsage),
   });
 
+  useEcnReadAccess(detailQuery.error);
+  useEcnReadAccess(revisionsQuery.error);
+  useEcnReadAccess(whereUsedQuery.error);
+
   const item = detailQuery.data?.item ?? null;
   const isLatest = item ? item.revision.revisionId === item.latestRevisionId : false;
   const lockedReason = revisionLockedReason(permissions, item);
@@ -592,6 +608,27 @@ const PartDetailPanel: React.FC<{
     setRevisionModal(change);
   };
 
+  // 만들기 단추는 보내고 다시 읽는 동안 잠겨 초점을 잃는다. 만들지 못하면 같은 창의 오류로 옮긴다. 버전 충돌이면 다시 읽은 뒤에 옮긴다.
+  // 만들기 단추로 되돌리지 않아 길게 누른 Enter가 확인 없이 다시 보내지 않는다.
+  const revisionErrorRef = useRef<HTMLDivElement | null>(null);
+  const revisionPressedRef = useRef(false);
+  const [revisionRefused, setRevisionRefused] = useState(false);
+
+  useEffect(() => {
+    // 창을 닫았거나 대상이 바뀐 뒤에는 이전 누름을 적용하지 않는다.
+    revisionPressedRef.current = false;
+    setRevisionRefused(false);
+  }, [revisionModal, scoped.id, partId, revisionParam, sessionEpoch]);
+
+  const detailReading = detailQuery.status === 'loading' || detailQuery.status === 'refreshing';
+  useEffect(() => {
+    if (!revisionRefused || revisionMutation.pending || detailReading) return;
+    setRevisionRefused(false);
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(':disabled')) return;
+    revisionErrorRef.current?.focus();
+  }, [revisionRefused, revisionMutation.pending, detailReading]);
+
   const detailError = detailQuery.error;
   const fixedNotFound =
     !!revisionParam &&
@@ -604,19 +641,19 @@ const PartDetailPanel: React.FC<{
         <LoadingState label="품목 상세를 불러오는 중입니다..." />
       ) : detailQuery.data && item ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{item.number}</span>
+                <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{item.number}</span>
                 <PdmRevisionBadge revision={item.revision} />
                 {!isLatest && <StatusBadge tone="neutral" label="과거 개정" />}
               </div>
-              <h2 className="text-lg font-semibold text-[#161616] mt-1">{item.name}</h2>
-              <p className="text-xs text-[#525252] mt-1">
+              <h2 className="text-lg font-semibold text-carbon-ink mt-1">{item.name}</h2>
+              <p className="text-xs text-carbon-ink-muted mt-1">
                 소유자 {userDisplayName(item.ownerId)} · 단위 <span className="font-mono-num">{item.unit}</span> · 개정 시작{' '}
                 <span className="font-mono-num">{formatUtcDateTime(item.revision.createdAt)}</span>
               </p>
-              {item.description && <p className="text-sm text-[#161616] mt-2 whitespace-pre-wrap">{item.description}</p>}
+              {item.description && <p className="text-sm text-carbon-ink mt-2 whitespace-pre-wrap">{item.description}</p>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -671,7 +708,7 @@ const PartDetailPanel: React.FC<{
 
           {lockedReason && (
             <p
-              className="border border-[#e0e0e0] border-l-4 border-l-[#8d8d8d] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]"
+              className="border border-carbon-hairline border-l-4 border-l-carbon-hairline-control bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink"
               data-testid="pdm-part-readonly-reason"
             >
               읽기 전용 — {PDM_READONLY_REASON_LABELS[lockedReason] ?? lockedReason}
@@ -681,7 +718,7 @@ const PartDetailPanel: React.FC<{
 
           {editable && draft.value && draft.baseVersion !== null && (
             <form
-              className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
+              className="border border-carbon-hairline p-3 space-y-3 bg-carbon-surface-subtle"
               onSubmit={(e) => {
                 e.preventDefault();
                 void editor.submit();
@@ -689,8 +726,8 @@ const PartDetailPanel: React.FC<{
               data-testid="pdm-part-edit-form"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#161616]">초안 편집</h3>
-                <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
+                <h3 className="text-sm font-semibold text-carbon-ink">초안 편집</h3>
+                <div className="flex items-center gap-2 text-xs text-carbon-ink-muted" role="status" aria-live="polite">
                   {draft.dirty && <span data-testid="pdm-part-dirty-indicator">수정됨</span>}
                   {editor.pending && <span data-testid="pdm-part-saving-indicator">저장 중...</span>}
                   <span className="font-mono-num">기준 v{draft.baseVersion}</span>
@@ -700,7 +737,7 @@ const PartDetailPanel: React.FC<{
               <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
 
               <div>
-                <label htmlFor="pdm-part-edit-name" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="pdm-part-edit-name" className="block text-xs font-semibold text-carbon-ink mb-1">
                   이름
                 </label>
                 <input
@@ -715,7 +752,7 @@ const PartDetailPanel: React.FC<{
                 />
               </div>
               <div>
-                <label htmlFor="pdm-part-edit-description" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="pdm-part-edit-description" className="block text-xs font-semibold text-carbon-ink mb-1">
                   설명
                 </label>
                 <textarea
@@ -731,7 +768,7 @@ const PartDetailPanel: React.FC<{
                 />
               </div>
               <div>
-                <label htmlFor="pdm-part-edit-unit" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="pdm-part-edit-unit" className="block text-xs font-semibold text-carbon-ink mb-1">
                   단위
                 </label>
                 <input
@@ -797,7 +834,7 @@ const PartDetailPanel: React.FC<{
 
           <section className="space-y-2" aria-label="개정 이력">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[#161616]">개정 이력</h3>
+              <h3 className="text-sm font-semibold text-carbon-ink">개정 이력</h3>
               {revisionParam && (
                 <Button
                   variant="tertiary"
@@ -815,21 +852,21 @@ const PartDetailPanel: React.FC<{
             ) : (revisionsQuery.data?.items.length ?? 0) === 0 ? (
               <EmptyState title="개정 이력이 없습니다." />
             ) : (
-              <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-part-revisions-list">
+              <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-part-revisions-list">
                 {revisionsQuery.data?.items.map((rev) => {
                   const isCurrent = rev.revisionId === item.revision.revisionId;
                   const isLatestRev = rev.revisionId === item.latestRevisionId;
                   return (
-                    <li key={rev.revisionId} className={`p-2.5 flex flex-wrap items-center justify-between gap-2 ${isCurrent ? 'bg-[#edf5ff]' : ''}`}>
+                    <li key={rev.revisionId} className={`p-2.5 flex flex-wrap items-center justify-between gap-2 ${isCurrent ? 'bg-carbon-selected' : ''}`}>
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2">
                           <span className="font-mono-num text-xs font-semibold">
                             {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)}
                           </span>
                           <StatusBadge tone={lifecycleTone(rev.state)} label={LIFECYCLE_LABELS[rev.state]} />
-                          {isLatestRev && <span className="text-[11px] text-[#525252]">최신</span>}
+                          {isLatestRev && <span className="text-[11px] text-carbon-ink-muted">최신</span>}
                         </div>
-                        <p className="text-[11px] text-[#525252]">
+                        <p className="text-[11px] text-carbon-ink-muted">
                           {formatUtcDateTime(rev.createdAt)}
                           {rev.note ? ` · ${rev.note}` : ''}
                         </p>
@@ -852,13 +889,13 @@ const PartDetailPanel: React.FC<{
           <section className="space-y-2" aria-label="역조회">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-[#161616]">역조회 (Where-used)</h3>
-                <p className="text-[11px] text-[#525252]">
+                <h3 className="text-sm font-semibold text-carbon-ink">역조회 (Where-used)</h3>
+                <p className="text-[11px] text-carbon-ink-muted">
                   {revisionParam ? '선택한 고정 개정' : '최신 개정'}을 사용하는 상위 BOM 경로를 찾습니다.
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <label htmlFor="pdm-part-where-used-usage" className="text-[11px] text-[#525252]">
+                <label htmlFor="pdm-part-where-used-usage" className="text-[11px] text-carbon-ink-muted">
                   BOM 용도
                 </label>
                 <select
@@ -866,7 +903,7 @@ const PartDetailPanel: React.FC<{
                   data-testid="pdm-part-where-used-usage"
                   value={whereUsedUsage}
                   onChange={(e) => setWhereUsedUsage(e.target.value as BomUsageFilter)}
-                  className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+                  className="h-8 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
                 >
                   <option value="EBOM">EBOM</option>
                   <option value="MBOM">MBOM</option>
@@ -902,23 +939,23 @@ const PartDetailPanel: React.FC<{
                       <li
                         key={path.steps.map((s) => `${s.bomRevisionId}:${s.lineKey}`).join('>')}
                         data-testid={`pdm-where-used-path-${index}`}
-                        className="border border-[#e0e0e0] p-2.5 text-xs space-y-1.5"
+                        className="border border-carbon-hairline p-2.5 text-xs space-y-1.5"
                       >
-                        <p className="text-[11px] text-[#525252]">경로 {index + 1}</p>
+                        <p className="text-[11px] text-carbon-ink-muted">경로 {index + 1}</p>
                         <ol className="space-y-1">
                           {path.steps.map((step, stepIndex) => (
                             <li key={`${step.bomId}:${step.lineKey}`} className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono-num text-[#525252]">{stepIndex + 1}.</span>
+                              <span className="font-mono-num text-carbon-ink-muted">{stepIndex + 1}.</span>
                               <Link
                                 to={bomUrl(scoped.id, step.bomId, step.bomRevisionId)}
-                                className="text-[#0f62fe] hover:underline font-mono-num"
+                                className="text-carbon-accent hover:underline font-mono-num"
                                 data-testid={`pdm-where-used-link-${index}-${stepIndex}`}
                               >
                                 {step.rootPartNumber} {formatPdmRevisionLabel(step.revisionLabel, step.iteration)}
                               </Link>
                               <StatusBadge tone={lifecycleTone(step.state)} label={LIFECYCLE_LABELS[step.state]} />
-                              <span className="text-[#525252]">{step.usage}</span>
-                              <span className="text-[#525252]">
+                              <span className="text-carbon-ink-muted">{step.usage}</span>
+                              <span className="text-carbon-ink-muted">
                                 수량 <span className="font-mono-num">{step.quantity}</span> · 라인{' '}
                                 <span className="font-mono-num">{step.lineKey.slice(0, 8)}</span>
                               </span>
@@ -940,10 +977,10 @@ const PartDetailPanel: React.FC<{
             <p
               role="alert"
               data-testid="pdm-part-fixed-revision-error"
-              className="border border-[#da1e28] bg-white p-3 text-sm text-[#161616]"
+              className="border border-carbon-error bg-carbon-canvas p-3 text-sm text-carbon-ink"
             >
               요청한 고정 개정을 찾을 수 없습니다. 최신 개정으로 대체하지 않습니다.
-              {revisionParam && <span className="block text-xs text-[#525252] mt-1 font-mono-num">revisionId: {revisionParam}</span>}
+              {revisionParam && <span className="block text-xs text-carbon-ink-muted mt-1 font-mono-num">revisionId: {revisionParam}</span>}
             </p>
           )}
           <Button variant="tertiary" size="sm" data-testid="pdm-part-show-latest-action" onClick={() => onSelectPart(partId)}>
@@ -970,21 +1007,25 @@ const PartDetailPanel: React.FC<{
               e.preventDefault();
             }}
           >
-            <ErrorBanner error={toDisplayError(revisionMutation.error)} />
+            {!!revisionMutation.error && (
+              <div ref={revisionErrorRef} tabIndex={-1} className="focus-visible:outline-2 focus-visible:outline-carbon-focus">
+                <ErrorBanner error={toDisplayError(revisionMutation.error)} />
+              </div>
+            )}
             {revisionBlocked && (
-              <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-part-revision-blocked">
+              <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-part-revision-blocked">
                 그 사이 품목의 개정이나 상태가 바뀌어(현재{' '}
                 {formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)}) 이 창에서는 만들 수
                 없습니다. 창을 닫고 지금 상태를 확인하세요.
               </p>
             )}
-            <p className="text-xs text-[#525252]">
+            <p className="text-xs text-carbon-ink-muted">
               {revisionModal === 'NEW_REVISION'
                 ? '발행된 개정 다음 번호(B.1 등)를 만들고 속성을 복사합니다.'
                 : '작성 중인 최신 개정의 다음 반복(A.2 등)을 만들고 속성을 복사합니다.'}
             </p>
             <div>
-              <label htmlFor="pdm-part-revision-note" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="pdm-part-revision-note" className="block text-xs font-semibold text-carbon-ink mb-1">
                 메모 (선택)
               </label>
               <textarea
@@ -1005,7 +1046,8 @@ const PartDetailPanel: React.FC<{
                 size="md"
                 disabled={revisionMutation.pending || detailQuery.status === 'refreshing' || revisionBlocked}
                 data-testid="pdm-part-revision-confirm"
-                onClick={async () => {
+                onClick={async (e) => {
+                  revisionPressedRef.current = document.activeElement === e.currentTarget;
                   const outcome = await revisionMutation.run(
                     { change: revisionModal, note: revisionNote.trim() || null },
                     detailQuery.data?.scopeVersion ?? 0,
@@ -1017,7 +1059,9 @@ const PartDetailPanel: React.FC<{
                     await detailQuery.reload();
                     await revisionsQuery.reload();
                     await listQuery.reload();
-                  } else if (outcome.kind === 'failed' && isStaleVersion(outcome.error)) {
+                  } else if (outcome.kind === 'failed') {
+                    if (revisionPressedRef.current) setRevisionRefused(true);
+                    if (!isStaleVersion(outcome.error)) return;
                     await detailQuery.reload();
                     await revisionsQuery.reload();
                     await listQuery.reload();

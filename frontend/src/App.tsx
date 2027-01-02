@@ -10,8 +10,10 @@ import { PdmEcnPage } from './features/pdm/change/PdmEcnPage';
 import { PdmEcoPage } from './features/pdm/change/PdmEcoPage';
 import { PdmEcrPage } from './features/pdm/change/PdmEcrPage';
 import { PdmDocumentsPage } from './features/pdm/documents/PdmDocumentsPage';
+import { ScopeOriginsProvider } from './features/pdm/common/scopeOrigin';
 import { PdmPartsPage } from './features/pdm/parts/PdmPartsPage';
 import { ApprovalsPage } from './features/pms/approvals/ApprovalsPage';
+import { useApprovalSession } from './features/pms/approvals/useApprovalSession';
 import { DashboardPage } from './features/pms/dashboard/DashboardPage';
 import { ProjectDetailPage } from './features/pms/projects/ProjectDetailPage';
 import { ProjectsPage } from './features/pms/projects/ProjectsPage';
@@ -25,12 +27,13 @@ import { AppShell } from './shell/AppShell';
 const PdmBomPage = React.lazy(() => import('./features/pdm/bom/PdmBomPage'));
 
 const AppContent: React.FC = () => {
+  const approvalSession = useApprovalSession();
   const { demoAvailable, authModeReady, meLoading, currentUser } = useSession();
   const { locale, t } = useI18n();
 
   if (!authModeReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f4f4f4] p-4">
+      <div className="min-h-screen flex items-center justify-center bg-carbon-surface-1 p-4">
         <LoadingState label={t('app.loadingAuthMode')} />
       </div>
     );
@@ -39,7 +42,7 @@ const AppContent: React.FC = () => {
   if (!demoAvailable) {
     if (meLoading) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[#f4f4f4] p-4">
+        <div className="min-h-screen flex items-center justify-center bg-carbon-surface-1 p-4">
           <LoadingState label={t('app.loadingSession')} />
         </div>
       );
@@ -57,7 +60,7 @@ const AppContent: React.FC = () => {
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:id" element={<ProjectDetailPage />} />
         <Route path="/projects/:id/:tab" element={<ProjectDetailPage />} />
-        <Route path="/approvals" element={<ApprovalsPage />} />
+        <Route path="/approvals" element={<ApprovalsPage session={approvalSession} />} />
         <Route path="/tickets" element={<TicketsPage />} />
         <Route path="/pdm" element={<Navigate to="/pdm/parts" replace />} />
         <Route path="/pdm/parts" element={<PdmPartsPage />} />
@@ -95,7 +98,9 @@ const LocalizedRoutes: React.FC = () => {
     <ClientErrorBoundary locale={locale}>
       <UnsavedChangesProvider>
         <PublicSettingsProvider>
-          <AppContent />
+          <ScopeOriginsProvider>
+            <AppContent />
+          </ScopeOriginsProvider>
         </PublicSettingsProvider>
       </UnsavedChangesProvider>
     </ClientErrorBoundary>

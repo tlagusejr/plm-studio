@@ -8,12 +8,11 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
   makeScope,
-  makeTreeNode,
   removeBlobUrlMocksAfterTest,
   renderWithProviders,
   TestBomView,
@@ -79,7 +78,7 @@ function install(override?: (req: MockRequest) => Response | Promise<Response> |
     if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: 5, items: [detailOf()] });
     if (req.pathname === `${BASE}/boms/bom-1/revisions`) return jsonResponse({ scopeVersion: 5, items: [second, first] });
     if (req.pathname === `${BASE}/boms/bom-1/tree`) {
-      return jsonResponse({ scopeVersion: 5, item: makeBomTree({ nodes: [makeTreeNode({ path: ['k1'], line })] }) });
+      return jsonResponse({ scopeVersion: 5, item: bomTreeOf(detailOf(selected)) });
     }
     if (req.pathname === `${BASE}/boms/bom-1`) return jsonResponse({ scopeVersion: 5, item: detailOf(selected) });
     if (req.pathname === `${BASE}/parts/part-root`) return jsonResponse({ scopeVersion: 5, item: root });

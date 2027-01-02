@@ -4,6 +4,7 @@ import { ArrowRight, CheckSquare, GitBranch, Plus, RefreshCw, Trash2 } from 'luc
 import {
   ECO_STATUS_LABELS,
   ECR_STATUS_LABELS,
+  formatUtcDateTime,
   LIFECYCLE_LABELS,
   PDM_READONLY_REASON_LABELS,
 } from '../../../api/labels';
@@ -24,6 +25,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge, Tabl
 import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
 import { PdmNoScope } from '../common/PdmNoScope';
@@ -31,10 +33,12 @@ import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { ecoUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
+import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { ChangeSubmitModal } from './ChangeSubmitModal';
+import { EcnDenial, useEcnReadAccess } from './ecnReadAccess';
 import { useChangeTargets, type ChangeEntityType } from './useChangeTargets';
 
 const TITLE_MAX = 255;
@@ -56,16 +60,21 @@ const ECR_SELECTION_KEYS = ['ecr'] as const;
 export const PdmEcrPage: React.FC = () => {
   const scopeState = usePdmScope();
   useResetSelectionOnUserSwitch(ECR_SELECTION_KEYS);
+  const denial = usePdmReadDenial(scopeState, ECR_SELECTION_KEYS);
 
   return (
     <div className="space-y-6" data-testid="pdm-ecr-page">
       <PdmScopeHeader
-        scopeState={scopeState}
+        scopeState={{ ...scopeState, reloadScopes: denial.reloadScopes }}
         title="변경 요청 (ECR)"
         description="발행된 개정을 왜 바꿔야 하는지 요청하고 결재합니다. 승인해도 개정은 바뀌지 않으며, 실제 변경과 발행은 연결한 ECO에서 합니다."
       />
-      {scopeState.scope ? (
-        <EcrWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+      {denial.hidden ? null : denial.error ? (
+        <ErrorBanner error={denial.error} />
+      ) : scopeState.scope ? (
+        <EcnDenial.Provider value={denial.deny}>
+          <EcrWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+        </EcnDenial.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
       )}
@@ -90,6 +99,7 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
     targetId: 'ecrs',
     load: (ctx) => pdmApi.listEcrs(scope.id, ctx),
   });
+  useEcnReadAccess(listQuery.error);
   const ecrs = listQuery.data?.items ?? [];
 
   const selectEcr = (ecrId: string) => {
@@ -100,9 +110,9 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="ECR 목록">
-        <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#161616]">ECR 목록</h2>
+      <section className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0" aria-label="ECR 목록">
+        <div className="p-3 border-b border-carbon-hairline bg-carbon-surface-1 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-carbon-ink">ECR 목록</h2>
           <div className="flex items-center gap-2">
             <Button variant="tertiary" size="sm" data-testid="pdm-ecr-list-refresh" onClick={() => void listQuery.reload()}>
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -124,7 +134,7 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
           </div>
         </div>
         {!permissions.canEdit && (
-          <p className="p-3 text-[11px] text-[#525252] border-b border-[#e0e0e0]" data-testid="pdm-ecr-readonly-note">
+          <p className="p-3 text-[11px] text-carbon-ink-muted border-b border-carbon-hairline" data-testid="pdm-ecr-readonly-note">
             현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. ECR 작성·상신은 EDITOR·MANAGER가 소유자일 때만 할 수 있습니다.
           </p>
         )}
@@ -138,7 +148,7 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             <EmptyState title="등록된 ECR이 없습니다." description="새 ECR로 변경이 필요한 이유와 대상을 요청하세요." />
           </div>
         ) : (
-          <ul className="divide-y divide-[#e0e0e0]" data-testid="pdm-ecr-list">
+          <ul className="divide-y divide-carbon-hairline" data-testid="pdm-ecr-list">
             {ecrs.map((ecr) => {
               const selected = ecr.id === ecrParam;
               return (
@@ -149,15 +159,15 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                     aria-current={selected ? 'true' : undefined}
                     onClick={() => selectEcr(ecr.id)}
                     className={`w-full text-left p-3 space-y-1 transition-colors ${
-                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                      selected ? 'bg-carbon-selected border-l-4 border-l-carbon-accent' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{ecr.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{ecr.number}</span>
                       <StatusBadge tone={ecrTone(ecr.status)} label={ECR_STATUS_LABELS[ecr.status]} />
                     </div>
-                    <p className="text-xs text-[#161616]">{ecr.title}</p>
-                    <p className="text-[11px] text-[#525252]">
+                    <p className="text-xs text-carbon-ink">{ecr.title}</p>
+                    <p className="text-[11px] text-carbon-ink-muted">
                       초안 개정 {ecr.draftRevision} · 대상 {ecr.items.length}건 · 소유자 {userDisplayName(ecr.ownerId)}
                     </p>
                   </button>
@@ -168,7 +178,7 @@ const EcrWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         )}
       </section>
 
-      <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="ECR 상세">
+      <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="ECR 상세">
         {ecrParam ? (
           <EcrDetailPanel scoped={scope} ecrId={ecrParam} listQuery={listQuery} />
         ) : (
@@ -250,12 +260,12 @@ const CreateEcrModal: React.FC<{
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <ErrorBanner error={toDisplayError(create.error)} />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-ecr-error">
+          <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-ecr-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-ecr-number-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-ecr-number-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             ECR 번호
           </label>
           <input
@@ -276,7 +286,7 @@ const CreateEcrModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="pdm-ecr-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-ecr-title-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             제목
           </label>
           <input
@@ -290,7 +300,7 @@ const CreateEcrModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="pdm-ecr-reason-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-ecr-reason-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             요청 사유 (필수, {REASON_MAX}자 이하)
           </label>
           <textarea
@@ -336,6 +346,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
 }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const targetId = `ecr:${ecrId}`;
+  const locale = useCurrentLocale();
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [ecoOpen, setEcoOpen] = useState(false);
@@ -350,6 +361,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
     targetId,
     load: (ctx) => pdmApi.getEcr(scoped.id, ecrId, ctx),
   });
+  useEcnReadAccess(detailQuery.error);
   const item = detailQuery.data?.item ?? null;
   // 재조회 중이거나 재조회에 실패한 화면의 버전으로는 상태를 바꾸지 않는다.
   const fresh = detailQuery.status === 'ready';
@@ -433,24 +445,24 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
   return (
     <div className="space-y-4" data-testid="pdm-ecr-detail">
       <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{item.number}</span>
+            <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{item.number}</span>
             <StatusBadge tone={ecrTone(item.status)} label={ECR_STATUS_LABELS[item.status]} />
-            <span className="text-xs text-[#525252]" data-testid="pdm-ecr-draft-revision">
+            <span className="text-xs text-carbon-ink-muted" data-testid="pdm-ecr-draft-revision">
               초안 개정 {item.draftRevision}
             </span>
           </div>
-          <h2 className="text-lg font-semibold text-[#161616] mt-1">{item.title}</h2>
-          <p className="text-xs text-[#525252] mt-1">
+          <h2 className="text-lg font-semibold text-carbon-ink mt-1">{item.title}</h2>
+          <p className="text-xs text-carbon-ink-muted mt-1">
             소유자 {userDisplayName(item.ownerId)} · 대상 {item.items.length}건
           </p>
           <div className="flex flex-wrap items-center gap-3 mt-2 text-xs">
             {item.lastApprovalId && (
               <Link
                 to={`/approvals?box=sent&id=${encodeURIComponent(item.lastApprovalId)}`}
-                className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                className="text-carbon-accent hover:underline inline-flex items-center gap-1"
                 data-testid="pdm-ecr-approval-link"
               >
                 결재 요청 {item.lastApprovalId.slice(0, 8)} · 공통 결재함에서 보기
@@ -461,7 +473,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 <Link
                   to={ecoUrl(scoped.id, item.ecoId)}
-                  className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                  className="text-carbon-accent hover:underline inline-flex items-center gap-1"
                   data-testid="pdm-ecr-eco-link"
                 >
                   연결 ECO {item.ecoNumber}
@@ -473,6 +485,16 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
               </span>
             )}
           </div>
+          {!!item.cancelledEcos?.length && (
+            <p lang={locale} className="mt-2 flex flex-wrap items-center gap-2 text-xs text-carbon-ink-muted" data-testid="pdm-ecr-cancelled-ecos">
+              {translate(locale, 'ecoCancel.previous')}
+              {item.cancelledEcos.map((eco) => (
+                <Link key={eco.ecoId} to={ecoUrl(scoped.id, eco.ecoId)} className="text-carbon-accent hover:underline font-mono-num">
+                  {eco.ecoNumber} ({formatUtcDateTime(eco.cancelledAt)})
+                </Link>
+              ))}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="tertiary" size="sm" data-testid="pdm-ecr-refresh-btn" onClick={() => void reloadBoth()}>
@@ -521,7 +543,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
 
       {lockedReason && (
         <p
-          className="border border-[#e0e0e0] border-l-4 border-l-[#8d8d8d] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]"
+          className="border border-carbon-hairline border-l-4 border-l-carbon-hairline-control bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink"
           data-testid="pdm-ecr-readonly-reason"
         >
           편집 읽기 전용 —{' '}
@@ -537,7 +559,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
 
       {editable && draft.value && draft.baseVersion !== null ? (
         <form
-          className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
+          className="border border-carbon-hairline p-3 space-y-3 bg-carbon-surface-subtle"
           onSubmit={(e) => {
             e.preventDefault();
             void editor.submit();
@@ -545,8 +567,8 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
           data-testid="pdm-ecr-edit-form"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-[#161616]">ECR 초안 편집</h3>
-            <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
+            <h3 className="text-sm font-semibold text-carbon-ink">ECR 초안 편집</h3>
+            <div className="flex items-center gap-2 text-xs text-carbon-ink-muted" role="status" aria-live="polite">
               {draft.dirty && <span data-testid="pdm-ecr-dirty-indicator">수정됨</span>}
               {editor.pending && <span>저장 중...</span>}
               <span className="font-mono-num">기준 v{draft.baseVersion}</span>
@@ -554,7 +576,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
           </div>
           <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
           <div>
-            <label htmlFor="pdm-ecr-edit-title" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-ecr-edit-title" className="block text-xs font-semibold text-carbon-ink mb-1">
               제목
             </label>
             <input
@@ -569,7 +591,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
             />
           </div>
           <div>
-            <label htmlFor="pdm-ecr-edit-reason" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-ecr-edit-reason" className="block text-xs font-semibold text-carbon-ink mb-1">
               요청 사유 (필수)
             </label>
             <textarea
@@ -587,24 +609,24 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
 
           <section className="space-y-2" aria-label="ECR 변경 대상">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="text-xs font-semibold text-[#161616]">변경 요청 대상 (발행된 개정)</h4>
-              <span className="text-[11px] text-[#525252]">대상 {draft.value.items.length}건</span>
+              <h4 className="text-xs font-semibold text-carbon-ink">변경 요청 대상 (발행된 개정)</h4>
+              <span className="text-[11px] text-carbon-ink-muted">대상 {draft.value.items.length}건</span>
             </div>
             {draft.value.items.length === 0 ? (
-              <p className="text-xs text-[#525252] border border-[#e0e0e0] p-3 bg-[#f4f4f4]">
+              <p className="text-xs text-carbon-ink-muted border border-carbon-hairline p-3 bg-carbon-surface-1">
                 아직 대상이 없습니다. 아래에서 발행된 품목·BOM·문서 개정을 추가하세요.
               </p>
             ) : (
-              <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-ecr-item-list">
+              <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-ecr-item-list">
                 {draft.value.items.map((entry, index) => (
                   <li
                     key={`${entry.entityType}:${entry.entityId}`}
                     className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
-                    <p className="font-medium text-[#161616] min-w-0">
+                    <p className="font-medium text-carbon-ink min-w-0">
                       <span className="font-mono-num mr-1.5">{entry.usage ?? entry.entityType}</span>
                       <span className="font-mono-num">{entry.number}</span> <span>{entry.name}</span>{' '}
-                      <span className="text-[#525252]">{formatRevisionRef(entry.revision)}</span>
+                      <span className="text-carbon-ink-muted">{formatRevisionRef(entry.revision)}</span>
                     </p>
                     <Button
                       variant="danger"
@@ -646,17 +668,17 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
         </form>
       ) : (
         <section className="space-y-2" aria-label="ECR 내용">
-          <h3 className="text-sm font-semibold text-[#161616]">ECR 내용</h3>
-          <p className="text-xs text-[#525252] whitespace-pre-wrap" data-testid="pdm-ecr-reason">
+          <h3 className="text-sm font-semibold text-carbon-ink">ECR 내용</h3>
+          <p className="text-xs text-carbon-ink-muted whitespace-pre-wrap" data-testid="pdm-ecr-reason">
             {item.reason}
           </p>
           {item.items.length === 0 ? (
             <EmptyState title="변경 요청 대상이 없습니다." />
           ) : (
-            <TableScroll label="ECR 대상 표" className="border border-[#e0e0e0]" data-testid="pdm-ecr-items-table">
+            <TableScroll label="ECR 대상 표" className="border border-carbon-hairline" data-testid="pdm-ecr-items-table">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+                  <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-carbon-ink-muted">
                     <th className="py-2 px-3 font-semibold">유형</th>
                     <th className="py-2 px-3 font-semibold">번호</th>
                     <th className="py-2 px-3 font-semibold">이름</th>
@@ -665,7 +687,7 @@ const EcrDetailPanel: React.FC<{ scoped: PdmScope; ecrId: string; listQuery: Ecr
                 </thead>
                 <tbody>
                   {item.items.map((entry) => (
-                    <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-[#e0e0e0]">
+                    <tr key={`${entry.entityType}:${entry.entityId}`} className="border-b border-carbon-hairline">
                       <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
                       <td className="cell-number py-2 px-3 font-mono-num">{entry.number}</td>
                       <td className="cell-name py-2 px-3">{entry.name}</td>
@@ -757,17 +779,17 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
   };
 
   return (
-    <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-2" data-testid="pdm-ecr-item-picker">
-      <p className="text-xs font-semibold text-[#161616]">대상 추가</p>
+    <div className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-2" data-testid="pdm-ecr-item-picker">
+      <p className="text-xs font-semibold text-carbon-ink">대상 추가</p>
       <ErrorBanner error={toDisplayError(listError)} onReload={() => void reloadList()} />
       {pickerError && (
-        <p role="alert" data-testid="pdm-ecr-picker-error" className="text-xs text-[#da1e28]">
+        <p role="alert" data-testid="pdm-ecr-picker-error" className="text-xs text-carbon-error">
           {pickerError}
         </p>
       )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
-          <label htmlFor="pdm-ecr-item-type" className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor="pdm-ecr-item-type" className="block text-[11px] text-carbon-ink-muted mb-1">
             유형
           </label>
           <select
@@ -780,7 +802,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
               setRevisionId('');
               setPickerError(null);
             }}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             <option value="PART">PART · 품목</option>
             <option value="BOM">BOM · BOM 개정</option>
@@ -788,7 +810,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
           </select>
         </div>
         <div>
-          <label htmlFor="pdm-ecr-item-entity" className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor="pdm-ecr-item-entity" className="block text-[11px] text-carbon-ink-muted mb-1">
             대상
           </label>
           <select
@@ -801,7 +823,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
               setRevisionId('');
               setPickerError(null);
             }}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             <option value="">{listLoading ? '불러오는 중...' : targets.length === 0 ? '대상 없음' : '대상 선택'}</option>
             {targets.map((target) => (
@@ -813,7 +835,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
           </select>
         </div>
         <div>
-          <label htmlFor="pdm-ecr-item-revision" className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor="pdm-ecr-item-revision" className="block text-[11px] text-carbon-ink-muted mb-1">
             발행된 개정
           </label>
           <select
@@ -822,7 +844,7 @@ const EcrItemPicker: React.FC<{ scoped: PdmScope; onAdd: (input: EcrItem) => str
             value={selectedRevision?.revisionId ?? ''}
             disabled={!entityId || released.length === 0}
             onChange={(e) => setRevisionId(e.target.value)}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             {released.length === 0 && (
               <option value="">
@@ -902,12 +924,12 @@ const EcoFromEcrModal: React.FC<{
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <ErrorBanner error={toDisplayError(mutation.error)} />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-ecr-eco-error">
+          <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-ecr-eco-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-ecr-eco-number-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-ecr-eco-number-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             ECO 번호
           </label>
           <input
@@ -928,7 +950,7 @@ const EcoFromEcrModal: React.FC<{
             testId="pdm-ecr-eco-auto-number"
           />
         </div>
-        <p className="text-[11px] text-[#525252]">
+        <p className="text-[11px] text-carbon-ink-muted">
           변경 대상과 새 개정은 자동으로 만들지 않습니다. ECO에서 새 개정을 대상으로 추가하세요.
         </p>
         <div className="flex justify-end gap-2">

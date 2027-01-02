@@ -89,8 +89,8 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
     <div className="space-y-6" data-testid="admin-monitoring-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-[#161616]">운영·모니터링</h2>
-          <p className="text-xs text-[#525252] mt-0.5">
+          <h2 className="text-base font-semibold text-carbon-ink">운영·모니터링</h2>
+          <p className="text-xs text-carbon-ink-muted mt-0.5">
             서버 상태, JVM·DB 커넥션 풀 요약, 최근 5xx 오류 및 느린 요청 버퍼를 확인합니다.
             {summary && (
               <span className="ml-2 font-mono-num">기준 시각: {formatUtcDateTime(summary.generatedAt)}</span>
@@ -112,7 +112,7 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
       {/* 요약 섹션 */}
       <section aria-labelledby="monitoring-summary-heading" className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 id="monitoring-summary-heading" className="text-sm font-semibold text-[#161616]">
+          <h3 id="monitoring-summary-heading" className="text-sm font-semibold text-carbon-ink">
             시스템 요약
           </h3>
           {summary && (
@@ -141,38 +141,38 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
               className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
               data-testid="monitoring-summary-cards"
             >
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-1.5" data-testid="monitoring-card-uptime">
-                <p className="text-xs text-[#525252]">서버 업타임</p>
-                <p className="text-lg font-semibold font-mono-num text-[#161616]">{formatUptime(summary.uptimeSeconds)}</p>
-                <p className="text-xs text-[#525252]">CPU 코어 {summary.jvm.availableProcessors}개</p>
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-1.5" data-testid="monitoring-card-uptime">
+                <p className="text-xs text-carbon-ink-muted">서버 업타임</p>
+                <p className="text-lg font-semibold font-mono-num text-carbon-ink">{formatUptime(summary.uptimeSeconds)}</p>
+                <p className="text-xs text-carbon-ink-muted">CPU 코어 {summary.jvm.availableProcessors}개</p>
               </div>
 
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-1.5" data-testid="monitoring-card-jvm">
-                <p className="text-xs text-[#525252]">JVM 힙 / 스레드</p>
-                <p className="text-lg font-semibold font-mono-num text-[#161616]">
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-1.5" data-testid="monitoring-card-jvm">
+                <p className="text-xs text-carbon-ink-muted">JVM 힙 / 스레드</p>
+                <p className="text-lg font-semibold font-mono-num text-carbon-ink">
                   {formatBytes(summary.jvm.heapUsedBytes)} / {formatBytes(summary.jvm.heapMaxBytes)}
                 </p>
-                <p className="text-xs text-[#525252] font-mono-num">
+                <p className="text-xs text-carbon-ink-muted font-mono-num">
                   사용률 {summary.jvm.heapUsagePercent.toFixed(1)}% · 스레드 {summary.jvm.liveThreads} (최대 {summary.jvm.peakThreads})
                 </p>
               </div>
 
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-1.5" data-testid="monitoring-card-db">
-                <p className="text-xs text-[#525252]">DB 커넥션 풀</p>
-                <p className="text-lg font-semibold font-mono-num text-[#161616]">
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-1.5" data-testid="monitoring-card-db">
+                <p className="text-xs text-carbon-ink-muted">DB 커넥션 풀</p>
+                <p className="text-lg font-semibold font-mono-num text-carbon-ink">
                   활성 {summary.dbPool.activeConnections} / 최대 {summary.dbPool.maxConnections}
                 </p>
-                <p className="text-xs text-[#525252] font-mono-num">
+                <p className="text-xs text-carbon-ink-muted font-mono-num">
                   유휴 {summary.dbPool.idleConnections} · 전체 {summary.dbPool.totalConnections} · 대기 {summary.dbPool.pendingThreads}
                 </p>
               </div>
 
-              <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-4 space-y-1.5" data-testid="monitoring-card-http">
-                <p className="text-xs text-[#525252]">HTTP 요청 요약</p>
-                <p className="text-lg font-semibold font-mono-num text-[#161616]">
+              <div className="border border-carbon-hairline bg-carbon-surface-1 p-4 space-y-1.5" data-testid="monitoring-card-http">
+                <p className="text-xs text-carbon-ink-muted">HTTP 요청 요약</p>
+                <p className="text-lg font-semibold font-mono-num text-carbon-ink">
                   총 {summary.http.totalRequests.toLocaleString()}건
                 </p>
-                <p className="text-xs text-[#525252] font-mono-num">
+                <p className="text-xs text-carbon-ink-muted font-mono-num">
                   5xx 오류 {summary.http.serverErrorRequests}건 · 느린 요청({summary.slowRequestThresholdMs}ms+) {summary.http.slowRequests}건
                 </p>
               </div>
@@ -186,11 +186,11 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
       {/* 최근 5xx 오류 표 */}
       <section aria-labelledby="monitoring-errors-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 id="monitoring-errors-heading" className="text-sm font-semibold text-[#161616]">
+          <h3 id="monitoring-errors-heading" className="text-sm font-semibold text-carbon-ink">
             최근 5xx 오류
           </h3>
           {errors && (
-            <p className="text-xs text-[#525252] font-mono-num">
+            <p className="text-xs text-carbon-ink-muted font-mono-num">
               표시 {errors.items.length}건 · 누적 {errors.totalRecorded}건 (버퍼 최대 {errors.capacity}건)
             </p>
           )}
@@ -211,10 +211,10 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
           <EmptyState title="기록된 5xx 오류가 없습니다." />
         ) : (
           errors && (
-            <TableScroll label="최근 5xx 오류 표" className="border border-[#e0e0e0] bg-white">
+            <TableScroll label="최근 5xx 오류 표" className="border border-carbon-hairline bg-carbon-canvas">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+                  <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted">
                     <th className="py-2.5 px-4 font-semibold">시각 (UTC)</th>
                     <th className="py-2.5 px-4 font-semibold">메서드 / 경로</th>
                     <th className="py-2.5 px-4 font-semibold">상태 / 코드</th>
@@ -226,23 +226,23 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
                   {errors.items.map((item, idx) => (
                     <tr
                       key={`${item.traceId}-${idx}`}
-                      className="border-b border-[#e0e0e0]"
+                      className="border-b border-carbon-hairline"
                       data-testid={`monitoring-error-row-${idx}`}
                     >
-                      <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">
                         {formatUtcDateTime(item.occurredAt)}
                       </td>
                       <td className="cell-name py-3 px-4 font-mono-num text-xs">
-                        <span className="font-semibold text-[#161616] mr-1.5">{item.method}</span>
+                        <span className="font-semibold text-carbon-ink mr-1.5">{item.method}</span>
                         <span className="break-all">{item.path}</span>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusBadge tone="error" label={`${item.status} ${item.errorCode}`} />
                       </td>
-                      <td className="py-3 px-4 font-mono-num text-xs text-[#161616] whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink whitespace-nowrap">
                         {item.exceptionType}
                       </td>
-                      <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">
                         {item.traceId}
                       </td>
                     </tr>
@@ -257,11 +257,11 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
       {/* 최근 느린 요청 표 */}
       <section aria-labelledby="monitoring-slow-heading" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 id="monitoring-slow-heading" className="text-sm font-semibold text-[#161616]">
+          <h3 id="monitoring-slow-heading" className="text-sm font-semibold text-carbon-ink">
             최근 느린 요청
           </h3>
           {slow && (
-            <p className="text-xs text-[#525252] font-mono-num">
+            <p className="text-xs text-carbon-ink-muted font-mono-num">
               기준 {slow.thresholdMs}ms 이상 · 표시 {slow.items.length}건 · 누적 {slow.totalRecorded}건 (버퍼 최대 {slow.capacity}건)
             </p>
           )}
@@ -282,10 +282,10 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
           <EmptyState title="기록된 느린 요청이 없습니다." />
         ) : (
           slow && (
-            <TableScroll label="최근 느린 요청 표" className="border border-[#e0e0e0] bg-white">
+            <TableScroll label="최근 느린 요청 표" className="border border-carbon-hairline bg-carbon-canvas">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+                  <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted">
                     <th className="py-2.5 px-4 font-semibold">시각 (UTC)</th>
                     <th className="py-2.5 px-4 font-semibold">메서드 / 경로</th>
                     <th className="py-2.5 px-4 font-semibold">상태</th>
@@ -297,14 +297,14 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
                   {slow.items.map((item, idx) => (
                     <tr
                       key={`${item.traceId}-${idx}`}
-                      className="border-b border-[#e0e0e0]"
+                      className="border-b border-carbon-hairline"
                       data-testid={`monitoring-slow-row-${idx}`}
                     >
-                      <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">
                         {formatUtcDateTime(item.occurredAt)}
                       </td>
                       <td className="cell-name py-3 px-4 font-mono-num text-xs">
-                        <span className="font-semibold text-[#161616] mr-1.5">{item.method}</span>
+                        <span className="font-semibold text-carbon-ink mr-1.5">{item.method}</span>
                         <span className="break-all">{item.path}</span>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -313,10 +313,10 @@ export const AdminMonitoringPage: React.FC<{ onForbidden: () => void }> = ({ onF
                           label={String(item.status)}
                         />
                       </td>
-                      <td className="py-3 px-4 font-mono-num text-xs font-semibold text-[#161616] whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono-num text-xs font-semibold text-carbon-ink whitespace-nowrap">
                         {item.durationMs.toLocaleString()} ms
                       </td>
-                      <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">
                         {item.traceId}
                       </td>
                     </tr>

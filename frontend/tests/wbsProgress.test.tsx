@@ -60,7 +60,8 @@ async function completeTask() {
 it('담당자가 진척률만 저장하고 완료한 작업이 지연 목록에서 빠지면 필터로 초점을 돌린다', async () => {
   const writes = renderWbs();
   await completeTask();
-  await screen.findByText('등록된 WBS 작업이 없습니다.');
+  await screen.findByText('지연된 작업이 없습니다.');
+  expect(screen.queryByText('등록된 WBS 작업이 없습니다.')).not.toBeInTheDocument();
   expect(writes).toEqual([{ body: { progress: 100 }, ifMatch: '"4"' }]);
   await waitFor(() => expect(screen.getByRole('checkbox', { name: '지연 작업만 보기' })).toHaveFocus());
 });

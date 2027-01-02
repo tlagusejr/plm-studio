@@ -115,23 +115,23 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
         <ErrorBanner error={toDisplayError(mutation.error)} />
         <ErrorBanner error={rechooseApprovers} />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid={`pdm-${key}-submit-error`}>
+          <p role="alert" className="text-xs text-carbon-error" data-testid={`pdm-${key}-submit-error`}>
             {formError}
           </p>
         )}
-        <p className="text-xs text-[#525252]">{description}</p>
+        <p className="text-xs text-carbon-ink-muted">{description}</p>
         {membersQuery.status === 'loading' ? (
           <LoadingState label="결재자 목록을 불러오는 중입니다..." />
         ) : approvers.length === 0 ? (
           <EmptyState title="지정 가능한 결재자가 없습니다." description="MANAGER가 범위 멤버를 APPROVER로 지정해야 합니다." />
         ) : (
-          <ul className="border border-[#e0e0e0] divide-y divide-[#e0e0e0]" data-testid={listTestId}>
+          <ul className="border border-carbon-hairline divide-y divide-carbon-hairline" data-testid={listTestId}>
             {approvers.map((member) => {
               const self = member.userId === currentUser?.id;
               const inputId = `pdm-${key}-approver-${member.userId}`;
               return (
                 <li key={member.userId} className={showMemberDetail ? 'p-2.5 flex items-center justify-between gap-2' : 'p-2.5'}>
-                  <label htmlFor={inputId} className="flex items-center gap-2 text-xs text-[#161616] min-w-0">
+                  <label htmlFor={inputId} className="flex items-center gap-2 text-xs text-carbon-ink min-w-0">
                     <input
                       id={inputId}
                       type="checkbox"
@@ -151,14 +151,14 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
                     </span>
                   </label>
                   {showMemberDetail && (
-                    <span className="text-[11px] text-[#525252] whitespace-nowrap shrink-0">APPROVER</span>
+                    <span className="text-[11px] text-carbon-ink-muted whitespace-nowrap shrink-0">APPROVER</span>
                   )}
                 </li>
               );
             })}
           </ul>
         )}
-        <p className="text-[11px] text-[#525252]">
+        <p className="text-[11px] text-carbon-ink-muted">
           {selected.length > 0
             ? `선택된 결재자: ${selected.map((id) => userDisplayName(id)).join(' → ')}`
             : '선택한 순서대로 순차 결재가 진행됩니다.'}

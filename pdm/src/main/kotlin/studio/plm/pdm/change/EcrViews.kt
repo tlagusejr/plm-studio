@@ -4,9 +4,11 @@ import org.springframework.stereotype.Component
 import studio.plm.core.common.PlmException
 import studio.plm.core.revision.RevisionService
 import studio.plm.pdm.api.EcoRevisionRef
+import studio.plm.pdm.api.EcrCancelledEco
 import studio.plm.pdm.api.EcrItemView
 import studio.plm.pdm.api.EcrView
 import studio.plm.pdm.api.ReleaseItem
+import studio.plm.pdm.shared.EcoCancellations
 import studio.plm.pdm.shared.PdmReleaseCoordinator
 
 /**
@@ -19,6 +21,7 @@ class EcrViews(
     private val revisions: RevisionService,
     private val coordinator: PdmReleaseCoordinator,
     private val ecos: PdmEcoRepository,
+    private val cancellations: EcoCancellations,
 ) {
     fun ecrView(ecr: PdmEcr, items: List<PdmEcrItem>): EcrView = ecrViews(ecr.scopeId, listOf(ecr), items).single()
 
@@ -27,6 +30,7 @@ class EcrViews(
         if (found.isEmpty()) return emptyList()
         val itemsByEcr = itemViews(scopeId, items)
         val ecosById = ecos.findAllById(found.mapNotNull { it.ecoId }).associateBy { it.id }
+        val cancelled = cancellations.findAllByEcr(found.map { it.id })
         return found.map { ecr ->
             val eco = ecr.ecoId?.let { ecosById[it] ?: throw PlmException.notFound("ECO를 찾을 수 없습니다.") }
             EcrView(
@@ -42,6 +46,7 @@ class EcrViews(
                 ecoId = eco?.id,
                 ecoNumber = eco?.number,
                 ecoStatus = eco?.status,
+                cancelledEcos = cancelled[ecr.id].orEmpty().map { EcrCancelledEco(it.ecoId, it.ecoNumber, it.cancelledAt) },
             )
         }
     }

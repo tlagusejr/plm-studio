@@ -7,7 +7,7 @@
 | 쟁점 | 결정 | 제외안과 이유 |
 |---|---|---|
 | 원본 | 동일 PDM 범위·동일 루트 품목의 정확한 RELEASED EBOM 개정 하나 | 미발행/최신 자동 추적은 수정 중 구조가 제조 문서에 따라 들어오고 추적성이 깨짐. 다른 범위·MBOM 원본은 경계 침범. |
-| 원본 갱신 | 소스 EBOM revisionId는 MBOM 모든 반복/개정에 그대로 복사, 기존 발행본 또는 매핑을 자동 갱신하지 않음. 원본 변경/재기준선 기능은 후속 별도 이슈 | 최신판 자동 rebasing은 과거 근거와 변경 이력 소실. 지금 #26은 차이 확인만. |
+| 원본 갱신 | 일반 반복/개정은 원본을 그대로 복사한다. 원본 변경은 최신 발행 MBOM에서 명시적으로 새 개정을 만들 때만 허용한다. | 최신판 자동 rebasing은 과거 근거와 변경 이력 소실. #26의 비교는 읽기 전용이고, 전환은 비교를 검토한 뒤의 별도 요청(`POST /boms/{mbomId}/source-revisions`)이다. |
 | 생성 | 신규 MBOM 뷰 1개, 원본의 루트 개정과 **직접 행**을 새 계보 키로 1:1 복사. 원본 EBOM의 고정 sub-BOM은 우선 그대로 유지 | 3단 전체를 평탄화하면 계층과 누계 의미가 사라짐. 모든 하위 MBOM을 재귀 생성하면 복사량 폭발 및 기존 하위 MBOM/소유자 충돌. |
 | 하위 고정 | EBOM→EBOM만 기존대로. MBOM→MBOM 또는 명시적 RELEASED EBOM 고정 허용, 선택 없으면 leaf. 이미 고정한 EBOM 하위 개정을 최신본/MBOM으로 자동 교체 금지 | MBOM→EBOM 금지 시 3단 원본의 초기 1:1 복사를 유지하려면 모든 하위 MBOM을 동시에 생성해야 한다. 양방향 자유 링크는 EBOM 독립성 훼손. |
 | 제조 전용 | 같은 PDM 범위의 등록 품목을 MBOM에 추가 가능(원본 행 매핑 없으면 '원본 없음' 표시), EBOM은 변경 없음 | 모든 제조 품목에 원본 강제 시 포장·부자재 등 표현 불가. 임의 이름만으로 품목 생성은 기존 품목/개정 무결성 훼손. |
@@ -18,7 +18,7 @@
 
 결정됨 (2026-12-25, 오너):
 
-- 원본은 같은 범위, 같은 루트 품목의 발행된 EBOM 개정 하나로 고정한다. 첫 버전에는 원본을 새 EBOM 개정으로 바꾸는 기능이 없다. 필요하면 별도 이슈로 만든다.
+- 원본은 같은 범위, 같은 루트 품목의 발행된 EBOM 개정 하나로 고정한다. 첫 버전(#24~#27)에는 원본을 새 EBOM 개정으로 바꾸는 기능이 없었고, 이후 아래 「원본 전환」을 더했다. 한 MBOM 개정의 원본이 바뀌지 않는다는 결정은 그대로다. 작성 중인 MBOM의 원본 정정은 아직 결정되지 않아 기본으로 꺼 둔다([mbom-draft-source-correction.md](mbom-draft-source-correction.md)).
 - MBOM의 하위로 MBOM이나 발행된 EBOM을 고정할 수 있다. EBOM의 하위로 MBOM은 고정할 수 없다.
 - 발행은 기존 ECO로 한다.
 - EBOM에 없는 제조 전용 품목을 허용하고 "원본 없음"으로 표시한다. 일부러 넣은 품목과 아직 연결하지 않은 행은 구분하지 않는다.
@@ -26,6 +26,21 @@
 - `docs/pdm/required-cases.json`에 MBOM 전용 생성 사례를 추가하는 것을 승인한다. 기존 `BOM-08`(일반 생성 요청의 MBOM은 400)과 다른 기존 사례는 바꾸지 않는다.
 
 코어/DB 무결성·권한·성능 상한은 설계 불변식이다.
+
+### 원본 전환
+
+원본은 MBOM **개정마다** 하나이며 바뀌지 않는다. 전환은 기존 개정을 고치지 않고 원본이 다른 새 개정을 만든다.
+
+| 항목 | 기본 동작 |
+|---|---|
+| 시작 조건 | MBOM의 최신 개정이 RELEASED이고 요청자가 편집 역할인 소유자다. 화면이 검토한 MBOM 개정, 원본 개정, 범위 버전이 저장된 값과 같아야 하며 다르면 409다. |
+| 대상 | 같은 EBOM에서 지금 원본보다 나중에 만든 RELEASED 개정. 최신일 필요는 없다. 이전 개정, 미발행 개정, 다른 EBOM은 400이다. |
+| 유지 | 루트 품목 개정, 제조 행과 `lineKey`, 수량, 하위 BOM 고정. 원본의 수량 변경을 제조 행에 반영하지 않는다. |
+| 대응 | 원본 행의 `lineKey`, 자품목, 자품목 개정, 하위 BOM 개정이 모두 같은 것만 이어 간다. 삭제되거나 교체된 행의 대응은 빠지며 `acknowledgeLostLinks=true`가 없으면 400이다. 품번으로 다시 짝짓지 않는다. 새 원본 행은 대응 없이 남는다. |
+| 결과 | IN_WORK인 새 개정. 이전 개정의 원본과 대응은 그대로다. 발행은 기존 ECO를 쓴다. |
+| 이력 | 발행하면 ECN의 원본 이력이 이전·발행 MBOM 개정과 각각의 원본을 보여 준다. 그 ECN의 대상만 다루고 이후의 전환은 앞선 이력을 바꾸지 않는다. |
+
+새 EBOM 발행을 자동으로 따라가는 것, 빠진 대응을 자동으로 잇는 것, 과거 원본으로 되돌리는 것은 기본 동작이 아니며 승인된 규칙도 없다. 이런 선택 기능을 따로 제안하면 기본 꺼짐으로 두고 이 표와 구분해 적는다.
 
 ## 2. 코드 조사: 용도가 섞이는 경로와 보존 조건
 
@@ -80,7 +95,7 @@
 기존 예시 SQL과 기본 열/키 차이 없음. 단 예시는 **같은 scope, 동일 root, 부모 사용 유형/발행 상태/정확한 source를 단독 FK로 보장하지 않는다**; 이 조건은 같은 scope 잠금을 선행한 서비스 검증에서 강제하며 #24 테스트는 실제 서비스 및 직접 제약 양쪽을 확인한다. 기존 PdmBomSchemaContractTest는 별도 H2에 예시 확장을 적용하여 FK와 다대다 구조를 입증할 뿐 RELEASED·scope 같은 업무 규칙을 검증하는 테스트는 아니다. 추가 변경이 필요하면 새로운 migration만, 기존 예시·기준선 승인 없는 수정 없음.
 
 - MBOM 신규 생성: PDM scope root 잠금(기존 PdmAccess.lockForWrite/requireEditor/If-Match) → 원본 master/revision 동일 범위/유형/RELEASED 확인 → 복사할 행으로 「순환과 역조회 세부 규칙」 2번의 MBOM 순환·용도 검사(순환이면 409 `BOM_CYCLE`, 아무것도 저장하지 않음) → 새 MBOM master/core revision(IN_WORK)/PdmBomRevision→copy 행마다 새 lineKey→source/map INSERT→감사→finishWrite. 행 키는 서버 발급, 원본 key와 동일하게 착각하지 않도록 구분. 원본의 pinned childBomRevisionId는 정확히 유지. 중복 root usage는 409 DUPLICATE.
-- 동일 MBOM의 반복/개정 생성은 source 및 map을 새 revision으로 복사(동일 MBOM lineKey 계보, 이전 map 불변). 변경할 rootPartRevisionId는 기존 BOM과 같은 rootPart 소속 검증. source 원본 revision은 유지하므로 root 개정이 달라지면 UI에서 명시. 첫 버전에는 원본을 바꾸는 기능이 없다. 필요하면 별도 이슈로 만든다.
+- 동일 MBOM의 반복/개정 생성은 source 및 map을 새 revision으로 복사(동일 MBOM lineKey 계보, 이전 map 불변). 변경할 rootPartRevisionId는 기존 BOM과 같은 rootPart 소속 검증. source 원본 revision은 유지하므로 root 개정이 달라지면 UI에서 명시. 명시적 원본 전환은 별도 요청으로만 처리한다(아래 참조).
 - #25에서는 MBOM 저장 시 구조와 map을 **하나의 PUT, scope 잠금·If-Match·owner rule, 단일 트랜잭션**으로 교체한다. 새 행 매핑은 clientLineId(요청 내 유일한 임시 식별자)→서버 생성 lineKey로 응답; 영속 키를 client가 임의 발급하거나 기존 key를 바꾸지 않는다. 기존 MBOM lineKey와 새 행의 임시 ID는 상호 배타. 요청 전체를 먼저 검증 후 삭제될 기존 map을 제거→라인 수정/삭제/생성→새 map INSERT/flush. 삭제 후 삽입·source·감사·버전 모두 롤백. 요청 내 중복 링크 거절, 다른 MBOM/원본 revision의 행 거절. DB FK는 최종 안전망. #24에서 생성만 연 단계에는 map을 깨는 일반 PUT/일반 revision 생성 경로가 있으면 열지 않고 명시적으로 차단한다. #25에서 두 경로를 완성한 뒤 개방.
 - 새로운 개정을 만드는 시점에 원본 맵이 유효하면 그대로 복사. 제조 행 삭제 시 그 행의 매핑만 제거하고 소스 미대응으로 다시 표시. 동일 source의 여러 행 연결/한 행을 여러 제조 행으로 분할 자유.
 - 제조 전용 의미: 제조 행에 매핑 0건이면 **원본 없음(미대응)** 으로 표시하고 이를 ERP/공정에서 자동 판별했다고 주장하지 않는다. 원본에 매핑되지 않은 설계 행 목록은 별도 표시. 일부러 넣은 품목과 아직 연결하지 않은 행은 구분하지 않는다. 둘 다 '원본 없음'으로 표시하고 저장과 발행을 막지 않는다. 구분용 사유/분류 필드는 두지 않는다(현 SQL 예시에도 없음). 소스 미대응 목록은 발행 검토에 보여 주며 이것도 저장과 발행을 막지 않는다.
@@ -98,6 +113,8 @@
 | POST /boms/{bomId}/revisions | #25에서 MBOM source/map 함께 복사, 기존 EBOM 응답 유지. |
 | GET /ecos, /ecns, /ecrs의 BOM 항목 | `usage`를 추가한다(#24). BOM이 아니면 null이다. 기존 필드는 그대로다. |
 | GET /parts/{partId}/where-used?revisionId=&usage= | EBOM 기본, MBOM/ALL 명시. 경로마다 usage, 고정 개정, 기존 상한·정렬·quantity 형식. |
+| POST /boms/{mbomId}/source-revisions | 최신 발행 MBOM 소유자가 비교한 이후 발행 EBOM을 명시하여 새 작성 중 개정을 만든다. 제조 루트·행·하위 고정은 유지하며 원본 행 삭제·교체 시 영향받는 대응의 제외를 확인한다. 기존 개정은 바뀌지 않는다. |
+| POST /boms/{mbomId}/draft-source-corrections | 선택 기능(기본 꺼짐). 작성 중인 최신 MBOM의 소유자가 새 반복에 나중에 발행된 원본을 고정한다. [별도 문서](mbom-draft-source-correction.md)를 따른다. |
 | GET /boms/{mbomId}/source-diff?mbomRevisionId=&targetEbomRevisionId= | #26 읽기 전용; 고정된 source와 **같은 EBOM 뷰의 다른 RELEASED 개정**(생략 시 최신 발행). source 없거나 잘못된 ID 404, 비교 불가능한 visible 개정 400. 최신 발행이 원본과 같으면 NO_NEW_REVISION, 다른 개정인데 diff 0은 NO_CHANGE, 아니면 CHANGES. 기존 diffKinds 재사용 + before/after source lineKey 및 연결 MBOM lineKeys. 새 원본 행은 unmapped, 삭제 행은 기존 연결을 표시. 자동 수정/변경 없음. |
 | GET /boms/{bomId}/tree, /diff, /export | 지정한 exact revision에 대한 해당 용도 결과. 읽기/오류/상한 계속 적용. EBOM의 기존 API 형태 그대로, MBOM fallback 용도 표시 및 export 파일명 구분. |
 

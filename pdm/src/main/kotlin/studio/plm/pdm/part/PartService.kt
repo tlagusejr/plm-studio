@@ -243,7 +243,7 @@ class PartService(
         return PartFields(cleanName, cleanDescription, cleanUnit)
     }
 
-    private fun PdmPart.view(attributes: PdmPartRevision, revision: RevisionView, latestRevisionId: String) = PartView(
+    internal fun PdmPart.view(attributes: PdmPartRevision, revision: RevisionView, latestRevisionId: String) = PartView(
         id = id,
         number = number,
         ownerId = ownerId,

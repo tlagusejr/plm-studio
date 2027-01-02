@@ -34,8 +34,8 @@ describe('Demo user switch & AbortController + epoch stale response discard', ()
     };
 
     stubFetch(
-      ({ url, demoUser, signal }) => {
-        if (url.endsWith('/api/v1/dashboard')) {
+      ({ pathname, demoUser, signal }) => {
+        if (pathname === '/api/v1/dashboard') {
           if (demoUser === 'pm') {
             // Intentionally keep the Promise unsettled on abort (only record pmSignalAborted)
             // so we can resolve it AFTER QA renders and truly exercise the sessionEpoch discard path!

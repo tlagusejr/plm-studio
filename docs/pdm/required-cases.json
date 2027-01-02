@@ -23,6 +23,8 @@
     {"id": "MBOM-02", "owner": "A", "layer": "junit", "case": "미발행 EBOM·MBOM 원본은 400, 없거나 다른 범위의 원본은 404"},
     {"id": "MBOM-03", "owner": "A", "layer": "junit", "case": "같은 루트 품목의 MBOM 중복 409 DUPLICATE"},
     {"id": "MBOM-04", "owner": "A", "layer": "junit", "case": "복사한 행이 MBOM 순환을 만들면 409 BOM_CYCLE이고 아무것도 저장하지 않음"},
+    {"id": "MBOM-05", "owner": "A", "layer": "junit", "case": "최신이 아닌 나중 EBOM 발행본을 지정한 원본 전환은 새 개정에만 적용되고 제조 행을 유지하며 확인한 대응만 제외"},
+    {"id": "MBOM-06", "owner": "A", "layer": "junit", "case": "원본 전환의 낡은 버전·고정 409, 대응 제외 미확인·잘못된 대상 400, 소유자 아님 403은 개정·대응·감사·버전 불변"},
     {"id": "DOC-01", "owner": "B", "layer": "junit", "case": "체크아웃 경합은 한 건만 성공"},
     {"id": "DOC-02", "owner": "B", "layer": "junit", "case": "체크인·취소는 체크아웃한 본인만"},
     {"id": "DOC-03", "owner": "B", "layer": "junit", "case": "첫 체크인은 A.1에 파일을 붙이고 다음부터 새 반복을 만듦"},
@@ -39,6 +41,8 @@
     {"id": "ECO-06", "owner": "B", "layer": "junit", "case": "동시 최종 승인은 한 건만 성공하고 ECN도 한 건"},
     {"id": "ECO-07", "owner": "B", "layer": "junit", "case": "자기결재·부적격 결재자·지정되지 않은 결재자 거부, 회수는 상신자만"},
     {"id": "ECO-08", "owner": "B", "layer": "junit", "case": "결재 진입점의 잠금 순서가 계약과 같음"},
+    {"id": "ECN-01", "owner": "B", "layer": "junit", "case": "원본을 전환한 MBOM은 지정 결재자의 순차 승인으로만 발행되고 ECN 한 건이 발행 전후의 정확한 원본 개정을 보여 줌"},
+    {"id": "ECN-02", "owner": "B", "layer": "junit", "case": "이후의 전환·발행이 앞선 ECN의 원본 이력을 바꾸지 않고 범위 밖 조회는 거절하며 조회는 아무것도 바꾸지 않음"},
     {"id": "UI-01", "owner": "C", "layer": "vitest", "case": "사용자 전환 뒤 이전 사용자의 데이터·초안·선택이 남지 않음"},
     {"id": "UI-02", "owner": "C", "layer": "vitest", "case": "BOM 저장 409 뒤 초안과 기준 버전 유지, 사용자가 고른 뒤에만 재저장"},
     {"id": "UI-03", "owner": "C", "layer": "vitest", "case": "공통 결재함이 PDM과 PMS를 구분해 표시하고 결정함"},
@@ -102,6 +106,9 @@
     {"id": "BOM-19", "owner": "A", "layer": "junit", "case": "트리 깊이 기본값 100 경계, 초과는 잘림 없이 400, 요청 파라미터로 우회 불가, 401·403·404 우선, 노드 5000 상한 유지"},
     {"id": "BOM-20", "owner": "A", "layer": "junit", "case": "환경 변수·설정으로 바꾼 작은 값과 100 초과 값의 경계, 엑셀 100단 상한 불변, 정상 조회의 순서·누계 유지"},
     {"id": "BOM-21", "owner": "A", "layer": "junit", "case": "범위 밖·숫자가 아닌·빈 트리 깊이 설정은 키와 범위를 알리며 기동 실패"},
+    {"id": "CAD-01", "owner": "A", "layer": "junit", "case": "합성 CAD 목록의 상태별 비교, 사용자의 새 반복 수정 뒤 일치, 과거 개정의 결과 불변"},
+    {"id": "CAD-02", "owner": "A", "layer": "junit", "case": "품번을 등록 품번과 같은 대문자 표준형으로 묶고 CAD 원본 행을 유지하며 대소문자만 다른 반복도 합산하지 않음"},
+    {"id": "CAD-03", "owner": "A", "layer": "junit", "case": "CAD 비교의 낡은 버전 409, 다른 개정 404, MBOM·잘못된 행 400, 비멤버 403은 일부 결과 없이 상태·감사·버전 불변"},
     {"id": "UI-08", "owner": "C", "layer": "vitest", "case": "트리 깊이 초과 400의 이유를 BOM 화면의 기존 오류 표시로 보여 줌"},
     {"id": "OWN-01", "owner": "A", "layer": "junit", "case": "새 범위·목록·상세·비멤버 ADMIN 조회는 기본 소유자 변경 규칙이고 규칙을 모르는 기존 소유자 변경 호출이 성공"},
     {"id": "OWN-02", "owner": "A", "layer": "junit", "case": "관리자만 규칙이면 편집자 소유자는 품목·BOM·문서·ECO·ECR에서 403이고 MANAGER는 바꾸며, 범위 소유자는 소유자가 아닌 MANAGER도 바꿈"},
@@ -113,6 +120,8 @@
     {"id": "UI-09", "owner": "C", "layer": "vitest", "case": "관리자만 규칙이면 편집자 소유자에게 소유자 변경 버튼이 없고 범위를 다시 읽으면 표시가 바뀌며 MANAGER에게는 보임"},
     {"id": "UI-10", "owner": "C", "layer": "vitest", "case": "MANAGER의 규칙 저장은 고른 뒤 버튼을 눌러야 범위 버전을 If-Match로 보내고 규칙과 감사를 다시 읽음"},
     {"id": "UI-11", "owner": "C", "layer": "vitest", "case": "규칙 저장이 409면 다시 보내지 않고 새 규칙과 충돌 안내를 보여 줌"},
-    {"id": "E2E-09", "owner": "C", "layer": "e2e", "case": "관리자만 규칙 저장과 감사 확인 → 편집자 소유자의 버튼 없음·API 403 → 기본값으로 되돌려 다시 넘김"}
+    {"id": "E2E-09", "owner": "C", "layer": "e2e", "case": "관리자만 규칙 저장과 감사 확인 → 편집자 소유자의 버튼 없음·API 403 → 기본값으로 되돌려 다시 넘김"},
+    {"id": "E2E-10", "owner": "C", "layer": "e2e", "case": "최신이 아닌 EBOM 발행본으로 원본 전환 → 낡은 검토 거절 → ECO 지정 결재 → ECN의 전후 원본, 조회자는 전환 불가"},
+    {"id": "E2E-11", "owner": "C", "layer": "e2e", "case": "CAD 목록 파일과 EBOM 개정 비교 → 낡은 버전 거절 → 같은 개정 재조회와 사용자의 재비교, 파일·열 선택 유지와 BOM 불변"}
   ]
 }

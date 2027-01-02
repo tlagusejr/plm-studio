@@ -13,6 +13,7 @@ import org.springframework.data.jpa.repository.Query
 import studio.plm.core.common.PlmException
 import studio.plm.core.persistence.VersionedEntity
 import studio.plm.core.user.UserWorkRow
+import studio.plm.pms.api.ProjectCount
 import java.time.LocalDate
 
 enum class TicketKind { ISSUE, RISK }
@@ -105,10 +106,15 @@ interface TicketRepository : JpaRepository<Ticket, String> {
         statuses: Collection<TicketStatus>,
     ): List<Ticket>
 
-    fun findAllByProjectIdInAndBlockingTrueAndStatusIn(
-        projectIds: Collection<String>,
-        statuses: Collection<TicketStatus>,
-    ): List<Ticket>
+    /** 프로젝트별 차단 티켓 수. 티켓 본문은 읽지 않는다. */
+    @Query(
+        """
+        select new studio.plm.pms.api.ProjectCount(t.projectId, count(t.id)) from Ticket t
+        where t.projectId in :projectIds and t.blocking = true and t.status in :statuses
+        group by t.projectId
+        """,
+    )
+    fun countBlocking(projectIds: Collection<String>, statuses: Collection<TicketStatus>): List<ProjectCount>
 
     fun existsByProjectIdAndOwnerIdAndStatusIn(
         projectId: String,

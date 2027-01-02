@@ -126,6 +126,45 @@ class MysqlPdmMbomLineMapTest : MysqlPdmFixture() {
         put(made, mbom).expect(200)
     }
 
+    @Test
+    fun mysqlPdmMbomSourceSwitchRollsBackThenCommitsOnce() {
+        val made = Released()
+        val mbom = created(made)
+        val saved = write(scope, "PUT", "/boms/${mbom.id}/mbom", made.edited(mbom), scope.editor)["bom"]
+        val target = write(
+            scope, "POST", "/boms/${made.ebom.id}/revisions",
+            mapOf("change" to "NEW_REVISION", "rootPartRevisionId" to made.root.revisionId), scope.editor, 201,
+        )
+        val nextItem = ecoItem("BOM", target.id, target.revisionId) + ("fromRevisionId" to made.ebom.revisionId)
+        val original = ecoItem("BOM", mbom.id, mbom.revisionId)
+        release(submit(eco("ECO-S-${made.tag}", original, nextItem), scope.approver)).expect(200)
+        val version = scope.version
+        fun confirm() = call(
+            "POST", "${scope.path}/boms/${mbom.id}/source-revisions", scope.editor, version,
+            mapOf("mbomRevisionId" to mbom.revisionId, "sourceEbomRevisionId" to made.ebom.revisionId, "targetEbomRevisionId" to target.revisionId),
+        )
+        val tables = listOf("pdm_bom_revision", "pdm_bom_line", "pdm_mbom_source", "pdm_mbom_line_map", "core_audit_log")
+        val before = tables.map { count("select count(*) from $it") }
+        jdbc.execute("alter table pdm_mbom_line_map add constraint ck_switch_reject check (ebom_revision_id <> '${target.revisionId}')")
+        try {
+            assertThat(confirm().status).isGreaterThanOrEqualTo(400)
+        } finally {
+            jdbc.execute("alter table pdm_mbom_line_map drop check ck_switch_reject")
+        }
+        assertThat(tables.map { count("select count(*) from $it") }).isEqualTo(before)
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(version)
+        val replies = race({ confirm() }, { confirm() }).sortedBy { it.status }
+        val next = replies.first().expect(201)["result"]
+        replies.last().expect(409, "STALE_VERSION")
+        scope.version++
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(version + 1)
+        assertThat(next["source"]["ebomRevisionId"].asText()).isEqualTo(target.revisionId)
+        assertThat(links(next)).isEqualTo(links(saved))
+        val old = get(scope, "/boms/${mbom.id}?revisionId=${mbom.revisionId}")["item"]
+        assertThat(old["source"]).isEqualTo(saved["source"])
+        assertThat(links(old)).isEqualTo(links(saved))
+    }
+
     private fun create(made: Released): PdmReply = call(
         "POST", "${scope.path}/boms/mbom", scope.editor, scope.version,
         mapOf("sourceBomId" to made.ebom.id, "sourceRevisionId" to made.ebom.revisionId),

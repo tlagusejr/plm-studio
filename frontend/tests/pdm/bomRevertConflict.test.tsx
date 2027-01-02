@@ -8,12 +8,11 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
   makeScope,
-  makeTreeNode,
   renderWithProviders,
 } from './testUtils';
 
@@ -42,8 +41,7 @@ function setupBom() {
       return jsonResponse({ scopeVersion: server.version, items: [server.detail.revision] });
     }
     if (req.pathname === `${BASE}/boms/bom-1/tree`) {
-      const current = server.detail.lines[0];
-      return ok(makeBomTree({ nodes: [makeTreeNode({ line: current, totalQuantity: current.quantity })] }));
+      return ok(bomTreeOf(server.detail));
     }
     if (req.pathname === `${BASE}/boms/bom-1` && req.method === 'PUT') {
       const ifMatch = req.headers.get('If-Match');

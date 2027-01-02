@@ -96,7 +96,7 @@ export const UserCreateModal: React.FC<{
           <ErrorBanner error={toDisplayError(error)} onDismiss={onDismissError} />
         )}
         <div>
-          <label htmlFor="admin-create-login" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="admin-create-login" className="block text-xs font-semibold text-carbon-ink mb-1">
             login *
           </label>
           <input
@@ -113,7 +113,7 @@ export const UserCreateModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="admin-create-name" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="admin-create-name" className="block text-xs font-semibold text-carbon-ink mb-1">
             표시 이름 *
           </label>
           <input
@@ -129,7 +129,7 @@ export const UserCreateModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="admin-create-role" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="admin-create-role" className="block text-xs font-semibold text-carbon-ink mb-1">
             시스템 역할
           </label>
           <select
@@ -150,7 +150,7 @@ export const UserCreateModal: React.FC<{
           </select>
         </div>
         <div>
-          <label htmlFor="admin-create-password" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="admin-create-password" className="block text-xs font-semibold text-carbon-ink mb-1">
             초기 비밀번호 (선택, {PASSWORD_POLICY_HELP})
           </label>
           <input
@@ -164,7 +164,7 @@ export const UserCreateModal: React.FC<{
             disabled={pending}
             className="carbon-input"
           />
-          <div id="admin-create-password-help" className="mt-2 space-y-1 text-xs leading-5 text-[#525252]">
+          <div id="admin-create-password-help" className="mt-2 space-y-1 text-xs leading-5 text-carbon-ink-muted">
             <p>계정만 먼저 만들려면 비워 두세요. 관리자가 사용자 목록에서 ‘비밀번호 초기화’로 설정하기 전까지는 비밀번호로 로그인할 수 없습니다.</p>
             <p>지금 설정하면 첫 로그인 때 사용자가 직접 비밀번호를 변경하도록 안내합니다.</p>
             {demoAvailable && <p>데모 모드에서는 비밀번호 없이 사용자를 전환할 수 있습니다.</p>}

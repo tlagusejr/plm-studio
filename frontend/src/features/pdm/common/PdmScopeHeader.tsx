@@ -46,8 +46,10 @@ export const PdmScopeHeader: React.FC<{
   scopeState: PdmScopeState;
   title: string;
   description?: string;
+  /** 설명만 화면 언어로 번역했을 때 그 언어. */
+  descriptionLang?: string;
   children?: React.ReactNode;
-}> = ({ scopeState, title, description, children }) => {
+}> = ({ scopeState, title, description, descriptionLang, children }) => {
   const { sessionEpoch } = useSession();
   const [createOpen, setCreateOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
@@ -61,14 +63,14 @@ export const PdmScopeHeader: React.FC<{
 
   return (
     <div className="space-y-4" data-testid="pdm-scope-header">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-4">
         <div>
-          <p className="text-xs text-[#525252]">PDM · 제품 데이터 관리</p>
-          <h1 className="text-xl font-semibold text-[#161616] mt-0.5">{title}</h1>
-          {description && <p className="text-xs text-[#525252] mt-1 max-w-3xl">{description}</p>}
+          <p className="text-xs text-carbon-ink-muted">PDM · 제품 데이터 관리</p>
+          <h1 className="text-xl font-semibold text-carbon-ink mt-0.5">{title}</h1>
+          {description && <p lang={descriptionLang} className="text-xs text-carbon-ink-muted mt-1 max-w-3xl">{description}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="pdm-scope-select" className="text-xs text-[#525252]">
+          <label htmlFor="pdm-scope-select" className="text-xs text-carbon-ink-muted">
             PDM 범위
           </label>
           <select
@@ -78,7 +80,7 @@ export const PdmScopeHeader: React.FC<{
             value={scope?.id ?? ''}
             disabled={scopes.length === 0}
             onChange={(e) => scopeState.selectScope(e.target.value)}
-            className="h-8 bg-[#f4f4f4] border border-[#8d8d8d] px-2 text-xs text-[#161616] max-w-[260px]"
+            className="h-8 bg-carbon-surface-1 border border-carbon-hairline-control px-2 text-xs text-carbon-ink max-w-[260px]"
           >
             {scopes.length === 0 && <option value="">접근 가능한 범위 없음</option>}
             {scopes.map((item) => (
@@ -125,7 +127,7 @@ export const PdmScopeHeader: React.FC<{
       </div>
 
       {scope && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[#525252]" data-testid="pdm-scope-summary">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-carbon-ink-muted" data-testid="pdm-scope-summary">
           <span className="font-mono-num">{scope.code}</span>
           <span aria-hidden="true">·</span>
           <span>{scope.name}</span>
@@ -201,12 +203,12 @@ const CreateScopeModal: React.FC<{
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <ErrorBanner error={toDisplayError(create.error)} />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]">
+          <p role="alert" className="text-xs text-carbon-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-scope-code-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-scope-code-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             범위 코드
           </label>
           <input
@@ -220,7 +222,7 @@ const CreateScopeModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="pdm-scope-name-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-scope-name-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             범위 이름
           </label>
           <input
@@ -233,7 +235,7 @@ const CreateScopeModal: React.FC<{
             autoComplete="off"
           />
         </div>
-        <p className="text-xs text-[#525252]">범위를 만든 사용자가 소유 MANAGER가 되며 이후 멤버를 초대할 수 있습니다.</p>
+        <p className="text-xs text-carbon-ink-muted">범위를 만든 사용자가 소유 MANAGER가 되며 이후 멤버를 초대할 수 있습니다.</p>
         <div className="flex justify-end gap-2">
           <Button variant="tertiary" size="md" onClick={onClose}>
             취소
@@ -478,7 +480,7 @@ const ScopeMembersModal: React.FC<{
       maxWidthClass="max-w-3xl"
       testId="pdm-scope-manage-modal"
     >
-      <div className="flex border-b border-[#e0e0e0]" role="tablist" aria-label="범위 관리 구분">
+      <div className="flex border-b border-carbon-hairline" role="tablist" aria-label="범위 관리 구분">
         {(
           [
             { key: 'members', label: '멤버' },
@@ -494,8 +496,8 @@ const ScopeMembersModal: React.FC<{
             onClick={() => setTab(item.key)}
             className={`px-4 py-2 text-xs border-b-2 ${
               tab === item.key
-                ? 'border-b-[#0f62fe] text-[#161616] font-semibold'
-                : 'border-b-transparent text-[#525252] hover:text-[#161616]'
+                ? 'border-b-carbon-accent text-carbon-ink font-semibold'
+                : 'border-b-transparent text-carbon-ink-muted hover:text-carbon-ink'
             }`}
           >
             {item.label}
@@ -525,7 +527,7 @@ const ScopeMembersModal: React.FC<{
           />
           {scopeStatus === 'error' && <ErrorBanner error={toDisplayError(scopeError)} />}
           {formError && (
-            <p role="alert" className="text-xs text-[#da1e28]">
+            <p role="alert" className="text-xs text-carbon-error">
               {formError}
             </p>
           )}
@@ -534,18 +536,18 @@ const ScopeMembersModal: React.FC<{
           ) : members.length === 0 ? (
             <EmptyState title="등록된 멤버가 없습니다." />
           ) : (
-            <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-member-list">
+            <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-member-list">
               {members.map((member) => {
                 const isOwner = member.userId === scope.ownerId;
                 const saving = putMember.pending || deleteMember.pending;
                 return (
                   <li key={member.userId} className="p-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <p className="text-sm font-medium text-[#161616]">
+                      <p className="text-sm font-medium text-carbon-ink">
                         {member.displayName}
-                        {member.userId === currentUser?.id && <span className="text-xs text-[#525252]"> (나)</span>}
+                        {member.userId === currentUser?.id && <span className="text-xs text-carbon-ink-muted"> (나)</span>}
                       </p>
-                      <p className="text-xs text-[#525252] font-mono-num">{memberLoginLabel(member.userId)}</p>
+                      <p className="text-xs text-carbon-ink-muted font-mono-num">{memberLoginLabel(member.userId)}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {isOwner && <StatusBadge tone="info" label="소유자" />}
@@ -561,7 +563,7 @@ const ScopeMembersModal: React.FC<{
                             disabled={isOwner || saving || membersQuery.status !== 'ready'}
                             title={isOwner ? '범위 소유자는 MANAGER로 고정됩니다.' : undefined}
                             onChange={(e) => void saveMember(member.userId, e.target.value as PdmRole, e.target.id)}
-                            className="h-8 bg-[#f4f4f4] border border-[#8d8d8d] px-2 text-xs"
+                            className="h-8 bg-carbon-surface-1 border border-carbon-hairline-control px-2 text-xs"
                           >
                             {ROLE_OPTIONS.map((role) => (
                               <option key={role} value={role}>
@@ -607,10 +609,10 @@ const ScopeMembersModal: React.FC<{
           )}
 
           {manager ? (
-            <div className="border border-[#e0e0e0] p-3 space-y-2">
+            <div className="border border-carbon-hairline p-3 space-y-2">
               <div className="flex flex-wrap items-end gap-2">
                 <div>
-                  <label htmlFor="pdm-owner-change-rule" className="block text-xs font-semibold text-[#161616] mb-1">
+                  <label htmlFor="pdm-owner-change-rule" className="block text-xs font-semibold text-carbon-ink mb-1">
                     소유자 변경 권한
                   </label>
                   <select
@@ -620,7 +622,7 @@ const ScopeMembersModal: React.FC<{
                     value={selectedRule}
                     disabled={scopeStatus !== 'ready' || putRule.pending}
                     onChange={(e) => setRuleDraft(e.target.value as PdmOwnerChangeRule)}
-                    className="h-8 bg-[#f4f4f4] border border-[#8d8d8d] px-2 text-xs"
+                    className="h-8 bg-carbon-surface-1 border border-carbon-hairline-control px-2 text-xs"
                   >
                     {RULE_OPTIONS.map((option) => (
                       <option key={option} value={option}>
@@ -653,23 +655,23 @@ const ScopeMembersModal: React.FC<{
                   </Button>
                 )}
               </div>
-              <p id="pdm-owner-change-rule-help" className="text-[11px] text-[#525252]">
+              <p id="pdm-owner-change-rule-help" className="text-[11px] text-carbon-ink-muted">
                 관리자만으로 바꾸면 편집자는 자기가 소유한 품목·BOM·문서·ECO·ECR도 넘길 수 없습니다.
               </p>
             </div>
           ) : (
-            <div className="text-xs text-[#525252]" data-testid="pdm-owner-change-rule-readonly">
+            <div className="text-xs text-carbon-ink-muted" data-testid="pdm-owner-change-rule-readonly">
               <p>소유자 변경 권한: {PDM_OWNER_CHANGE_RULE_LABELS[rule]}</p>
               <p>규칙은 MANAGER만 바꿀 수 있습니다.</p>
             </div>
           )}
 
           {manager ? (
-            <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-2">
-              <p className="text-xs font-semibold text-[#161616]">멤버 추가·역할 변경</p>
+            <div className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-2">
+              <p className="text-xs font-semibold text-carbon-ink">멤버 추가·역할 변경</p>
               <div className="flex flex-wrap items-end gap-2">
                 <div className="min-w-[180px] flex-1">
-                  <label htmlFor="pdm-add-member-user" className="block text-xs text-[#525252] mb-1">
+                  <label htmlFor="pdm-add-member-user" className="block text-xs text-carbon-ink-muted mb-1">
                     사용자
                   </label>
                   <select
@@ -677,7 +679,7 @@ const ScopeMembersModal: React.FC<{
                     data-testid="pdm-add-member-user"
                     value={selectedUserId}
                     onChange={(e) => setNewUserId(e.target.value)}
-                    className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+                    className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
                   >
                     <option value="">사용자 선택</option>
                     {candidates.map((user) => (
@@ -688,7 +690,7 @@ const ScopeMembersModal: React.FC<{
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="pdm-add-member-role" className="block text-xs text-[#525252] mb-1">
+                  <label htmlFor="pdm-add-member-role" className="block text-xs text-carbon-ink-muted mb-1">
                     역할
                   </label>
                   <select
@@ -696,7 +698,7 @@ const ScopeMembersModal: React.FC<{
                     data-testid="pdm-add-member-role"
                     value={newRole}
                     onChange={(e) => setNewRole(e.target.value as PdmRole)}
-                    className="h-8 bg-white border border-[#8d8d8d] px-2 text-xs"
+                    className="h-8 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
                   >
                     {ROLE_OPTIONS.map((role) => (
                       <option key={role} value={role}>
@@ -716,12 +718,12 @@ const ScopeMembersModal: React.FC<{
                   {putMember.pending ? '저장 중...' : '추가'}
                 </Button>
               </div>
-              <p className="text-[11px] text-[#525252]">
+              <p className="text-[11px] text-carbon-ink-muted">
                 남은 초안·체크아웃·대기 결재가 있는 멤버는 해제하거나 편집 권한 없는 역할로 바꿀 수 없습니다(409).
               </p>
             </div>
           ) : (
-            <p className="text-xs text-[#525252]">멤버 변경은 MANAGER만 할 수 있습니다.</p>
+            <p className="text-xs text-carbon-ink-muted">멤버 변경은 MANAGER만 할 수 있습니다.</p>
           )}
         </div>
       ) : (
@@ -732,10 +734,10 @@ const ScopeMembersModal: React.FC<{
           ) : (auditQuery.data?.items.length ?? 0) === 0 ? (
             <EmptyState title="감사 기록이 없습니다." />
           ) : (
-            <TableScroll label="범위 감사 기록 표" className="border border-[#e0e0e0]" data-testid="pdm-audit-list">
+            <TableScroll label="범위 감사 기록 표" className="border border-carbon-hairline" data-testid="pdm-audit-list">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+                  <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-carbon-ink-muted">
                     <th className="py-2 px-3 font-semibold">동작</th>
                     <th className="py-2 px-3 font-semibold">행위자</th>
                     <th className="py-2 px-3 font-semibold">대상</th>
@@ -745,7 +747,7 @@ const ScopeMembersModal: React.FC<{
                 </thead>
                 <tbody>
                   {auditQuery.data?.items.map((record) => (
-                    <tr key={record.id} className="border-b border-[#e0e0e0] align-top">
+                    <tr key={record.id} className="border-b border-carbon-hairline align-top">
                       <td className="py-2 px-3 font-mono-num">{record.action}</td>
                       <td className="py-2 px-3">{userDisplayName(record.actorId)}</td>
                       <td className="py-2 px-3 font-mono-num">

@@ -22,8 +22,8 @@ export const LanguageToggle: React.FC<{ tone?: 'light' | 'dark' }> = ({ tone = '
 
   const containerClass =
     tone === 'dark'
-      ? 'inline-flex items-center border border-[#525252] bg-[#262626] shrink-0'
-      : 'inline-flex items-center border border-[#8d8d8d] bg-[#f4f4f4] shrink-0';
+      ? 'inline-flex items-center border border-carbon-inverse-line bg-carbon-inverse-surface shrink-0'
+      : 'inline-flex items-center border border-carbon-hairline-control bg-carbon-surface-1 shrink-0';
 
   return (
     <div
@@ -36,14 +36,14 @@ export const LanguageToggle: React.FC<{ tone?: 'light' | 'dark' }> = ({ tone = '
         const active = locale === opt.code;
         const activeClass =
           tone === 'dark'
-            ? 'bg-[#0f62fe] text-white font-semibold'
-            : 'bg-[#161616] text-white font-semibold';
+            ? 'bg-carbon-primary text-carbon-on-fill font-semibold'
+            : 'bg-carbon-secondary text-carbon-on-fill font-semibold';
         const inactiveClass =
           tone === 'dark'
-            ? 'bg-transparent text-[#c6c6c6] hover:bg-[#393939] hover:text-white'
-            : 'bg-transparent text-[#525252] hover:bg-[#e0e0e0] hover:text-[#161616]';
+            ? 'bg-transparent text-carbon-inverse-muted hover:bg-carbon-inverse-hover hover:text-carbon-on-fill'
+            : 'bg-transparent text-carbon-ink-muted hover:bg-carbon-surface-2 hover:text-carbon-ink';
         const dividerClass =
-          index > 0 ? (tone === 'dark' ? 'border-l border-[#525252]' : 'border-l border-[#c6c6c6]') : '';
+          index > 0 ? (tone === 'dark' ? 'border-l border-carbon-inverse-line' : 'border-l border-carbon-hairline-medium') : '';
 
         return (
           <button

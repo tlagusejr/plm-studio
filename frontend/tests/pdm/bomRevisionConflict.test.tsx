@@ -8,7 +8,7 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makePart,
   makeRevision,
   makeScope,
@@ -99,7 +99,7 @@ function setupServer({ usage, current, next }: RevisionCase) {
       await state.detailGate;
       return state.detailFails ? apiErrorResponse(503, 'UNAVAILABLE', '상세 재조회 실패') : item(view());
     }
-    if (req.pathname === `${BASE}/boms/bom-1/tree`) return item(makeBomTree({ bomRevisionId: state.revisions[0].revisionId }));
+    if (req.pathname === `${BASE}/boms/bom-1/tree`) return item(bomTreeOf(view()));
     if (req.pathname === `${BASE}/boms/ebom-1`) return item(makeBomDetail({ id: 'ebom-1' }));
     if (req.pathname === `${BASE}/parts/part-root`) return item(makePart({ id: 'part-root' }));
     if (req.pathname === `${BASE}/boms`) {

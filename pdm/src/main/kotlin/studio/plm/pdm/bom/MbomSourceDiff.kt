@@ -13,12 +13,10 @@ import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
 import studio.plm.core.revision.LifecycleState
 import studio.plm.core.revision.RevisionService
-import studio.plm.core.revision.RevisionView
 import studio.plm.core.user.Actor
 import studio.plm.pdm.api.MbomSourceDiff
 import studio.plm.pdm.api.MbomSourceDiffEntry
 import studio.plm.pdm.api.MbomSourceDiffStatus
-import studio.plm.pdm.api.MbomSourceView
 import studio.plm.pdm.api.PdmAccess
 import studio.plm.pdm.api.PdmItemResponse
 import studio.plm.pdm.api.PdmRefs
@@ -35,9 +33,10 @@ class MbomSourceDiffService(
     private val boms: PdmBomViewRepository,
     private val bomRevisions: PdmBomRevisionRepository,
     private val lines: PdmBomLineRepository,
-    private val sources: PdmMbomSourceRepository,
+    private val issuedSources: IssuedMbomSources,
     private val maps: PdmMbomLineMapRepository,
     private val revisions: RevisionService,
+    private val properties: PdmBomProperties,
 ) {
     /**
      * @param mbomRevisionId 생략하면 MBOM의 최신 개정이다.
@@ -55,18 +54,13 @@ class MbomSourceDiffService(
         val mbom = EntityIds.findCanonical(bomId) { boms.findByIdAndScopeId(it, scopeId) }
             ?: throw PlmException.notFound("BOM을 찾을 수 없습니다.")
         val row = requireMbomRow(mbom.id, mbomRevisionId)
-        // EBOM 개정에는 원본 행이 없으므로 없는 원본과 같다.
-        val pinned = sources.findById(row.id).orElse(null) ?: throw sourceNotFound()
-        val sourceRow = bomRevisions.findById(pinned.ebomRevisionId).orElse(null) ?: throw sourceNotFound()
-        val ebom = boms.findByIdAndScopeId(sourceRow.bomId, scopeId) ?: throw sourceNotFound()
-
-        val source = view(sourceRow, revisions.find(sourceRow.id) ?: throw sourceNotFound())
-        val latest = revisions.findLatestReleased(ModuleCodes.PDM, PdmRefs.BOM, listOf(ebom.id))[ebom.id] ?: throw sourceNotFound()
-        val target = if (targetRevisionId == null) {
-            view(bomRevisions.findByIdAndBomId(latest.id, ebom.id) ?: throw sourceNotFound(), latest)
-        } else {
-            requireTarget(scopeId, ebom.id, targetRevisionId)
-        }
+        val source = issuedSources.sourceView(scopeId, row.id) ?: throw sourceNotFound()
+        val ebomId = source.ebomBomId
+        val latest = revisions.findLatestReleased(ModuleCodes.PDM, PdmRefs.BOM, listOf(ebomId))[ebomId] ?: throw sourceNotFound()
+        val selected = targetRevisionId ?: latest.id
+        if (!EntityIds.isCanonical(selected)) throw sourceNotFound()
+        val target = issuedSources.releasedDesign(scopeId, ebomId, selected)
+            ?: if (targetRevisionId == null) throw sourceNotFound() else rejectTarget(scopeId, ebomId, selected)
 
         val entries = if (target.ebomRevisionId == source.ebomRevisionId) {
             if (latest.id != source.ebomRevisionId) {
@@ -81,7 +75,17 @@ class MbomSourceDiffService(
             entries.isEmpty() -> MbomSourceDiffStatus.NO_CHANGE
             else -> MbomSourceDiffStatus.CHANGES
         }
-        return PdmItemResponse(scope.version, MbomSourceDiff(mbom.id, row.id, source, target, status, entries.orEmpty()))
+        // A root revision change is independent of the direct row diff.
+        val sourceRow = bomRevisions.findByIdAndBomId(source.ebomRevisionId, ebomId) ?: throw sourceNotFound()
+        val targetRow = bomRevisions.findByIdAndBomId(target.ebomRevisionId, ebomId) ?: throw sourceNotFound()
+        return PdmItemResponse(
+            scope.version,
+            MbomSourceDiff(
+                mbom.id, row.id, source, target, status, entries.orEmpty(),
+                sourceRow.rootPartRevisionId, targetRow.rootPartRevisionId,
+                properties.draftSourceCorrectionEnabled,
+            ),
+        )
     }
 
     private fun entries(mbomRevisionId: String, sourceRevisionId: String, targetRevisionId: String): List<MbomSourceDiffEntry> {
@@ -108,18 +112,16 @@ class MbomSourceDiffService(
     }
 
     /** 없거나 다른 범위의 개정은 404, 이 범위에서 보이지만 비교할 수 없는 개정은 400이다. */
-    private fun requireTarget(scopeId: String, ebomId: String, revisionId: String): MbomSourceView {
-        val row = EntityIds.findCanonical(revisionId) { bomRevisions.findAllInScopeByIds(scopeId, setOf(it)).singleOrNull() }
+    private fun rejectTarget(scopeId: String, ebomId: String, revisionId: String): Nothing {
+        val row = bomRevisions.findAllInScopeByIds(scopeId, setOf(revisionId)).singleOrNull()
             ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
         if (row.bomId != ebomId) throw invalidTarget(ViolationCode.COMPONENT_MISMATCH, "원본과 같은 EBOM의 개정만 비교할 수 있습니다.")
         val core = revisions.find(row.id) ?: throw PlmException.notFound("BOM 개정을 찾을 수 없습니다.")
         if (core.lifecycleState != LifecycleState.RELEASED) {
             throw invalidTarget(ViolationCode.COMPONENT_NOT_RELEASED, "발행된 EBOM 개정만 비교할 수 있습니다.")
         }
-        return view(row, core)
+        throw sourceNotFound()
     }
-
-    private fun view(row: PdmBomRevision, core: RevisionView) = MbomSourceView(row.bomId, row.id, core.revisionLabel, core.iteration)
 
     private fun sourceNotFound() = PlmException.notFound("MBOM의 원본 EBOM 개정을 찾을 수 없습니다.")
 

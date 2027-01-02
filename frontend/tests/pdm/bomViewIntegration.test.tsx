@@ -78,6 +78,7 @@ function buildMock() {
   });
   let tree: BomTree = makeBomTree({
     bomRevisionId: revBom.revisionId,
+    rootPartRevisionId: detail.rootPartRevisionId,
     nodes: [makeTreeNode({ path: ['k1'], depth: 1, line: initialLine, totalQuantity: '1' })],
   });
   let scopeVersion = 5;
@@ -140,6 +141,7 @@ function buildMock() {
       detail = { ...detail, lines: sorted };
       tree = makeBomTree({
         bomRevisionId: detail.revision.revisionId,
+        rootPartRevisionId: detail.rootPartRevisionId,
         nodes: sorted.map((line) => makeTreeNode({ path: [line.lineKey], depth: 1, line, totalQuantity: line.quantity })),
       });
       return jsonResponse({ scopeId: 'scope-1', scopeVersion, result: detail });

@@ -61,6 +61,18 @@ interface PdmDocumentRepository : JpaRepository<PdmDocument, String> {
     )
     fun volumeReferences(after: String, limit: Limit): List<VolumeReference>
 
+    /** 지정한 문서의 모든 이력 파일. 쓰기 하나가 다루는 문서만 받는다. */
+    @Query(
+        """
+        select new studio.plm.pdm.vault.VolumeReference(f.id, f.storageKey, f.sizeBytes)
+        from CoreFileMeta f, CoreRevision r
+        where r.id = f.revisionId and r.ownerModule = 'PDM' and r.ownerType = 'DOCUMENT'
+          and r.ownerId in :documentIds
+        order by f.id
+        """,
+    )
+    fun volumeReferencesOf(documentIds: Collection<String>): List<VolumeReference>
+
     fun existsByScopeIdAndNumber(scopeId: String, number: String): Boolean
     fun findAllByScopeIdOrderByNumberAsc(scopeId: String): List<PdmDocument>
     fun findAllByScopeIdAndOwnerId(scopeId: String, ownerId: String): List<PdmDocument>

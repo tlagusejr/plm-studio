@@ -86,7 +86,7 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
         aria-controls={panelId}
         aria-label={`${gateLabel} ${toggleLabel}`}
         onClick={toggle}
-        className="text-[#0f62fe] hover:underline font-medium"
+        className="text-carbon-accent hover:underline font-medium"
       >
         {toggleLabel}
       </button>
@@ -94,7 +94,7 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
         {loading && <p role="status">기준선을 불러오는 중입니다...</p>}
         {error !== null && (
           <div role="alert" className="space-y-1.5">
-            <p className="text-[#da1e28]">기준선을 불러오지 못했습니다. {error instanceof ApiError ? error.message : String(error)}</p>
+            <p className="text-carbon-error">기준선을 불러오지 못했습니다. {error instanceof ApiError ? error.message : String(error)}</p>
             <Button variant="tertiary" size="sm" onClick={() => void reload()}>
               다시 시도
             </Button>
@@ -102,7 +102,7 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
         )}
         {baseline && (
           <>
-            <p className="text-[#525252]">
+            <p className="text-carbon-ink-muted">
               {formatUtcDateTime(baseline.createdAt)} · {userDisplayName(baseline.createdBy)}
             </p>
             <ul className="space-y-1.5" aria-label={`${gateLabel} 기준선 항목`}>
@@ -113,19 +113,19 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
                 return (
                   <li
                     key={`${item.ref.module}/${item.ref.entityType}/${item.ref.entityId}`}
-                    className="border border-[#e0e0e0] bg-white p-2"
+                    className="border border-carbon-hairline bg-carbon-canvas p-2"
                   >
-                    <p className="text-[11px] text-[#525252]">{typeLabel(item)}</p>
-                    <p className="text-[#161616] break-all">
+                    <p className="text-[11px] text-carbon-ink-muted">{typeLabel(item)}</p>
+                    <p className="text-carbon-ink break-all">
                       {target ? (
-                        <Link to={pdmTargetUrl(target)} className="text-[#0f62fe] hover:underline">
+                        <Link to={pdmTargetUrl(target)} className="text-carbon-accent hover:underline">
                           {target.number} {item.name}
                         </Link>
                       ) : (
                         (item.name ?? item.ref.entityId)
                       )}
                     </p>
-                    <p className="font-mono-num text-[11px] text-[#525252] break-all">
+                    <p className="font-mono-num text-[11px] text-carbon-ink-muted break-all">
                       고정 개정 {item.revisionLabel ?? item.ref.revisionId}
                     </p>
                   </li>
@@ -133,7 +133,7 @@ export const GateBaselinePanel: React.FC<GateBaselinePanelProps> = ({
               })}
             </ul>
             {'hasRestrictedItems' in baseline && baseline.hasRestrictedItems && (
-              <p className="text-[#525252]">{RESTRICTED_ITEMS_TEXT}</p>
+              <p className="text-carbon-ink-muted">{RESTRICTED_ITEMS_TEXT}</p>
             )}
           </>
         )}

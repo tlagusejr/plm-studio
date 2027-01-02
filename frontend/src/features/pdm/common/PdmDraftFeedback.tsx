@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Button, ErrorBanner, Modal } from '../../../components/CarbonUI';
 import type { ScopedQuery } from '../../../hooks';
+import { authMessageLang } from '../../../i18n/I18nContext';
 import { PdmDraftConflictNotice } from './PdmDraftConflictNotice';
 import type { PdmDraftSave } from './usePdmDraftSave';
 
@@ -8,9 +9,14 @@ import type { PdmDraftSave } from './usePdmDraftSave';
 export function PdmDraftAlerts<Value>({
   editor,
   detailQuery,
+  lang,
+  dismissLabel,
 }: {
   editor: PdmDraftSave<Value>;
   detailQuery: ScopedQuery<unknown>;
+  /** 오류 알림을 번역한 화면의 언어. 서버 문구는 한글이 있으면 한국어로 표시한다. */
+  lang?: string;
+  dismissLabel?: string;
 }) {
   const { conflict, formError } = editor;
   if (conflict) {
@@ -25,7 +31,12 @@ export function PdmDraftAlerts<Value>({
       />
     );
   }
-  return <ErrorBanner error={formError} onDismiss={editor.clearErrors} />;
+  if (!lang || !formError) return <ErrorBanner error={formError} onDismiss={editor.clearErrors} />;
+  return (
+    <div lang={lang}>
+      <ErrorBanner error={formError} onDismiss={editor.clearErrors} dismissLabel={dismissLabel} messageLang={authMessageLang} />
+    </div>
+  );
 }
 
 /** 저장하지 않은 초안을 버릴지 묻는 창. */
@@ -66,7 +77,7 @@ export function PdmDiscardDraftModal<Value>({
   const close = () => editor.setDiscardOpen(false);
   return (
     <Modal open={editor.discardOpen} title="변경 내용을 버릴까요?" onClose={close} testId={`${testIdPrefix}-discard-modal`}>
-      <p className="text-sm text-[#161616]">{children}</p>
+      <p className="text-sm text-carbon-ink">{children}</p>
       <div className="flex justify-end gap-2">
         <Button variant="tertiary" size="md" onClick={close}>
           취소

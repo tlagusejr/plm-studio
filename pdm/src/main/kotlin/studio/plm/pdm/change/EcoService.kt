@@ -141,7 +141,9 @@ class EcoService(
     fun getEcn(scopeId: String, ecnId: String, actor: Actor): PdmItemResponse<EcnView> {
         val scope = access.requireRead(scopeId, actor)
         val ecn = EntityIds.findCanonical(ecnId) { ecns.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound("ECN을 찾을 수 없습니다.")
-        return PdmItemResponse(scope.version, views.ecnViews(scopeId, listOf(ecn), itemsOf(ecn.ecoId)).single())
+        val view = views.ecnViews(scopeId, listOf(ecn), itemsOf(ecn.ecoId)).singleOrNull()
+            ?: throw PlmException.notFound("ECN을 찾을 수 없습니다.")
+        return PdmItemResponse(scope.version, view)
     }
 
     internal fun itemsOf(ecoId: String): List<PdmEcoItem> = items.findAllByEcoIdOrderBySortNoAscIdAsc(ecoId)

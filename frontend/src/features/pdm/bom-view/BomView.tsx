@@ -194,7 +194,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
           className="bom-view__state-panel"
           data-testid="bom-loading-state"
         >
-          <Loader2 className="w-5 h-5 animate-spin text-[#0f62fe]" aria-hidden="true" />
+          <Loader2 className="w-5 h-5 animate-spin text-carbon-accent" aria-hidden="true" />
           <p className="bom-view__banner-title">BOM 데이터를 불러오는 중입니다...</p>
           <p className="bom-view__banner-meta">트리 구조와 최신 개정 정보를 조회하고 있습니다.</p>
         </div>
@@ -211,7 +211,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
           data-testid="bom-error-state"
         >
           <div className="bom-view__banner-body">
-            <AlertOctagon className="w-5 h-5 shrink-0 text-[#da1e28]" aria-hidden="true" />
+            <AlertOctagon className="w-5 h-5 shrink-0 text-carbon-error" aria-hidden="true" />
             <div className="bom-view__banner-content">
               <p className="bom-view__banner-title bom-view__banner-title--error">
                 BOM을 불러오지 못했습니다.
@@ -404,7 +404,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
             data-testid="bom-readonly-banner"
           >
             <div className="bom-view__banner-body">
-              <Lock className="w-4 h-4 shrink-0 text-[#161616]" aria-hidden="true" />
+              <Lock className="w-4 h-4 shrink-0 text-carbon-ink" aria-hidden="true" />
               <div className="bom-view__banner-content">
                 <p className="bom-view__banner-title">읽기 전용 · {readonlyMeta.shortLabel}</p>
                 <p className="bom-view__banner-text">{readonlyMeta.message}</p>
@@ -420,7 +420,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
             data-testid="bom-refreshing-banner"
           >
             <div className="bom-view__banner-body">
-              <Loader2 className="w-4 h-4 shrink-0 animate-spin text-[#0f62fe]" aria-hidden="true" />
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin text-carbon-accent" aria-hidden="true" />
               <div className="bom-view__banner-content">
                 <p className="bom-view__banner-title">최신 BOM 데이터를 다시 불러오는 중입니다.</p>
                 <p className="bom-view__banner-meta">현재 표시된 행과 편집 초안은 그대로 유지됩니다.</p>
@@ -436,7 +436,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
             data-testid="bom-refresh-error-banner"
           >
             <div className="bom-view__banner-body">
-              <AlertOctagon className="w-4 h-4 shrink-0 text-[#da1e28]" aria-hidden="true" />
+              <AlertOctagon className="w-4 h-4 shrink-0 text-carbon-error" aria-hidden="true" />
               <div className="bom-view__banner-content">
                 <p className="bom-view__banner-title bom-view__banner-title--error">
                   재조회 실패 (현재 화면과 초안은 유지됩니다)
@@ -470,7 +470,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
             data-testid="bom-saving-banner"
           >
             <div className="bom-view__banner-body">
-              <Loader2 className="w-4 h-4 shrink-0 animate-spin text-[#0f62fe]" aria-hidden="true" />
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin text-carbon-accent" aria-hidden="true" />
               <div className="bom-view__banner-content">
                 <p className="bom-view__banner-title">변경 사항을 저장하는 중입니다...</p>
                 <p className="bom-view__banner-meta">입력을 유지한 상태로 중복 저장을 방지합니다.</p>
@@ -486,7 +486,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
             data-testid="bom-conflict-banner"
           >
             <div className="bom-view__banner-body">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-[#da1e28]" aria-hidden="true" />
+              <AlertTriangle className="w-4 h-4 shrink-0 text-carbon-error" aria-hidden="true" />
               <div className="bom-view__banner-content">
                 <p className="bom-view__banner-title bom-view__banner-title--error">
                   {conflict.kind === 'unconfirmed' ? '서버의 저장 결과를 확인하지 못했습니다' : conflict.kind === 'save-rejected'
@@ -553,7 +553,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
             data-testid="bom-save-error-banner"
           >
             <div className="bom-view__banner-body">
-              <AlertOctagon className="w-4 h-4 shrink-0 text-[#da1e28]" aria-hidden="true" />
+              <AlertOctagon className="w-4 h-4 shrink-0 text-carbon-error" aria-hidden="true" />
               <div className="bom-view__banner-content">
                 <p className="bom-view__banner-title bom-view__banner-title--error">
                   저장 실패 (초안은 그대로 유지됩니다)
@@ -576,7 +576,7 @@ const BomViewContent: React.FC<BomViewProps> = ({
             data-testid="bom-field-errors-summary"
           >
             <div className="bom-view__banner-body">
-              <AlertOctagon className="w-4 h-4 shrink-0 text-[#da1e28]" aria-hidden="true" />
+              <AlertOctagon className="w-4 h-4 shrink-0 text-carbon-error" aria-hidden="true" />
               <div className="bom-view__banner-content">
                 <p className="bom-view__banner-title bom-view__banner-title--error">
                   입력 검증 오류 {fieldErrorEntries.length}건을 확인하세요

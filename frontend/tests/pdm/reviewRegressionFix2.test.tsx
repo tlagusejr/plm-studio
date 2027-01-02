@@ -14,7 +14,7 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
@@ -507,7 +507,7 @@ describe('F-04 BOM 비교의 고정 개정 표시', () => {
       if (req.pathname === `${BASE}/parts/part-root`) return jsonResponse({ scopeVersion: 5, item: root });
       if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: 5, items: [detail] });
       if (req.pathname === `${BASE}/boms/bom-1/revisions`) return jsonResponse({ scopeVersion: 5, items: [revA2, revA1] });
-      if (req.pathname === `${BASE}/boms/bom-1/tree`) return jsonResponse({ scopeVersion: 5, item: makeBomTree({ nodes: [] }) });
+      if (req.pathname === `${BASE}/boms/bom-1/tree`) return jsonResponse({ scopeVersion: 5, item: bomTreeOf(detail) });
       if (req.pathname === `${BASE}/boms/bom-1/diff`) {
         return jsonResponse({
           scopeVersion: 5,

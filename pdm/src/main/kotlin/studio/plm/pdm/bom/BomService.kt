@@ -125,7 +125,7 @@ class BomService(
     fun list(scopeId: String, partId: String?, actor: Actor, usage: BomUsageFilter = BomUsageFilter.EBOM): PdmItemsResponse<BomSummary> {
         val scope = access.requireRead(scopeId, actor)
         if (partId != null) requirePart(scopeId, partId, "품목을 찾을 수 없습니다.")
-        val views = boms.findAllByScopeId(scopeId)
+        val views = boms.findAllInListOrder(scopeId)
             .filter { (partId == null || it.rootPartId == partId) && usage.accepts(it.usage) }
         return PdmItemsResponse(scope.version, summaries(views))
     }
@@ -254,7 +254,7 @@ class BomService(
     /**
      * 라인을 키까지 복사해 새 반복이나 개정을 만든다.
      *
-     * @param copyMbom MBOM의 원본과 대응을 이전 개정 ID에서 새 개정 ID로 복사한다. 없으면 대응을 잃지 않도록 MBOM을 거절한다
+     * @param prepareMbom Validate the locked source before any writes and return the copier for the new revision.
      */
     @Transactional
     fun createRevision(
@@ -263,7 +263,7 @@ class BomService(
         actor: Actor,
         expected: Long,
         input: BomRevisionCreate,
-        copyMbom: ((String, String) -> Unit)? = null,
+        prepareMbom: ((String) -> (String) -> Unit)? = null,
     ): PdmWriteResponse<BomDetail> {
         lateinit var bom: PdmBomView
         access.lockForWrite(scopeId, actor, expected) { locked ->
@@ -271,12 +271,31 @@ class BomService(
             requirePartRevisionInScope(scopeId, input.rootPartRevisionId, "루트 품목 개정을 찾을 수 없습니다.")
             locked.requireDraftOwner(bom.ownerId, actor)
         }
-        if (copyMbom == null) requireUsage(bom, BomUsage.EBOM)
+        if (prepareMbom == null) requireUsage(bom, BomUsage.EBOM)
+        return createLockedRevision(scopeId, bom, actor, input, prepareMbom)
+    }
+
+    /** Caller holds the scope lock. Only an explicit source switch supplies a plan. */
+    internal fun createLockedRevision(
+        scopeId: String,
+        bom: PdmBomView,
+        actor: Actor,
+        input: BomRevisionCreate,
+        prepareMbom: ((String) -> (String) -> Unit)?,
+        switch: SourceSwitchPlan? = null,
+        acknowledgeLostLinks: Boolean = false,
+    ): PdmWriteResponse<BomDetail> {
+        val bomId = bom.id
         val owner = PdmRefs.ref(PdmRefs.BOM, bomId)
         val latest = lockLatest(bom)
+        if (switch != null && latest.id != switch.baseId) throw PlmException.staleVersion()
         latest.requireChangeAllowed(input.change)
+        if (switch != null && switch.lost > 0 && !acknowledgeLostLinks) {
+            throw PlmException.invalidInput(ViolationCode.REQUIRED, "acknowledgeLostLinks", "새 개정에서 제외할 대응을 확인하세요.")
+        }
         requireRootRevision(scopeId, bom.rootPartId, input.rootPartRevisionId)
         val previous = requireRow(bomId, latest.id)
+        val copyMbom = if (bom.usage == BomUsage.MBOM) prepareMbom?.invoke(previous.id) else null
         val oldLines = lines.findAllByBomRevisionIdOrderBySortNoAscLineKeyAsc(previous.id)
         val created = revisions.create(
             CreateRevisionCommand(owner, PdmRefs.scope(scopeId), input.note, null, actor, input.change),
@@ -284,14 +303,19 @@ class BomService(
         val row = bomRevisions.saveAndFlush(PdmBomRevision(created.id, bomId, bom.rootPartId, input.rootPartRevisionId))
         oldLines.forEach { lines.save(it.copyTo(row.id, it.lineKey)) }
         lines.flush()
-        if (bom.usage == BomUsage.MBOM) copyMbom?.invoke(previous.id, row.id)
+        copyMbom?.invoke(row.id)
         audit.record(
             actor.userId,
             PdmRefs.scope(scopeId),
             owner,
-            "BOM_REVISION_CREATED",
-            beforeState = latest.displayLabel,
-            afterState = created.displayLabel,
+            when {
+                switch == null -> "BOM_REVISION_CREATED"
+                input.change == RevisionChange.NEW_ITERATION -> "MBOM_DRAFT_SOURCE_CORRECTED"
+                else -> "MBOM_SOURCE_REVISION_CREATED"
+            },
+            beforeState = switch?.let { "mbom=${latest.id}, source=${it.sourceId}" } ?: latest.displayLabel,
+            afterState = switch?.let { "mbom=${created.id}, source=${it.targetId}, kept=${it.kept.size}, lost=${it.lost}" }
+                ?: created.displayLabel,
         )
         return PdmWriteResponse(scopeId, access.finishWrite(scopeId), detail(scopeId, bom, row, created, created.id))
     }
@@ -469,7 +493,7 @@ class BomService(
         return row.id
     }
 
-    private fun requirePart(scopeId: String, partId: String, notFoundMessage: String): PdmPart =
+    internal fun requirePart(scopeId: String, partId: String, notFoundMessage: String): PdmPart =
         EntityIds.findCanonical(partId) { parts.findByIdAndScopeId(it, scopeId) } ?: throw PlmException.notFound(notFoundMessage)
 
     private fun requireBom(scopeId: String, bomId: String): PdmBomView =
@@ -756,7 +780,8 @@ class BomService(
         )
     }
 
-    private fun summaries(views: List<PdmBomView>): List<BomSummary> {
+    /** [views]의 순서를 그대로 따른다. */
+    internal fun summaries(views: List<PdmBomView>): List<BomSummary> {
         if (views.isEmpty()) return emptyList()
         val latest = revisions.findLatest(ModuleCodes.PDM, PdmRefs.BOM, views.map { it.id })
         val revisionRows = bomRevisions.findAllById(latest.values.map { it.id }).associateBy { it.id }
@@ -778,7 +803,7 @@ class BomService(
                 revision = PdmRevisionView.of(core),
                 source = null,
             )
-        }.sortedWith(compareBy({ it.rootPartNumber }, { it.id }))
+        }
     }
 
     /** 정렬 번호·라인 키 순의 표시용 라인. */

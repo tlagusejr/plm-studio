@@ -22,19 +22,26 @@ import { useSession } from '../../../context/SessionContext';
 import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import type { BomViewProps } from '../contract/bomView';
+import { PdmListError } from '../common/PdmListError';
+import { PdmListPager } from '../common/PdmListPager';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmRevisionBadge } from '../common/PdmRevisionBadge';
 import { PdmScopeHeader, useReloadListBehindScope } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { partUrl } from '../common/pdmLinks';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
+import { usePdmPagedList } from '../common/usePdmPagedList';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { BomRevisionRefresh, useBomRevisionRefresh, type BomRefreshTarget } from './useBomRevisionRefresh';
 import { BomContainer, type EbomImportState } from './BomContainer';
 import { BomRevisionOptions } from './BomRevisionOptions';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { PdmBulkImportModal, useSentImports } from './PdmBulkImportModal';
+import { useListedBomOwner } from './useListedBomOwner';
+import { useVanishedFocus } from '../../pms/wbs/useWbsVisit';
 
 const BOM_SELECTION_KEYS = ['bom', 'bomRev'] as const;
+const FILTER_DELAY_MS = 300;
 
 export interface PdmBomBrowserProps {
   View: React.ComponentType<BomViewProps>;
@@ -46,6 +53,7 @@ export interface PdmBomBrowserProps {
  */
 export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   const scopeState = usePdmScope();
+  const locale = useCurrentLocale();
   const { currentLogin, sessionEpoch } = useSession();
   const [params, setParams] = useSearchParams();
   const requested = params.get('scope');
@@ -94,6 +102,14 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
   useOnImportSettled(null, () => void scopeState.reloadScopes());
   useResetSelectionOnUserSwitch(BOM_SELECTION_KEYS);
 
+  // 읽기가 거절돼 작업 영역과 함께 초점이 사라지면 이 자리가 받는다. 이어서 남은 범위가 열려도 떠날 때까지 그대로 둔다.
+  const closed = blocked || hideWorkspace;
+  const workspaceRef = React.useRef<HTMLDivElement>(null);
+  const [holdsFocus, setHoldsFocus] = useState(false);
+  const focusWatch = useVanishedFocus(() => {
+    if (closed) workspaceRef.current?.focus();
+  });
+
   return (
     <div className="space-y-6" data-testid="pdm-bom-page">
       <PdmScopeHeader
@@ -107,21 +123,36 @@ export const PdmBomBrowser: React.FC<PdmBomBrowserProps> = ({ View }) => {
         title="BOM (자재 명세서)"
         description="다단계 EBOM 구조와 개정을 편집하고 발행된 EBOM으로 MBOM을 만들며, 경로별 전개·역조회·개정 diff를 제공합니다. 하위 BOM은 고정된 루트 개정과 자품목 개정이 일치해야 합니다."
       />
-      {hideWorkspace ? null : blocked ? (
-        <p role="alert" data-testid="bom-error-state">BOM을 읽을 권한이 없습니다. 범위를 새로고침하세요.</p>
-      ) : scopeState.scope ? (
-        <BomRevisionRefresh.Provider value={refresh}>
-          <BomWorkspace
-            key={scopeState.scope.id}
-            scope={scopeState.scope}
-            onReadDenied={() => setDenied({ key: scopeKey })}
-            View={View}
-            onOpenPart={(partId, revisionId) => navigate(partUrl(scopeState.scope!.id, partId, revisionId))}
-          />
-        </BomRevisionRefresh.Provider>
-      ) : (
-        <PdmNoScope scopeState={scopeState} />
-      )}
+      <div
+        ref={workspaceRef}
+        tabIndex={closed || holdsFocus ? -1 : undefined}
+        className="focus-visible:outline-2 focus-visible:outline-carbon-focus"
+        onFocus={(e) => {
+          focusWatch.onFocus(e);
+          if (e.target === e.currentTarget) setHoldsFocus(true);
+        }}
+        onBlur={(e) => {
+          focusWatch.onBlur(e);
+          if (e.target === e.currentTarget) setHoldsFocus(false);
+        }}
+      >
+        {hideWorkspace ? null : blocked ? (
+          <p role="alert" data-testid="bom-error-state">{translate(locale, 'pdmBom.readDenied')}</p>
+        ) : scopeState.scope ? (
+          <BomRevisionRefresh.Provider value={refresh}>
+            <BomWorkspace
+              key={scopeState.scope.id}
+              scope={scopeState.scope}
+              onScopeBehind={() => void reloadScopes()}
+              onReadDenied={() => setDenied({ key: scopeKey })}
+              View={View}
+              onOpenPart={(partId, revisionId) => navigate(partUrl(scopeState.scope!.id, partId, revisionId))}
+            />
+          </BomRevisionRefresh.Provider>
+        ) : (
+          <PdmNoScope scopeState={scopeState} />
+        )}
+      </div>
     </div>
   );
 };
@@ -140,10 +171,11 @@ function useOnImportSettled(scopeId: string | null, onSettled: () => void) {
 
 const BomWorkspace: React.FC<{
   scope: PdmScope;
+  onScopeBehind: () => void;
   onReadDenied: () => void;
   View: React.ComponentType<BomViewProps>;
   onOpenPart: (partId: string, partRevisionId: string) => void;
-}> = ({ scope, View, onOpenPart, onReadDenied }) => {
+}> = ({ scope, View, onOpenPart, onReadDenied, onScopeBehind }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
@@ -154,17 +186,28 @@ const BomWorkspace: React.FC<{
   const [importOpen, setImportOpen] = useState(false);
   const [editor, setEditor] = useState<EbomImportState | null>(null);
   const [filterText, setFilterText] = useState('');
-  const [usageFilter, setUsageFilter] = useState<BomUsageFilter>('EBOM');
+  // 직접 고른 용도가 없으면 링크로 연 BOM의 실제 용도를 따른다. 주소와 고정 개정은 바꾸지 않는다.
+  const [chosenUsage, setChosenUsage] = useState<BomUsageFilter | null>(null);
+  const [linkedUsage, setLinkedUsage] = useState<BomUsage | null>(null);
+  const usageFilter: BomUsageFilter = chosenUsage ?? linkedUsage ?? 'EBOM';
+  const [q, setQ] = useState('');
+
+  // 모든 쪽에서 찾도록 서버에 묻는다. 입력이 멈춘 뒤 한 번만 보낸다.
+  useEffect(() => {
+    const next = filterText.trim();
+    const timer = window.setTimeout(() => setQ(next), next ? FILTER_DELAY_MS : 0);
+    return () => window.clearTimeout(timer);
+  }, [filterText]);
 
   useEffect(() => {
     setCreateOpen(false);
     setImportOpen(false);
   }, [sessionEpoch]);
 
-  const listQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
+  const { query: listQuery, paging } = usePdmPagedList<BomSummary>({
     scopeId: scope.id,
-    targetId: `boms:list:${usageFilter}`,
-    load: (ctx) => pdmApi.listBoms(scope.id, null, ctx, usageFilter),
+    listId: `boms:list:${usageFilter}:${q}`,
+    load: (page, ctx) => pdmApi.listBomsPage(scope.id, usageFilter, q, page, ctx),
   });
   React.useLayoutEffect(() => {
     const error = listQuery.error;
@@ -174,17 +217,14 @@ const BomWorkspace: React.FC<{
   useOnImportSettled(scope.id, () => void listQuery.reload());
   useBomRevisionRefresh(scope.id, bomParam ? null : listQuery.reload);
   const boms = listQuery.data?.items ?? [];
-  const selected = boms.find(bom => bom.id === bomParam);
-  const visibleBoms = filterText.trim()
-    ? boms.filter((bom) => {
-        const q = filterText.trim().toLowerCase();
-        return (
-          bom.rootPartNumber.toLowerCase().includes(q) ||
-          bom.rootPartName.toLowerCase().includes(q) ||
-          bom.id.toLowerCase().includes(q)
-        );
-      })
-    : boms;
+  const listedOwner = useListedBomOwner({
+    scopeId: scope.id,
+    bomId: bomParam,
+    usage: usageFilter,
+    filtered: q !== '',
+    list: listQuery.data,
+    onReadDenied,
+  });
 
   const selectBom = (bomId: string) => {
     const next = new URLSearchParams(searchParams);
@@ -205,10 +245,10 @@ const BomWorkspace: React.FC<{
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="BOM 목록">
-        <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] space-y-2">
+      <section tabIndex={-1} className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0 focus-visible:outline-2 focus-visible:outline-carbon-focus" aria-label="BOM 목록">
+        <div className="p-3 border-b border-carbon-hairline bg-carbon-surface-1 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-[#161616] mr-auto">BOM 목록</h2>
+            <h2 className="text-sm font-semibold text-carbon-ink mr-auto">BOM 목록</h2>
             {permissions.canEdit && (
               <Button variant="tertiary" size="sm" data-testid="pdm-open-import-btn" onClick={() => setImportOpen(true)}>
                 <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
@@ -232,7 +272,7 @@ const BomWorkspace: React.FC<{
             </Button>
           </div>
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#525252] absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <Search className="w-3.5 h-3.5 text-carbon-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <label htmlFor="pdm-bom-filter" className="sr-only">
               BOM 품번·이름 필터
             </label>
@@ -241,20 +281,20 @@ const BomWorkspace: React.FC<{
               data-testid="pdm-bom-filter-input"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
-              className="w-full bg-white border border-[#e0e0e0] pl-8 pr-2 py-1.5 text-xs"
+              className="w-full bg-carbon-canvas border border-carbon-hairline pl-8 pr-2 py-1.5 text-xs"
               placeholder="목록 필터 (품번·이름)"
             />
           </div>
           <div className="flex items-center gap-2">
-            <label htmlFor="pdm-bom-usage-filter" className="text-xs text-[#525252]">
+            <label htmlFor="pdm-bom-usage-filter" className="text-xs text-carbon-ink-muted">
               용도
             </label>
             <select
               id="pdm-bom-usage-filter"
               data-testid="pdm-bom-usage-filter"
               value={usageFilter}
-              onChange={(e) => setUsageFilter(e.target.value as BomUsageFilter)}
-              className="h-8 flex-1 bg-white border border-[#8d8d8d] px-2 text-xs"
+              onChange={(e) => setChosenUsage(e.target.value as BomUsageFilter)}
+              className="h-8 flex-1 bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
             >
               <option value="EBOM">EBOM</option>
               <option value="MBOM">MBOM</option>
@@ -262,26 +302,26 @@ const BomWorkspace: React.FC<{
             </select>
           </div>
           {!permissions.canEdit && (
-            <p className="text-[11px] text-[#525252]" data-testid="pdm-bom-readonly-note">
+            <p className="text-[11px] text-carbon-ink-muted" data-testid="pdm-bom-readonly-note">
               현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. BOM 생성·편집은 EDITOR·MANAGER가 소유자일 때만 할 수 있습니다.
             </p>
           )}
         </div>
 
-        <ErrorBanner error={toDisplayError(listQuery.error)} onReload={() => void listQuery.reload()} />
+        <PdmListError query={listQuery} />
 
         {listQuery.status === 'loading' ? (
           <div className="p-3">
             <LoadingState label="BOM 목록을 불러오는 중입니다..." />
           </div>
-        ) : visibleBoms.length === 0 ? (
+        ) : listQuery.data === null ? null : boms.length === 0 ? (
           <div className="p-3">
             <EmptyState
               title={
-                filterText.trim() ? '필터 결과가 없습니다.' : usageFilter === 'MBOM' ? '등록된 MBOM이 없습니다.' : '등록된 BOM이 없습니다.'
+                q ? '필터 결과가 없습니다.' : usageFilter === 'MBOM' ? '등록된 MBOM이 없습니다.' : '등록된 BOM이 없습니다.'
               }
               description={
-                filterText.trim()
+                q
                   ? '다른 품번·이름으로 찾아보세요.'
                   : usageFilter === 'MBOM'
                     ? '새 BOM에서 용도를 MBOM으로 고르고 발행된 EBOM을 원본으로 선택하세요.'
@@ -290,8 +330,8 @@ const BomWorkspace: React.FC<{
             />
           </div>
         ) : (
-          <ul className="divide-y divide-[#e0e0e0]" data-testid="pdm-bom-list">
-            {visibleBoms.map((bom) => {
+          <ul className="divide-y divide-carbon-hairline" data-testid="pdm-bom-list">
+            {boms.map((bom) => {
               const selected = bom.id === bomParam;
               return (
                 <li key={bom.id}>
@@ -301,38 +341,39 @@ const BomWorkspace: React.FC<{
                     aria-current={selected ? 'true' : undefined}
                     onClick={() => selectBom(bom.id)}
                     className={`w-full text-left p-3 space-y-1 transition-colors ${
-                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                      selected ? 'bg-carbon-selected border-l-4 border-l-carbon-accent' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">
+                      <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">
                         {bom.rootPartNumber}
                       </span>
                       <PdmRevisionBadge revision={bom.revision} />
                     </div>
-                    <p className="text-xs text-[#161616]">
+                    <p className="text-xs text-carbon-ink">
                       {bom.rootPartName} · {bom.usage}
                     </p>
                     {bom.usage === 'MBOM' && (
-                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#525252]">
+                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-carbon-ink-muted">
                         <StatusBadge tone="info" label="MBOM" />
                         {bom.source && `원본 EBOM ${formatPdmRevisionLabel(bom.source.revisionLabel, bom.source.iteration)}`}
                       </p>
                     )}
-                    <p className="text-[11px] text-[#525252]">소유자 {userDisplayName(bom.ownerId)}</p>
+                    <p className="text-[11px] text-carbon-ink-muted">소유자 {userDisplayName(bom.ownerId)}</p>
                   </button>
                 </li>
               );
             })}
           </ul>
         )}
+        <PdmListPager paging={paging} selectedHidden={bomParam !== null && !boms.some((bom) => bom.id === bomParam)} />
       </section>
 
-      <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="BOM 상세">
+      <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="BOM 상세">
         {bomParam ? (
           <BomContainer
             key={`${scope.id}:${bomParam}`}
-            listedOwner={selected && listQuery.data ? { id: selected.ownerId, version: listQuery.data.scopeVersion } : undefined}
+            listedOwner={listedOwner}
             scoped={scope}
             onImportState={setEditor}
             bomId={bomParam}
@@ -340,7 +381,9 @@ const BomWorkspace: React.FC<{
             View={View}
             onSelectRevision={(nextRevision) => selectRevision(bomParam, nextRevision)}
             onListChanged={() => void listQuery.reload()}
+            onScopeBehind={onScopeBehind}
             onReadDenied={onReadDenied}
+            onUsageResolved={setLinkedUsage}
             onOpenPart={onOpenPart}
           />
         ) : (
@@ -360,7 +403,7 @@ const BomWorkspace: React.FC<{
           setCreateOpen(false);
           if (!hasUnsaved()) selectBom(detail.id);
           // 만든 BOM이 목록에 보이게 한다. 용도가 바뀌면 그 목록을 새로 조회한다.
-          if (usageFilter !== 'ALL' && usageFilter !== detail.usage) setUsageFilter(detail.usage);
+          if (usageFilter !== 'ALL' && usageFilter !== detail.usage) setChosenUsage(detail.usage);
           else void listQuery.reload();
         }}
       />
@@ -382,6 +425,7 @@ const CreateBomModal: React.FC<{
   listQuery: ReturnType<typeof useScopedQuery<PdmItemsResponse<BomSummary>>>;
   onCreated: (detail: BomDetail) => void;
 }> = ({ open, onClose, scope, listQuery, onCreated }) => {
+  const locale = useCurrentLocale();
   const baseVersion = listQuery.data?.scopeVersion ?? null;
   const [rootPartId, setRootPartId] = useState('');
   const [usage, setUsage] = useState<BomUsage>('EBOM');
@@ -495,12 +539,12 @@ const CreateBomModal: React.FC<{
           onReload={reloadLatest}
         />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-bom-error">
+          <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-bom-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-bom-create-usage" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-bom-create-usage" className="block text-xs font-semibold text-carbon-ink mb-1">
             용도
           </label>
           <select
@@ -521,7 +565,7 @@ const CreateBomModal: React.FC<{
         {usage === 'MBOM' ? (
           <>
             <div>
-              <label htmlFor="pdm-mbom-create-source" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="pdm-mbom-create-source" className="block text-xs font-semibold text-carbon-ink mb-1">
                 원본 EBOM
               </label>
               <select
@@ -551,7 +595,7 @@ const CreateBomModal: React.FC<{
               </select>
             </div>
             <div>
-              <label htmlFor="pdm-mbom-create-revision" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="pdm-mbom-create-revision" className="block text-xs font-semibold text-carbon-ink mb-1">
                 발행된 원본 개정
               </label>
               <select
@@ -573,14 +617,14 @@ const CreateBomModal: React.FC<{
                 )}
                 <BomRevisionOptions revisions={releasedRevisions} />
               </select>
-              <p className="text-[11px] text-[#525252] mt-1">
-                원본의 직접 행을 복사해 1:1로 연결합니다. 만든 뒤에는 원본 개정을 바꿀 수 없습니다.
+              <p className="text-[11px] text-carbon-ink-muted mt-1">
+                {translate(locale, 'pdmBom.create.sourcePin')}
               </p>
             </div>
           </>
         ) : (
           <div>
-            <label htmlFor="pdm-bom-create-part" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-bom-create-part" className="block text-xs font-semibold text-carbon-ink mb-1">
               루트 품목
             </label>
             <select
@@ -606,7 +650,7 @@ const CreateBomModal: React.FC<{
               ))}
             </select>
             {selectedPart && (
-              <p className="text-[11px] text-[#525252] mt-1">
+              <p className="text-[11px] text-carbon-ink-muted mt-1">
                 루트 개정{' '}
                 <span className="font-mono-num">
                   {formatPdmRevisionLabel(selectedPart.revision.revisionLabel, selectedPart.revision.iteration)}

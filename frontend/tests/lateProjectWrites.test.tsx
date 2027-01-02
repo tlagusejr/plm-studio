@@ -74,7 +74,10 @@ describe('CDX-R2-03: late writes from project A must not disturb project B', () 
       tab: 'wbs',
       method: 'DELETE',
       path: /\/tasks\/pa-t1$/,
-      write: async () => user.click(screen.getByTestId('wbs-delete-pa-t1')),
+      write: async () => {
+        await user.click(screen.getByTestId('wbs-delete-pa-t1'));
+        await user.click(screen.getByTestId('confirm-delete-task-btn'));
+      },
     },
     {
       tab: 'deliverables',

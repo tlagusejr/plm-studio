@@ -151,6 +151,18 @@ export function makeBomTree(overrides: Partial<BomTree> = {}): BomTree {
   };
 }
 
+/** 상세와 같은 시점의 직속 행만 가진 트리. 화면은 상세와 어긋난 트리를 합치지 않는다. */
+export function bomTreeOf(detail: BomDetail, overrides: Partial<BomTree> = {}): BomTree {
+  return makeBomTree({
+    bomId: detail.id,
+    bomRevisionId: detail.revision.revisionId,
+    rootPartId: detail.rootPartId,
+    rootPartRevisionId: detail.rootPartRevisionId,
+    nodes: detail.lines.map((line) => makeTreeNode({ path: [line.lineKey], line })),
+    ...overrides,
+  });
+}
+
 /** D의 실제 BomView 대신 컨테이너 계약을 검증하는 테스트 전용 표시 컴포넌트. */
 export const TestBomView: React.FC<BomViewProps> = (props) => {
   const { load, root, rows, selectedKey, permission, draft } = props;

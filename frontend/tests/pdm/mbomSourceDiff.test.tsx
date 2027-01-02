@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { PublicSettingsProvider } from '../../src/context/PublicSettingsContext';
 import type { MbomSourceDiff } from '../../src/api/types';
 import { PdmBomBrowser } from '../../src/features/pdm/bom/PdmBomBrowser';
@@ -10,7 +10,7 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
@@ -19,6 +19,11 @@ import {
   TestBomView,
   type MockRequest,
 } from './testUtils';
+
+it('requires both reviewed root revision identifiers', () => {
+  expectTypeOf<MbomSourceDiff['sourceRootPartRevisionId']>().toEqualTypeOf<string>();
+  expectTypeOf<MbomSourceDiff['targetRootPartRevisionId']>().toEqualTypeOf<string>();
+});
 
 const BASE = '/api/v1/pdm/scopes/scope-1';
 const DIFF = `${BASE}/boms/mbom-1/source-diff`;
@@ -30,6 +35,8 @@ const result = (overrides: Partial<MbomSourceDiff>): MbomSourceDiff => ({
   mbomRevisionId: 'm-a1',
   source: view('e-a1', 'A.1'),
   target: view('e-c1', 'C.1'),
+  sourceRootPartRevisionId: 'root-A',
+  targetRootPartRevisionId: 'root-C',
   status: 'CHANGES',
   entries: [],
   ...overrides,
@@ -147,7 +154,7 @@ describe('MBOM 원본 비교 패널', () => {
     ['EBOM', false],
   ] as const)('BOM 상세는 %s일 때만 패널을 %s로 끼운다', async (usage, shown) => {
     const root = makeRevision({ revisionId: 'rev-root-a1' });
-    const detail = makeBomDetail({ id: 'mbom-1', usage, revision: makeRevision({ revisionId: 'm-a1' }), lines: mbomLines });
+    const detail = makeBomDetail({ id: 'mbom-1', usage, source: shown ? view('e-a1', 'A.1') : null, revision: makeRevision({ revisionId: 'm-a1' }), lines: mbomLines });
     const requests = install(
       () => jsonResponse({ scopeVersion: 9, item: result({ status: 'NO_NEW_REVISION', target: view('e-a1', 'A.1') }) }),
       (req) => {
@@ -155,7 +162,7 @@ describe('MBOM 원본 비교 패널', () => {
         if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope()] });
         if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: 9, items: [] });
         if (req.pathname === bom) return jsonResponse({ scopeVersion: 9, item: detail });
-        if (req.pathname === `${bom}/tree`) return jsonResponse({ scopeVersion: 9, item: makeBomTree({ bomId: 'mbom-1' }) });
+        if (req.pathname === `${bom}/tree`) return jsonResponse({ scopeVersion: 9, item: bomTreeOf(detail) });
         if (req.pathname === `${bom}/revisions`) return jsonResponse({ scopeVersion: 9, items: [detail.revision] });
         if (req.pathname === `${BASE}/parts/part-root`) {
           return jsonResponse({ scopeVersion: 9, item: makePart({ id: 'part-root', number: 'P-ROOT', revision: root }) });
@@ -333,7 +340,7 @@ describe('MBOM 원본 비교 패널', () => {
 
   it('BOM 상세에서 다시 조회를 누르면 scopeVersion이 같아도 원본 비교를 다시 불러온다', async () => {
     const root = makeRevision({ revisionId: 'rev-root-a1' });
-    const detail = makeBomDetail({ id: 'mbom-1', usage: 'MBOM', revision: makeRevision({ revisionId: 'm-a1' }), lines: mbomLines });
+    const detail = makeBomDetail({ id: 'mbom-1', usage: 'MBOM', source: view('e-a1', 'A.1'), revision: makeRevision({ revisionId: 'm-a1' }), lines: mbomLines });
     let diffSeq = 0;
 
     const requests = install(
@@ -360,7 +367,7 @@ describe('MBOM 원본 비교 패널', () => {
         if (req.pathname === '/api/v1/pdm/scopes') return jsonResponse({ items: [makeScope({ scopeVersion: 9 })] });
         if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: 9, items: [] });
         if (req.pathname === bom) return jsonResponse({ scopeVersion: 9, item: detail });
-        if (req.pathname === `${bom}/tree`) return jsonResponse({ scopeVersion: 9, item: makeBomTree({ bomId: 'mbom-1' }) });
+        if (req.pathname === `${bom}/tree`) return jsonResponse({ scopeVersion: 9, item: bomTreeOf(detail) });
         if (req.pathname === `${bom}/revisions`) return jsonResponse({ scopeVersion: 9, items: [detail.revision] });
         if (req.pathname === `${BASE}/parts/part-root`) {
           return jsonResponse({ scopeVersion: 9, item: makePart({ id: 'part-root', number: 'P-ROOT', revision: root }) });

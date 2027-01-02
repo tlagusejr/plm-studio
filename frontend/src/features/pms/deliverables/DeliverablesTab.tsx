@@ -333,9 +333,9 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
   return (
     <div className="space-y-5" data-testid="deliverables-tab">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#f4f4f4] border border-[#e0e0e0] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-carbon-surface-1 border border-carbon-hairline px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="deliverable-gate-filter" className="text-xs font-semibold text-[#161616]">
+          <label htmlFor="deliverable-gate-filter" className="text-xs font-semibold text-carbon-ink">
             단계 필터
           </label>
           <select
@@ -343,7 +343,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             data-testid="deliverable-gate-filter"
             value={gateFilter}
             onChange={(e) => setGateFilter(e.target.value)}
-            className="bg-white border border-[#e0e0e0] px-2.5 py-1.5 text-xs text-[#161616]"
+            className="bg-carbon-canvas border border-carbon-hairline px-2.5 py-1.5 text-xs text-carbon-ink"
           >
             <option value="ALL">전체 게이트</option>
             {gates.map((g) => (
@@ -395,10 +395,10 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
           {/* Deliverables List */}
-          <TableScroll label="산출물 표" className="xl:col-span-7 border border-[#e0e0e0] bg-white">
+          <TableScroll label="산출물 표" className="xl:col-span-7 border border-carbon-hairline bg-carbon-canvas">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+                <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-carbon-ink-muted">
                   <th className="py-2.5 px-3 font-semibold">단계</th>
                   <th className="py-2.5 px-3 font-semibold">산출물명</th>
                   <th className="py-2.5 px-3 font-semibold">소유자</th>
@@ -424,8 +424,8 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                       onClick={() => {
                         setSelectedDeliverableId(d.id);
                       }}
-                      className={`border-b border-[#e0e0e0] cursor-pointer ${
-                        selected || highlighted ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'
+                      className={`border-b border-carbon-hairline cursor-pointer ${
+                        selected || highlighted ? 'bg-carbon-selected' : 'hover:bg-carbon-hover'
                       }`}
                     >
                       <td className="py-3 px-3 whitespace-nowrap font-mono-num">
@@ -433,19 +433,19 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                       </td>
                       <td className="cell-name py-3 px-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-semibold text-[#161616] text-sm">{d.title}</span>
+                          <span className="font-semibold text-carbon-ink text-sm">{d.title}</span>
                           {d.required && (
-                            <span className="text-[11px] border border-[#161616] bg-[#f4f4f4] px-1 text-[#161616]">
+                            <span className="text-[11px] border border-carbon-hairline-strong bg-carbon-surface-1 px-1 text-carbon-ink">
                               필수
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap text-[#525252]">{userDisplayName(d.ownerId)}</td>
+                      <td className="py-3 px-3 whitespace-nowrap text-carbon-ink-muted">{userDisplayName(d.ownerId)}</td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         {rev ? (
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono-num font-semibold text-[#161616]">v{rev.revNo}</span>
+                            <span className="font-mono-num font-semibold text-carbon-ink">v{rev.revNo}</span>
                             <StatusBadge tone={revTone(rev.status)} label={REVISION_STATUS_LABELS[rev.status]} />
                           </div>
                         ) : (
@@ -510,23 +510,23 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
           {/* Revision History Detail Pane (Metadata Only — NO file download button) */}
           <section
-            className="xl:col-span-5 border border-[#e0e0e0] bg-white flex flex-col"
+            className="xl:col-span-5 border border-carbon-hairline bg-carbon-canvas flex flex-col"
             aria-label="산출물 개정 이력"
             data-testid="revision-history-panel"
           >
-            <div className="px-4 py-3 bg-[#f4f4f4] border-b border-[#e0e0e0] flex flex-wrap items-center justify-between gap-2">
+            <div className="px-4 py-3 bg-carbon-surface-1 border-b border-carbon-hairline flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <History className="w-4 h-4 text-[#161616] shrink-0" aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-[#161616]">
+                <History className="w-4 h-4 text-carbon-ink shrink-0" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-carbon-ink">
                   {selectedDeliverable ? `${selectedDeliverable.title} — 개정 이력` : '개정 이력'}
                 </h3>
               </div>
-              <span className="text-[11px] text-[#525252] shrink-0">메타데이터 전용 (실파일 미저장)</span>
+              <span className="text-[11px] text-carbon-ink-muted shrink-0">메타데이터 전용 (실파일 미저장)</span>
             </div>
 
             <div className="p-4 flex-1">
               {!selectedDeliverable ? (
-                <p className="text-xs text-[#525252]">산출물을 선택하면 개정 이력을 확인할 수 있습니다.</p>
+                <p className="text-xs text-carbon-ink-muted">산출물을 선택하면 개정 이력을 확인할 수 있습니다.</p>
               ) : revisionsQuery.loading ? (
                 <LoadingState label="개정 이력을 불러오는 중입니다..." />
               ) : revisions.length === 0 ? (
@@ -540,32 +540,32 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                     <article
                       key={r.id}
                       data-testid={`revision-item-v${r.revNo}`}
-                      className="border border-[#e0e0e0] bg-[#f4f4f4] p-3.5 space-y-2 text-xs"
+                      className="border border-carbon-hairline bg-carbon-surface-1 p-3.5 space-y-2 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono-num text-sm font-semibold text-[#161616]">v{r.revNo}</span>
+                          <span className="font-mono-num text-sm font-semibold text-carbon-ink">v{r.revNo}</span>
                           <StatusBadge tone={revTone(r.status)} label={REVISION_STATUS_LABELS[r.status]} />
                         </div>
-                        <span className="font-mono-num text-[#525252]">{formatUtcDateTime(r.createdAt)}</span>
+                        <span className="font-mono-num text-carbon-ink-muted">{formatUtcDateTime(r.createdAt)}</span>
                       </div>
 
-                      {r.note && <p className="text-[#161616]">{r.note}</p>}
+                      {r.note && <p className="text-carbon-ink">{r.note}</p>}
 
-                      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 bg-white border border-[#e0e0e0] p-2.5">
+                      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 bg-carbon-canvas border border-carbon-hairline p-2.5">
                         <div>
-                          <dt className="text-[11px] text-[#525252]">파일 표시명</dt>
-                          <dd className="font-mono-num text-[#161616] break-all">{r.fileName}</dd>
+                          <dt className="text-[11px] text-carbon-ink-muted">파일 표시명</dt>
+                          <dd className="font-mono-num text-carbon-ink break-all">{r.fileName}</dd>
                         </div>
                         <div>
-                          <dt className="text-[11px] text-[#525252]">크기 / 작성자</dt>
-                          <dd className="font-mono-num text-[#161616]">
+                          <dt className="text-[11px] text-carbon-ink-muted">크기 / 작성자</dt>
+                          <dd className="font-mono-num text-carbon-ink">
                             {formatBytes(r.sizeBytes)} · {userDisplayName(r.createdBy)}
                           </dd>
                         </div>
                         <div className="col-span-2">
-                          <dt className="text-[11px] text-[#525252]">SHA-256</dt>
-                          <dd className="font-mono-num text-[11px] text-[#525252] break-all">{r.sha256}</dd>
+                          <dt className="text-[11px] text-carbon-ink-muted">SHA-256</dt>
+                          <dd className="font-mono-num text-[11px] text-carbon-ink-muted break-all">{r.sha256}</dd>
                         </div>
                       </dl>
                     </article>
@@ -599,7 +599,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
           {!editingSlot && (
             <div>
-              <label htmlFor="slot-gate-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="slot-gate-select" className="block text-xs font-semibold text-carbon-ink mb-1">
                 대상 게이트 *
               </label>
               <select
@@ -620,7 +620,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           )}
 
           <div>
-            <label htmlFor="slot-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="slot-title-input" className="block text-xs font-semibold text-carbon-ink mb-1">
               산출물명 *
             </label>
             <input
@@ -636,7 +636,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           </div>
 
           <div>
-            <label htmlFor="slot-owner-select" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="slot-owner-select" className="block text-xs font-semibold text-carbon-ink mb-1">
               소유자 (PM 또는 MEMBER) *
             </label>
             <select
@@ -655,7 +655,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             </select>
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs text-[#161616] cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-carbon-ink cursor-pointer">
             <input
               type="checkbox"
               checked={slotRequired}
@@ -665,7 +665,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             게이트 통과 필수 산출물
           </label>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={() => setSlotModalOpen(false)}>
               취소
             </Button>
@@ -688,7 +688,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
           <div>
-            <label htmlFor="rev-note-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="rev-note-input" className="block text-xs font-semibold text-carbon-ink mb-1">
               개정 사유 / 변경 메모
             </label>
             <textarea
@@ -704,7 +704,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="rev-filename-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="rev-filename-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 파일 표시명 * (경로 구분자 제외)
               </label>
               <input
@@ -718,7 +718,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
               />
             </div>
             <div>
-              <label htmlFor="rev-size-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="rev-size-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 파일 크기 (bytes) *
               </label>
               <input
@@ -735,7 +735,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           </div>
 
           <div>
-            <label htmlFor="rev-sha256-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="rev-sha256-input" className="block text-xs font-semibold text-carbon-ink mb-1">
               SHA-256 해시 * (소문자 16진수 64자리)
             </label>
             <input
@@ -750,7 +750,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={() => setRevModalDeliverable(null)}>
               취소
             </Button>
@@ -774,11 +774,11 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
           <ErrorBanner error={rechooseApprovers} />
 
           {eligibleApprovers.length === 0 ? (
-            <p className="text-xs text-[#525252] bg-[#f4f4f4] p-3 border border-[#e0e0e0]">
+            <p className="text-xs text-carbon-ink-muted bg-carbon-surface-1 p-3 border border-carbon-hairline">
               선택 가능한 활성 APPROVER 멤버가 없습니다.
             </p>
           ) : (
-            <div className="border border-[#e0e0e0] divide-y divide-[#e0e0e0]">
+            <div className="border border-carbon-hairline divide-y divide-carbon-hairline">
               {eligibleApprovers.map((m) => {
                 const idx = approverIds.indexOf(m.userId);
                 const checked = idx >= 0;
@@ -786,7 +786,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
                   <label
                     key={m.userId}
                     className={`flex items-center justify-between px-3 py-2.5 cursor-pointer text-sm ${
-                      checked ? 'bg-[#edf5ff]' : 'bg-white hover:bg-[#f4f4f4]'
+                      checked ? 'bg-carbon-selected' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
@@ -805,7 +805,7 @@ export const DeliverablesTab: React.FC<DeliverablesTabProps> = ({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={() => setSubmitTarget(null)}>
               취소
             </Button>

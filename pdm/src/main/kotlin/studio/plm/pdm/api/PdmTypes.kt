@@ -47,8 +47,12 @@ enum class BomUsageFilter {
     fun accepts(usage: BomUsage) = this == ALL || name == usage.name
 }
 
-/** 반려·회수되면 DRAFT로 돌아가 다시 편집·상신할 수 있다. 이력은 결재와 감사 기록에 남는다. */
-enum class EcoStatus { DRAFT, IN_REVIEW, RELEASED }
+/**
+ * 반려·회수되면 DRAFT로 돌아가 다시 편집·상신할 수 있다. 이력은 결재와 감사 기록에 남는다.
+ *
+ * CANCELLED는 쓰지 않은 초안을 닫은 끝 상태다. 선택 마이그레이션과 범위 정책을 켠 곳에서만 생긴다.
+ */
+enum class EcoStatus { DRAFT, IN_REVIEW, RELEASED, CANCELLED }
 
 /** ECR은 변경 요청이며 릴리스하지 않는다. 반려·회수되면 DRAFT로 돌아가고 draftRevision이 1 오른다. */
 enum class EcrStatus { DRAFT, IN_REVIEW, APPROVED }
@@ -80,8 +84,11 @@ object PdmRefs {
 object PdmNumbers {
     private val PATTERN = Regex("^[A-Z0-9][A-Z0-9._-]{0,63}$")
 
+    /** 형식을 검사하지 않고 비교용 표기만 맞춘다. 앞뒤 공백을 떼고 로캘과 무관하게 대문자로 바꾸며 앞자리 0은 그대로 둔다. */
+    fun canonical(raw: String): String = raw.trim().uppercase(Locale.ROOT)
+
     fun normalize(raw: String, field: String): String {
-        val value = raw.trim().uppercase(Locale.ROOT)
+        val value = canonical(raw)
         if (!PATTERN.matches(value)) {
             throw PlmException.invalidInput(ViolationCode.INVALID_FORMAT, field, "영문 대문자·숫자·._- 1~64자이며 영문이나 숫자로 시작해야 합니다.")
         }

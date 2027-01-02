@@ -90,15 +90,14 @@ for (const login of ['engineer', 'pm']) {
     await expect(notice.getByRole('alert')).toBeInViewport({ ratio: 0.99 });
     await expect(input).toHaveValue('39.75');
     expect(patches).toEqual([expected(a, 60.3), expected(b, 39.75)]);
-    await notice.getByRole('button', { name: '닫기' }).press('Enter');
-    await expect(notice).toHaveCount(0);
-    await expect(input).toBeFocused();
 
-    // 재조회로 탭 버전은 바뀌었지만 B의 초안은 편집 시작 버전으로만 재시도한다.
+    // 재조회로 탭 버전은 바뀌었지만 비교하기 전에는 같은 편집 시작 버전으로 다시 보내지 않는다.
+    await expect(save).toBeDisabled();
     await input.press('Enter');
-    await expect(notice).toBeFocused();
+    await notice.getByTestId('task-compare-btn').press('Enter');
+    await expect(notice.getByTestId('task-conflict-review')).toBeVisible();
     await expect(input).toHaveValue('39.75');
-    expect(patches).toEqual([expected(a, 60.3), expected(b, 39.75), expected(b, 39.75)]);
+    expect(patches).toEqual([expected(a, 60.3), expected(b, 39.75)]);
     await page.keyboard.press('Escape');
     await page.getByTestId('wbs-edit-' + b.id).press('Enter');
     await expect(modal.getByRole('alert')).toHaveCount(0);

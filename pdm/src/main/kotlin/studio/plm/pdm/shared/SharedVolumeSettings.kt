@@ -15,6 +15,8 @@ class SharedVolumeSettings(
     val mysql: Boolean,
     /** 운영자가 명시한 파일시스템 내부 경로. 생략하면 장치 루트만 허용한다. */
     val bindRoot: String? = null,
+    /** 쓰기 전에 모든 문서가 아니라 그 쓰기가 다루는 문서의 파일만 확인한다. 기본은 전체 확인이다. */
+    val relevantWrites: Boolean = false,
 ) {
     companion object {
         const val PREFIX = "plm.pdm.volume"
@@ -44,12 +46,15 @@ class SharedVolumeSettings(
             val id = env.getProperty("$PREFIX.id")
             val test = env.getProperty("$PREFIX.isolated-test")
             val bindRoot = env.getProperty("$PREFIX.bind-root")
-            if (provider == null && root == null && id == null && test == null && bindRoot == null && !env.containsProperty("$PREFIX.inspect")) return null
+            val writeCheck = env.getProperty("$PREFIX.write-check")
+            if (provider == null && root == null && id == null && test == null && bindRoot == null && writeCheck == null &&
+                !env.containsProperty("$PREFIX.inspect")) return null
             check(provider == "shared") { "공유 저장소 제공자를 명시하세요." }
             check(!env.getProperty("plm.pdm.vault.enabled", Boolean::class.java, false)) { "두 문서 저장소를 함께 켤 수 없습니다." }
             check(!root.isNullOrBlank() && id != null && id.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}"))) {
                 "공유 저장소 루트와 볼륨 식별자가 필요합니다."
             }
+            check(writeCheck == null || writeCheck == "full" || writeCheck == "relevant") { "공유 저장소 쓰기 확인은 full 또는 relevant여야 합니다." }
             val profiles = env.activeProfiles.toSet()
             val url = env.getProperty("spring.datasource.url").orEmpty()
             val mysql = url.startsWith("jdbc:mysql://") && env.getProperty("spring.datasource.driver-class-name") == "com.mysql.cj.jdbc.Driver"
@@ -67,7 +72,7 @@ class SharedVolumeSettings(
                     "공유 저장소 바인드 설정에는 운영용 정규 절대 경로가 필요합니다."
                 }
             }
-            return SharedVolumeSettings(root, id, isolated, mysql, bindRoot)
+            return SharedVolumeSettings(root, id, isolated, mysql, bindRoot, relevantWrites = writeCheck == "relevant")
         }
     }
 }

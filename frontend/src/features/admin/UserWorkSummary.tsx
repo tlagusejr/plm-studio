@@ -34,7 +34,7 @@ function groupTitle(group: UserWorkGroup): string {
 export const UserWorkSummary: React.FC<{ work: UserWork }> = ({ work }) => {
   if (work.groups.length === 0) {
     return (
-      <p className="text-sm text-[#161616]" data-testid="user-work-empty">
+      <p className="text-sm text-carbon-ink" data-testid="user-work-empty">
         남은 일이 없습니다
       </p>
     );
@@ -48,7 +48,7 @@ export const UserWorkSummary: React.FC<{ work: UserWork }> = ({ work }) => {
     <div className="space-y-3" data-testid="user-work">
       {groups[0].kind === 'SOLE_MANAGER' && (
         <p
-          className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] p-3 text-sm font-semibold text-[#161616]"
+          className="border border-carbon-hairline-strong border-l-4 border-l-carbon-warning bg-carbon-surface-1 p-3 text-sm font-semibold text-carbon-ink"
           data-testid="user-work-sole-manager"
         >
           이 사람이 유일한 관리자입니다. 비활성화하면 멤버와 소유자를 바꿀 사람이 없습니다.
@@ -58,21 +58,21 @@ export const UserWorkSummary: React.FC<{ work: UserWork }> = ({ work }) => {
         const key = `${group.kind}-${group.module}-${group.entityType}`;
         const rest = group.total - group.samples.length;
         return (
-          <section key={key} aria-label={groupTitle(group)} data-testid={`user-work-${key}`} className="border border-[#e0e0e0] p-3 text-xs">
-            <h4 className="font-semibold text-[#161616]">
+          <section key={key} aria-label={groupTitle(group)} data-testid={`user-work-${key}`} className="border border-carbon-hairline p-3 text-xs">
+            <h4 className="font-semibold text-carbon-ink">
               {groupTitle(group)} <span className="font-mono-num">{group.total}건</span>
             </h4>
             {group.kind === 'CHECKOUT' && (
-              <p className="mt-1 text-[#525252]">본인만 풀 수 있습니다. 필요하면 재활성화하세요.</p>
+              <p className="mt-1 text-carbon-ink-muted">본인만 풀 수 있습니다. 필요하면 재활성화하세요.</p>
             )}
-            <ul className="mt-1.5 space-y-1 text-[#161616]">
+            <ul className="mt-1.5 space-y-1 text-carbon-ink">
               {group.samples.map((item) => (
                 <li key={`${item.subjectRef.entityId}:${item.subjectRef.revisionId ?? ''}`}>
-                  {item.context && <span className="font-mono-num text-[#525252] mr-1.5">{item.context}</span>}
+                  {item.context && <span className="font-mono-num text-carbon-ink-muted mr-1.5">{item.context}</span>}
                   {item.title}
                 </li>
               ))}
-              {rest > 0 && <li className="text-[#525252]">외 {rest}건</li>}
+              {rest > 0 && <li className="text-carbon-ink-muted">외 {rest}건</li>}
             </ul>
           </section>
         );

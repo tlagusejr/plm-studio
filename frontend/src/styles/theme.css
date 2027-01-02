@@ -1,0 +1,149 @@
+/* 화면 색은 모두 여기서 정한다. 화면 코드는 tailwind.config.js의 carbon-* 이름으로만 쓴다. */
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --carbon-canvas: #ffffff;
+  --carbon-surface-subtle: #fcfcfc;
+  --carbon-surface-1: #f4f4f4;
+  --carbon-surface-2: #e0e0e0;
+  --carbon-hover: #f4f4f4;
+  --carbon-hover-strong: #e8e8e8;
+  --carbon-selected: #edf5ff;
+  --carbon-selected-hover: #e0ecff;
+
+  /* Text and links */
+  --carbon-ink: #161616;
+  --carbon-ink-muted: #525252;
+  --carbon-separator: #c6c6c6;
+  --carbon-accent: #0f62fe;
+  --carbon-accent-hover: #0043ce;
+  --carbon-focus: #0f62fe;
+
+  /* Borders */
+  --carbon-hairline: #e0e0e0;
+  --carbon-hairline-default: #e5e7eb;
+  --carbon-hairline-faint: #f4f4f4;
+  --carbon-hairline-medium: #c6c6c6;
+  --carbon-hairline-control: #8d8d8d;
+  --carbon-hairline-strong: #161616;
+
+  /* Filled controls */
+  --carbon-primary: #0f62fe;
+  --carbon-primary-hover: #0050e6;
+  --carbon-primary-active: #002d9c;
+  --carbon-secondary: #161616;
+  --carbon-secondary-hover: #393939;
+  --carbon-danger: #da1e28;
+  --carbon-danger-hover: #ba1b23;
+  --carbon-on-fill: #ffffff;
+
+  /* Disabled controls */
+  --carbon-disabled: #e0e0e0;
+  --carbon-disabled-ink: #525252;
+  --carbon-disabled-line: #c6c6c6;
+
+  /* Status */
+  --carbon-success: #198038;
+  --carbon-error: #da1e28;
+  --carbon-warning: #f1c21b;
+  --carbon-on-warning: #161616;
+  --carbon-warning-edge: #161616;
+  --carbon-warning-surface: #fff8e1;
+  --carbon-warning-tint: rgba(252, 244, 214, 0.4);
+  --carbon-caution: #f59e0b;
+  --carbon-neutral: #525252;
+
+  /* Brand blocks that are dark in both themes */
+  --carbon-inverse: #161616;
+  --carbon-inverse-surface: #262626;
+  --carbon-inverse-hover: #393939;
+  --carbon-inverse-line: #525252;
+  --carbon-inverse-muted: #c6c6c6;
+
+  /* Gantt chart */
+  --carbon-gantt-track: #e0e0e0;
+  --carbon-gantt-summary: #d0e2ff;
+  --carbon-gantt-summary-fill: #161616;
+  --carbon-gantt-link: #161616;
+
+  /* Overlays */
+  --carbon-scrim: rgba(0, 0, 0, 0.4);
+  --carbon-scrim-strong: rgba(0, 0, 0, 0.5);
+}
+
+/* 인쇄는 항상 밝은 색을 쓴다. */
+@media screen {
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+
+    /* Surfaces */
+    --carbon-canvas: #161616;
+    --carbon-surface-subtle: #1c1c1c;
+    --carbon-surface-1: #262626;
+    --carbon-surface-2: #393939;
+    --carbon-hover: #2e2e2e;
+    --carbon-hover-strong: #333333;
+    --carbon-selected: #142447;
+    --carbon-selected-hover: #1b3161;
+
+    /* Text and links */
+    --carbon-ink: #f4f4f4;
+    --carbon-ink-muted: #c6c6c6;
+    --carbon-separator: #6f6f6f;
+    --carbon-accent: #78a9ff;
+    --carbon-accent-hover: #a6c8ff;
+    --carbon-focus: #78a9ff;
+
+    /* Borders */
+    --carbon-hairline: #393939;
+    --carbon-hairline-default: #393939;
+    --carbon-hairline-faint: #262626;
+    --carbon-hairline-medium: #525252;
+    --carbon-hairline-control: #8d8d8d;
+    --carbon-hairline-strong: #a8a8a8;
+
+    /* Filled controls */
+    --carbon-primary: #0f62fe;
+    --carbon-primary-hover: #0050e6;
+    --carbon-primary-active: #002d9c;
+    --carbon-secondary: #6f6f6f;
+    --carbon-secondary-hover: #5e5e5e;
+    --carbon-danger: #da1e28;
+    --carbon-danger-hover: #ba1b23;
+    --carbon-on-fill: #ffffff;
+
+    /* Disabled controls */
+    --carbon-disabled: #393939;
+    --carbon-disabled-ink: #a8a8a8;
+    --carbon-disabled-line: #525252;
+
+    /* Status */
+    --carbon-success: #42be65;
+    --carbon-error: #ff8389;
+    --carbon-warning: #f1c21b;
+    --carbon-on-warning: #161616;
+    --carbon-warning-edge: #f1c21b;
+    --carbon-warning-surface: #2e2608;
+    --carbon-warning-tint: rgba(241, 194, 27, 0.12);
+    --carbon-caution: #f59e0b;
+    --carbon-neutral: #a8a8a8;
+
+    /* Brand blocks that are dark in both themes */
+    --carbon-inverse: #0b0b0b;
+    --carbon-inverse-surface: #262626;
+    --carbon-inverse-hover: #393939;
+    --carbon-inverse-line: #525252;
+    --carbon-inverse-muted: #c6c6c6;
+
+    /* Gantt chart */
+    --carbon-gantt-track: #393939;
+    --carbon-gantt-summary: #27406f;
+    --carbon-gantt-summary-fill: #c6c6c6;
+    --carbon-gantt-link: #c6c6c6;
+
+    /* Overlays */
+    --carbon-scrim: rgba(0, 0, 0, 0.65);
+    --carbon-scrim-strong: rgba(0, 0, 0, 0.7);
+  }
+}

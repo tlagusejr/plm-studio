@@ -1,10 +1,12 @@
 package studio.plm.pdm.vault
 
+import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Primary
 import org.springframework.web.multipart.MultipartFile
+import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.ViolationCode
 import studio.plm.pdm.api.PdmFileBody
@@ -40,7 +42,7 @@ internal class SharedStorageConfiguration {
             if (settings.isolated && settings.mysql) check(it.catalog == "plm_test")
         }
         return try {
-            SharedDocumentStorage(SharedVolume(settings), references).also { check(it.probe()) }
+            SharedDocumentStorage(SharedVolume(settings), references, relevantWrites = settings.relevantWrites).also { check(it.probe()) }
         } catch (_: Exception) {
             throw IllegalStateException("공유 문서 저장소를 초기 검증하지 못했습니다.")
         }
@@ -50,6 +52,8 @@ internal class SharedStorageConfiguration {
 internal class SharedDocumentStorage(
     private val volume: SharedVolume,
     private val references: VolumeReferences,
+    /** 켜면 쓰기와 준비 상태가 다른 문서의 파일 한 건 때문에 멈추지 않는다. 마운트·표식·쓰기 확인은 그대로다. */
+    private val relevantWrites: Boolean = false,
     private val newId: () -> UUID = UUID::randomUUID,
 ) : DocumentStorage, PdmVolumeHealth {
     override val maxBytes = 20L * 1024 * 1024
@@ -60,7 +64,13 @@ internal class SharedDocumentStorage(
         check(ready()) { "공유 문서 저장소에 쓸 수 없습니다." }
     }
 
-    override fun ready(): Boolean = try {
+    override fun requireWritable(documentIds: Collection<String>) {
+        if (!relevantWrites) return requireWritable()
+        check(volumeWritable()) { "공유 문서 저장소에 쓸 수 없습니다." }
+        storageOperation { verifyDocuments(documentIds) }
+    }
+
+    override fun ready(): Boolean = if (relevantWrites) volumeWritable() else try {
         verifyReferences()
         probe()
     } catch (_: Exception) {
@@ -69,19 +79,54 @@ internal class SharedDocumentStorage(
 
     private fun verifyReferences() {
         volume.verify()
-        references.visit { reference ->
-            val key = checkNotNull(reference.key)
-            check(KEY.matches(key))
-            val path = volume.objects.resolve(key)
-            volume.checkObject(path)
-            FileChannel.open(path, READ, NOFOLLOW_LINKS).use { check(it.size() == reference.size) }
+        references.visit(::verifyReference)
+    }
+
+    private fun verifyReference(reference: VolumeReference) {
+        val key = checkNotNull(reference.key)
+        check(KEY.matches(key))
+        val path = volume.objects.resolve(key)
+        volume.checkObject(path)
+        FileChannel.open(path, READ, NOFOLLOW_LINKS).use { check(it.size() == reference.size) }
+    }
+
+    /** 마운트·표식·디렉터리와 실제 쓰기만 본다. 개별 파일의 누락은 여기에서 판정하지 않는다. */
+    private fun volumeWritable(): Boolean = try {
+        volume.verify()
+        probe()
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * 이번 쓰기가 다루는 문서의 모든 이력 파일을 확인한다.
+     *
+     * 파일 확인에 실패하면 볼륨을 다시 확인한다. 볼륨까지 실패하면 전체 장애로 처리하고, 볼륨이 정상이면 그 문서만의 오류로 돌려준다.
+     * 메타데이터 조회 실패는 개별 파일의 문제가 아니므로 그대로 전체 오류다.
+     */
+    private fun verifyDocuments(documentIds: Collection<String>) {
+        volume.verify()
+        if (documentIds.isEmpty()) return
+        var damaged = false
+        references.visit(documentIds) { reference ->
+            try {
+                verifyReference(reference)
+            } catch (_: Exception) {
+                damaged = true
+            }
+        }
+        volume.verify()
+        if (damaged) {
+            // 파일 이름과 경로는 남기지 않는다. 문서 ID로 대조 결과와 복구 절차를 찾는다.
+            log.warn("문서의 저장 파일이 없거나 기록과 달라 쓰기를 거절했습니다. documentIds={}", documentIds)
+            throw PlmException(ErrorCode.STORED_FILE_UNAVAILABLE, "이 문서의 저장 파일을 확인할 수 없어 변경하지 않았습니다. 관리자에게 파일 복구를 요청하세요.")
         }
     }
 
     // 누락이 있는 경우에도 격리 기동으로 수동 대조를 실행할 수 있어야 한다.
     fun probe(): Boolean {
         val sample = byteArrayOf(42)
-        val probe = write(ByteArrayInputStream(sample), ".probe", sample.size.toLong()) {}
+        val probe = write(ByteArrayInputStream(sample), ".probe", sample.size.toLong(), recheck = {}) {}
         try {
             val path = volume.objects.resolve(probe.key)
             volume.checkObject(path)
@@ -92,7 +137,12 @@ internal class SharedDocumentStorage(
         return Files.notExists(volume.objects.resolve(probe.key), NOFOLLOW_LINKS)
     }
 
-    override fun publish(file: MultipartFile, validateMime: () -> Unit): PublishedFile = storageOperation {
+    override fun publish(file: MultipartFile, validateMime: () -> Unit): PublishedFile = publish(file, ::verifyReferences, validateMime)
+
+    override fun publish(file: MultipartFile, documentIds: Collection<String>, validateMime: () -> Unit): PublishedFile =
+        if (relevantWrites) publish(file, { verifyDocuments(documentIds) }, validateMime) else publish(file, validateMime)
+
+    private fun publish(file: MultipartFile, recheck: () -> Unit, validateMime: () -> Unit): PublishedFile = storageOperation {
         val expected = file.size
         val input = try {
             file.inputStream
@@ -101,7 +151,7 @@ internal class SharedDocumentStorage(
         }
         var published: PublishedFile? = null
         try {
-            input.use { write(it, ".bin", expected, validateMime).also { result -> published = result } }
+            input.use { write(it, ".bin", expected, recheck, validateMime).also { result -> published = result } }
         } catch (error: Throwable) {
             published?.rollback()
             throw error
@@ -109,7 +159,7 @@ internal class SharedDocumentStorage(
     }
 
     /** CREATE_NEW와 link(2)는 모두 이름 충돌 시 실패한다. rename 또는 복사로 대체하지 않는다. */
-    private fun write(input: InputStream, suffix: String, expected: Long, validateMime: () -> Unit): PublishedFile {
+    private fun write(input: InputStream, suffix: String, expected: Long, recheck: () -> Unit, validateMime: () -> Unit): PublishedFile {
         volume.verify()
         val temp = volume.stage.resolve("${newId()}.tmp")
         val target = volume.objects.resolve("${newId()}$suffix")
@@ -146,7 +196,7 @@ internal class SharedDocumentStorage(
                 Files.setPosixFilePermissions(temp, SharedVolume.publishedMode)
                 out.force(true)
             }
-            if (suffix == ".bin") verifyReferences()
+            recheck()
             val identity = checkNotNull(owned)
             volume.verify()
             check(volume.identity(temp) == identity)
@@ -195,6 +245,7 @@ internal class SharedDocumentStorage(
     }
 
     companion object {
+        private val log = LoggerFactory.getLogger(SharedDocumentStorage::class.java)
         val KEY = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.bin")
     }
 }

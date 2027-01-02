@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -6,6 +6,116 @@ import { AppRoutes } from '../src/App';
 import { SessionProvider } from '../src/context/SessionContext';
 import type { Approval, User } from '../src/api/types';
 import { jsonResponse, stubFetch } from './httpMocks';
+import { FakeBackend, makeApproval, makeProjectState, renderApp } from './lateWriteHarness';
+import { LOCALE_STORAGE_KEY } from '../src/i18n/I18nContext';
+
+describe('Approval comment recovery', () => {
+  afterEach(() => localStorage.removeItem(LOCALE_STORAGE_KEY));
+
+  function inbox(ids = ['A', 'B']) {
+    const backend = new FakeBackend(makeProjectState('pa', 'A', 5));
+    backend.approvals = ids.map((id) => makeApproval(id, 'pa', 'u-qa', 'u-pm'));
+    backend.install();
+    renderApp('/dashboard', 'qa');
+    return backend;
+  }
+
+  it.each([
+    ['ko', '', '반려 사유를 입력하세요. 공백만 입력할 수 없습니다.'],
+    ['ko', '   ', '반려 사유를 입력하세요. 공백만 입력할 수 없습니다.'],
+    ['en', '', 'Enter a reason for rejection. Spaces alone are not allowed.'],
+    ['en', '   ', 'Enter a reason for rejection. Spaces alone are not allowed.'],
+  ])('recovers from a blank rejection in %s (%j)', async (locale, blank, message) => {
+    const user = userEvent.setup();
+    const backend = inbox();
+    await user.click(await screen.findByTestId('lang-toggle-ko'));
+    await user.click(screen.getByRole('link', { name: '결재함' }));
+    expect(await screen.findByRole('tab', { name: '내 결재 (대기)' })).toHaveAttribute('aria-selected', 'true');
+    if (locale === 'en') await user.click(screen.getByTestId('lang-toggle-en'));
+    const field = await screen.findByRole('textbox', {
+      name: locale === 'ko' ? '결재 의견 / 사유 (반려 시 필수)' : 'Comment / reason (required for rejection)',
+    });
+    await user.click(field);
+    if (blank) await user.keyboard(blank);
+    await user.tab();
+    expect(screen.getByRole('button', { name: locale === 'ko' ? '반려' : 'Reject' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(backend.writes()).toEqual([]);
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue(blank);
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveAccessibleDescription(message);
+    expect(screen.getByTestId('reject-validation-error').textContent).toBe(message);
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(field).toHaveFocus();
+    expect(backend.writes()).toEqual([]);
+    await user.keyboard('Need  more detail');
+    expect(field).toHaveValue(blank + 'Need  more detail');
+    expect(field).not.toHaveAttribute('aria-invalid', 'true');
+    expect(field).not.toHaveAccessibleDescription(message);
+    expect(field.getAttribute('aria-describedby')?.split(' ') ?? []).not.toContain('reject-validation-error');
+    expect(screen.queryByTestId('reject-validation-error')).not.toBeInTheDocument();
+    await user.tab();
+    await user.keyboard('{Enter}');
+    await screen.findByText(/의견: Need\s+more detail/);
+    expect(backend.writes()).toEqual([{ method: 'POST', path: '/approvals/A/reject', ifMatch: '"5"' }]);
+    expect(backend.approvals[0].steps[0].comment).toBe('Need  more detail');
+  });
+
+  it.each(['ko', 'en'])('restores only the selected request by keyboard in %s', async (locale) => {
+    const user = userEvent.setup();
+    const backend = inbox();
+    await user.click(await screen.findByTestId(`lang-toggle-${locale}`));
+    await user.click(await screen.findByTestId('kpi-pending-approvals'));
+    const field = () => screen.getByTestId('approval-comment-input');
+    await user.type(await screen.findByTestId('approval-comment-input'), '  draft  A ');
+    await user.tab({ shift: true }); // subject link
+    await user.tab({ shift: true }); // list item B
+    expect(screen.getByTestId('approval-item-B')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('heading', { name: '결재 B' });
+    expect(field()).toHaveValue('');
+    await user.type(field(), 'draft B');
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    expect(screen.getByTestId('approval-item-A')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('heading', { name: '결재 A' });
+    expect(field()).toHaveValue('  draft  A ');
+    expect(screen.getByTestId('approval-item-A')).toHaveFocus();
+    expect(backend.writes()).toEqual([]);
+  });
+
+  it.each(['ko', 'en'])('keeps focus and drafts separate through the folded list in %s', async (locale) => {
+    const user = userEvent.setup();
+    const backend = inbox(['A', 'B', 'C', 'D']);
+    await user.click(await screen.findByTestId(`lang-toggle-${locale}`));
+    await user.click(await screen.findByTestId('kpi-pending-approvals'));
+    await user.type(await screen.findByTestId('approval-comment-input'), 'draft A');
+    await user.tab({ shift: true });
+    await user.tab({ shift: true });
+    expect(screen.getByTestId('approval-list-toggle')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    const row = screen.getByTestId('approval-item-D');
+    expect(row).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('heading', { name: '결재 D' });
+    expect(row).toHaveFocus();
+    expect(row).not.toHaveClass('hidden');
+    const field = screen.getByTestId('approval-comment-input');
+    expect(field).toHaveValue('');
+    await user.click(field);
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(field).toHaveFocus();
+    expect(field).toHaveAccessibleDescription(screen.getByTestId('reject-validation-error').textContent!);
+    await user.keyboard('draft D');
+    expect(field).not.toHaveAttribute('aria-invalid', 'true');
+    expect(backend.writes()).toEqual([]);
+  });
+});
 
 const USERS: User[] = [
   { id: 'u-eng', login: 'engineer', displayName: '김설계 엔지니어', systemRole: 'USER' },
@@ -81,7 +191,7 @@ describe('Approval sequential steps & mandatory reject comment validation', () =
     await user.type(commentBox, '   ');
     await user.click(screen.getByTestId('reject-approval-btn'));
 
-    expect(screen.getByTestId('reject-validation-error')).toHaveTextContent('반려 사유는 필수');
+    expect(screen.getByTestId('reject-validation-error')).toHaveTextContent('반려 사유를 입력하세요. 공백만 입력할 수 없습니다.');
     expect(rejectCalls).toHaveLength(0);
 
     // Enter valid reason and click reject -> sends If-Match: "14"

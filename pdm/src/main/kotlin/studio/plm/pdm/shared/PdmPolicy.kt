@@ -1,0 +1,67 @@
+package studio.plm.pdm.shared
+
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.stereotype.Component
+import studio.plm.core.common.PlmException
+import studio.plm.pdm.api.PdmNumbers
+import studio.plm.pdm.api.PdmScopePolicies
+
+/**
+ * 검토가 끝난 범위에서만 켜는 선택 정책. 모두 비어 있는 것이 기본값이며 그때의 동작은 정책이 없던 때와 같다.
+ *
+ * 값은 범위 코드 목록이고 `*`는 모든 범위다. 바꾸면 재시작해야 한다.
+ *
+ * @property requiredFileScopes 체크인한 파일이 없는 문서의 상신과 최종 승인을 막는 범위.
+ * @property checkoutRecoveryScopes MANAGER가 다른 사람의 체크아웃 한 건을 사유와 함께 풀 수 있는 범위.
+ * @property ecoCancelScopes 쓰지 않은 ECO 초안을 취소할 수 있는 범위. 별도 마이그레이션이 먼저 필요하다.
+ */
+@ConfigurationProperties("plm.pdm.policy")
+data class PdmPolicyProperties(
+    val requiredFileScopes: List<String> = emptyList(),
+    val checkoutRecoveryScopes: List<String> = emptyList(),
+    val ecoCancelScopes: List<String> = emptyList(),
+)
+
+/** 범위별 정책의 단일 판정. 목록이 비어 있으면 범위를 조회하지 않는다. */
+@Component
+class PdmPolicies(properties: PdmPolicyProperties, private val scopes: PdmScopeRepository) {
+    private val requiredFile = codes("required-file-scopes", properties.requiredFileScopes)
+    private val checkoutRecovery = codes("checkout-recovery-scopes", properties.checkoutRecoveryScopes)
+    private val ecoCancel = codes("eco-cancel-scopes", properties.ecoCancelScopes)
+
+    val anyEcoCancel: Boolean get() = ecoCancel.isNotEmpty()
+
+    fun forCode(code: String) = PdmScopePolicies(
+        documentFileRequired = requiredFile.covers(code),
+        checkoutRecovery = checkoutRecovery.covers(code),
+        ecoCancellation = ecoCancel.covers(code),
+    )
+
+    fun documentFileRequired(scopeId: String): Boolean = requiredFile.coversScope(scopeId)
+
+    fun checkoutRecovery(scopeId: String): Boolean = checkoutRecovery.coversScope(scopeId)
+
+    fun ecoCancellation(scopeId: String): Boolean = ecoCancel.coversScope(scopeId)
+
+    private fun Set<String>.covers(code: String) = ALL in this || code in this
+
+    private fun Set<String>.coversScope(scopeId: String): Boolean {
+        if (isEmpty()) return false
+        if (ALL in this) return true
+        return scopes.findById(scopeId).map { it.code in this }.orElse(false)
+    }
+
+    private companion object {
+        const val ALL = "*"
+
+        /** 오타가 조용히 정책을 끄지 않도록 형식이 틀린 값은 기동을 막는다. */
+        fun codes(name: String, values: List<String>): Set<String> = values.map { value ->
+            if (value.trim() == ALL) return@map ALL
+            try {
+                PdmNumbers.normalize(value, name)
+            } catch (_: PlmException) {
+                throw IllegalStateException("plm.pdm.policy.$name 에 올바르지 않은 범위 코드가 있습니다.")
+            }
+        }.toSet()
+    }
+}

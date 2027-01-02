@@ -35,7 +35,7 @@ export class ClientErrorBoundary extends React.Component<React.PropsWithChildren
         <button
           autoFocus
           type="button"
-          className="px-4 py-3 bg-[#0f62fe] text-white focus-visible:outline-offset-4"
+          className="px-4 py-3 bg-carbon-primary text-carbon-on-fill focus-visible:outline-offset-4"
           onClick={() => window.location.reload()}
         >
           {translate(locale, 'client.reopen')}

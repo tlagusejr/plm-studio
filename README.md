@@ -4,13 +4,13 @@
 
 ## 주요 기능
 
-| 영역 | 현재 구현된 기능 (`main` 기준) |
+| 영역 | 현재 구현된 기능 (`v1.3.0` 기준) |
 |---|---|
-| **PMS (프로젝트 관리)** | 대시보드(진행 중 프로젝트·지연 작업·차단 티켓·내 결재 대기), 프로젝트 생성·기간/멤버/소유자 관리, 4단계 게이트(기획→설계→검증→출시) 보드와 통과 조건 점검·기준선 고정(산출물 + PDM 품목/BOM 개정), WBS 트리·간트·FS 의존선·가중 진척률 자동 집계, 산출물 개정·이력, 이슈/리스크(발생확률×영향도·게이트 차단 지정) |
-| **PDM (제품 데이터)** | PDM 범위(Scope)·역할(`MANAGER`/`EDITOR`/`APPROVER`/`VIEWER`)·소유자 변경 규칙, 품목 마스터·개정(`A.1`, `A.2`, `B.1`)·역조회(Where-Used)·문서 Vault의 PDF/STEP 첨부(PDF 미리보기·다운로드, STEP 다운로드), 문서 마스터·체크아웃/체크인·버전별 불변 파일(최대 20 MiB, 로컬 금고 또는 선택형 공유 볼륨) |
-| **BOM · MBOM · 설계 변경** | 다단계 EBOM 편집·경로별 전개·개정 비교·엑셀(`.xlsx`) 내보내기, 발행 EBOM 기반 MBOM 생성·행 대응(분할/병합)·원본 EBOM 대비 변경 비교, ECR(변경 요청·상신 이력)→ECO(변경 대상 고정·변경 영향 미리보기 및 스냅샷 근거·MBOM 경고·일괄 발행)→ECN(불변 변경 통지), `If-Match` 기반 버전 충돌 보호 및 회복 |
-| **공통 결재함** | PMS(게이트·산출물)와 PDM(ECR·ECO)을 한 화면에서 처리하는 순차 결재선(내 결재 대기 / 내 상신), 승인·반려(사유 필수)·회수, 결재 시점 ECO 변경 영향 근거·MBOM 경고 확인 |
-| **관리자 (`ADMIN`)** | 사용자 목록 조회·검색·추가, 시스템 역할(`USER`/`ADMIN`) 변경, 비활성화 전 남은 일(유일 관리자·결재·체크아웃·소유/담당 항목) 확인 및 비활성화·재활성화, 관리자 변경 기록(최근 200건) 조회 |
+| **PMS (프로젝트 관리)** | 대시보드(진행 중 프로젝트·지연 작업·차단 티켓·내 결재 대기, 프로젝트 표 50건 쪽 나누기), 프로젝트 생성·기간/멤버/소유자 관리, 4단계 게이트(기획→설계→검증→출시) 보드와 통과 조건 점검·기준선 고정(산출물 + PDM 품목/BOM 개정), WBS 트리·간트·FS 의존선·가중 진척률 자동 집계·저장 충돌 항목별 비교 및 작업 삭제 확인, 산출물 개정·이력, 이슈/리스크(발생확률×영향도·게이트 차단 지정) |
+| **PDM (제품 데이터)** | PDM 범위(Scope)·역할(`MANAGER`/`EDITOR`/`APPROVER`/`VIEWER`)·소유자 변경 규칙·선택형 범위 정책(파일 없는 문서 상신 차단·`MANAGER` 체크아웃 복구·미사용 ECO 취소), 품목 마스터·개정(`A.1`, `A.2`, `B.1`)·역조회(Where-Used)·공통 코드 기반 단위 추천(`UNIT_OF_MEASURE`)·문서 Vault의 PDF/STEP 첨부(PDF 미리보기·다운로드, STEP 다운로드), 문서 마스터·체크아웃/체크인·버전별 불변 파일(최대 20 MiB, 로컬 금고 또는 선택형 공유 볼륨), 전역·범위별 자동 채번(품목·문서·ECR·ECO), 품목·문서·BOM·ECO 목록 쪽 나누기(50건) |
+| **BOM · MBOM · 설계 변경** | 다단계 EBOM 편집·경로별 전개·개정 비교·엑셀(`.xlsx`) 내보내기·품목/EBOM 엑셀 일괄 등록(양식·미리보기·일괄 반영)·CAD 부품 목록(CSV/TSV/TXT) 비교, 발행 EBOM 기반 MBOM 생성·행 대응(분할/병합)·원본 EBOM 대비 변경 비교·최신 발행 MBOM의 원본 EBOM 전환(새 개정 생성), ECR(변경 요청·상신 이력)→ECO(변경 대상 고정·변경 영향 미리보기 및 스냅샷 근거·MBOM 경고·일괄 발행)→ECN(불변 변경 통지·발행 시점 MBOM 원본 이력), `If-Match` 기반 버전 충돌 보호 및 회복 |
+| **공통 결재함 · 알림 · 테마** | PMS(게이트·산출물)와 PDM(ECR·ECO)을 한 화면에서 처리하는 순차 결재선(내 결재 대기 / 내 상신), 승인·반려(사유 필수)·회수(결재 의견·회수 사유 분리 및 요청 전환 시 초안 보존), 결재 시점 ECO 변경 영향 근거·MBOM 경고 확인, 상단 벨 인앱 알림(결재 차례·최종 승인/반려·담당자 지정), 밝은/어두운 화면 테마 전환 |
+| **관리자 (`ADMIN`)** | 사용자 관리(목록·검색·추가·초기 비밀번호 부여/비밀번호 초기화·역할 변경·비활성화 전 남은 일 확인·비활성화/재활성화), 변경 기록·감사 검색(`CORE`/`PMS`/`PDM`) 및 CSV 내보내기, 운영·모니터링(시스템 요약·최근 5xx 오류·느린 요청·브라우저 오류 보기), 캐시 관리(통계·수동 워밍업/초기화), 공통 코드(그룹·항목 관리), 시스템 설정(기본 페이지 크기·공지·업로드/세션 만료 안내), 권한 매트릭스, 채번 규칙 |
 
 > **보류·미구현 항목**
 > - **3D/STEP 인터랙티브 뷰어**: 기술 조사만 마쳤으며 현재 보류 중입니다. 지금은 품목 개정에 문서 Vault의 STEP 파일을 첨부해 내려받는 기능만 제공합니다.
@@ -22,11 +22,11 @@
 
 | 모듈 | 책임 |
 |---|---|
-| `plm-core` | 사용자, 순차 결재 엔진, 리비전·파일 메타, 불변 Baseline, 모듈 링크, 감사 로그, 확장 SPI |
+| `plm-core` | 사용자·세션 인증, 순차 결재 엔진, 리비전·파일 메타, 불변 Baseline, 모듈 링크, 감사 로그·검색, 캐시, 공통 코드, 시스템 설정, 채번, 인앱 알림, 확장 SPI |
 | `pms` | PMS 공용 포트(`studio.plm.pms.api`), 프로젝트·게이트·WBS·산출물·이슈/리스크 |
-| `pdm` | PDM 공용 포트(`studio.plm.pdm.api`), PDM 범위, 품목·EBOM/MBOM·문서 Vault·설계 변경(ECR/ECO/ECN) |
-| `plm-app` | Spring Boot 실행 진입점, 공통 결재함·관리자 API·오류·인증, 프로파일, 통합 테스트(`bootJar` 생성 모듈) |
-| `frontend` | React + TypeScript + Vite 화면 (IBM Carbon 스타일, Vitest·Playwright 테스트) |
+| `pdm` | PDM 공용 포트(`studio.plm.pdm.api`), PDM 범위·선택 정책, 품목·EBOM/MBOM·CAD 목록 비교·엑셀 일괄 등록·문서 Vault·설계 변경(ECR/ECO/ECN) |
+| `plm-app` | Spring Boot 실행 진입점, 공통 결재함·인증·관리자·모니터링·캐시·공통 코드·시스템 설정·채번·알림·브라우저 오류 API, 프로파일, 통합 테스트(`bootJar` 생성 모듈) |
+| `frontend` | React + TypeScript + Vite 화면 (IBM Carbon 스타일·밝은/어두운 테마, Vitest·Playwright 테스트) |
 
 ## 빠른 시작 (로컬 데모)
 
@@ -70,7 +70,7 @@ npm run dev
 |---|---|---|
 | 웹 화면 (프론트엔드) | `http://127.0.0.1:5173` | 처음 열면 `pm` 계정으로 시작, 오른쪽 위에서 데모 사용자 전환 |
 | API 서버 (백엔드) | `http://127.0.0.1:8080` | `local` 프로파일은 `127.0.0.1`에만 바인딩 |
-| Swagger UI | `http://127.0.0.1:8080/swagger-ui` | `bootRun`의 `local`·`test` 프로파일 전용(`bootJar`에는 미포함). 위쪽 *Select a definition*에서 PMS(`docs/openapi.yaml`)와 PDM(`docs/pdm/openapi.yaml`) 전환 |
+| Swagger UI | `http://127.0.0.1:8080/swagger-ui` | `bootRun`의 `local`·`test` 프로파일 전용(`bootJar`에는 미포함). 위쪽 *Select a definition*에서 PMS(`docs/openapi.yaml`)와 PDM(`docs/pdm/openapi.yaml`) 전환(`docs/common/*.yaml`은 저장소에서 직접 열람) |
 
 ### 4. 데모 계정
 
@@ -97,19 +97,23 @@ npm run dev
 오너, 사용자, 운영자가 제품 기능·실행 방법·배포 준비 사항을 이해하기 위한 문서입니다.
 
 - [사람용 문서 안내 (`docs/guide/README.md`)](docs/guide/README.md) — 읽는 순서와 목차
-- [기능 안내 (`docs/guide/features.md`)](docs/guide/features.md) — PMS, PDM, MBOM, 결재함, 관리자 기능과 현재 제한·보류 항목
+- [기능 안내 (`docs/guide/features.md`)](docs/guide/features.md) — PMS, PDM, MBOM·CAD 비교, 결재함·알림, 관리자 기능과 현재 제한·보류 항목
 - [빠른 시작·체험 가이드 (`docs/guide/quickstart.md`)](docs/guide/quickstart.md) — OS별 실행법, 데모 계정·시나리오, 자주 막히는 문제 해결
-- [운영·배포 준비 안내 (`docs/guide/operations.md`)](docs/guide/operations.md) — 프로파일(`local`/`test`/`mysql`/`prod`), MySQL 준비(`verifyMysqlTestXml`), 배포 전 점검 요약
+- [운영·배포 준비 안내 (`docs/guide/operations.md`)](docs/guide/operations.md) — 프로파일(`local`/`test`/`mysql`/`prod`), 환경 변수·선택 정책, MySQL 준비(`verifyMysqlTestXml`), 공유 볼륨·브라우저 오류, 배포 전 점검 요약
+- [품목·BOM 엑셀 일괄 등록 안내 (`docs/guide/excel-import.md`)](docs/guide/excel-import.md) — 양식 채우기, 미리보기·반영, 자주 나는 오류, 한도
+- [권한 매트릭스와 감사 검색 (`docs/guide/admin-audit-search.md`)](docs/guide/admin-audit-search.md) — 역할별 권한 표, 감사 기록 검색 조건, CSV 내보내기
+- [채번 규칙과 자동 채번 (`docs/guide/numbering.md`)](docs/guide/numbering.md) — 품목·문서·ECR·ECO 번호 받기, 전역·범위별 규칙 관리
+- [CAD 부품 목록과 EBOM 비교 빠른 시작 (`docs/pdm/cad-comparison/README.md`)](docs/pdm/cad-comparison/README.md) — CSV·TSV·TXT 준비, 열 맞추기, 비교 결과·오류 코드, 예제
 
 ### 개발자·AI 에이전트 참조 문서
 
 구현 규칙, 아키텍처·HTTP·화면 계약, 마이그레이션·테스트 기준선, CI 게이트를 다루는 내부 문서입니다. 전체 목록과 분류는 [내부·개발 문서 안내 (`docs/dev/README.md`)](docs/dev/README.md)에서 볼 수 있습니다.
 
 - **에이전트·협업 규칙**: [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), [docs/BRANCHING.md](docs/BRANCHING.md)
-- **설계·UI 기준**: [docs/DESIGN-v1.2.md](docs/DESIGN-v1.2.md) (1차 설계 확정본), [DESIGN.md](DESIGN.md) (Carbon 디자인 토큰), [docs/gate-pdm-baseline.md](docs/gate-pdm-baseline.md) (게이트 PDM 기준선 설계)
-- **PDM·내부 구현 계약**: [docs/pdm/CONTRACT.md](docs/pdm/CONTRACT.md), [docs/pdm/ui-contract.md](docs/pdm/ui-contract.md), [docs/pdm/mbom.md](docs/pdm/mbom.md), [docs/dev/wave2-contract.md](docs/dev/wave2-contract.md) (이전 `README.md`에서 분리한 Wave 2 구현 계약)
-- **HTTP API 명세**: [docs/openapi.yaml](docs/openapi.yaml) (PMS·공통·관리자), [docs/pdm/openapi.yaml](docs/pdm/openapi.yaml) (PDM)
-- **배포·데이터 점검 절차**: [docs/bootjar-smoke.md](docs/bootjar-smoke.md), [docs/predeploy-checks.md](docs/predeploy-checks.md), [docs/pdm/owner-change-rule-deploy.md](docs/pdm/owner-change-rule-deploy.md)
+- **설계·UI 기준**: [docs/DESIGN-v1.2.md](docs/DESIGN-v1.2.md) (1차 설계 확정본), [DESIGN.md](DESIGN.md) (Carbon 디자인 토큰·테마), [docs/gate-pdm-baseline.md](docs/gate-pdm-baseline.md) (게이트 PDM 기준선 설계)
+- **PDM·내부 구현 계약**: [docs/pdm/CONTRACT.md](docs/pdm/CONTRACT.md), [docs/pdm/ui-contract.md](docs/pdm/ui-contract.md), [docs/pdm/mbom.md](docs/pdm/mbom.md), [docs/pdm/large-lists-and-conflicts.md](docs/pdm/large-lists-and-conflicts.md) (쪽 조회·충돌 지표), [docs/pdm/mbom-draft-source-correction.md](docs/pdm/mbom-draft-source-correction.md) (작성 중 MBOM 원본 정정 선택 제안), [docs/dev/wave2-contract.md](docs/dev/wave2-contract.md) (이전 `README.md`에서 분리한 Wave 2 구현 계약)
+- **HTTP API 명세**: [docs/openapi.yaml](docs/openapi.yaml) (PMS·결재함·기본 관리자), [docs/pdm/openapi.yaml](docs/pdm/openapi.yaml) (PDM), 공통·확장 계약([docs/common/openapi.yaml](docs/common/openapi.yaml), [docs/common/client-errors.yaml](docs/common/client-errors.yaml), [docs/common/notifications.yaml](docs/common/notifications.yaml), [docs/common/admin-audit-search.yaml](docs/common/admin-audit-search.yaml), [docs/common/numbering.yaml](docs/common/numbering.yaml), [docs/common/pdm-import.yaml](docs/common/pdm-import.yaml))
+- **배포·점검·운영 도구**: [docs/bootjar-smoke.md](docs/bootjar-smoke.md), [docs/predeploy-checks.md](docs/predeploy-checks.md), [docs/pdm/owner-change-rule-deploy.md](docs/pdm/owner-change-rule-deploy.md), [docs/pdm/optional/eco-cancel/README.md](docs/pdm/optional/eco-cancel/README.md) (미사용 ECO 취소 선택 적용), [ops/monitoring/README.md](ops/monitoring/README.md) (Prometheus·Grafana 스택), [ops/jenkins/README.md](ops/jenkins/README.md) (수동 릴리스 빌드·격리 전환)
 
 ## 검증 요약
 

@@ -20,6 +20,7 @@ enum class ErrorCode(val httpStatus: Int) {
     BOM_CYCLE(409),
     CHECKOUT_CONFLICT(409),
     RELEASE_BLOCKED(409),
+    STORED_FILE_UNAVAILABLE(409),
     INTERNAL_ERROR(500),
 }
 
@@ -86,6 +87,7 @@ enum class ViolationCode {
     REVISION_NOT_LATEST,
     REVISION_NOT_EDITABLE,
     FILE_TOO_LARGE,
+    DOCUMENT_FILE_REQUIRED,
 }
 
 data class Violation(

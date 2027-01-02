@@ -165,11 +165,11 @@ const AuditSearchResults: React.FC<{
 
   return (
     <div className="space-y-4" data-testid="admin-audit-search-results">
-      <p className="text-xs text-[#161616] break-words" data-testid="admin-audit-applied">
+      <p className="text-xs text-carbon-ink break-words" data-testid="admin-audit-applied">
         적용한 조건: {conditions.join(', ')}
       </p>
       {changed && (
-        <p role="status" className="text-xs text-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-3 py-2">
+        <p role="status" className="text-xs text-carbon-ink border-l-4 border-l-carbon-warning bg-carbon-surface-1 px-3 py-2">
           바꾼 조건을 아직 적용하지 않았습니다. 아래는 마지막으로 적용한 조건의 결과입니다. 검색을 눌러 적용해야 CSV로 내보낼 수 있습니다.
         </p>
       )}
@@ -185,7 +185,7 @@ const AuditSearchResults: React.FC<{
       {data && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="status" className="text-xs text-[#525252]">
+            <p role="status" className="text-xs text-carbon-ink-muted">
               검색 결과 {data.items.length}건.
               {data.items.length === data.limit && ` 상한 ${data.limit}건까지만 가져왔습니다. 더 있을 수 있으니 기간이나 조건을 좁혀 보세요.`}
             </p>
@@ -201,18 +201,18 @@ const AuditSearchResults: React.FC<{
               {exportCsv.pending ? '내보내는 중...' : 'CSV 내보내기'}
             </Button>
           </div>
-          <p className="text-xs text-[#525252]">
+          <p className="text-xs text-carbon-ink-muted">
             CSV는 화면에 펼친 행 수와 관계없이 적용한 조건의 상한까지 담습니다. 내보낼 때 다시 조회하므로 그 사이 새 기록이 생기면 화면과 다를 수 있습니다.
           </p>
           <ErrorBanner error={toDisplayError(exportCsv.error)} onDismiss={exportCsv.clearError} />
-          <p role="status" className="text-xs text-[#161616] empty:hidden">{message}</p>
+          <p role="status" className="text-xs text-carbon-ink empty:hidden">{message}</p>
           {data.items.length === 0 ? (
             <EmptyState title="조건에 맞는 감사 기록이 없습니다." />
           ) : (
-            <TableScroll label="감사 기록 검색 결과 표" className="border border-[#e0e0e0] bg-white">
+            <TableScroll label="감사 기록 검색 결과 표" className="border border-carbon-hairline bg-carbon-canvas">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+                  <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted">
                     {['시각 (UTC)', '한 사람', '범위', '대상', '행위', '추적 ID'].map((name) => (
                       <th key={name} scope="col" className="py-2.5 px-4 font-semibold whitespace-nowrap">{name}</th>
                     ))}
@@ -220,8 +220,8 @@ const AuditSearchResults: React.FC<{
                 </thead>
                 <tbody ref={listRef}>
                   {data.items.slice(0, visibleCount).map((item) => (
-                    <tr key={item.id} tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] border-b border-[#e0e0e0]" data-testid={`admin-audit-search-row-${item.id}`}>
-                      <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">{showUtc(item.occurredAt)}</td>
+                    <tr key={item.id} tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-carbon-focus border-b border-carbon-hairline" data-testid={`admin-audit-search-row-${item.id}`}>
+                      <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">{showUtc(item.occurredAt)}</td>
                       <td className="cell-name py-3 px-4">{nameOf(item.actorId)}</td>
                       <td className="cell-name py-3 px-4">{item.scopeModule} · {item.scopeId}</td>
                       <td className="cell-name py-3 px-4">{subjectOf(item, nameOf)}</td>
@@ -238,7 +238,7 @@ const AuditSearchResults: React.FC<{
           )}
           {data.items.length > visibleCount && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-[#525252]">{visibleCount} / {data.items.length}건 표시 중</p>
+              <p className="text-xs text-carbon-ink-muted">{visibleCount} / {data.items.length}건 표시 중</p>
               <Button variant="tertiary" size="sm" onClick={showMore}>
                 더 보기 ({data.items.length - visibleCount}건 남음)
               </Button>
@@ -252,7 +252,7 @@ const AuditSearchResults: React.FC<{
 
 const FormField: React.FC<{ id: string; label: string; children: React.ReactNode }> = ({ id, label, children }) => (
   <div className="min-w-0">
-    <label htmlFor={id} className="block text-xs font-semibold text-[#161616] mb-1">{label}</label>
+    <label htmlFor={id} className="block text-xs font-semibold text-carbon-ink mb-1">{label}</label>
     {children}
   </div>
 );
@@ -312,7 +312,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
 
   return (
     <div className="space-y-4" data-testid="admin-audit-page">
-      <form ref={formRef} onSubmit={search} aria-label="감사 기록 검색" className="border border-[#e0e0e0] bg-white p-4 space-y-3">
+      <form ref={formRef} onSubmit={search} aria-label="감사 기록 검색" className="border border-carbon-hairline bg-carbon-canvas p-4 space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <FormField id="admin-audit-actorId" label="한 사람">
             <select {...field('actorId')}>
@@ -344,7 +344,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
             <input {...field('limit')} type="number" min={1} max={AUDIT_MAX_LIMIT} step={1} required />
           </FormField>
         </div>
-        <p className="text-xs text-[#525252]">
+        <p className="text-xs text-carbon-ink-muted">
           모든 조건을 함께 만족하는 기록만 찾습니다. 행위 코드와 추적 ID는 대소문자까지 전체가 같아야 합니다. 기간은 한국 시각이 아닌 UTC이며 초 단위로 고릅니다.
           기록 시각은 소수 초 6자리까지 비교합니다. 인증 기록은 초기 비밀번호 부여와 관리자 비밀번호 초기화만 나옵니다.
         </p>
@@ -367,7 +367,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
           onForbidden={onForbidden}
         />
       )}
-      {!applied && <p className="text-xs text-[#525252]">최근 200건</p>}
+      {!applied && <p className="text-xs text-carbon-ink-muted">최근 200건</p>}
       {auditQuery.error !== null && (
         <div className="space-y-2">
           <ErrorBanner error={toDisplayError(auditQuery.error)} />
@@ -378,7 +378,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
       )}
       {usersQuery.error !== null && (
         <div className="space-y-2">
-          <p className="text-xs text-[#161616]">사용자 목록을 읽지 못해 일부 이름이 ID로 보일 수 있습니다.</p>
+          <p className="text-xs text-carbon-ink">사용자 목록을 읽지 못해 일부 이름이 ID로 보일 수 있습니다.</p>
           <ErrorBanner error={toDisplayError(usersQuery.error)} />
           <Button variant="tertiary" size="sm" onClick={() => void usersQuery.reload()}>
             사용자 이름 다시 읽기
@@ -391,10 +391,10 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
         <EmptyState title="변경 기록이 없습니다." />
       ) : (
         items && (
-          <TableScroll label="변경 기록 표" className="border border-[#e0e0e0] bg-white">
+          <TableScroll label="변경 기록 표" className="border border-carbon-hairline bg-carbon-canvas">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-xs text-[#525252]">
+                <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-xs text-carbon-ink-muted">
                   <th className="py-2.5 px-4 font-semibold">시각 (UTC)</th>
                   <th className="py-2.5 px-4 font-semibold">한 사람</th>
                   <th className="py-2.5 px-4 font-semibold">대상</th>
@@ -403,8 +403,8 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
               </thead>
               <tbody ref={listRef}>
                 {items.slice(0, visibleCount).map((audit) => (
-                  <tr key={audit.id} tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0f62fe] border-b border-[#e0e0e0]" data-testid={`admin-audit-row-${audit.id}`}>
-                    <td className="py-3 px-4 font-mono-num text-xs text-[#525252] whitespace-nowrap">{formatUtcDateTime(audit.occurredAt)}</td>
+                  <tr key={audit.id} tabIndex={-1} className="scroll-mt-16 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-carbon-focus border-b border-carbon-hairline" data-testid={`admin-audit-row-${audit.id}`}>
+                    <td className="py-3 px-4 font-mono-num text-xs text-carbon-ink-muted whitespace-nowrap">{formatUtcDateTime(audit.occurredAt)}</td>
                     <td className="cell-name py-3 px-4">{nameOf(audit.actorId)}</td>
                     <td className="cell-name py-3 px-4">{targetOf(audit)}</td>
                     <td className="cell-name py-3 px-4">{describe(audit)}</td>
@@ -417,7 +417,7 @@ export const AdminAuditPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
       )}
       {!applied && !loading && items && items.length > visibleCount && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-[#525252]">{visibleCount} / {items.length}건 표시 중</p>
+          <p className="text-xs text-carbon-ink-muted">{visibleCount} / {items.length}건 표시 중</p>
           <Button variant="tertiary" size="sm" onClick={showMore}>
             더 보기 ({items.length - visibleCount}건 남음)
           </Button>

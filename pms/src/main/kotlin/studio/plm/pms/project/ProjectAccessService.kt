@@ -4,6 +4,8 @@ import jakarta.persistence.*
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.type.SqlTypes
 import org.springframework.data.domain.Limit
+import org.springframework.data.domain.Page
+import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Service
@@ -52,9 +54,23 @@ class ProjectMember(
     var memberRole: ProjectRole,
 ) : VersionedEntity()
 
+private const val READABLE_PROJECT =
+    "(:admin = true or exists (select 1 from ProjectMember m where m.projectId = p.id and m.userId = :userId))"
+
 interface ProjectRepository : JpaRepository<Project, String> {
     fun existsByCode(code: String): Boolean
     fun findAllByOrderByCode(): List<Project>
+
+    /** 읽을 수 있는 프로젝트의 한 쪽. 대상은 [ProjectAccessService.findReadable], 순서는 [findAllByOrderByCode]와 같다. */
+    @Query(
+        value = "select p from Project p where $READABLE_PROJECT order by p.code, p.id",
+        countQuery = "select count(p.id) from Project p where $READABLE_PROJECT",
+    )
+    fun findReadablePage(userId: String, admin: Boolean, pageable: Pageable): Page<Project>
+
+    /** 읽을 수 있는 진행 중 프로젝트의 ID. 집계와 바로가기가 쪽과 관계없이 전체를 보게 한다. */
+    @Query("select p.id from Project p where $READABLE_PROJECT and p.status = studio.plm.pms.api.ProjectStatus.ACTIVE order by p.code, p.id")
+    fun findReadableActiveIds(userId: String, admin: Boolean): List<String>
 
     /** 진행 중인 프로젝트 가운데 [userId] 말고는 활성 PM이 없는 것. */
     @Query(

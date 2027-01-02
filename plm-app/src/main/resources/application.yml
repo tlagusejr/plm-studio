@@ -121,6 +121,14 @@ plm:
     bom:
       # 트리 조회의 최대 레벨(1~5000). 넘으면 400이다. 바꾸면 재시작해야 한다.
       max-tree-depth: ${PLM_PDM_BOM_MAX_TREE_DEPTH:100}
+      # 작성 중인 MBOM의 원본을 새 반복으로 정정하는 선택 기능. 업무 결정 전에는 켜지 않는다(docs/pdm/mbom-draft-source-correction.md).
+      draft-source-correction-enabled: ${PLM_PDM_BOM_DRAFT_SOURCE_CORRECTION_ENABLED:false}
+    policy:
+      # 범위별 선택 정책. 쉼표로 나눈 범위 코드 목록이며 비워 두면 꺼짐이다. 바꾸면 재시작해야 한다(docs/guide/operations.md).
+      required-file-scopes: ${PLM_PDM_REQUIRED_FILE_SCOPES:}
+      checkout-recovery-scopes: ${PLM_PDM_CHECKOUT_RECOVERY_SCOPES:}
+      # docs/pdm/optional/eco-cancel의 마이그레이션 없이 켜면 기동하지 않는다.
+      eco-cancel-scopes: ${PLM_PDM_ECO_CANCEL_SCOPES:}
     vault:
       # 로컬 전용 문서 저장소. local/test 프로파일만 켤 수 있다(StartupSafetyGuard).
       enabled: false

@@ -15,6 +15,7 @@ import type {
 import { Button, EmptyState, ErrorBanner, LoadingState, Modal, StatusBadge } from '../../../components/CarbonUI';
 import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
+import { useEcnReadAccess } from '../change/ecnReadAccess';
 import { lifecycleTone } from '../common/PdmRevisionBadge';
 import { formatFileSize, formatPdmRevisionLabel, toDisplayError, triggerBrowserDownload } from '../common/pdmHelpers';
 
@@ -70,8 +71,8 @@ export const PartAttachmentsSection: React.FC<Props> = (props) => {
   return (
     <section className="flex flex-wrap items-center justify-between gap-2" aria-label="PDF·STEP 첨부">
       <div>
-        <h3 className="text-sm font-semibold text-[#161616]">PDF·STEP 첨부</h3>
-        <p className="text-[11px] text-[#525252]">이 개정에 고정한 문서 Vault의 PDF와 STEP 파일을 확인합니다.</p>
+        <h3 className="text-sm font-semibold text-carbon-ink">PDF·STEP 첨부</h3>
+        <p className="text-[11px] text-carbon-ink-muted">이 개정에 고정한 문서 Vault의 PDF와 STEP 파일을 확인합니다.</p>
       </div>
       <Button variant="tertiary" size="sm" data-testid="pdm-part-attachments-open" onClick={() => setOpenedBy(identity)}>
         첨부 보기
@@ -104,6 +105,7 @@ const Attachments: React.FC<Props> = ({
     targetId: `part-attachments:${partId}:${revisionId}`,
     load: (ctx) => pdmApi.listPartAttachments(scopeId, partId, revisionId, ctx),
   });
+  useEcnReadAccess(query.error);
   const listVersion = query.data?.scopeVersion;
   const reload = query.reload;
   useEffect(() => {
@@ -169,8 +171,8 @@ const Attachments: React.FC<Props> = ({
     <section className="space-y-2" aria-label="PDF·STEP 첨부" data-testid="pdm-part-attachments">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-[#161616]">PDF·STEP 첨부</h3>
-          <p className="text-[11px] text-[#525252]">
+          <h3 className="text-sm font-semibold text-carbon-ink">PDF·STEP 첨부</h3>
+          <p className="text-[11px] text-carbon-ink-muted">
             문서 Vault의 고정 개정을 연결합니다. 문서가 새로 개정돼도 연결한 파일은 바뀌지 않으며, 발행 여부는 표시만 합니다.
           </p>
         </div>
@@ -194,7 +196,7 @@ const Attachments: React.FC<Props> = ({
         }}
       />
       {message && (
-        <p role="alert" className="text-xs text-[#da1e28]">
+        <p role="alert" className="text-xs text-carbon-error">
           {message}
         </p>
       )}
@@ -204,7 +206,7 @@ const Attachments: React.FC<Props> = ({
       ) : !query.data ? null : attachments.length === 0 ? (
         <EmptyState title="첨부한 PDF가 없습니다." description="문서 Vault의 PDF와 STEP 파일을 연결할 수 있습니다." />
       ) : (
-        <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-part-attachment-list">
+        <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-part-attachment-list">
           {attachments.map((attachment) => {
             const rev = attachment.documentRevision;
             const released = rev.state === 'RELEASED';
@@ -259,11 +261,11 @@ const Attachments: React.FC<Props> = ({
                     )}
                   </div>
                 </div>
-                <p className="text-xs text-[#161616] break-all">
+                <p className="text-xs text-carbon-ink break-all">
                   {attachment.documentTitle} · {attachment.file.fileName} · {formatFileSize(attachment.file.sizeBytes)}
                 </p>
-                <p className="font-mono-num text-[11px] text-[#525252] break-all">SHA-256 {attachment.file.sha256}</p>
-                <p className="text-[11px] text-[#525252]">
+                <p className="font-mono-num text-[11px] text-carbon-ink-muted break-all">SHA-256 {attachment.file.sha256}</p>
+                <p className="text-[11px] text-carbon-ink-muted">
                   연결 {userDisplayName(attachment.linkedBy)} · {formatUtcDateTime(attachment.linkedAt)}
                 </p>
               </li>
@@ -300,7 +302,7 @@ const Attachments: React.FC<Props> = ({
             data-testid="pdm-part-attachment-preview-frame"
             referrerPolicy="no-referrer"
             tabIndex={0}
-            className="w-full h-[70vh] border border-[#e0e0e0]"
+            className="w-full h-[70vh] border border-carbon-hairline"
           />
         )}
       </Modal>
@@ -372,11 +374,11 @@ const LinkForm: React.FC<{
 
   return (
     <form
-      className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-2"
+      className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-2"
       onSubmit={(event) => void submit(event)}
       data-testid="pdm-part-attachment-link-form"
     >
-      <p className="text-xs font-semibold text-[#161616]">Vault 문서 PDF·STEP 연결</p>
+      <p className="text-xs font-semibold text-carbon-ink">Vault 문서 PDF·STEP 연결</p>
       <ErrorBanner
         error={toDisplayError(link.error)}
         onReload={() => {
@@ -389,7 +391,7 @@ const LinkForm: React.FC<{
       <ErrorBanner error={toDisplayError(versionsQuery.error)} onReload={() => void versionsQuery.reload()} />
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-[200px] flex-1">
-          <label htmlFor="pdm-part-attachment-document" className="block text-xs text-[#525252] mb-1">
+          <label htmlFor="pdm-part-attachment-document" className="block text-xs text-carbon-ink-muted mb-1">
             문서
           </label>
           <select
@@ -401,7 +403,7 @@ const LinkForm: React.FC<{
               setDocumentRevisionId('');
               link.clearError();
             }}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             <option value="">문서 선택</option>
             {candidates.map((doc) => (
@@ -412,7 +414,7 @@ const LinkForm: React.FC<{
           </select>
         </div>
         <div className="min-w-[200px] flex-1">
-          <label htmlFor="pdm-part-attachment-revision" className="block text-xs text-[#525252] mb-1">
+          <label htmlFor="pdm-part-attachment-revision" className="block text-xs text-carbon-ink-muted mb-1">
             PDF·STEP 개정
           </label>
           <select
@@ -424,7 +426,7 @@ const LinkForm: React.FC<{
               setDocumentRevisionId(event.target.value);
               link.clearError();
             }}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             <option value="">개정 선택</option>
             {versions.map((item) => (
@@ -448,9 +450,9 @@ const LinkForm: React.FC<{
         </Button>
       </div>
       {documentId !== '' && versionsQuery.status === 'ready' && versions.length === 0 && (
-        <p className="text-[11px] text-[#525252]">이 문서에는 PDF나 STEP 파일이 있는 개정이 없습니다.</p>
+        <p className="text-[11px] text-carbon-ink-muted">이 문서에는 PDF나 STEP 파일이 있는 개정이 없습니다.</p>
       )}
-      {blockedReason && <p className="text-[11px] text-[#525252]">{blockedReason}</p>}
+      {blockedReason && <p className="text-[11px] text-carbon-ink-muted">{blockedReason}</p>}
     </form>
   );
 };

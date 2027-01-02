@@ -351,6 +351,264 @@ class MbomLineMapHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomTreeDe
             .containsExactly(listOf("COMPONENT_CYCLE", "lines[0].childPartId", child.id))
     }
 
+    private fun Sample.switchBody(target: JsonNode) = mapOf(
+        "mbomRevisionId" to mbom.revisionId,
+        "sourceEbomRevisionId" to ebom.revisionId,
+        "targetEbomRevisionId" to target.revisionId,
+        "acknowledgeLostLinks" to false,
+    )
+
+    private fun Sample.switch(body: Map<String, Any>, login: String = scope.editor, version: Long = scope.version) =
+        call("POST", "${scope.path}/boms/${mbom.id}/source-revisions", login, version, body)
+
+    @Test
+    fun switchIdenticalRowsOnceAndKeepSplitMergeAndManufacturingOnly() {
+        val made = Sample()
+        val saved = save(made.mbom, made.edited())["bom"]
+        release(listOf("BOM" to saved))
+        val target = revise(made.ebom, made.r)
+        release(listOf("BOM" to target), mapOf(made.ebom.id to made.ebom))
+        val body = made.switchBody(target)
+        val before = scope.version
+        val replies = race({ made.switch(body) }, { made.switch(body) }).sortedBy { it.status }
+        val next = replies.first().expect(201)["result"]
+        replies.last().expect(409, "STALE_VERSION")
+        scope.version++
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(before + 1)
+        assertThat(next["revision"]["state"].asText()).isEqualTo("IN_WORK")
+        assertThat(next.revisionId).isNotEqualTo(saved.revisionId)
+        assertThat(next["source"]["ebomRevisionId"].asText()).isEqualTo(target.revisionId)
+        assertThat(next["lines"]).isEqualTo(saved["lines"])
+        assertThat(links(next)).containsExactlyInAnyOrderElementsOf(links(saved))
+        val old = get(scope, "/boms/${saved.id}?revisionId=${saved.revisionId}")["item"]
+        COPIED.forEach { assertThat(old[it]).isEqualTo(saved[it]) }
+        assertUnchanged { made.switch(body).expect(409) }
+    }
+
+    @Test
+    fun switchRequiresAcknowledgementForReplacementAndDeletionAndRollsBack() {
+        val made = Sample()
+        val saved = save(made.mbom, made.edited())["bom"]
+        release(listOf("BOM" to saved))
+        val target = revise(made.ebom, made.r)
+        val body = made.switchBody(target)
+        assertUnchanged { made.switch(body).expect(400) }
+        write(scope, "PUT", "/boms/${target.id}", mapOf(
+            "rootPartRevisionId" to made.r.revisionId,
+            "lines" to listOf(
+                kept(made.e[0], line(made.z, sortNo = 1)),
+                kept(made.e[1], line(made.y, quantity = "8", sortNo = 2)),
+                line(made.y, quantity = "3", sortNo = 3),
+            ),
+        ), scope.editor)
+        release(listOf("BOM" to target), mapOf(made.ebom.id to made.ebom))
+        val home = scope
+        scope = newScope()
+        val foreign = bom(part("F"), line(part("G")))
+        scope = home
+        val confirmed = body + ("acknowledgeLostLinks" to true)
+        assertUnchanged {
+            made.switch(body).expect(400)
+            made.switch(confirmed, scope.viewer).expect(403)
+            made.switch(confirmed, scope.editor2).expect(403)
+            made.switch(confirmed, scope.outsider).expect(403)
+            made.switch(confirmed, version = scope.version - 1).expect(409, "STALE_VERSION")
+            made.switch(confirmed + ("targetEbomRevisionId" to foreign.revisionId)).expect(404)
+            made.switch(confirmed + ("targetEbomRevisionId" to made.bomX.revisionId)).expect(400)
+            made.switch(confirmed + ("targetEbomRevisionId" to made.ebom.revisionId)).expect(400)
+            made.switch(confirmed + ("sourceEbomRevisionId" to target.revisionId)).expect(409)
+        }
+        jdbc.execute("alter table pdm_mbom_line_map add constraint ck_switch_reject check (ebom_revision_id <> '${target.revisionId}')")
+        try {
+            assertUnchanged { assertThat(made.switch(confirmed).status).isGreaterThanOrEqualTo(400) }
+        } finally {
+            jdbc.execute("alter table pdm_mbom_line_map drop constraint ck_switch_reject")
+        }
+        val next = made.switch(confirmed).expect(201)["result"]
+        scope.version++
+        assertThat(links(next)).containsExactly(made.m[1] to made.e[1])
+        assertThat(next["lines"]).isEqualTo(saved["lines"])
+        assertThat(next["unmappedSourceLineKeys"].size()).isEqualTo(2)
+        val old = get(scope, "/boms/${saved.id}?revisionId=${saved.revisionId}")["item"]
+        COPIED.forEach { assertThat(old[it]).isEqualTo(saved[it]) }
+    }
+
+    private fun Sample.targetWithLostLinks(): JsonNode {
+        val target = revise(ebom, r)
+        write(scope, "PUT", "/boms/${target.id}", mapOf(
+            "rootPartRevisionId" to r.revisionId,
+            "lines" to listOf(kept(e[1], line(y, quantity = "2", sortNo = 2))),
+        ), scope.editor)
+        release(listOf("BOM" to target), mapOf(ebom.id to ebom))
+        return target
+    }
+
+    @Test
+    fun ineligibleBasePrecedesMissingLossAcknowledgment() {
+        val made = Sample()
+        val body = made.switchBody(made.targetWithLostLinks())
+        assertUnchanged { made.switch(body).expect(409, "INVALID_TRANSITION") }
+        val approval = submit(listOf("BOM" to made.mbom))
+        assertUnchanged { made.switch(body).expect(409, "INVALID_TRANSITION") }
+        approve(approval)
+        assertUnchanged {
+            val error = made.switch(body).expect(400, "INVALID_INPUT")
+            assertThat(error["violations"].single()["field"].asText()).isEqualTo("acknowledgeLostLinks")
+        }
+    }
+
+    @Test
+    fun staleBasePrecedesMissingLossAcknowledgment() {
+        val made = Sample()
+        release(listOf("BOM" to made.mbom))
+        val body = made.switchBody(made.targetWithLostLinks())
+        revise(made.mbom, made.r)
+        assertUnchanged {
+            made.switch(body, scope.viewer).expect(403)
+            made.switch(body + ("targetEbomRevisionId" to UUID.randomUUID().toString())).expect(404)
+            made.switch(body).expect(409, "STALE_VERSION")
+        }
+    }
+
+    @Test
+    fun ordinaryRevisionAndSwitchCompeteForOneVersion() {
+        val made = Sample()
+        val target = revise(made.ebom, made.r)
+        release(listOf("BOM" to target), mapOf(made.ebom.id to made.ebom))
+        val body = made.switchBody(target)
+        assertUnchanged { made.switch(body).expect(409) }
+        val approval = submit(listOf("BOM" to made.mbom))
+        assertUnchanged { made.switch(body).expect(409) }
+        approve(approval)
+        val replies = race({ made.switch(body) }, {
+            call("POST", "${scope.path}/boms/${made.mbom.id}/revisions", scope.editor, scope.version,
+                mapOf("change" to "NEW_REVISION", "rootPartRevisionId" to made.r.revisionId))
+        }).sortedBy { it.status }
+        val winner = replies.first().expect(201)["result"]
+        replies.last().expect(409, "STALE_VERSION")
+        scope.version++
+        assertThat(get(scope)["scopeVersion"].asLong()).isEqualTo(scope.version)
+        assertThat(get(scope, "/boms/${made.mbom.id}")["item"]).isEqualTo(winner)
+    }
+
+    @Test
+    fun switchRejectsDraftRootOnPinnedSource() = rejectDraftRoot(onSource = true)
+
+    @Test
+    fun switchRejectsDraftRootOnExactTargetDespiteLaterRelease() = rejectDraftRoot(onSource = false)
+
+    private fun rejectDraftRoot(onSource: Boolean) {
+        val made = Sample()
+        release(listOf("BOM" to made.mbom))
+        val target = revise(made.ebom, made.r)
+        release(listOf("BOM" to target), mapOf(made.ebom.id to made.ebom))
+        val latest = revise(target, made.r)
+        release(listOf("BOM" to latest), mapOf(target.id to target))
+        val draft = write(scope, "POST", "/parts/${made.r.id}/revisions", mapOf("change" to "NEW_REVISION"), scope.editor, 201)
+        assertThat(draft["revision"]["state"].asText()).isEqualTo("IN_WORK")
+        val damaged = if (onSource) made.ebom else target
+        assertThat(jdbc.update(
+            "update pdm_bom_revision set root_part_revision_id = ? where id = ? and root_part_revision_id = ?",
+            draft.revisionId, damaged.revisionId, made.r.revisionId,
+        )).isEqualTo(1)
+
+        val before = switchSnapshot()
+        val reply = made.switch(made.switchBody(target))
+        val after = switchSnapshot()
+        assertThat(after).describedAs("switch returned HTTP %s", reply.status).isEqualTo(before)
+        val error = reply.expect(400, "INVALID_INPUT")
+        assertThat(error["violations"].single()["code"].asText()).isEqualTo("COMPONENT_NOT_RELEASED")
+    }
+
+    @Test
+    fun switchRejectsReleasedTargetRootOwnedByAnotherPart() {
+        val made = Sample()
+        release(listOf("BOM" to made.mbom))
+        val target = revise(made.ebom, made.r)
+        release(listOf("BOM" to target), mapOf(made.ebom.id to made.ebom))
+        val latest = revise(target, made.r)
+        release(listOf("BOM" to latest), mapOf(target.id to target))
+        assertThat(made.x.id).isNotEqualTo(made.r.id)
+        // A direct foreign pin violates the composite FK. Keep it enforced and
+        // misassign only the PDM projection of an otherwise unused released revision.
+        val other = write(scope, "POST", "/parts/${made.x.id}/revisions", mapOf("change" to "NEW_REVISION"), scope.editor, 201)
+        release(listOf("PART" to other), mapOf(made.x.id to made.x))
+        assertThat(jdbc.update(
+            "update pdm_part_revision set part_id = ? where id = ? and part_id = ?",
+            made.r.id, other.revisionId, made.x.id,
+        )).isEqualTo(1)
+        assertThat(jdbc.queryForObject(
+            "select owner_id from core_revision where id = ? and lifecycle_state = 'RELEASED' and owner_type = 'PART'",
+            String::class.java, other.revisionId,
+        )).isEqualTo(made.x.id)
+        val damaged = target
+        assertThat(jdbc.update(
+            "update pdm_bom_revision set root_part_revision_id = ? where id = ? and root_part_revision_id = ?",
+            other.revisionId, damaged.revisionId, made.r.revisionId,
+        )).isEqualTo(1)
+
+        val before = switchSnapshot()
+        val reply = made.switch(made.switchBody(target))
+        val after = switchSnapshot()
+        assertThat(after).describedAs("switch returned HTTP %s", reply.status).isEqualTo(before)
+        println("misowned target root=${other.revisionId} owner=${made.x.id} expected=${made.r.id} HTTP=${reply.status} unchanged=${after == before}")
+        reply.expect(404, "NOT_FOUND")
+    }
+
+    private fun switchSnapshot() = mapOf(
+        "core_revision" to "id", "pdm_bom_revision" to "id", "pdm_bom_line" to "id",
+        "pdm_mbom_source" to "mbom_revision_id", "pdm_mbom_line_map" to "mbom_revision_id, mbom_line_key, ebom_line_key",
+        "pdm_scope" to "id", "core_audit_log" to "id",
+    ).mapValues { (table, order) -> jdbc.queryForList("select * from $table order by $order") }
+
+    @Test
+    fun explicitNonLatestTargetWithDifferentRootRetainsManufacturingPinsAndOmissions() {
+        val made = Sample()
+        val saved = save(made.mbom, body(made.r,
+            listOf(kept(made.m[0], line(made.x, made.bomX, "9", 1))),
+            listOf(toKey(made.m[0], made.e[0])),
+        ))["bom"]
+        release(listOf("BOM" to saved))
+        val root = write(scope, "POST", "/parts/${made.r.id}/revisions", mapOf("change" to "NEW_REVISION"), scope.editor, 201)
+        val target = revise(made.ebom, root)
+        release(listOf("PART" to root, "BOM" to target), mapOf(made.r.id to made.r, made.ebom.id to made.ebom))
+        val latest = revise(target, root)
+        release(listOf("BOM" to latest), mapOf(target.id to target))
+        val diff = get(scope, "/boms/${saved.id}/source-diff?targetEbomRevisionId=${target.revisionId}")["item"]
+        assertThat(diff["status"].asText()).isEqualTo("NO_CHANGE")
+        assertThat(diff["sourceRootPartRevisionId"].asText()).isEqualTo(made.r.revisionId)
+        assertThat(diff["targetRootPartRevisionId"].asText()).isEqualTo(root.revisionId)
+        val reply = made.switch(made.switchBody(target)).expect(201)
+        assertThat(reply["scopeVersion"].asLong()).isEqualTo(scope.version + 1)
+        val next = reply["result"]
+        assertThat(next["revision"]["state"].asText()).isEqualTo("IN_WORK")
+        assertThat(next.revisionId).isNotEqualTo(saved.revisionId)
+        assertThat(links(next)).isEqualTo(links(saved))
+        scope.version++
+        assertThat(jdbc.queryForObject("select version from pdm_scope where id = ?", Long::class.java, scope.id)).isEqualTo(scope.version)
+        assertThat(get(scope, "/boms/${saved.id}")["item"]).isEqualTo(next)
+        assertThat(jdbc.queryForObject(
+            "select ebom_revision_id from pdm_mbom_source where mbom_revision_id = ?", String::class.java, saved.revisionId,
+        )).isEqualTo(made.ebom.revisionId)
+        assertThat(next["source"]["ebomRevisionId"].asText()).isEqualTo(target.revisionId)
+        assertThat(root.revisionId).isNotEqualTo(made.r.revisionId)
+        assertThat(saved["rootPartRevisionId"].asText()).isEqualTo(made.r.revisionId)
+        println("root old=${made.r.revisionId} target=${root.revisionId} manufacturing=${next["rootPartRevisionId"]} part=${made.r.id} E2=${target.revisionId} E3=${latest.revisionId}")
+        assertThat(next["rootPartRevisionId"]).isEqualTo(saved["rootPartRevisionId"])
+        assertThat(next["lines"]).isEqualTo(saved["lines"])
+        assertThat(next["unmappedSourceLineKeys"]).isEqualTo(saved["unmappedSourceLineKeys"])
+        val log = jdbc.queryForList(
+            "select after_state from core_audit_log where subject_id = ? and action = 'MBOM_SOURCE_REVISION_CREATED'",
+            String::class.java, saved.id,
+        )
+        assertThat(log.single()).contains(target.revisionId, next.revisionId)
+        release(listOf("BOM" to next), mapOf(saved.id to saved))
+        val backward = made.switchBody(made.ebom) + mapOf(
+            "mbomRevisionId" to next.revisionId, "sourceEbomRevisionId" to target.revisionId,
+        )
+        assertUnchanged { made.switch(backward).expect(400) }
+    }
+
     private fun kept(lineKey: String, line: Map<String, Any?>) = line + ("lineKey" to lineKey)
 
     private fun added(clientLineId: String, line: Map<String, Any?>) = line + ("clientLineId" to clientLineId)
@@ -385,7 +643,7 @@ class MbomLineMapHttpTest(@Autowired private val jdbc: JdbcTemplate) : BomTreeDe
 
     private fun state(): List<Any?> = listOf(
         "pdm_bom_line" to "id", "pdm_mbom_source" to "mbom_revision_id", "pdm_mbom_line_map" to "mbom_revision_id, mbom_line_key, ebom_line_key",
-        "pdm_bom_revision" to "id",
+        "pdm_bom_revision" to "id", "core_revision" to "id",
     ).map { (table, order) -> jdbc.queryForList("select * from $table order by $order").map { it.toString() } } +
         jdbc.queryForObject("select count(*) from core_audit_log", Int::class.java) + get(scope)["scopeVersion"].asLong()
 

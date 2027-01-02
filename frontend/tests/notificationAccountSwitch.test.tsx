@@ -13,10 +13,16 @@ const ME = 'GET /auth/me';
 const SETTINGS = 'GET /settings/public';
 const EXPECTED_USER = 'X-Expected-User-Id';
 
+/** 서버가 로그인마다 새로 주는 값. 같은 로그인을 함께 쓰는 탭에서는 그대로다. 주지 않으면 화면은 로그인이 그대로인지 알 수 없다. */
+const setLoginMark = (value: string | null) => {
+  document.cookie = value === null ? 'PLM_CSRF=; max-age=0; path=/' : `PLM_CSRF=${value}; path=/`;
+};
+
 beforeEach(() => {
   vi.stubGlobal('localStorage', jsdom.window.localStorage);
 });
 afterEach(() => {
+  setLoginMark(null);
   vi.unstubAllGlobals();
 });
 
@@ -297,6 +303,7 @@ describe('다른 탭에서 계정을 바꾼 뒤 이전 탭의 알림', () => {
 
 describe('정상 사용', () => {
   it('같은 사용자의 다른 탭에서는 세션을 따로 확인하지 않고 읽음과 이동이 그대로 된다', async () => {
+    setLoginMark('login-1');
     const tab = openTab();
     await badge('1');
     const checks = tab.calls.filter((c) => c === ME).length;

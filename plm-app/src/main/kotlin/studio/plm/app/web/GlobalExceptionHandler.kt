@@ -31,6 +31,7 @@ import org.springframework.web.servlet.NoHandlerFoundException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 import studio.plm.app.observability.RequestLoggingFilter
 import studio.plm.app.observability.RuntimeEventRingBuffer
+import studio.plm.app.observability.StaleConflictMetrics
 import studio.plm.core.common.ErrorCode
 import studio.plm.core.common.PlmException
 import studio.plm.core.common.StoredFileMismatchException
@@ -48,8 +49,9 @@ data class ApiViolation(val code: ViolationCode, val field: String?, val entityI
 @RestControllerAdvice
 class GlobalExceptionHandler @Autowired constructor(
     private val ringBuffer: RuntimeEventRingBuffer?,
+    private val staleConflicts: StaleConflictMetrics?,
 ) {
-    constructor() : this(null)
+    constructor() : this(null, null)
 
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -58,6 +60,7 @@ class GlobalExceptionHandler @Autowired constructor(
         if (e.code.httpStatus >= 500) {
             recordServerError(request, e.code, e)
         }
+        if (e.code == ErrorCode.STALE_VERSION) staleConflicts?.record(request)
         return respond(e.code, e.message, request, e.violations)
     }
 
@@ -162,6 +165,7 @@ class GlobalExceptionHandler @Autowired constructor(
             return respond(ErrorCode.INTERNAL_ERROR, "서버 오류가 발생했습니다. 추적 ID로 문의하세요.", request)
         }
         log.info("동시성·중복 충돌 {} {} -> {} ({})", request.method, request.requestURI, code, e.javaClass.simpleName)
+        if (code == ErrorCode.STALE_VERSION) staleConflicts?.record(request)
         val message = when (code) {
             ErrorCode.STALE_VERSION -> "다른 사용자가 먼저 변경했습니다. 새로고침 후 다시 시도하세요."
             ErrorCode.LOCK_CONFLICT -> "다른 작업이 진행 중입니다. 잠시 후 새로고침해 다시 시도하세요."

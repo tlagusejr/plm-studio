@@ -26,7 +26,7 @@ async function openParts(load: (request: MockRequest) => Response | Promise<Resp
       part = makePart({ ...req.body, id: 'new-part' });
       return jsonResponse({ scopeId: scope.id, scopeVersion: scope.scopeVersion, result: part }, 201);
     }
-    if (req.apiPath === path) return jsonResponse({ scopeVersion: scope.scopeVersion, items: [part] });
+    if (req.pathname === `/api/v1${path}`) return jsonResponse({ scopeVersion: scope.scopeVersion, items: [part] });
     if (req.apiPath === `${path}/${part.id}`) return jsonResponse({ scopeVersion: scope.scopeVersion, item: part });
     return jsonResponse({ scopeVersion: scope.scopeVersion, items: [] });
   });

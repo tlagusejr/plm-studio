@@ -247,12 +247,12 @@ export const BomPartPickerModal: React.FC<{
       <form onSubmit={submit} className="space-y-4">
         <ErrorBanner error={toDisplayError(queryError)} />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-bom-picker-error">
+          <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-bom-picker-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-bom-picker-part" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-bom-picker-part" className="block text-xs font-semibold text-carbon-ink mb-1">
             자품목
           </label>
           <select
@@ -261,7 +261,7 @@ export const BomPartPickerModal: React.FC<{
             value={partId}
             disabled={partsQuery.status === 'loading'}
             onChange={(e) => pickPart(e.target.value)}
-            className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
+            className="h-9 w-full bg-carbon-surface-1 border-b border-carbon-hairline-control px-2 text-sm"
           >
             <option value="">{partsQuery.status === 'loading' ? '품목 불러오는 중...' : parts.length === 0 ? '등록된 품목 없음' : '품목 선택'}</option>
             {parts.map((part) => (
@@ -272,7 +272,7 @@ export const BomPartPickerModal: React.FC<{
             ))}
           </select>
           {selectedPart && (
-            <p className="text-[11px] text-[#525252] mt-1">
+            <p className="text-[11px] text-carbon-ink-muted mt-1">
               단위 {selectedPart.unit} · 소유자 {selectedPart.ownerId.slice(0, 8)} · {selectedPart.name}
             </p>
           )}
@@ -280,7 +280,7 @@ export const BomPartPickerModal: React.FC<{
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label htmlFor="pdm-bom-picker-revision" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-bom-picker-revision" className="block text-xs font-semibold text-carbon-ink mb-1">
               고정 자품목 개정
             </label>
             <select
@@ -289,14 +289,14 @@ export const BomPartPickerModal: React.FC<{
               value={revisionId}
               disabled={!partId || revisionsQuery.status === 'loading' || (!!childBomId && childBomDetailQuery.status === 'loading')}
               onChange={(e) => pickRevision(e.target.value)}
-              className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
+              className="h-9 w-full bg-carbon-surface-1 border-b border-carbon-hairline-control px-2 text-sm"
             >
               <option value="">{revisionsQuery.status === 'loading' ? '개정 불러오는 중...' : '개정 선택'}</option>
               <BomRevisionOptions revisions={revisions} />
             </select>
           </div>
           <div>
-            <label htmlFor="pdm-bom-picker-child-bom" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-bom-picker-child-bom" className="block text-xs font-semibold text-carbon-ink mb-1">
               하위 BOM (선택)
             </label>
             <select
@@ -305,7 +305,7 @@ export const BomPartPickerModal: React.FC<{
               value={childBomId}
               disabled={!partId || bomsQuery.status === 'loading'}
               onChange={(e) => pickChildBom(e.target.value)}
-              className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
+              className="h-9 w-full bg-carbon-surface-1 border-b border-carbon-hairline-control px-2 text-sm"
             >
               <option value="">하위 BOM 없음</option>
               {childBoms.map((bom) => (
@@ -320,7 +320,7 @@ export const BomPartPickerModal: React.FC<{
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label htmlFor="pdm-bom-picker-child-bom-revision" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-bom-picker-child-bom-revision" className="block text-xs font-semibold text-carbon-ink mb-1">
               하위 BOM 개정 (선택)
             </label>
             <select
@@ -329,7 +329,7 @@ export const BomPartPickerModal: React.FC<{
               value={childBomRevisionId}
               disabled={!childBomId || childBomRevisionsQuery.status === 'loading'}
               onChange={(e) => pickChildBomRevision(e.target.value)}
-              className="h-9 w-full bg-[#f4f4f4] border-b border-[#8d8d8d] px-2 text-sm"
+              className="h-9 w-full bg-carbon-surface-1 border-b border-carbon-hairline-control px-2 text-sm"
             >
               <option value="">
                 {!childBomId
@@ -344,7 +344,7 @@ export const BomPartPickerModal: React.FC<{
           <div className="flex items-end">
             {childBomId ? (
               <p
-                className="text-[11px] text-[#525252] break-all"
+                className="text-[11px] text-carbon-ink-muted break-all"
                 data-testid="pdm-bom-picker-child-bom-pin"
               >
                 {childBomRevisionsQuery.status === 'loading'
@@ -359,14 +359,14 @@ export const BomPartPickerModal: React.FC<{
                       : '선택한 하위 BOM 개정이 없습니다.'}
               </p>
             ) : (
-              <p className="text-[11px] text-[#525252]">하위 BOM을 연결하지 않습니다.</p>
+              <p className="text-[11px] text-carbon-ink-muted">하위 BOM을 연결하지 않습니다.</p>
             )}
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label htmlFor="pdm-bom-picker-quantity" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-bom-picker-quantity" className="block text-xs font-semibold text-carbon-ink mb-1">
               수량
             </label>
             <input
@@ -380,7 +380,7 @@ export const BomPartPickerModal: React.FC<{
             />
           </div>
           <div>
-            <label htmlFor="pdm-bom-picker-unit" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-bom-picker-unit" className="block text-xs font-semibold text-carbon-ink mb-1">
               단위
             </label>
             <input
@@ -393,7 +393,7 @@ export const BomPartPickerModal: React.FC<{
             />
           </div>
           <div>
-            <label htmlFor="pdm-bom-picker-sort" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="pdm-bom-picker-sort" className="block text-xs font-semibold text-carbon-ink mb-1">
               순서
             </label>
             <input
@@ -408,7 +408,7 @@ export const BomPartPickerModal: React.FC<{
           </div>
         </div>
         <div>
-          <label htmlFor="pdm-bom-picker-note" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-bom-picker-note" className="block text-xs font-semibold text-carbon-ink mb-1">
             비고 (선택, 1000자 이하)
           </label>
           <textarea
@@ -420,7 +420,7 @@ export const BomPartPickerModal: React.FC<{
             className="carbon-input"
           />
         </div>
-        <p className="text-[11px] text-[#525252]">
+        <p className="text-[11px] text-carbon-ink-muted">
           저장 전 새 행은 겹치지 않는 임시 lineKey를 쓰며 저장 요청에서 {usage === 'MBOM' ? 'clientLineId로' : 'lineKey: null로'} 보냅니다. 저장되면 서버가 발급한 키로 선택을 옮깁니다.
         </p>
         <div className="flex justify-end gap-2">

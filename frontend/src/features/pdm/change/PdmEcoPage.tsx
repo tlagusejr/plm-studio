@@ -2,7 +2,7 @@
 import { useSearchParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckSquare, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { ECO_STATUS_LABELS, LIFECYCLE_LABELS, PDM_READONLY_REASON_LABELS } from '../../../api/labels';
+import { ECO_STATUS_LABELS, formatUtcDateTime, LIFECYCLE_LABELS, PDM_READONLY_REASON_LABELS } from '../../../api/labels';
 import { pdmApi } from '../../../api/pdm';
 import type {
   BomUsage,
@@ -21,15 +21,22 @@ import { useUnsavedChanges } from '../../../context/UnsavedChangesContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import { AutoNumberButton } from '../common/AutoNumberButton';
 import { PdmDiscardDraftModal, PdmDraftAlerts } from '../common/PdmDraftFeedback';
+import { PdmSlicePager } from '../common/PdmListPager';
 import { PdmNoScope } from '../common/PdmNoScope';
 import { PdmScopeHeader } from '../common/PdmScopeHeader';
 import { formatPdmRevisionLabel, isStaleVersion, toDisplayError, validateRequiredText } from '../common/pdmHelpers';
 import { ecnUrl, ecrUrl } from '../common/pdmLinks';
 import { usePdmDraftSave } from '../common/usePdmDraftSave';
+import { usePdmSliceList } from '../common/usePdmSliceList';
+import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
+import { MissingFileNotice } from '../common/MissingFileNotice';
+import { PdmRecoveryAction } from '../common/PdmRecoveryAction';
+import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
 import { ChangeSubmitModal } from './ChangeSubmitModal';
+import { EcnDenial, useEcnReadAccess } from './ecnReadAccess';
 import { EcoImpactPanel } from './EcoImpactPanel';
 import { EcoTargetMbomWarnings, mbomTargetOf } from './MbomWarnings';
 import { useChangeTargets, type ChangeEntityType } from './useChangeTargets';
@@ -42,6 +49,8 @@ function ecoTone(status: Eco['status']): BadgeTone {
       return 'warning';
     case 'RELEASED':
       return 'success';
+    case 'CANCELLED':
+      return 'neutral';
   }
 }
 
@@ -58,16 +67,21 @@ function validateReason(raw: string): string | null {
 export const PdmEcoPage: React.FC = () => {
   const scopeState = usePdmScope();
   useResetSelectionOnUserSwitch(ECO_SELECTION_KEYS);
+  const denial = usePdmReadDenial(scopeState, ECO_SELECTION_KEYS);
 
   return (
     <div className="space-y-6" data-testid="pdm-eco-page">
       <PdmScopeHeader
-        scopeState={scopeState}
+        scopeState={{ ...scopeState, reloadScopes: denial.reloadScopes }}
         title="설계 변경 (ECO)"
         description="ECO 초안에 변경 대상을 고정하고 공통 결재함으로 상신합니다. 최종 승인 때 대상 전체가 발행되고 ECN이 한 건 생성됩니다."
       />
-      {scopeState.scope ? (
-        <EcoWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+      {denial.hidden ? null : denial.error ? (
+        <ErrorBanner error={denial.error} />
+      ) : scopeState.scope ? (
+        <EcnDenial.Provider value={denial.deny}>
+          <EcoWorkspace key={scopeState.scope.id} scope={scopeState.scope} />
+        </EcnDenial.Provider>
       ) : (
         <PdmNoScope scopeState={scopeState} />
       )}
@@ -85,11 +99,13 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 
   useEffect(() => setCreateOpen(false), [sessionEpoch]);
 
-  const listQuery = useScopedQuery<PdmItemsResponse<Eco>>({
+  const { query: listQuery, slicing } = usePdmSliceList<Eco>({
     scopeId: scope.id,
-    targetId: 'ecos',
-    load: (ctx) => pdmApi.listEcos(scope.id, ctx),
+    listId: 'ecos',
+    startAfter: (eco) => eco.number,
+    load: (after, ctx) => pdmApi.listEcosAfter(scope.id, after, ctx),
   });
+  useEcnReadAccess(listQuery.error);
   const ecos = listQuery.data?.items ?? [];
 
   const selectEco = (ecoId: string) => {
@@ -100,9 +116,9 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <section className="xl:col-span-4 border border-[#e0e0e0] bg-white min-w-0" aria-label="ECO 목록">
-        <div className="p-3 border-b border-[#e0e0e0] bg-[#f4f4f4] flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#161616]">ECO 목록</h2>
+      <section className="xl:col-span-4 border border-carbon-hairline bg-carbon-canvas min-w-0" aria-label="ECO 목록">
+        <div className="p-3 border-b border-carbon-hairline bg-carbon-surface-1 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-carbon-ink">ECO 목록</h2>
           <div className="flex items-center gap-2">
             <Button variant="tertiary" size="sm" data-testid="pdm-eco-list-refresh" onClick={() => void listQuery.reload()}>
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -126,7 +142,7 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
           </div>
         </div>
         {!permissions.canEdit && (
-          <p className="p-3 text-[11px] text-[#525252] border-b border-[#e0e0e0]" data-testid="pdm-eco-readonly-note">
+          <p className="p-3 text-[11px] text-carbon-ink-muted border-b border-carbon-hairline" data-testid="pdm-eco-readonly-note">
             현재 역할({permissions.role ?? '비멤버'})은 읽기만 가능합니다. ECO 작성·상신은 EDITOR·MANAGER가 소유자일 때만 할 수 있습니다.
           </p>
         )}
@@ -135,12 +151,12 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
           <div className="p-3">
             <LoadingState label="ECO 목록을 불러오는 중입니다..." />
           </div>
-        ) : ecos.length === 0 ? (
+        ) : listQuery.data === null ? null : ecos.length === 0 ? (
           <div className="p-3">
             <EmptyState title="등록된 ECO가 없습니다." description="새 ECO로 초안을 만들고 변경 대상을 추가하세요." />
           </div>
         ) : (
-          <ul className="divide-y divide-[#e0e0e0]" data-testid="pdm-eco-list">
+          <ul className="divide-y divide-carbon-hairline" data-testid="pdm-eco-list">
             {ecos.map((eco) => {
               const selected = eco.id === ecoParam;
               return (
@@ -151,15 +167,15 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
                     aria-current={selected ? 'true' : undefined}
                     onClick={() => selectEco(eco.id)}
                     className={`w-full text-left p-3 space-y-1 transition-colors ${
-                      selected ? 'bg-[#edf5ff] border-l-4 border-l-[#0f62fe]' : 'bg-white hover:bg-[#f4f4f4]'
+                      selected ? 'bg-carbon-selected border-l-4 border-l-carbon-accent' : 'bg-carbon-canvas hover:bg-carbon-hover'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{eco.number}</span>
+                      <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{eco.number}</span>
                       <StatusBadge tone={ecoTone(eco.status)} label={ECO_STATUS_LABELS[eco.status]} />
                     </div>
-                    <p className="text-xs text-[#161616]">{eco.title}</p>
-                    <p className="text-[11px] text-[#525252]">
+                    <p className="text-xs text-carbon-ink">{eco.title}</p>
+                    <p className="text-[11px] text-carbon-ink-muted">
                       대상 {eco.items.length}건 · 소유자 {userDisplayName(eco.ownerId)}
                     </p>
                   </button>
@@ -168,9 +184,10 @@ const EcoWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
             })}
           </ul>
         )}
+        <PdmSlicePager slicing={slicing} selectedHidden={ecoParam !== null && !ecos.some((eco) => eco.id === ecoParam)} />
       </section>
 
-      <section className="xl:col-span-8 border border-[#e0e0e0] bg-white p-4 min-w-0" aria-label="ECO 상세">
+      <section className="xl:col-span-8 border border-carbon-hairline bg-carbon-canvas p-4 min-w-0" aria-label="ECO 상세">
         {ecoParam ? (
           <EcoDetailPanel scoped={scope} ecoId={ecoParam} listQuery={listQuery} />
         ) : (
@@ -259,12 +276,12 @@ const CreateEcoModal: React.FC<{
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <ErrorBanner error={toDisplayError(create.error)} />
         {formError && (
-          <p role="alert" className="text-xs text-[#da1e28]" data-testid="pdm-create-eco-error">
+          <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-eco-error">
             {formError}
           </p>
         )}
         <div>
-          <label htmlFor="pdm-eco-number-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-eco-number-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             ECO 번호
           </label>
           <input
@@ -283,10 +300,10 @@ const CreateEcoModal: React.FC<{
             onNumber={setNumber}
             testId="pdm-eco-auto-number"
           />
-          <p className="text-[11px] text-[#525252] mt-1">ECN 번호는 ECN-&lt;ECO 번호&gt;로 만들어지므로 ECO 번호는 60자 이하여야 합니다.</p>
+          <p className="text-[11px] text-carbon-ink-muted mt-1">ECN 번호는 ECN-&lt;ECO 번호&gt;로 만들어지므로 ECO 번호는 60자 이하여야 합니다.</p>
         </div>
         <div>
-          <label htmlFor="pdm-eco-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-eco-title-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             제목
           </label>
           <input
@@ -300,7 +317,7 @@ const CreateEcoModal: React.FC<{
           />
         </div>
         <div>
-          <label htmlFor="pdm-eco-reason-input" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-eco-reason-input" className="block text-xs font-semibold text-carbon-ink mb-1">
             변경 사유 (선택)
           </label>
           <textarea
@@ -339,6 +356,7 @@ interface EcoDraftItem extends EcoItemInput {
     name: string;
     from: EcoRevisionRef | null;
     to: EcoRevisionRef | null;
+    fileAttached?: boolean | null;
   };
 }
 
@@ -363,6 +381,7 @@ function toDraftValue(eco: Eco): EcoDraftValue {
         name: item.name,
         from: item.from,
         to: item.to,
+        fileAttached: item.fileAttached,
       },
     })),
   };
@@ -388,6 +407,7 @@ const EcoDetailPanel: React.FC<{
 }> = ({ scoped, ecoId, listQuery }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const targetId = `eco:${ecoId}`;
+  const locale = useCurrentLocale();
   const permissions = useMemo(() => pdmPermissions(scoped, currentUser?.id), [scoped, currentUser?.id]);
   const [submitOpen, setSubmitOpen] = useState(false);
 
@@ -400,6 +420,7 @@ const EcoDetailPanel: React.FC<{
     targetId,
     load: (ctx) => pdmApi.getEco(scoped.id, ecoId, ctx),
   });
+  useEcnReadAccess(detailQuery.error);
   const item = detailQuery.data?.item ?? null;
   const editable =
     !!item &&
@@ -473,14 +494,14 @@ const EcoDetailPanel: React.FC<{
         <LoadingState label="ECO 상세를 불러오는 중입니다..." />
       ) : detailQuery.data && item ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e0e0e0] pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono-num text-sm font-semibold text-[#161616] [overflow-wrap:anywhere]">{item.number}</span>
+                <span className="font-mono-num text-sm font-semibold text-carbon-ink [overflow-wrap:anywhere]">{item.number}</span>
                 <StatusBadge tone={ecoTone(item.status)} label={ECO_STATUS_LABELS[item.status]} />
               </div>
-              <h2 className="text-lg font-semibold text-[#161616] mt-1">{item.title}</h2>
-              <p className="text-xs text-[#525252] mt-1">
+              <h2 className="text-lg font-semibold text-carbon-ink mt-1">{item.title}</h2>
+              <p className="text-xs text-carbon-ink-muted mt-1">
                 소유자 {userDisplayName(item.ownerId)} · 대상 {item.items.length}건
                 {item.reason ? ` · 사유: ${item.reason}` : ''}
               </p>
@@ -488,7 +509,7 @@ const EcoDetailPanel: React.FC<{
                 {item.ecrId && (
                   <Link
                     to={ecrUrl(scoped.id, item.ecrId)}
-                    className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                    className="text-carbon-accent hover:underline inline-flex items-center gap-1"
                     data-testid="pdm-eco-ecr-link"
                   >
                     원본 ECR 보기
@@ -498,7 +519,7 @@ const EcoDetailPanel: React.FC<{
                 {item.lastApprovalId && (
                   <Link
                     to={`/approvals?box=sent&id=${encodeURIComponent(item.lastApprovalId)}`}
-                    className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                    className="text-carbon-accent hover:underline inline-flex items-center gap-1"
                     data-testid="pdm-eco-approval-link"
                   >
                     결재 요청 {item.lastApprovalId.slice(0, 8)} · 공통 결재함에서 보기
@@ -508,7 +529,7 @@ const EcoDetailPanel: React.FC<{
                 {item.ecnId && (
                   <Link
                     to={ecnUrl(scoped.id, item.ecnId)}
-                    className="text-[#0f62fe] hover:underline inline-flex items-center gap-1"
+                    className="text-carbon-accent hover:underline inline-flex items-center gap-1"
                     data-testid="pdm-eco-ecn-link"
                   >
                     생성된 ECN 보기
@@ -536,6 +557,38 @@ const EcoDetailPanel: React.FC<{
                   }}
                 />
               )}
+              {editable && !item.lastApprovalId && scoped.policies?.ecoCancellation && (
+                <PdmRecoveryAction
+                  scopeId={scoped.id}
+                  targetId={ecoId}
+                  identity={`${item.ownerId}|${item.title}|${item.ecrId ?? ''}|${item.items.length}`}
+                  version={detailQuery.data.scopeVersion}
+                  number={item.number}
+                  keys={{ action: 'ecoCancel.action', title: 'ecoCancel.title', effect: 'ecoCancel.effect', pending: 'ecoCancel.pending' }}
+                  details={[
+                    { label: 'pdmRecovery.number', value: item.number },
+                    { label: 'ecoCancel.ecoTitle', value: item.title },
+                    { label: 'ecoCancel.ecr', value: translate(locale, item.ecrId ? 'ecoCancel.ecrLinked' : 'ecoCancel.ecrNone') },
+                  ]}
+                  disabledReason={
+                    draft.dirty
+                      ? translate(locale, 'ecoCancel.dirty')
+                      : item.items.length > 0
+                        ? translate(locale, 'ecoCancel.hasItems')
+                        : undefined
+                  }
+                  testId="pdm-eco-cancel"
+                  send={(input, version, ctx) => pdmApi.cancelEco(scoped.id, ecoId, input, version, ctx)}
+                  onDone={async () => {
+                    await detailQuery.reload();
+                    await listQuery.reload();
+                  }}
+                  onRejected={async () => {
+                    await detailQuery.reload();
+                    await listQuery.reload();
+                  }}
+                />
+              )}
               <Button
                 variant="primary"
                 size="sm"
@@ -550,9 +603,23 @@ const EcoDetailPanel: React.FC<{
             </div>
           </div>
 
+          {item.cancellation && (
+            <p
+              lang={locale}
+              className="border border-carbon-hairline border-l-4 border-l-carbon-hairline-control bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink whitespace-pre-wrap [overflow-wrap:anywhere]"
+              data-testid="pdm-eco-cancellation"
+            >
+              {translate(locale, 'ecoCancel.cancelled', {
+                user: userDisplayName(item.cancellation.cancelledBy),
+                time: formatUtcDateTime(item.cancellation.cancelledAt),
+                reason: item.cancellation.reason,
+              })}
+            </p>
+          )}
+
           {lockedReason && (
             <p
-              className="border border-[#e0e0e0] border-l-4 border-l-[#8d8d8d] bg-[#f4f4f4] px-3 py-2 text-xs text-[#161616]"
+              className="border border-carbon-hairline border-l-4 border-l-carbon-hairline-control bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink"
               data-testid="pdm-eco-readonly-reason"
             >
               편집 읽기 전용 —{' '}
@@ -562,14 +629,16 @@ const EcoDetailPanel: React.FC<{
                   ? PDM_READONLY_REASON_LABELS.NOT_OWNER
                   : lockedReason === 'IN_REVIEW'
                     ? '결재 중인 ECO는 편집할 수 없습니다.'
-                    : '발행이 완료된 ECO는 변경할 수 없습니다.'}
+                    : lockedReason === 'CANCELLED'
+                      ? translate(locale, 'ecoCancel.readOnly')
+                      : '발행이 완료된 ECO는 변경할 수 없습니다.'}
               {lockedReason === 'ROLE' && ` (현재 역할: ${permissions.role ?? '비멤버'})`}
             </p>
           )}
 
           {editable && draft.value && draft.baseVersion !== null && (
             <form
-              className="border border-[#e0e0e0] p-3 space-y-3 bg-[#fcfcfc]"
+              className="border border-carbon-hairline p-3 space-y-3 bg-carbon-surface-subtle"
               onSubmit={(e) => {
                 e.preventDefault();
                 void editor.submit();
@@ -577,8 +646,8 @@ const EcoDetailPanel: React.FC<{
               data-testid="pdm-eco-edit-form"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#161616]">ECO 초안 편집</h3>
-                <div className="flex items-center gap-2 text-xs text-[#525252]" role="status" aria-live="polite">
+                <h3 className="text-sm font-semibold text-carbon-ink">ECO 초안 편집</h3>
+                <div className="flex items-center gap-2 text-xs text-carbon-ink-muted" role="status" aria-live="polite">
                   {draft.dirty && <span data-testid="pdm-eco-dirty-indicator">수정됨</span>}
                   {editor.pending && <span>저장 중...</span>}
                   <span className="font-mono-num">기준 v{draft.baseVersion}</span>
@@ -586,7 +655,7 @@ const EcoDetailPanel: React.FC<{
               </div>
               <PdmDraftAlerts editor={editor} detailQuery={detailQuery} />
               <div>
-                <label htmlFor="pdm-eco-edit-title" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="pdm-eco-edit-title" className="block text-xs font-semibold text-carbon-ink mb-1">
                   제목
                 </label>
                 <input
@@ -601,7 +670,7 @@ const EcoDetailPanel: React.FC<{
                 />
               </div>
               <div>
-                <label htmlFor="pdm-eco-edit-reason" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="pdm-eco-edit-reason" className="block text-xs font-semibold text-carbon-ink mb-1">
                   변경 사유
                 </label>
                 <textarea
@@ -619,29 +688,30 @@ const EcoDetailPanel: React.FC<{
 
               <section className="space-y-2" aria-label="ECO 변경 대상">
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs font-semibold text-[#161616]">변경 대상 (고정 개정)</h4>
-                  <span className="text-[11px] text-[#525252]">대상 {draft.value.items.length}건</span>
+                  <h4 className="text-xs font-semibold text-carbon-ink">변경 대상 (고정 개정)</h4>
+                  <span className="text-[11px] text-carbon-ink-muted">대상 {draft.value.items.length}건</span>
                 </div>
                 {draft.value.items.length === 0 ? (
-                  <p className="text-xs text-[#525252] border border-[#e0e0e0] p-3 bg-[#f4f4f4]">
+                  <p className="text-xs text-carbon-ink-muted border border-carbon-hairline p-3 bg-carbon-surface-1">
                     아직 변경 대상이 없습니다. 아래에서 품목·BOM·문서를 추가하세요.
                   </p>
                 ) : (
-                  <ul className="divide-y divide-[#e0e0e0] border border-[#e0e0e0]" data-testid="pdm-eco-item-list">
+                  <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-eco-item-list">
                     {draft.value.items.map((entry, index) => (
                         <li key={`${entry.entityType}:${entry.entityId}`} className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="space-y-0.5 min-w-0">
-                            <p className="font-medium text-[#161616]">
+                            <p className="font-medium text-carbon-ink">
                               <span className="font-mono-num mr-1.5">{entry.meta.usage ?? entry.entityType}</span>
                               <span className="font-mono-num">{entry.meta.number}</span>{' '}
                               <span>{entry.meta.name}</span>
                             </p>
-                            <p className="text-[#525252] text-[11px] break-all">
+                            <p className="text-carbon-ink-muted text-[11px] break-all">
                               {entry.meta.from ? `이전 ${formatEcoRevisionRef(entry.meta.from)}` : '신규 대상'} →{' '}
                               {entry.meta.to
                                 ? `고정 ${formatEcoRevisionRef(entry.meta.to)} · ${entry.toRevisionId}`
                                 : `고정 개정 ${entry.toRevisionId}`}
                             </p>
+                            <MissingFileNotice fileAttached={entry.meta.fileAttached} required={scoped.policies?.documentFileRequired ?? false} />
                             {entry.meta.usage === 'MBOM' && (
                               <EcoTargetMbomWarnings
                                 scopeId={scoped.id}
@@ -698,15 +768,15 @@ const EcoDetailPanel: React.FC<{
 
           {!editable && (
             <section className="space-y-2" aria-label="ECO 변경 대상">
-              <h3 className="text-sm font-semibold text-[#161616]">ECO 내용</h3>
-              {item.reason && <p className="text-xs text-[#525252] whitespace-pre-wrap">{item.reason}</p>}
+              <h3 className="text-sm font-semibold text-carbon-ink">ECO 내용</h3>
+              {item.reason && <p className="text-xs text-carbon-ink-muted whitespace-pre-wrap">{item.reason}</p>}
               {item.items.length === 0 ? (
                 <EmptyState title="변경 대상이 없습니다." />
               ) : (
-                <TableScroll label="ECO 대상 표" className="border border-[#e0e0e0]" data-testid="pdm-eco-items-table">
+                <TableScroll label="ECO 대상 표" className="border border-carbon-hairline" data-testid="pdm-eco-items-table">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+                      <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-carbon-ink-muted">
                         <th className="py-2 px-3 font-semibold">유형</th>
                         <th className="py-2 px-3 font-semibold">번호</th>
                         <th className="py-2 px-3 font-semibold">이름</th>
@@ -717,7 +787,7 @@ const EcoDetailPanel: React.FC<{
                     <tbody>
                       {item.items.map((entry) => (
                         <React.Fragment key={`${entry.entityType}:${entry.entityId}`}>
-                          <tr className={entry.usage === 'MBOM' ? undefined : 'border-b border-[#e0e0e0]'}>
+                          <tr className={entry.usage === 'MBOM' ? undefined : 'border-b border-carbon-hairline'}>
                             <td className="py-2 px-3 font-mono-num">{entry.usage ?? entry.entityType}</td>
                             <td className="cell-number py-2 px-3 font-mono-num">{entry.number}</td>
                             <td className="cell-name py-2 px-3">{entry.name}</td>
@@ -727,11 +797,11 @@ const EcoDetailPanel: React.FC<{
                                 : '—'}
                             </td>
                             <td className="py-2 px-3 whitespace-nowrap">
-                              {formatEcoRevisionRef(entry.to)}
+                              {formatEcoRevisionRef(entry.to)} <MissingFileNotice fileAttached={entry.fileAttached} />
                             </td>
                           </tr>
                           {entry.usage === 'MBOM' && (
-                            <tr className="border-b border-[#e0e0e0]">
+                            <tr className="border-b border-carbon-hairline">
                               <td colSpan={5} className="pb-2 px-3">
                                 <div className="table-note">
                                   <EcoTargetMbomWarnings scopeId={scoped.id} version={detailQuery.data!.scopeVersion} target={mbomTargetOf(entry)} />
@@ -802,6 +872,7 @@ const EcoItemPicker: React.FC<{
   const [entityId, setEntityId] = useState('');
   const [toRevisionId, setToRevisionId] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const locale = useCurrentLocale();
 
   const { targets, listLoading, listError, revisionsQuery } = useChangeTargets(scoped.id, entityType, entityId);
 
@@ -823,6 +894,8 @@ const EcoItemPicker: React.FC<{
     const label = formatPdmRevisionLabel(revision.revisionLabel, revision.iteration);
     return { id, label: usage ? `${usage} · ${number} ${name} · ${label}` : `${number} — ${name} (${label})` };
   });
+
+  const chosenRevision = entityId ? (revisionsQuery.data ?? []).find((rev) => rev.revisionId === toRevisionId) : undefined;
 
   const add = () => {
     setPickerError(null);
@@ -861,23 +934,24 @@ const EcoItemPicker: React.FC<{
           iteration: toRev.iteration,
           state: toRev.state,
         },
+        fileAttached: toRev.fileAttached,
       },
     });
     if (error) setPickerError(error);
   };
 
   return (
-    <div className="border border-[#e0e0e0] bg-[#f4f4f4] p-3 space-y-2" data-testid="pdm-eco-item-picker">
-      <p className="text-xs font-semibold text-[#161616]">변경 대상 추가</p>
+    <div className="border border-carbon-hairline bg-carbon-surface-1 p-3 space-y-2" data-testid="pdm-eco-item-picker">
+      <p className="text-xs font-semibold text-carbon-ink">변경 대상 추가</p>
       <ErrorBanner error={toDisplayError(listError)} />
       {pickerError && (
-        <p role="alert" data-testid="pdm-eco-picker-error" className="text-xs text-[#da1e28]">
+        <p role="alert" data-testid="pdm-eco-picker-error" className="text-xs text-carbon-error">
           {pickerError}
         </p>
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
-          <label htmlFor="pdm-eco-item-type" className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor="pdm-eco-item-type" className="block text-[11px] text-carbon-ink-muted mb-1">
             유형
           </label>
           <select
@@ -890,7 +964,7 @@ const EcoItemPicker: React.FC<{
               setToRevisionId('');
               setPickerError(null);
             }}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             <option value="PART">PART · 품목</option>
             <option value="BOM">BOM · BOM 개정</option>
@@ -898,7 +972,7 @@ const EcoItemPicker: React.FC<{
           </select>
         </div>
         <div>
-          <label htmlFor="pdm-eco-item-entity" className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor="pdm-eco-item-entity" className="block text-[11px] text-carbon-ink-muted mb-1">
             대상
           </label>
           <select
@@ -910,7 +984,7 @@ const EcoItemPicker: React.FC<{
               setEntityId(e.target.value);
               setToRevisionId('');
             }}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             <option value="">{listLoading ? '불러오는 중...' : options.length === 0 ? '대상 없음' : '대상 선택'}</option>
             {options.map((opt) => (
@@ -921,14 +995,14 @@ const EcoItemPicker: React.FC<{
           </select>
         </div>
         <div>
-          <label htmlFor="pdm-eco-item-from" className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor="pdm-eco-item-from" className="block text-[11px] text-carbon-ink-muted mb-1">
             변경 전 개정
           </label>
           <select
             id="pdm-eco-item-from"
             data-testid="pdm-eco-item-from"
             disabled={!entityId || revisionsQuery.status === 'loading'}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             {releasedRevision ? (
               <option value={releasedRevision.revisionId}>
@@ -941,7 +1015,7 @@ const EcoItemPicker: React.FC<{
           </select>
         </div>
         <div>
-          <label htmlFor="pdm-eco-item-to" className="block text-[11px] text-[#525252] mb-1">
+          <label htmlFor="pdm-eco-item-to" className="block text-[11px] text-carbon-ink-muted mb-1">
             변경 후 개정
           </label>
           <select
@@ -950,17 +1024,23 @@ const EcoItemPicker: React.FC<{
             value={toRevisionId}
             disabled={!entityId || revisionsQuery.status === 'loading'}
             onChange={(e) => setToRevisionId(e.target.value)}
-            className="h-8 w-full bg-white border border-[#8d8d8d] px-2 text-xs"
+            className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
             <option value="">{revisionsQuery.status === 'loading' ? '불러오는 중...' : '개정 선택'}</option>
             {(revisionsQuery.data ?? []).map((rev) => (
               <option key={rev.revisionId} value={rev.revisionId}>
                 {formatPdmRevisionLabel(rev.revisionLabel, rev.iteration)} · {LIFECYCLE_LABELS[rev.state]}
+                {rev.fileAttached === false ? ` · ${translate(locale, 'pdmFile.missing')}` : ''}
               </option>
             ))}
           </select>
         </div>
       </div>
+      <MissingFileNotice
+        fileAttached={chosenRevision?.fileAttached}
+        required={scoped.policies?.documentFileRequired ?? false}
+        testId="pdm-eco-picker-missing-file"
+      />
       <ErrorBanner error={toDisplayError(revisionsQuery.error)} />
       <div className="flex justify-end">
         <Button

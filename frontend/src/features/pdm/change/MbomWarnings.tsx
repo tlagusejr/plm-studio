@@ -110,7 +110,7 @@ const RetryButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
   </Button>
 );
 
-const LINE = 'flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#161616] min-w-0';
+const LINE = 'flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-carbon-ink min-w-0';
 
 /** ECO 대상 목록의 MBOM 한 건. 초안의 MBOM은 더 고칠 수 있으므로 범위 버전이 바뀌면 다시 읽는다. */
 export const EcoTargetMbomWarnings: React.FC<{ scopeId: string; target: MbomTarget; version: number }> = ({ scopeId, target, version }) => {
@@ -189,7 +189,7 @@ export const ApprovalMbomWarnings: React.FC<{
 
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <section className="border border-[#e0e0e0] px-3 py-2 space-y-2 min-w-0" aria-label="MBOM 경고" data-testid="approval-mbom-warnings">
+    <section className="border border-carbon-hairline px-3 py-2 space-y-2 min-w-0" aria-label="MBOM 경고" data-testid="approval-mbom-warnings">
       <div className={LINE}>
         <span role="status" className={LINE}>
           {summary}
@@ -211,7 +211,7 @@ export const ApprovalMbomWarnings: React.FC<{
         )}
       </div>
       {open && frozen && targets.length > 1 && (
-        <ul id={listId} className="divide-y divide-[#e0e0e0] border-t border-[#e0e0e0]" aria-label="MBOM별 경고">
+        <ul id={listId} className="divide-y divide-carbon-hairline border-t border-carbon-hairline" aria-label="MBOM별 경고">
           {targets.map((target, index) => (
             <li key={target.bomId} className={`${LINE} py-1.5`}>
               <span className={`font-semibold ${WRAP}`}>

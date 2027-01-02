@@ -2,23 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --carbon-primary: #0f62fe;
-  --carbon-blue-60: #0043ce;
-  --carbon-blue-80: #002d9c;
-  --carbon-blue-hover: #0050e6;
-  --carbon-ink: #161616;
-  --carbon-ink-muted: #525252;
-  --carbon-canvas: #ffffff;
-  --carbon-surface-1: #f4f4f4;
-  --carbon-surface-2: #e0e0e0;
-  --carbon-hairline: #e0e0e0;
-  --carbon-hairline-strong: #161616;
-  --carbon-success-text: #198038;
-  --carbon-warning-bg: #f1c21b;
-  --carbon-error: #da1e28;
-}
-
 @layer base {
   *,
   *::before,
@@ -31,8 +14,8 @@
   body {
     margin: 0;
     padding: 0;
-    background-color: #ffffff;
-    color: #161616;
+    background-color: var(--carbon-canvas);
+    color: var(--carbon-ink);
     font-family: 'IBM Plex Sans KR', 'IBM Plex Sans', 'Malgun Gothic', sans-serif;
     font-size: 14px;
     line-height: 1.43;
@@ -67,7 +50,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid #0f62fe;
+    outline: 2px solid var(--carbon-focus);
     outline-offset: 1px;
   }
 }
@@ -101,10 +84,10 @@
 
 .carbon-input {
   width: 100%;
-  background-color: #f4f4f4;
-  color: #161616;
+  background-color: var(--carbon-surface-1);
+  color: var(--carbon-ink);
   border: none;
-  border-bottom: 1px solid #8d8d8d;
+  border-bottom: 1px solid var(--carbon-hairline-control);
   padding: 10px 12px;
   font-size: 14px;
   line-height: 1.29;
@@ -112,17 +95,17 @@
 }
 
 .carbon-input:focus {
-  outline: 2px solid #0f62fe;
+  outline: 2px solid var(--carbon-focus);
   outline-offset: -2px;
-  border-bottom-color: #0f62fe;
+  border-bottom-color: var(--carbon-focus);
 }
 
 .carbon-input:disabled {
-  background-color: #e0e0e0;
-  color: #525252;
+  background-color: var(--carbon-disabled);
+  color: var(--carbon-disabled-ink);
   cursor: not-allowed;
 }
 
 .carbon-input-error {
-  border-bottom: 2px solid #da1e28;
+  border-bottom: 2px solid var(--carbon-error);
 }

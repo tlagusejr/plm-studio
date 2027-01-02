@@ -56,6 +56,7 @@ class PdmScopeService(
     private val approvals: ApprovalQueryService,
     private val audit: AuditLogService,
     private val guards: ObjectProvider<PdmMembershipGuard>,
+    private val policies: PdmPolicies,
 ) {
     @Transactional(readOnly = true)
     fun list(actor: Actor): PdmScopeList {
@@ -170,7 +171,7 @@ class PdmScopeService(
         if (violations.isNotEmpty()) throw PlmException(ErrorCode.REFERENCE_IN_USE, "멤버의 남은 업무를 먼저 정리하세요.", violations)
     }
 
-    private fun PdmReadScope.toView() = PdmScopeView(scopeId, code, name, ownerId, role, version, ownerChangeRule)
+    private fun PdmReadScope.toView() = PdmScopeView(scopeId, code, name, ownerId, role, version, ownerChangeRule, policies.forCode(code))
 }
 
 @RestController

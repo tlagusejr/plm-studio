@@ -292,7 +292,7 @@ describe('PMS 선택지의 비활성 사용자', () => {
         }
         if (req.apiPath === '/me') return jsonResponse(USERS[0]);
         if (req.apiPath === '/projects') return jsonResponse({ items: [] });
-        if (req.apiPath === '/dashboard') {
+        if (req.pathname === '/api/v1/dashboard') {
           return jsonResponse({
             activeCount: 1,
             overdueTaskCount: 0,
@@ -333,7 +333,7 @@ describe('PMS 선택지의 비활성 사용자', () => {
     expect(switcher).toHaveValue('pm');
     expect(choices('demo-user-select')).toEqual(['박프로 PM (pm)', '이품질 QA (qa)']);
     expect(window.sessionStorage.getItem('plm_studio_demo_user')).toBe('pm');
-    expect(authHeaders.some((h) => h.path === '/dashboard' && h.user === 'pm')).toBe(true);
+    expect(authHeaders.some((h) => h.path.startsWith('/dashboard?') && h.user === 'pm')).toBe(true);
   });
 });
 

@@ -13,12 +13,11 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makeLine,
   makePart,
   makeRevision,
   makeScope,
-  makeTreeNode,
   renderWithProviders,
   TestBomView,
 } from './testUtils';
@@ -72,7 +71,7 @@ describe('PDM UI required cases', () => {
           if (req.pathname.endsWith('/tree')) {
             return jsonResponse({
               scopeVersion: 8,
-              item: makeBomTree({ nodes: [makeTreeNode({ line: qaDetail.lines[0] })] }),
+              item: bomTreeOf(qaDetail),
             });
           }
           if (req.pathname.includes('/parts/part-root')) {
@@ -84,7 +83,7 @@ describe('PDM UI required cases', () => {
         if (req.pathname.endsWith('/tree')) {
           return jsonResponse({
             scopeVersion: 5,
-            item: makeBomTree({ nodes: [makeTreeNode({ line: pmDetail.lines[0] })] }),
+            item: bomTreeOf(pmDetail),
           });
         }
         if (req.pathname.includes('/parts/part-root')) {
@@ -182,10 +181,9 @@ describe('PDM UI required cases', () => {
         return jsonResponse({ scopeVersion: serverVersion, item: makePart({ id: 'part-root' }) });
       }
       if (req.pathname === `${base}/boms/bom-1/tree`) {
-        const line = { ...baseLine, quantity: remoteQty };
         return jsonResponse({
           scopeVersion: serverVersion,
-          item: makeBomTree({ nodes: [makeTreeNode({ line })] }),
+          item: bomTreeOf(detailFor(remoteQty, serverVersion)),
         });
       }
       if (req.pathname === `${base}/boms/bom-1` && req.method === 'GET') {

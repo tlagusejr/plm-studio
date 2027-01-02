@@ -101,6 +101,10 @@ interface PdmBomViewRepository : JpaRepository<PdmBomView, String> {
 
     fun findAllByScopeId(scopeId: String): List<PdmBomView>
 
+    /** 목록 순서(루트 품번, ID). 쪽 조회와 같은 순서가 되도록 DB에서 정렬한다. */
+    @Query("select b from PdmBomView b, PdmPart p where b.scopeId = :scopeId and p.id = b.rootPartId order by p.number, b.id")
+    fun findAllInListOrder(@Param("scopeId") scopeId: String): List<PdmBomView>
+
     @Query("select b.id from PdmBomView b where b.scopeId = :scopeId and b.usage = :usage")
     fun findIdsByScopeId(@Param("scopeId") scopeId: String, @Param("usage") usage: BomUsage): List<String>
 

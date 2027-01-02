@@ -8,6 +8,7 @@ import type {
   AuditList,
   CommentRequest,
   Dashboard,
+  DashboardPage,
   DeleteWriteResult,
   DeliverableCreate,
   DeliverableList,
@@ -415,6 +416,9 @@ export function parseDispositionFileName(disposition: string): string | null {
   return plain?.[1]?.trim() ?? null;
 }
 
+/** 대시보드 프로젝트 표의 쪽 크기. 서버 상한은 200이다. */
+const DASHBOARD_PAGE_SIZE = 50;
+
 export const plmApi = {
   // Common (3)
   listDemoUsers(signal?: AbortSignal): Promise<UserList> {
@@ -425,6 +429,21 @@ export const plmApi = {
   },
   getDashboard(ctx: RequestContext): Promise<Dashboard> {
     return requestJson<Dashboard>('/dashboard', { ctx });
+  },
+  /** page를 모르는 이전 서버는 전체를 돌려준다. 자르지 않고 전체를 담은 한 쪽으로 본다. */
+  async getDashboardPage(page: number, ctx: RequestContext): Promise<DashboardPage> {
+    const data = await requestJson<Dashboard & Partial<DashboardPage>>(`/dashboard?page=${page}&size=${DASHBOARD_PAGE_SIZE}`, { ctx });
+    if (data.totalPages !== undefined) return data as DashboardPage;
+    const { projects } = data;
+    return {
+      ...data,
+      page: 0,
+      size: Math.max(projects.length, 1),
+      totalProjects: projects.length,
+      totalPages: projects.length > 0 ? 1 : 0,
+      firstOverdueProjectId: projects.find((p) => p.overdueTaskCount > 0)?.id ?? null,
+      firstBlockingProjectId: projects.find((p) => p.blockingCount > 0)?.id ?? null,
+    };
   },
 
   // Projects & Members (8)

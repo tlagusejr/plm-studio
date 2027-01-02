@@ -191,7 +191,10 @@ describe('WBS tree & read-only Gantt 1:1 row alignment and rollup', () => {
     await waitFor(() => expect(screen.getByTestId('wbs-delete-t-child-2')).toBeEnabled());
 
     // Double-click task delete -> disabled while saving, only 1 DELETE sent
-    await user.dblClick(screen.getByTestId('wbs-delete-t-child-2'));
+    await user.click(screen.getByTestId('wbs-delete-t-child-2'));
+    expect(screen.getByTestId('delete-task-name')).toHaveTextContent('시제품 제작');
+    expect(deleteCalls).toEqual(['DELETE dep']);
+    await user.dblClick(screen.getByTestId('confirm-delete-task-btn'));
     expect(screen.getByTestId('wbs-delete-t-child-2')).toBeDisabled();
     expect(deleteCalls).toEqual(['DELETE dep', 'DELETE task']);
     releaseTaskDelete();

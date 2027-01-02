@@ -24,7 +24,9 @@ export const PdmOwnerChange: React.FC<{
   /** 이미 열린 창 안에서 쓸 때. 창을 겹치지 않고 그 자리에 펼친다. */
   inline?: boolean;
   onChanged: () => Promise<void> | void;
-}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged }) => {
+  /** 보낸 변경의 답을 화면이 함께 지켜본다. 대상을 떠나 이 부품이 사라진 뒤에도 저장을 안다. */
+  watchAnswer?: <R>(answer: Promise<R>) => Promise<R>;
+}> = ({ scoped, entityType, entityId, ownerId, version, disabledReason, inline, onChanged, watchAnswer = (answer) => answer }) => {
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [open, setOpen] = useState(false);
   const [nextOwnerId, setNextOwnerId] = useState('');
@@ -44,7 +46,8 @@ export const PdmOwnerChange: React.FC<{
   const change = useScopedMutation<string, PdmWriteResponse<PdmOwner>>({
     scopeId: scoped.id,
     targetId: `owner-change:${entityType}:${entityId}`,
-    send: (next, baseVersion, ctx) => pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx),
+    send: (next, baseVersion, ctx) =>
+      watchAnswer(pdmApi.putOwner(scoped.id, entityType, entityId, { ownerId: next }, baseVersion, ctx)),
   });
 
   if (!pdmPermissions(scoped, currentUser?.id).canChangeOwner(ownerId)) return null;
@@ -77,12 +80,12 @@ export const PdmOwnerChange: React.FC<{
       <ErrorBanner error={toDisplayError(membersQuery.error)} onReload={() => void membersQuery.reload()} />
       <ErrorBanner error={toDisplayError(change.error)} onDismiss={change.clearError} />
       <ErrorBanner error={rechooseOwner} />
-      <p className="text-xs text-[#525252]">현재 소유자 {userDisplayName(ownerId)}</p>
+      <p className="text-xs text-carbon-ink-muted">현재 소유자 {userDisplayName(ownerId)}</p>
       {membersQuery.status === 'loading' ? (
         <LoadingState label="멤버를 불러오는 중입니다..." />
       ) : (
         <div>
-          <label htmlFor="pdm-owner-change-select" className="block text-xs font-semibold text-[#161616] mb-1">
+          <label htmlFor="pdm-owner-change-select" className="block text-xs font-semibold text-carbon-ink mb-1">
             새 소유자
           </label>
           <select
@@ -101,7 +104,7 @@ export const PdmOwnerChange: React.FC<{
           </select>
         </div>
       )}
-      <p className="text-xs text-[#525252]">
+      <p className="text-xs text-carbon-ink-muted">
         넘기면 새 소유자만 초안을 고칠 수 있습니다. 누가 누구에게 넘겼는지 감사 기록에 남습니다.
       </p>
       <div className="flex justify-end gap-2">
@@ -139,7 +142,7 @@ export const PdmOwnerChange: React.FC<{
           <div
             role="group"
             aria-label="소유자 변경"
-            className="w-full border border-[#e0e0e0] bg-[#f4f4f4] p-3"
+            className="w-full border border-carbon-hairline bg-carbon-surface-1 p-3"
             data-testid="pdm-owner-change-panel"
           >
             {form}

@@ -196,7 +196,7 @@ export class FakeBackend {
 
   private respond(method: string, path: string, login: string | null, ifMatch: string | null, body: any): Response {
     const me = USERS.find((u) => u.login === login) ?? USERS[0];
-    if (path === '/dashboard') {
+    if (path.startsWith('/dashboard?')) {
       return json({ activeCount: 0, overdueTaskCount: 0, blockingCount: 0, pendingMyCount: 0, projects: [] });
     }
     if (path === '/projects' && method === 'GET') {

@@ -13,6 +13,9 @@ export interface ChangeTarget {
   revision: PdmRevisionView;
 }
 
+/** 문서 개정만 fileAttached를 갖는다. */
+export type ChangeTargetRevision = PdmRevisionView & { fileAttached?: boolean };
+
 /**
  * ECO와 ECR의 대상 고르기가 함께 쓰는 목록 조회. 고른 유형의 목록과 고른 대상의 개정만 읽는다.
  *
@@ -37,14 +40,14 @@ export function useChangeTargets(scopeId: string, entityType: ChangeEntityType, 
     enabled: entityType === 'DOCUMENT',
     load: (ctx) => pdmApi.listDocuments(scopeId, '', ctx),
   });
-  const revisionsQuery = useScopedQuery<PdmRevisionView[]>({
+  const revisionsQuery = useScopedQuery<ChangeTargetRevision[]>({
     scopeId,
     targetId: `change-target-rev:${entityType}:${entityId || 'none'}`,
     enabled: !!entityId,
     load: async (ctx) => {
       if (entityType === 'PART') return (await pdmApi.listPartRevisions(scopeId, entityId, ctx)).items;
       if (entityType === 'BOM') return (await pdmApi.listBomRevisions(scopeId, entityId, ctx)).items;
-      return (await pdmApi.listDocumentVersions(scopeId, entityId, ctx)).items.map((v) => v.revision);
+      return (await pdmApi.listDocumentVersions(scopeId, entityId, ctx)).items.map((v) => ({ ...v.revision, fileAttached: v.file != null }));
     },
   });
 

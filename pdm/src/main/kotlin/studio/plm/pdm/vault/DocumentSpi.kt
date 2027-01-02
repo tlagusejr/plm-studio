@@ -15,13 +15,19 @@ import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.api.PdmReleaseTarget
 import studio.plm.pdm.api.ReleaseItem
 import studio.plm.pdm.api.ReleaseRevisionInfo
+import studio.plm.pdm.shared.PdmPolicies
 
-/** 문서 릴리스 대상. 마스터는 ID 오름차순으로 잠그고 활성 체크아웃 중인 문서의 릴리스는 거절한다(최신·상태는 코디네이터가 검사). */
+/**
+ * 문서 릴리스 대상. 마스터는 ID 오름차순으로 잠그고 활성 체크아웃 중인 문서의 릴리스는 거절한다(최신·상태는 코디네이터가 검사).
+ *
+ * 파일 필수를 켠 범위에서는 파일 없는 개정도 거절한다. 상신과 최종 승인이 같은 검사를 거치므로 오류도 같다.
+ */
 @Component
 class DocumentReleaseTarget(
     private val documents: PdmDocumentRepository,
     private val checkouts: PdmDocumentCheckoutRepository,
     private val revisions: RevisionService,
+    private val policies: PdmPolicies,
 ) : PdmReleaseTarget {
     override val entityType: String = PdmRefs.DOCUMENT
 
@@ -48,10 +54,25 @@ class DocumentReleaseTarget(
     override fun validate(scopeId: String, items: List<ReleaseItem>, plannedRevisionIds: Set<String>): List<Violation> {
         if (items.isEmpty()) return emptyList()
         val open = checkouts.findAllByDocumentIdIn(items.map { it.entityId }.distinct()).mapTo(mutableSetOf()) { it.documentId }
-        return items.filter { it.entityId in open }.map { item ->
+        val checkedOut = items.filter { it.entityId in open }.map { item ->
             Violation(
                 ViolationCode.MEMBER_HAS_CHECKOUTS,
                 "체크아웃 중인 문서는 릴리스할 수 없습니다.",
+                "items",
+                item.entityId,
+            )
+        }
+        return checkedOut + missingFiles(scopeId, items)
+    }
+
+    /** ECO가 고정한 개정을 본다. 최신 개정이나 이전 개정의 파일로 대신하지 않는다. */
+    private fun missingFiles(scopeId: String, items: List<ReleaseItem>): List<Violation> {
+        if (!policies.documentFileRequired(scopeId)) return emptyList()
+        val pinned = revisions.findAll(items.map { it.toRevisionId })
+        return items.filter { pinned[it.toRevisionId]?.file == null }.map { item ->
+            Violation(
+                ViolationCode.DOCUMENT_FILE_REQUIRED,
+                "체크인한 파일이 없는 문서 개정은 릴리스할 수 없습니다. 파일을 체크인하거나 대상에서 빼세요.",
                 "items",
                 item.entityId,
             )
@@ -110,7 +131,7 @@ class PdmDocumentOwnedTarget(private val documents: PdmDocumentRepository, priva
     override fun findOwner(scopeId: String, entityId: String): String? = documents.findByIdAndScopeId(entityId, scopeId)?.ownerId
 
     override fun changeOwner(scopeId: String, entityId: String, ownerId: String) {
-        vault.requireWritable()
+        vault.requireWritable(listOf(entityId))
         val target = documents.findByIdAndScopeIdForUpdate(entityId, scopeId) ?: throw PlmException.notFound("문서를 찾을 수 없습니다.")
         target.ownerId = ownerId
     }

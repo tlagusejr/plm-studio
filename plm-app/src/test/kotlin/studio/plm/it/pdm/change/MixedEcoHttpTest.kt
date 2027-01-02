@@ -98,6 +98,13 @@ class MixedEcoHttpTest(
 
     @Test
     fun `ECO-MIX-02 실제 혼합 ECO 최종 승인 중 발행 실패는 상태 버전 감사 결재 ECN을 전부 롤백한다`() {
+        // Keep one valid issued notice visible while the injected draft collision stays private.
+        val control = createMixedEco("ECO-CONTROL", createMixed("CONTROL"))["id"].asText()
+        val controlApproval = submit(control, listOf(scope.approver))["lastApprovalId"].asText()
+        decide(controlApproval, "approve", scope.approver).expect(200)
+        val visible = get(scope, "/ecns")["items"]
+        assertThat(visible.single()["ecoId"].asText()).isEqualTo(control)
+
         val mixed = createMixed("MIX-02")
         val eco = createMixedEco("ECO-MIX-02", mixed)
         val ecoId = eco["id"].asText()
@@ -125,7 +132,7 @@ class MixedEcoHttpTest(
         val before = snapshot(ecoId, approvalId, revisionIds)
         assertThat(before.targetStates).containsOnly(LifecycleState.IN_REVIEW)
         assertThat(before.ecnForEco).isZero()
-        assertThat(before.ecnTotal).isEqualTo(1)
+        assertThat(before.ecnTotal).isEqualTo(2)
         assertThat(before.approvalStatus).isEqualTo(ApprovalStatus.PENDING)
         assertThat(before.approvalSeq).isEqualTo(2)
         assertThat(before.steps).containsExactly(ApprovalStepStatus.APPROVED, ApprovalStepStatus.PENDING)
@@ -135,6 +142,10 @@ class MixedEcoHttpTest(
         assertThat(failed.json["code"].asText()).isIn("DUPLICATE", "INTERNAL_ERROR")
 
         val after = snapshot(ecoId, approvalId, revisionIds)
+        println("collision before=$before after=$after control=$control")
+        assertThat(after).isEqualTo(before)
+        assertThat(get(scope, "/ecos/$otherEcoId")["item"]["ecnId"].isNull).isTrue()
+        assertThat(get(scope, "/ecos/$control")["item"]["ecnId"]).isEqualTo(visible.single()["id"])
         assertThat(after.scopeVersion).isEqualTo(before.scopeVersion)
         assertThat(after.ecoStatus).isEqualTo("IN_REVIEW")
         assertThat(after.targetStates).containsOnly(LifecycleState.IN_REVIEW)
@@ -143,12 +154,15 @@ class MixedEcoHttpTest(
         assertThat(after.steps).containsExactly(ApprovalStepStatus.APPROVED, ApprovalStepStatus.PENDING)
         assertThat(after.auditCount).isEqualTo(before.auditCount)
         assertThat(after.ecnForEco).isZero()
-        assertThat(after.ecnTotal).isEqualTo(1)
+        assertThat(after.ecnTotal).isEqualTo(2)
+        assertThat(
+            jdbc.queryForObject("select count(*) from pdm_ecn where eco_id = ? and number = ?", Int::class.java, otherEcoId, "ECN-ECO-MIX-02"),
+        ).isEqualTo(1)
 
         assertThat(get(scope, "/ecos/$ecoId")["item"]["status"].asText()).isEqualTo("IN_REVIEW")
         assertThat(get(scope, "/ecos/$ecoId")["item"]["ecnId"].isNull).isTrue()
         assertThat(targetStates(mixed)).containsOnly("IN_REVIEW")
-        assertThat(get(scope, "/ecns")["items"]).hasSize(1)
+        assertThat(get(scope, "/ecns")["items"]).hasSize(1).isEqualTo(visible)
     }
 
     private data class Mixed(val root: JsonNode, val child: JsonNode, val bom: JsonNode, val doc: JsonNode)

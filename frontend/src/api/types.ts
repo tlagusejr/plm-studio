@@ -17,6 +17,7 @@ export type ErrorCode =
   | 'BOM_CYCLE'
   | 'CHECKOUT_CONFLICT'
   | 'RELEASE_BLOCKED'
+  | 'STORED_FILE_UNAVAILABLE'
   | 'INTERNAL_ERROR';
 
 export type ViolationCode =
@@ -65,7 +66,8 @@ export type ViolationCode =
   | 'COMPONENT_NOT_RELEASED'
   | 'REVISION_NOT_LATEST'
   | 'REVISION_NOT_EDITABLE'
-  | 'FILE_TOO_LARGE';
+  | 'FILE_TOO_LARGE'
+  | 'DOCUMENT_FILE_REQUIRED';
 
 export interface Violation {
   code: ViolationCode;
@@ -216,6 +218,17 @@ export interface Dashboard {
   blockingCount: number;
   pendingMyCount: number;
   projects: DashboardProject[];
+}
+
+/** 프로젝트 표만 한 쪽인 대시보드. 집계와 바로가기 대상은 접근 가능한 프로젝트 전체 기준이다. */
+export interface DashboardPage extends Dashboard {
+  /** 0부터 센다. */
+  page: number;
+  size: number;
+  totalProjects: number;
+  totalPages: number;
+  firstOverdueProjectId: string | null;
+  firstBlockingProjectId: string | null;
 }
 
 export interface Member {
@@ -579,7 +592,7 @@ export type BomUsage = 'EBOM' | 'MBOM';
 
 /** 목록과 역조회에서 볼 용도. 생략하면 서버가 EBOM만 준다. */
 export type BomUsageFilter = BomUsage | 'ALL';
-export type EcoStatus = 'DRAFT' | 'IN_REVIEW' | 'RELEASED';
+export type EcoStatus = 'DRAFT' | 'IN_REVIEW' | 'RELEASED' | 'CANCELLED';
 export type BomDiffKind = 'ADDED' | 'REMOVED' | 'QUANTITY_CHANGED' | 'REVISION_CHANGED' | 'ATTRIBUTE_CHANGED';
 export type LifecycleState = 'IN_WORK' | 'IN_REVIEW' | 'RELEASED' | 'REJECTED' | 'OBSOLETE';
 export type RevisionChange = 'NEW_REVISION' | 'NEW_ITERATION';
@@ -593,6 +606,14 @@ export interface PdmScope {
   scopeVersion: number;
   /** 없으면 기본값 MANAGER_AND_OWNER로 본다. */
   ownerChangeRule?: PdmOwnerChangeRule;
+  /** 서버 설정으로 켜는 선택 정책. 없으면 모두 꺼짐으로 본다. */
+  policies?: PdmScopePolicies;
+}
+
+export interface PdmScopePolicies {
+  documentFileRequired?: boolean;
+  checkoutRecovery?: boolean;
+  ecoCancellation?: boolean;
 }
 
 /** 품목·BOM·문서·ECO·ECR의 소유자를 바꿀 수 있는 사람. MANAGER는 어느 규칙에서도 바꾼다. */
@@ -641,6 +662,20 @@ export interface PdmDeletedResult {
 export interface PdmItemsResponse<T> {
   scopeVersion: number;
   items: T[];
+}
+
+/** page를 보낸 품목·문서·BOM·ECO 목록의 한 쪽. 쪽마다 scopeVersion이 다르면 합치지 않는다. */
+export interface PdmPageResponse<T> extends PdmItemsResponse<T> {
+  /** 0부터 센다. */
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+/** after를 보낸 ECO 목록의 한 묶음. 전체 건수는 없다. after를 모르는 이전 서버는 전체 목록을 주며 이때 hasNext가 없다. */
+export interface PdmSliceResponse<T> extends PdmItemsResponse<T> {
+  hasNext?: boolean;
 }
 
 export interface PdmItemResponse<T> {
@@ -842,6 +877,59 @@ export interface BomDiff {
   entries: BomDiffEntry[];
 }
 
+/** CAD에서 내보낸 단일 레벨 목록의 한 행. rowNumber는 원본 파일의 행 번호다. */
+export interface CadComparisonRow {
+  rowNumber: number;
+  partNumber: string;
+  quantity: string;
+  /** 파일에 단위가 없으면 null이며 단위는 비교하지 않는다. */
+  unit: string | null;
+}
+
+export interface CadComparisonRequest {
+  /** 비교할 저장된 EBOM 개정. 서버는 최신본으로 대체하지 않는다. */
+  bomRevisionId: string;
+  rows: CadComparisonRow[];
+}
+
+export type CadComparisonStatus =
+  | 'MATCH'
+  | 'QUANTITY_DIFFERENCE'
+  | 'UNIT_DIFFERENCE'
+  | 'CAD_ONLY'
+  | 'EBOM_ONLY'
+  | 'DUPLICATE';
+
+/** 저장된 EBOM 개정의 직속 행. 하위 품목 개정은 그 행이 고정한 것이며 최신 개정이 아니다. */
+export interface CadComparisonEbomLine {
+  /** 순서, 수량, 단위가 같은 행도 구분하는 불변 키. */
+  lineKey: string;
+  sortNo: number;
+  /** 저장된 품번의 원문. */
+  partNumber: string;
+  childPartRevisionId: string;
+  childPartRevisionLabel: string;
+  childPartIteration: number;
+  quantity: string;
+  unit: string | null;
+  note: string | null;
+}
+
+/** 품번 하나의 비교 결과. DUPLICATE는 양쪽의 원래 행을 짝짓거나 합치지 않고 모두 담는다. */
+export interface CadComparisonGroup {
+  /** 앞뒤 공백을 떼고 대문자로 맞춘 비교용 품번. 원문은 각 행에 있다. */
+  partNumber: string;
+  status: CadComparisonStatus;
+  cad: CadComparisonRow[];
+  ebom: CadComparisonEbomLine[];
+}
+
+export interface CadComparison {
+  bomId: string;
+  bomRevisionId: string;
+  rows: CadComparisonGroup[];
+}
+
 export interface MbomSourceView {
   ebomBomId: string;
   ebomRevisionId: string;
@@ -911,6 +999,22 @@ export interface MbomSourceDiff {
   target: MbomSourceView;
   status: MbomSourceDiffStatus;
   entries: MbomSourceDiffEntry[];
+  sourceRootPartRevisionId: string;
+  targetRootPartRevisionId: string;
+  /** 서버가 작성 중 MBOM의 원본 정정을 켰는지. 없으면 꺼진 것으로 본다. */
+  draftCorrectionEnabled?: boolean;
+}
+
+export interface MbomSourceRevisionCreate {
+  mbomRevisionId: string;
+  sourceEbomRevisionId: string;
+  targetEbomRevisionId: string;
+  acknowledgeLostLinks: boolean;
+}
+
+/** 기본으로 꺼진 선택 기능. 작성 중인 최신 MBOM의 새 반복에 더 나중에 발행된 원본을 고정한다. */
+export interface MbomDraftSourceCorrection extends MbomSourceRevisionCreate {
+  acknowledgeCorrection: boolean;
 }
 
 export interface DocumentFile {
@@ -924,6 +1028,15 @@ export interface DocumentCheckout {
   userId: string;
   checkedOutAt: string;
   baseRevisionId: string;
+}
+
+/** 화면에서 확인한 체크아웃을 그대로 보낸다. 서버의 현재 값과 다르면 거절된다. */
+export interface DocumentCheckoutRecovery {
+  holderId: string;
+  baseRevisionId: string;
+  checkedOutAt: string;
+  reason: string;
+  confirmNumber: string;
 }
 
 export interface PdmDocument {
@@ -980,6 +1093,19 @@ export interface EcoItem {
   name: string;
   from: EcoRevisionRef | null;
   to: EcoRevisionRef;
+  /** 변경 후 개정에 체크인한 파일이 있는지. 문서가 아니거나 기록 전의 자료면 null이거나 없다. */
+  fileAttached?: boolean | null;
+}
+
+export interface EcoCancellation {
+  reason: string;
+  cancelledBy: string;
+  cancelledAt: string;
+}
+
+export interface EcoCancel {
+  reason: string;
+  confirmNumber: string;
 }
 
 export interface Eco {
@@ -994,6 +1120,8 @@ export interface Eco {
   ecnId: string | null;
   /** 이 ECO를 만든 ECR. 직접 만든 ECO는 null이다. */
   ecrId?: string | null;
+  /** 취소한 ECO만 값이 있다. */
+  cancellation?: EcoCancellation | null;
 }
 
 export type EcrStatus = 'DRAFT' | 'IN_REVIEW' | 'APPROVED';
@@ -1027,6 +1155,14 @@ export interface Ecr {
   ecoId: string | null;
   ecoNumber: string | null;
   ecoStatus: EcoStatus | null;
+  /** 이 ECR로 만들었다가 취소한 ECO. */
+  cancelledEcos?: EcrCancelledEco[];
+}
+
+export interface EcrCancelledEco {
+  ecoId: string;
+  ecoNumber: string;
+  cancelledAt: string;
 }
 
 export interface EcrCreate {
@@ -1063,6 +1199,20 @@ export interface EcoPut {
 
 export interface EcoSubmit {
   approverIds: string[];
+}
+
+export interface EcnSourceSide {
+  revision: EcoRevisionRef;
+  source: MbomSourceView | null;
+}
+
+export interface EcnSourceHistory {
+  mbomId: string;
+  number: string | null;
+  name: string | null;
+  firstRelease: boolean;
+  before: EcnSourceSide | null;
+  after: EcnSourceSide | null;
 }
 
 export interface Ecn {

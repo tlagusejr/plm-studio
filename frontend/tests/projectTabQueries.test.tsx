@@ -12,6 +12,11 @@ let backend: FakeBackend;
 let audits: Audit[];
 
 const click = (testId: string) => user.click(screen.getByTestId(testId));
+/** 행의 삭제 버튼을 누르고 확인 창에서 확정한다. */
+const removeTask = async (id: string) => {
+  await click(`wbs-delete-${id}`);
+  await click('confirm-delete-task-btn');
+};
 const refresh = (tabTestId: string) => user.click(within(screen.getByTestId(tabTestId)).getByRole('button', { name: /새로고침/ }));
 const reads = (path: string) => backend.calls.filter((c) => c.method === 'GET' && c.path === path).length;
 const banner = () => screen.queryByTestId('remote-update-banner');
@@ -77,7 +82,7 @@ const LIST_TABS = [
 ];
 /** 목록에서 바로 하는 저장. */
 const saveFromList: Record<string, () => Promise<void>> = {
-  wbs: () => click('wbs-delete-pa-t1'),
+  wbs: () => removeTask('pa-t1'),
   deliverables: async () => {
     await click('edit-deliverable-btn-pa-d1');
     await click('save-slot-btn');
@@ -204,7 +209,7 @@ describe('WBS', () => {
   it('저장 오류도 다시 읽기 시작하면 사라진다', async () => {
     await open('/projects/pa?tab=wbs');
     const held = backend.hold('DELETE', /\/tasks\/pa-t1$/);
-    await click('wbs-delete-pa-t1');
+    await removeTask('pa-t1');
     await held.fail(422, 'HOOK_VIOLATION', '삭제할 수 없는 작업');
     expect(screen.getByText(/삭제할 수 없는 작업/)).toBeInTheDocument();
     await refresh('wbs-tab');

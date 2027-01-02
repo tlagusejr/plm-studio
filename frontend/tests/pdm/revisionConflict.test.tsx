@@ -11,7 +11,7 @@ import {
   installMockFetch,
   jsonResponse,
   makeBomDetail,
-  makeBomTree,
+  bomTreeOf,
   makePart,
   makeRevision,
   makeScope,
@@ -258,7 +258,7 @@ it('REV-CONFLICT-06 BOM 개정 모달도 충돌 재조회로 새 개정이 생�
     if (req.pathname === `${BASE}/boms/bom-1/revisions`) return jsonResponse({ scopeVersion: version, items: revisions });
     if (req.pathname === `${BASE}/boms/bom-1`) return jsonResponse({ scopeVersion: version, item: view() });
     if (req.pathname === `${BASE}/boms/bom-1/tree`) {
-      return jsonResponse({ scopeVersion: version, item: makeBomTree({ bomRevisionId: revisions[0].revisionId }) });
+      return jsonResponse({ scopeVersion: version, item: bomTreeOf(view()) });
     }
     if (req.pathname === `${BASE}/parts/part-root`) return jsonResponse({ scopeVersion: version, item: makePart({ id: 'part-root' }) });
     if (req.pathname === `${BASE}/boms`) return jsonResponse({ scopeVersion: version, items: [view()] });

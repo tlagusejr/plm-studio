@@ -268,10 +268,10 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
   return (
     <div className="space-y-4" data-testid="tickets-panel">
       {/* Filters & Actions */}
-      <div className="flex flex-wrap items-end justify-between gap-3 bg-[#f4f4f4] border border-[#e0e0e0] p-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 bg-carbon-surface-1 border border-carbon-hairline p-3">
         <div className="flex flex-wrap items-end gap-2">
           <div>
-            <label htmlFor="ticket-filter-kind" className="block text-[11px] font-semibold text-[#525252] mb-1">
+            <label htmlFor="ticket-filter-kind" className="block text-[11px] font-semibold text-carbon-ink-muted mb-1">
               유형
             </label>
             <select
@@ -279,7 +279,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
               data-testid="ticket-filter-kind"
               value={kindFilter}
               onChange={(e) => setKindFilter(e.target.value as TicketKind | '')}
-              className="bg-white border border-[#e0e0e0] px-2.5 py-1.5 text-xs"
+              className="bg-carbon-canvas border border-carbon-hairline px-2.5 py-1.5 text-xs"
             >
               <option value="">전체</option>
               <option value="ISSUE">이슈 (ISSUE)</option>
@@ -288,7 +288,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           </div>
 
           <div>
-            <label htmlFor="ticket-filter-status" className="block text-[11px] font-semibold text-[#525252] mb-1">
+            <label htmlFor="ticket-filter-status" className="block text-[11px] font-semibold text-carbon-ink-muted mb-1">
               상태
             </label>
             <select
@@ -296,7 +296,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
               data-testid="ticket-filter-status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as TicketStatus | '')}
-              className="bg-white border border-[#e0e0e0] px-2.5 py-1.5 text-xs"
+              className="bg-carbon-canvas border border-carbon-hairline px-2.5 py-1.5 text-xs"
             >
               <option value="">전체</option>
               <option value="OPEN">미해결</option>
@@ -307,7 +307,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           </div>
 
           <div>
-            <label htmlFor="ticket-filter-gate" className="block text-[11px] font-semibold text-[#525252] mb-1">
+            <label htmlFor="ticket-filter-gate" className="block text-[11px] font-semibold text-carbon-ink-muted mb-1">
               게이트
             </label>
             <select
@@ -315,7 +315,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
               data-testid="ticket-filter-gate"
               value={gateFilter}
               onChange={(e) => setGateFilter(e.target.value)}
-              className="bg-white border border-[#e0e0e0] px-2.5 py-1.5 text-xs"
+              className="bg-carbon-canvas border border-carbon-hairline px-2.5 py-1.5 text-xs"
             >
               <option value="">전체</option>
               {gates.map((g) => (
@@ -327,7 +327,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           </div>
 
           <div>
-            <label htmlFor="ticket-filter-blocking" className="block text-[11px] font-semibold text-[#525252] mb-1">
+            <label htmlFor="ticket-filter-blocking" className="block text-[11px] font-semibold text-carbon-ink-muted mb-1">
               게이트 차단
             </label>
             <select
@@ -335,7 +335,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
               data-testid="ticket-filter-blocking"
               value={blockingFilter}
               onChange={(e) => setBlockingFilter(e.target.value as 'ALL' | 'true' | 'false')}
-              className="bg-white border border-[#e0e0e0] px-2.5 py-1.5 text-xs"
+              className="bg-carbon-canvas border border-carbon-hairline px-2.5 py-1.5 text-xs"
             >
               <option value="ALL">전체</option>
               <option value="true">차단(Blocking)만</option>
@@ -388,10 +388,10 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           description="필터를 조정하거나 새 이슈/리스크를 등록하세요."
         />
       ) : (
-        <TableScroll label="이슈/리스크 표" className="border border-[#e0e0e0] bg-white">
+        <TableScroll label="이슈/리스크 표" className="border border-carbon-hairline bg-carbon-canvas">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-[#f4f4f4] border-b border-[#e0e0e0] text-[#525252]">
+              <tr className="bg-carbon-surface-1 border-b border-carbon-hairline text-carbon-ink-muted">
                 <th className="py-2.5 px-3 font-semibold">유형</th>
                 <th className="py-2.5 px-3 font-semibold">제목 / 설명</th>
                 <th className="py-2.5 px-3 font-semibold">게이트</th>
@@ -413,7 +413,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                   <tr
                     key={t.id}
                     data-testid={`ticket-row-${t.id}`}
-                    className={`border-b border-[#e0e0e0] ${isHighlighted ? 'bg-[#edf5ff]' : 'hover:bg-[#f4f4f4]'}`}
+                    className={`border-b border-carbon-hairline ${isHighlighted ? 'bg-carbon-selected' : 'hover:bg-carbon-hover'}`}
                   >
                     <td className="py-3 px-3 whitespace-nowrap">
                       <StatusBadge
@@ -422,10 +422,10 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                       />
                     </td>
                     <td className="cell-name py-3 px-3">
-                      <p className="font-semibold text-sm text-[#161616]">{t.title}</p>
-                      {t.description && <p className="text-[#525252] mt-0.5 line-clamp-2">{t.description}</p>}
+                      <p className="font-semibold text-sm text-carbon-ink">{t.title}</p>
+                      {t.description && <p className="text-carbon-ink-muted mt-0.5 line-clamp-2">{t.description}</p>}
                     </td>
-                    <td className="py-3 px-3 whitespace-nowrap font-mono-num text-[#525252]">
+                    <td className="py-3 px-3 whitespace-nowrap font-mono-num text-carbon-ink-muted">
                       {gate ? STAGE_SHORT[gate.stage] : '공통'}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
@@ -434,7 +434,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                         {t.kind === 'RISK' && t.probability != null && t.impact != null && (
                           <span
                             data-testid={`risk-score-${t.id}`}
-                            className="font-mono-num text-[11px] text-[#161616] font-semibold"
+                            className="font-mono-num text-[11px] text-carbon-ink font-semibold"
                           >
                             {t.probability}×{t.impact}={t.score ?? t.probability * t.impact}
                           </span>
@@ -449,8 +449,8 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                           onClick={() => void handleQuickPatch(t, { blocking: !t.blocking })}
                           className={`inline-flex items-center gap-1 px-2 py-1 text-xs border ${
                             t.blocking
-                              ? 'bg-white text-[#da1e28] border-[#da1e28] font-semibold'
-                              : 'bg-[#f4f4f4] text-[#525252] border-[#c6c6c6]'
+                              ? 'bg-carbon-canvas text-carbon-error border-carbon-error font-semibold'
+                              : 'bg-carbon-surface-1 text-carbon-ink-muted border-carbon-hairline-medium'
                           }`}
                         >
                           <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
@@ -459,15 +459,15 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                       ) : t.blocking ? (
                         <StatusBadge tone="error" label="차단" />
                       ) : (
-                        <span className="text-[#525252]">일반</span>
+                        <span className="text-carbon-ink-muted">일반</span>
                       )}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <StatusBadge tone={statusTone(t.status)} label={TICKET_STATUS_LABELS[t.status]} />
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
-                      <div className="text-[#161616]">{userDisplayName(t.ownerId)}</div>
-                      <div className="font-mono-num text-[11px] text-[#525252]">{t.dueDate ?? '기한 없음'}</div>
+                      <div className="text-carbon-ink">{userDisplayName(t.ownerId)}</div>
+                      <div className="font-mono-num text-[11px] text-carbon-ink-muted">{t.dueDate ?? '기한 없음'}</div>
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
@@ -521,7 +521,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="ticket-kind-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="ticket-kind-select" className="block text-xs font-semibold text-carbon-ink mb-1">
                 유형 *
               </label>
               <select
@@ -537,7 +537,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
               </select>
             </div>
             <div>
-              <label htmlFor="ticket-severity-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="ticket-severity-select" className="block text-xs font-semibold text-carbon-ink mb-1">
                 심각도 *
               </label>
               <select
@@ -555,7 +555,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           </div>
 
           <div>
-            <label htmlFor="ticket-title-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="ticket-title-input" className="block text-xs font-semibold text-carbon-ink mb-1">
               제목 *
             </label>
             <input
@@ -570,7 +570,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           </div>
 
           <div>
-            <label htmlFor="ticket-desc-input" className="block text-xs font-semibold text-[#161616] mb-1">
+            <label htmlFor="ticket-desc-input" className="block text-xs font-semibold text-carbon-ink mb-1">
               설명
             </label>
             <textarea
@@ -584,9 +584,9 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
           </div>
 
           {kind === 'RISK' && (
-            <div className="bg-[#f4f4f4] border border-[#e0e0e0] p-3 grid grid-cols-3 gap-3 items-end">
+            <div className="bg-carbon-surface-1 border border-carbon-hairline p-3 grid grid-cols-3 gap-3 items-end">
               <div>
-                <label htmlFor="ticket-prob-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="ticket-prob-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                   발생확률 (1~5) *
                 </label>
                 <input
@@ -598,11 +598,11 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                   required
                   value={probability}
                   onChange={(e) => setProbability(Number(e.target.value))}
-                  className="carbon-input bg-white font-mono-num"
+                  className="carbon-input bg-carbon-canvas font-mono-num"
                 />
               </div>
               <div>
-                <label htmlFor="ticket-impact-input" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="ticket-impact-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                   영향도 (1~5) *
                 </label>
                 <input
@@ -614,12 +614,12 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
                   required
                   value={impact}
                   onChange={(e) => setImpact(Number(e.target.value))}
-                  className="carbon-input bg-white font-mono-num"
+                  className="carbon-input bg-carbon-canvas font-mono-num"
                 />
               </div>
               <div className="pb-2">
-                <span className="text-[11px] text-[#525252] block">리스크 점수</span>
-                <span className="font-mono-num text-base font-semibold text-[#161616]" data-testid="ticket-score-preview">
+                <span className="text-[11px] text-carbon-ink-muted block">리스크 점수</span>
+                <span className="font-mono-num text-base font-semibold text-carbon-ink" data-testid="ticket-score-preview">
                   {probability}×{impact} = {probability * impact}
                 </span>
               </div>
@@ -628,7 +628,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="ticket-owner-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="ticket-owner-select" className="block text-xs font-semibold text-carbon-ink mb-1">
                 담당자 *
               </label>
               <select
@@ -648,7 +648,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             </div>
 
             <div>
-              <label htmlFor="ticket-gate-select" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="ticket-gate-select" className="block text-xs font-semibold text-carbon-ink mb-1">
                 연결 게이트
               </label>
               <select
@@ -669,7 +669,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             </div>
 
             <div>
-              <label htmlFor="ticket-due-input" className="block text-xs font-semibold text-[#161616] mb-1">
+              <label htmlFor="ticket-due-input" className="block text-xs font-semibold text-carbon-ink mb-1">
                 목표 기한
               </label>
               <input
@@ -684,7 +684,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
 
             {editing && (
               <div>
-                <label htmlFor="ticket-status-select" className="block text-xs font-semibold text-[#161616] mb-1">
+                <label htmlFor="ticket-status-select" className="block text-xs font-semibold text-carbon-ink mb-1">
                   상태 전이
                 </label>
                 <select
@@ -705,7 +705,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             )}
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs text-[#161616]">
+          <label className="inline-flex items-center gap-2 text-xs text-carbon-ink">
             <input
               type="checkbox"
               disabled={!isPm}
@@ -716,7 +716,7 @@ export const TicketsPanel: React.FC<TicketsPanelProps> = ({
             <span>게이트 차단 (Blocking) 지정 — PM 전용</span>
           </label>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e0e0]">
+          <div className="flex justify-end gap-2 pt-2 border-t border-carbon-hairline">
             <Button variant="tertiary" onClick={() => setModalOpen(false)}>
               취소
             </Button>

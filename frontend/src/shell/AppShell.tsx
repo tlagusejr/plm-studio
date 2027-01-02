@@ -30,6 +30,7 @@ import { Button, ErrorBanner, StatusBadge } from '../components/CarbonUI';
 import { LanguageToggle } from '../components/LanguageToggle';
 import { NotificationBell } from '../components/NotificationBell';
 import { NoticeBanner } from '../components/NoticeBanner';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { usePublicSettings } from '../context/PublicSettingsContext';
 import { useSession } from '../context/SessionContext';
 import { useUnsavedChanges } from '../context/UnsavedChangesContext';
@@ -162,27 +163,35 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `flex items-center justify-between gap-2 px-4 py-2.5 text-sm border-l-[3px] transition-colors ${
       isActive
-        ? 'bg-[#e0e0e0] text-[#161616] font-semibold border-l-[#0f62fe]'
-        : 'text-[#525252] border-l-transparent hover:bg-[#e8e8e8] hover:text-[#161616]'
+        ? 'bg-carbon-surface-2 text-carbon-ink font-semibold border-l-carbon-accent'
+        : 'text-carbon-ink-muted border-l-transparent hover:bg-carbon-hover-strong hover:text-carbon-ink'
     }`;
 
-  const sidebarContent = (
-    <nav aria-label={t('nav.mainMenu')} data-focus-stand-in="shell-home-link" className="flex flex-col h-full bg-[#f4f4f4] border-r border-[#e0e0e0]">
-      <div className="px-4 py-3 border-b border-[#e0e0e0] lg:hidden flex items-center justify-between bg-white">
-        <span className="font-semibold text-sm text-[#161616]">{t('nav.mobileTitle')}</span>
+  const renderSidebar = (inDrawer: boolean) => (
+    <nav aria-label={t('nav.mainMenu')} data-focus-stand-in="shell-home-link" className="flex flex-col h-full bg-carbon-surface-1 border-r border-carbon-hairline">
+      <div className="px-4 py-3 border-b border-carbon-hairline lg:hidden flex items-center justify-between bg-carbon-canvas">
+        <span className="font-semibold text-sm text-carbon-ink">{t('nav.mobileTitle')}</span>
         <button
           type="button"
           aria-label={t('nav.closeMenu')}
           onClick={() => setMobileMenuOpen(false)}
-          className="p-1.5 text-[#161616] hover:bg-[#f4f4f4]"
+          className="p-1.5 text-carbon-ink hover:bg-carbon-hover"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
+      {/* 좁은 머리글에서는 계정 이름을 가리므로 메뉴 안에 둔다. */}
+      {inDrawer && (
+        <div className="px-4 py-2 border-b border-carbon-hairline flex items-center justify-between gap-2 text-sm text-carbon-ink">
+          <span aria-hidden="true">{t('theme.dark')}</span>
+          <ThemeToggle />
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto py-3 space-y-5">
         <div>
-          <p className="px-4 pb-1.5 text-xs font-semibold text-[#525252]">{t('nav.section.home')}</p>
+          <p className="px-4 pb-1.5 text-xs font-semibold text-carbon-ink-muted">{t('nav.section.home')}</p>
           <NavLink to="/dashboard" className={navLinkClass}>
             <span className="flex items-center gap-2.5">
               <Home className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -192,7 +201,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
 
         <div>
-          <p className="px-4 pb-1.5 text-xs font-semibold text-[#525252]">{t('nav.section.pms')}</p>
+          <p className="px-4 pb-1.5 text-xs font-semibold text-carbon-ink-muted">{t('nav.section.pms')}</p>
           <div className="space-y-0.5">
             <NavLink to="/projects" className={navLinkClass}>
               <span className="flex items-center gap-2.5">
@@ -215,10 +224,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </div>
 
-        <div className="border-t border-[#e0e0e0] pt-4">
+        <div className="border-t border-carbon-hairline pt-4">
           <div className="px-4 pb-2 flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-[#525252]">{t('nav.section.pdm')}</p>
-            <span className="text-[11px] bg-white border border-[#c6c6c6] text-[#525252] px-1.5 py-0.5">
+            <p className="text-xs font-semibold text-carbon-ink-muted">{t('nav.section.pdm')}</p>
+            <span className="text-[11px] bg-carbon-canvas border border-carbon-hairline-medium text-carbon-ink-muted px-1.5 py-0.5">
               {t('nav.section.pdmBadge')}
             </span>
           </div>
@@ -238,8 +247,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
 
         {currentUser?.systemRole === 'ADMIN' && (
-          <div className="border-t border-[#e0e0e0] pt-4" data-testid="admin-nav">
-            <p className="px-4 pb-2 text-xs font-semibold text-[#525252]">{t('nav.section.admin')}</p>
+          <div className="border-t border-carbon-hairline pt-4" data-testid="admin-nav">
+            <p className="px-4 pb-2 text-xs font-semibold text-carbon-ink-muted">{t('nav.section.admin')}</p>
             <div className="space-y-0.5">
               {ADMIN_NAV.map((item) => {
                 const Icon = item.icon;
@@ -257,17 +266,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         )}
       </div>
 
-      <div className="border-t border-[#e0e0e0] bg-[#161616] text-white px-4 py-3 text-xs">
-        <p className="font-semibold">PLM Studio v1.2</p>
-        <p className="text-[#c6c6c6] mt-0.5">IBM Carbon Design System</p>
+      <div className="border-t border-carbon-hairline bg-carbon-inverse text-carbon-on-fill px-4 py-3 text-xs">
+        <p className="font-semibold">PLM Studio v1.3</p>
+        <p className="text-carbon-inverse-muted mt-0.5">IBM Carbon Design System</p>
       </div>
     </nav>
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#161616]">
+    <div className="min-h-screen flex flex-col bg-carbon-canvas text-carbon-ink">
       {/* Top Navigation Bar (48px Carbon Header) */}
-      <header inert={covered} className="sticky top-0 z-30 h-12 bg-white border-b border-[#e0e0e0] flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-1.5 sm:gap-2">
+      <header inert={covered} className="sticky top-0 z-30 h-12 bg-carbon-canvas border-b border-carbon-hairline flex items-center justify-between px-2.5 sm:px-3 lg:px-4 gap-1.5 sm:gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-sm:shrink-0">
           <button
             ref={menuButtonRef}
@@ -276,7 +285,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             aria-expanded={mobileMenuOpen}
             data-testid="mobile-menu-button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="lg:hidden p-1.5 sm:p-2 -ml-1 text-[#161616] hover:bg-[#f4f4f4] shrink-0"
+            className="lg:hidden p-1.5 sm:p-2 -ml-1 text-carbon-ink hover:bg-carbon-hover shrink-0"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -285,9 +294,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             ref={homeLinkRef}
             id="shell-home-link"
             to="/dashboard"
-            className="flex items-center gap-1.5 sm:gap-2 text-[#161616] hover:text-[#0f62fe] shrink-0 pr-1.5 sm:pr-2 border-r border-[#e0e0e0]"
+            className="flex items-center gap-1.5 sm:gap-2 text-carbon-ink hover:text-carbon-accent shrink-0 pr-1.5 sm:pr-2 border-r border-carbon-hairline"
           >
-            <span className="w-2.5 h-2.5 bg-[#0f62fe] inline-block" aria-hidden="true" />
+            <span className="w-2.5 h-2.5 bg-carbon-accent inline-block" aria-hidden="true" />
             <span className="font-semibold text-sm tracking-tight whitespace-nowrap">PLM Studio</span>
           </Link>
 
@@ -302,7 +311,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               data-focus-stand-in="shell-home-link"
               value={activeProjectId}
               onChange={(e) => handleProjectSelect(e.target.value)}
-              className="h-8 bg-[#f4f4f4] border border-[#e0e0e0] px-2.5 text-xs text-[#161616] max-w-[220px] truncate"
+              className="h-8 bg-carbon-surface-1 border border-carbon-hairline px-2.5 text-xs text-carbon-ink max-w-[220px] truncate"
             >
               <option value="">{t('header.allProjects')}</option>
               {projects.map((p) => (
@@ -331,13 +340,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </div>
 
-        {/* Language Toggle + Demo User Switcher or Real Auth Account Controls */}
+        {/* Language Toggle + Theme Toggle + Demo User Switcher or Real Auth Account Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
           <NotificationBell open={notificationsOpen} onOpenChange={setNotificationsOpen} />
           <LanguageToggle />
+          <div className="hidden lg:flex">
+            <ThemeToggle />
+          </div>
           {demoAvailable ? (
             <div className="flex items-center gap-1.5 min-w-0">
-              <UserCheck className="w-4 h-4 text-[#0f62fe] hidden sm:block shrink-0" aria-hidden="true" />
+              <UserCheck className="w-4 h-4 text-carbon-accent hidden sm:block shrink-0" aria-hidden="true" />
               <label htmlFor="demo-user-select" className="sr-only">
                 {t('header.demoUserSwitch')}
               </label>
@@ -351,7 +363,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   const login = e.target.value;
                   confirmLeave(() => switchUser(login));
                 }}
-                className="h-8 bg-[#f4f4f4] border border-[#161616] px-1.5 sm:px-2 text-xs text-[#161616] min-w-0 max-w-[155px] sm:max-w-[230px]"
+                className="h-8 bg-carbon-surface-1 border border-carbon-hairline-strong px-1.5 sm:px-2 text-xs text-carbon-ink min-w-0 max-w-[155px] sm:max-w-[230px]"
               >
                 {demoUsers.length > 0 ? (
                   <>
@@ -378,7 +390,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span
                 data-testid="auth-user-name"
                 title={`${currentUser.displayName} (${currentUser.login})`}
-                className="text-xs font-medium text-[#161616] bg-[#f4f4f4] border border-[#e0e0e0] px-1.5 sm:px-2 py-1 max-w-[68px] sm:max-w-[200px] truncate"
+                className="text-xs font-medium text-carbon-ink bg-carbon-surface-1 border border-carbon-hairline px-1.5 sm:px-2 py-1 max-w-[68px] sm:max-w-[200px] truncate"
               >
                 <span className="sm:hidden">{currentUser.displayName}</span>
                 <span className="hidden sm:inline">
@@ -424,7 +436,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           ) : (
             <span
               data-testid="demo-disabled-notice"
-              className="text-xs text-[#525252] bg-[#f4f4f4] border border-[#e0e0e0] px-2 sm:px-2.5 py-1 truncate"
+              className="text-xs text-carbon-ink-muted bg-carbon-surface-1 border border-carbon-hairline px-2 sm:px-2.5 py-1 truncate"
             >
               {t('header.demoDisabled')}
             </span>
@@ -434,7 +446,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       <div className="flex flex-1 min-h-0">
         {/* Desktop Sidebar */}
-        <aside inert={covered} className="hidden lg:block w-60 shrink-0">{sidebarContent}</aside>
+        <aside inert={covered} className="hidden lg:block w-60 shrink-0">{renderSidebar(false)}</aside>
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
@@ -446,9 +458,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             aria-label={t('nav.mobileDrawer')}
             data-testid="mobile-nav-drawer"
           >
-            <div className="w-72 max-w-[85vw] h-full bg-[#f4f4f4]">{sidebarContent}</div>
+            <div className="w-72 max-w-[85vw] h-full bg-carbon-surface-1">{renderSidebar(true)}</div>
             <div
-              className="flex-1 bg-black/40"
+              className="flex-1 bg-carbon-scrim"
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
@@ -456,13 +468,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         )}
 
         {/* Main Content */}
-        <main inert={covered} className="flex-1 min-w-0 bg-white p-4 sm:p-6 overflow-x-hidden">
+        <main inert={covered} className="flex-1 min-w-0 bg-carbon-canvas p-4 sm:p-6 overflow-x-hidden">
           <div className="max-w-[1440px] mx-auto space-y-4">
             {!demoAvailable && currentUser && mustChangePassword && (
               <div
                 role="status"
                 data-testid="must-change-password-banner"
-                className="border border-[#161616] border-l-4 border-l-[#f1c21b] bg-[#f4f4f4] px-4 py-3 text-xs text-[#161616] flex flex-wrap items-center justify-between gap-2"
+                className="border border-carbon-hairline-strong border-l-4 border-l-carbon-warning bg-carbon-surface-1 px-4 py-3 text-xs text-carbon-ink flex flex-wrap items-center justify-between gap-2"
               >
                 <span>{t('header.mustChangePassword')}</span>
                 <Button variant="primary" size="sm" onClick={() => setPasswordModalOpen(true)}>
@@ -484,14 +496,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div
                 role="status"
                 data-testid="password-changed-notice"
-                className="border border-[#198038] border-l-4 bg-white px-4 py-3 text-xs text-[#161616] flex items-center justify-between gap-2"
+                className="border border-carbon-success border-l-4 bg-carbon-canvas px-4 py-3 text-xs text-carbon-ink flex items-center justify-between gap-2"
               >
                 <span>{t('header.passwordChangedNotice')}</span>
                 <button
                   type="button"
                   aria-label={t('header.dismissNotice')}
                   onClick={() => setPasswordChanged(false)}
-                  className="text-[#525252] hover:text-[#161616] p-1"
+                  className="text-carbon-ink-muted hover:text-carbon-ink p-1"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -499,8 +511,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             )}
             <NoticeBanner />
             {!demoAvailable && currentUser && sessionNotice && (
-              <details className="border border-[#e0e0e0] bg-[#f4f4f4] text-sm text-[#161616]">
-                <summary className="cursor-pointer px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-[#0f62fe]">
+              <details className="border border-carbon-hairline bg-carbon-surface-1 text-sm text-carbon-ink">
+                <summary className="cursor-pointer px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-carbon-focus">
                   {t('notice.session')}
                 </summary>
                 <p lang="" className="whitespace-pre-wrap px-4 pb-3 leading-6 [overflow-wrap:anywhere]">{sessionNotice}</p>

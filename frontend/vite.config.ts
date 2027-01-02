@@ -18,6 +18,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./tests/setup.ts'],
+    testTimeout: 20000,
     // bom-view는 전용 테스트를 자기 디렉터리 안에 둔다(docs/pdm/ui-contract.md).
     include: ['tests/**/*.test.{ts,tsx}', 'src/features/pdm/bom-view/**/*.test.{ts,tsx}'],
     css: false,

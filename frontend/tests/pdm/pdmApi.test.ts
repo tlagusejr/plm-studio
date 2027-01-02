@@ -6,7 +6,7 @@ import { installMockFetch, jsonResponse, type MockRequest } from './testUtils';
 const ctx = { demoUser: 'pm' };
 
 describe('PDM API adapter contract', () => {
-  it('maps all 40 operations to their HTTP paths, verbs, If-Match and multipart bodies', async () => {
+  it('maps all 42 operations to their HTTP paths, verbs, If-Match and multipart bodies', async () => {
     const calls: MockRequest[] = [];
     installMockFetch((req) => {
       calls.push(req);
@@ -85,6 +85,7 @@ describe('PDM API adapter contract', () => {
     });
 
     await run(() => pdmApi.listBoms('s1', 'p1', ctx), { method: 'GET', path: `${base}/boms?partId=p1` });
+    await run(() => pdmApi.listBomsPage('s1', 'MBOM', 'P-1', 2, ctx), { method: 'GET', path: `${base}/boms?usage=MBOM&q=P-1&page=2&size=50` });
     await run(() => pdmApi.createBom('s1', { rootPartId: 'p1', rootPartRevisionId: 'r1' }, 3, ctx), {
       method: 'POST',
       path: `${base}/boms`,
@@ -162,6 +163,7 @@ describe('PDM API adapter contract', () => {
     expect(downloaded.blob).toBeInstanceOf(Blob);
 
     await run(() => pdmApi.listEcos('s1', ctx), { method: 'GET', path: `${base}/ecos` });
+    await run(() => pdmApi.listEcosAfter('s1', 'ECO-1', ctx), { method: 'GET', path: `${base}/ecos?after=ECO-1&size=50` });
     await run(() => pdmApi.createEco('s1', { number: 'ECO-1', title: 'ECO' }, 3, ctx), {
       method: 'POST',
       path: `${base}/ecos`,
@@ -180,7 +182,7 @@ describe('PDM API adapter contract', () => {
     });
     await run(() => pdmApi.listEcns('s1', ctx), { method: 'GET', path: `${base}/ecns` });
     await run(() => pdmApi.getEcn('s1', 'n1', ctx), { method: 'GET', path: `${base}/ecns/n1` });
-    expect(calls).toHaveLength(40);
+    expect(calls).toHaveLength(42);
   });
 
   it('maps Error responses and download failures to ApiError with traceId and violations', async () => {
