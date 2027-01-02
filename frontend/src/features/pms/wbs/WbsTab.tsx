@@ -755,12 +755,12 @@ export const WbsTab: React.FC<WbsTabProps> = ({
         {
           title: title.trim(),
           parentId: parentId || null,
-          sortNo: Number(sortNo) || 0,
+          sortNo: Number(sortNo),
           assigneeId: assigneeId || null,
           startDate,
           endDate,
-          weight: Number(weight) || 1,
-          progress: Number(progress) || 0,
+          weight: Number(weight),
+          progress: Number(progress),
         },
         taskBaseVersion,
         ctx,
@@ -772,9 +772,9 @@ export const WbsTab: React.FC<WbsTabProps> = ({
     const patch: Record<string, unknown> = {
       title: title.trim(),
       parentId: parentId || null,
-      sortNo: Number(sortNo) || 0,
+      sortNo: Number(sortNo),
       ...(keepsInactive(assigneeId, editingTask.assigneeId) ? {} : { assigneeId: assigneeId || null }),
-      weight: Number(weight) || 1,
+      weight: Number(weight),
     };
     if (editingTask.isLeaf) {
       patch.startDate = startDate;
@@ -1708,12 +1708,13 @@ export const WbsTab: React.FC<WbsTabProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
               <label htmlFor="task-sortno-input" className="block text-xs font-semibold text-carbon-ink mb-1">
-                정렬 순서
+                정렬 순서 *
               </label>
               <input
                 id="task-sortno-input"
                 data-testid="task-sortno-input"
                 type="number"
+                required
                 min={0}
                 disabled={isMemberOnlyEdit}
                 value={sortNo}
@@ -1723,12 +1724,13 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             </div>
             <div>
               <label htmlFor="task-weight-input" className="block text-xs font-semibold text-carbon-ink mb-1">
-                가중치
+                가중치 *
               </label>
               <input
                 id="task-weight-input"
                 data-testid="task-weight-input"
                 type="number"
+                required
                 step="0.01"
                 min="0.01"
                 disabled={isMemberOnlyEdit}
@@ -1739,12 +1741,13 @@ export const WbsTab: React.FC<WbsTabProps> = ({
             </div>
             <div className="col-span-2 sm:col-span-1">
               <label htmlFor="task-progress-input" className="block text-xs font-semibold text-carbon-ink mb-1">
-                진척률 (%)
+                진척률 (%) *
               </label>
               <input
                 id="task-progress-input"
                 data-testid="task-progress-input"
                 type="number"
+                required
                 step="0.01"
                 min="0"
                 max="100"
