@@ -6,6 +6,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } fro
 import { useScopedMutation, useScopedQuery } from '../../hooks';
 import { isStaleVersion, toDisplayError } from '../pdm/common/pdmHelpers';
 import { ActiveBadge } from './UserManageModal';
+import { submissionState, useConflictRecovery } from './useConflictRecovery';
 import { useForbidden } from './useForbidden';
 
 /** 서버의 코드 규칙과 같다. 서버는 앞뒤 공백을 지우고 대문자로 바꿔 저장한다. */
@@ -137,9 +138,8 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const [picked, setPicked] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [saved, setSaved] = useState<Written | null>(null);
-  const [latestWanted, setLatestWanted] = useState(false);
+  const { wanted: latestWanted, fault: latestFailure, request, finish, loading } = useConflictRecovery<string>();
   const [latestAttempt, setLatestAttempt] = useState(0);
-  const [latestFailure, setLatestFailure] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<Confirmed | null>(null);
   const [knownGroups, setKnownGroups] = useState<KnownGroups>({});
   const [rejections, setRejections] = useState<Rejection[]>([]);
@@ -205,7 +205,6 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
   const latestItems = latestItemsQuery.data?.items;
   useEffect(() => {
     if (!editor || !latestWanted || editorQuery.status !== 'ready') return;
-    setLatestWanted(false);
     const next: Editor =
       editor.kind === 'group'
         ? { ...editor, base: groups.find((g) => g.code === editor.base?.code) ?? null }
@@ -214,21 +213,21 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     const outdated = editor.kind === 'group' && next.base !== null && !groupList?.items.some((g) => g === next.base);
     // 충돌한 버전보다 새 값을 찾지 못했으면 충돌을 풀지 않는다. 추가하던 창에는 견줄 버전이 없다.
     if (editor.base && (!next.base || outdated || !isNewer(next.base, editor.base) || (editorRejection && !isNewer(next.base, editorRejection)))) {
-      setLatestFailure(LATEST_UNCONFIRMED);
+      finish(LATEST_UNCONFIRMED);
       return;
     }
+    finish();
     // 응답이 반영된 직후 닫은 창은 되살리지 않는다. 다시 연 창은 다른 객체다.
     setEditor((current) => (current === editor ? next : current));
     clearError();
     // 다시 조회하지 않고 뒤의 목록에도 반영한다. 창을 닫고 바로 다시 열어도 이전 버전으로 시작하지 않는다.
     if (editor.kind === 'item' && latestItems) setConfirmed({ groupCode: editor.groupCode, items: latestItems, over: itemList });
-  }, [editor, latestWanted, editorQuery.status, groups, groupList, latestItems, itemList, editorRejection, clearError]);
+  }, [editor, latestWanted, editorQuery.status, groups, groupList, latestItems, itemList, editorRejection, clearError, finish]);
 
   const open = (next: Editor) => {
     if (write.pending) return;
     setNotice(null);
-    setLatestWanted(false);
-    setLatestFailure(null);
+    finish();
     setToggleRejection(null);
     clearError();
     setEditor(next);
@@ -239,8 +238,7 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
     if (latestItemsQuery.status === 'loading' && editedGroup === groupCode) void itemsQuery.reload();
     setEditor(null);
     setSaved(null);
-    setLatestWanted(false);
-    setLatestFailure(null);
+    finish();
     clearError();
   };
 
@@ -500,11 +498,10 @@ export const AdminCodesPage: React.FC<{ onForbidden: () => void }> = ({ onForbid
           saved={saved}
           pending={write.pending}
           error={write.error ?? editorRejection?.error ?? null}
-          loadingLatest={latestWanted && editorQuery.status !== 'error'}
+          loadingLatest={loading(editorQuery.status)}
           latestError={latestWanted ? editorQuery.error : latestFailure}
           onLoadLatest={() => {
-            setLatestFailure(null);
-            setLatestWanted(true);
+            request();
             if (editor.kind === 'group') void groupsQuery.reload();
             else setLatestAttempt((n) => n + 1);
           }}
@@ -622,7 +619,7 @@ const CodeEditorModal: React.FC<{
   const creating = !editor.base;
   const noun = editor.kind === 'group' ? '코드 그룹' : '코드 항목';
   const notSent = error === NOT_SENT;
-  const stale = notSent || isStaleVersion(error);
+  const { stale, submitBlocked } = submissionState(pending, loadingLatest, error, notSent);
   const formRef = useRef<HTMLFormElement>(null);
   // 연결이 끊겨도 서버에서는 이미 저장했을 수 있다. 이때는 버튼으로 보낸 값도 확인할 수 있게 한다.
   const unconfirmed = error instanceof ApiError && error.status === 0;
@@ -661,7 +658,7 @@ const CodeEditorModal: React.FC<{
   };
   const submit = (review: boolean) => {
     // 낡은 버전으로는 다시 보내지 않는다. 최신 상태를 본 뒤 사용자가 직접 다시 저장한다.
-    if (pending || loadingLatest || stale) return;
+    if (submitBlocked) return;
     const problem = validate(editor.kind, values);
     setFormError(problem);
     if (problem) return;
@@ -796,7 +793,7 @@ const CodeEditorModal: React.FC<{
           <Button variant="tertiary" onClick={onClose} disabled={pending}>
             닫기
           </Button>
-          <Button type="submit" data-testid="code-editor-submit" disabled={pending || loadingLatest || stale}>
+          <Button type="submit" data-testid="code-editor-submit" disabled={submitBlocked}>
             {pending ? '저장 중...' : creating ? '추가' : '저장'}
           </Button>
         </div>

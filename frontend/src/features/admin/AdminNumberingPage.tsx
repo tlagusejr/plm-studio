@@ -17,6 +17,7 @@ import { Button, EmptyState, ErrorBanner, LoadingState, Modal, TableScroll } fro
 import { useScopedMutation, useScopedQuery } from '../../hooks';
 import { useI18n, type I18nContextValue, type MessageKey } from '../../i18n/I18nContext';
 import { isStaleVersion } from '../pdm/common/pdmHelpers';
+import { submissionState, useConflictRecovery } from './useConflictRecovery';
 import { useForbidden } from './useForbidden';
 
 type Translate = I18nContextValue['t'];
@@ -111,9 +112,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   const { locale, t } = useI18n();
   /** `base`가 null이면 추가다. 규칙과 업무일은 같은 응답의 값이며, 이 창에서 최신 상태를 부를 때만 함께 바꾼다. */
   const [editor, setEditor] = useState<{ base: NumberingRule | null; businessDate: string } | null>(null);
-  const [latestWanted, setLatestWanted] = useState(false);
-  /** 조회는 됐지만 응답에 이 창의 규칙이나 업무일이 없을 때의 안내. */
-  const [latestFault, setLatestFault] = useState<MessageKey | null>(null);
+  const { wanted: latestWanted, fault: latestFault, request, finish, loading } = useConflictRecovery<MessageKey>();
   const [notice, setNotice] = useState<MessageKey | null>(null);
   /**
    * 지금 열린 창이 명시적으로 부른 조회가 있는지. 창을 열거나 닫으면 바로 버린다.
@@ -161,11 +160,10 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
   // 최신 상태를 부른 조회가 끝나면 창의 바탕값, 버전과 업무일만 바꾼다. 고친 값은 창이 들고 있다.
   useEffect(() => {
     if (!latestWanted || !latestRequested.current || rulesQuery.status !== 'ready') return;
-    setLatestWanted(false);
     const base = rules?.find((r) => r.id === editor?.base?.id);
     // 기준으로 쓸 수 없는 응답이면 충돌을 풀지 않고 다시 읽게 한다.
     if (!base || !businessDate) {
-      setLatestFault(base ? 'numbering.error.failed' : 'numbering.error.notFound');
+      finish(base ? 'numbering.error.failed' : 'numbering.error.notFound');
       return;
     }
     const sendable = isSendable(minVersions.current, base.id, base.version);
@@ -175,19 +173,19 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
     }
     // 이미 낡은 것으로 확인된 버전이면 충돌을 풀지 않는다.
     if (!sendable) {
-      setLatestFault('numbering.error.failed');
+      finish('numbering.error.failed');
       return;
     }
+    finish();
     setNotSent(false);
     clearError();
-  }, [latestWanted, rulesQuery.status, rules, businessDate, editor, clearError]);
+  }, [latestWanted, rulesQuery.status, rules, businessDate, editor, clearError, finish]);
 
   const open = (base: NumberingRule | null) => {
     if (write.pending || !businessDate) return;
     latestRequested.current = false;
     setNotice(null);
-    setLatestWanted(false);
-    setLatestFault(null);
+    finish();
     dismissError();
     setEditor({ base, businessDate });
   };
@@ -195,8 +193,7 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
     if (write.pending) return;
     latestRequested.current = false;
     setEditor(null);
-    setLatestWanted(false);
-    setLatestFault(null);
+    finish();
     dismissError();
   };
   const save = async (input: Write, version: number, done: MessageKey) => {
@@ -341,12 +338,11 @@ export const AdminNumberingPage: React.FC<{ onForbidden: () => void }> = ({ onFo
           scopeName={scopeName}
           pending={write.pending}
           error={writeError}
-          loadingLatest={latestWanted && rulesQuery.status !== 'error'}
+          loadingLatest={loading(rulesQuery.status)}
           latestError={latestWanted ? errorText(rulesQuery.error, t) : latestFault && t(latestFault, { status: '-', trace: '-' })}
           onLoadLatest={() => {
             latestRequested.current = true;
-            setLatestFault(null);
-            setLatestWanted(true);
+            request();
             void rulesQuery.reload();
           }}
           onSave={(input) => void save(input, editor.base?.version ?? 0, editor.base ? 'numbering.updated' : 'numbering.created')}
@@ -409,7 +405,7 @@ const RuleEditorModal: React.FC<{
   const values: Values = { ...current, ...draft };
   const parsed = parse(values, t);
   const preview = typeof parsed === 'string' ? null : previewNumber(parsed, businessDate, base?.nextValues ?? {});
-  const stale = error === NOT_SENT || isStaleVersion(error);
+  const { stale, submitBlocked } = submissionState(pending, loadingLatest, error, error === NOT_SENT);
   const latestLoaded = previous !== null && !stale && !loadingLatest && !latestError && !error;
   const overlapping = previous ? FIELDS.filter((f) => previous[f] !== current[f] && draft[f] !== undefined && draft[f] !== current[f]) : [];
 
@@ -433,7 +429,7 @@ const RuleEditorModal: React.FC<{
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     // 낡은 버전으로는 다시 보내지 않는다.
-    if (pending || loadingLatest || stale) return;
+    if (submitBlocked) return;
     setFormError(typeof parsed === 'string' ? parsed : null);
     if (typeof parsed === 'string') return;
     onSave(base ? { kind: 'update', id: base.id, body: parsed } : { kind: 'create', targetType, scopeId: scopeId || null, body: parsed });
@@ -613,7 +609,7 @@ const RuleEditorModal: React.FC<{
             <Button variant="tertiary" onClick={onClose} disabled={pending}>
               {t('numbering.close')}
             </Button>
-            <Button type="submit" data-testid="numbering-submit" aria-disabled={pending || loadingLatest || stale}>
+            <Button type="submit" data-testid="numbering-submit" aria-disabled={submitBlocked}>
               {t(pending ? 'numbering.saving' : 'numbering.save')}
             </Button>
           </div>
