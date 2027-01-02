@@ -44,7 +44,7 @@ import { BomView } from './bom-view';          // C는 이 경로만 쓴다. 내
 
 "없습니다"라는 안내는 읽기에 성공한 뒤(`data`가 null이 아닐 때)에만 보인다. 처음 읽기에 실패하면 불러오지 못했다고 알린다. 다시 읽기에 실패하면 앞서 읽은 내용을 남기고 최신이 아닐 수 있다고 알린다. 저장은 됐고 뒤이은 읽기만 실패했으면 `useSavedUnread`로 구분해 저장했다는 말을 먼저 한다.
 
-이 안내와 오류는 `PdmReadError`로 함께 그린다. 변경 화면, 범위 머리글, 게이트의 PDM 대상은 `common/PdmReadError`와 `common/useSavedUnread`를 쓰고, 품목·문서·BOM 화면은 `parts/PdmReadError`에 있는 것을 쓴다. 문구와 언어 처리, 저장 여부를 판단하는 방법이 달라 서로 바꿔 쓸 수 없다.
+이 안내와 오류는 `PdmReadError`로 함께 그린다. 변경 화면, 범위 머리글, 게이트의 PDM 대상은 `common/PdmReadError`와 `common/useSavedUnread`를 쓰고, 품목·문서·BOM 화면은 `parts/PdmReadError`에 있는 것을 쓴다. 문구와 언어 처리, 저장 여부를 판단하는 방법이 달라 서로 바꿔 쓸 수 없다. `common/PdmReadError`를 쓰는 창과 고르기에서 나중의 읽기가 거절되면(401, 403) `common/useHideDenied`로 이전 내용을 감추고, 다시 읽기에 성공해야 보인다.
 
 편집 중에는 재조회·409·저장 실패가 초안이나 기준 버전을 바꾸지 않는다. 바꾸는 것은 `markSaved`, `discard`, `rebase`뿐이다. `rebase` 뒤에 저장하면 최신본을 덮어쓰므로 사용자가 최신 내용을 본 뒤 고르게 한다.
 

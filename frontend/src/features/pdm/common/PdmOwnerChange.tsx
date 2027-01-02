@@ -8,6 +8,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices, useScopedMutation, useScopedQuery } from '../../../hooks';
 import { isStaleVersion, toDisplayError } from './pdmHelpers';
 import { PdmReadError } from './PdmReadError';
+import { useHideDenied } from './useHideDenied';
 import { useLateAnswer } from './useLateAnswer';
 import { pdmPermissions } from './usePdmScope';
 
@@ -42,12 +43,12 @@ export const PdmOwnerChange: React.FC<{
     setNextOwnerId('');
   }, [scoped.id, entityType, entityId, sessionEpoch]);
 
-  const membersQuery = useScopedQuery({
+  const membersQuery = useHideDenied(useScopedQuery({
     scopeId: scoped.id,
     targetId: `owner-candidates:${entityType}:${entityId}`,
     enabled: open,
     load: (ctx) => pdmApi.listScopeMembers(scoped.id, ctx),
-  });
+  }));
   const lateAnswer = useLateAnswer(onLateScopeChange);
   const change = useScopedMutation<string, PdmWriteResponse<PdmOwner>>({
     scopeId: scoped.id,
@@ -124,7 +125,7 @@ export const PdmOwnerChange: React.FC<{
           variant="primary"
           size="md"
           data-testid="pdm-owner-change-submit"
-          disabled={!nextOwnerId || change.pending || rechooseOwner !== null}
+          disabled={!nextOwnerId || membersQuery.data === null || change.pending || rechooseOwner !== null}
           onClick={() => void submit()}
         >
           {change.pending ? '바꾸는 중...' : '소유자 변경'}

@@ -8,6 +8,7 @@ import { useMemberChoices, useScopedMutation, useScopedQuery } from '../../../ho
 import { MAX_APPROVERS } from '../../pms/common/useApproverSelection';
 import { PdmReadError } from '../common/PdmReadError';
 import { toDisplayError } from '../common/pdmHelpers';
+import { useHideDenied } from '../common/useHideDenied';
 
 export interface ChangeSubmitModalProps {
   /** 제목과 testid에 쓴다. */
@@ -63,12 +64,12 @@ export const ChangeSubmitModal: React.FC<ChangeSubmitModalProps> = ({
   const [selected, setSelected] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const membersQuery = useScopedQuery<PdmItemsResponse<PdmMember>>({
+  const membersQuery = useHideDenied(useScopedQuery<PdmItemsResponse<PdmMember>>({
     scopeId,
     targetId: `${key}-approvers`,
     enabled: open,
     load: (ctx) => pdmApi.listScopeMembers(scopeId, ctx),
-  });
+  }));
   const mutation = useScopedMutation({ scopeId, targetId: `${key}-submit:${entityId}`, send, onLateScopeChange });
 
   useEffect(() => {

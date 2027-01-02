@@ -24,7 +24,7 @@ export const PdmReadNote: React.FC<ReadNoteProps> = ({
   if (saved) {
     return (
       <p role="alert" className="p-3 text-xs text-carbon-ink">
-        변경은 저장됐지만 최신 내용을 불러오지 못했습니다. 아래 내용은 최신이 아닐 수 있습니다.
+        변경은 저장됐지만 최신 내용을 불러오지 못했습니다.{query.data !== null && ' 아래 내용은 최신이 아닐 수 있습니다.'}
       </p>
     );
   }

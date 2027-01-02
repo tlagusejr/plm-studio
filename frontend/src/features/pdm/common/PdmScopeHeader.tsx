@@ -21,6 +21,7 @@ import { isStaleVersion, toDisplayError, validateRequiredText } from './pdmHelpe
 import { isReadDenial } from '../change/ecnReadAccess';
 import { PdmOwnerChange } from './PdmOwnerChange';
 import { PdmReadError, PdmReadNote } from './PdmReadError';
+import { useHideDenied } from './useHideDenied';
 import type { PdmScopeState } from './usePdmScope';
 import { useSavedUnread } from './useSavedUnread';
 
@@ -344,18 +345,19 @@ const ScopeMembersModal: React.FC<{
     setFocusRequest(null);
   }, [scope.id, sessionEpoch]);
 
-  const membersQuery = useScopedQuery({
+  const loadedMembers = useScopedQuery({
     scopeId: scope.id,
     targetId: 'scope-members',
     enabled: open,
     load: (ctx) => pdmApi.listScopeMembers(scope.id, ctx),
   });
-  const auditQuery = useScopedQuery({
+  const membersQuery = useHideDenied(loadedMembers);
+  const auditQuery = useHideDenied(useScopedQuery({
     scopeId: scope.id,
     targetId: 'scope-audit',
     enabled: open && tab === 'audit',
     load: (ctx) => pdmApi.listScopeAudit(scope.id, ctx),
-  });
+  }));
 
   const putMember = useScopedMutation<{ userId: string; payload: PdmMemberPut }, PdmWriteResponse<PdmMember>>({
     scopeId: scope.id,
@@ -381,7 +383,7 @@ const ScopeMembersModal: React.FC<{
     unread: savedUnread,
     change: savedMember,
     markSaved,
-  } = useSavedUnread<{ userId: string; role: PdmRole | null }>(membersQuery);
+  } = useSavedUnread<{ userId: string; role: PdmRole | null }>(loadedMembers);
   const members = (membersQuery.data?.items ?? []).flatMap((m) =>
     m.userId !== savedMember?.userId ? [m] : savedMember.role === null ? [] : [{ ...m, role: savedMember.role }],
   );
@@ -544,6 +546,9 @@ const ScopeMembersModal: React.FC<{
               size="sm"
               id={MEMBER_RELOAD_ID}
               data-testid="pdm-member-reload-btn"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && e.repeat) e.preventDefault();
+              }}
               onClick={() => {
                 requestFocus(MEMBER_RELOAD_ID);
                 reloadMembers();

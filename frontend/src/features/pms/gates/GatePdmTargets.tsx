@@ -21,6 +21,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useScopedQuery } from '../../../hooks';
 import { formatPdmRevisionLabel } from '../../pdm/common/pdmHelpers';
 import { PdmReadError } from '../../pdm/common/PdmReadError';
+import { useHideDenied } from '../../pdm/common/useHideDenied';
 
 /** 읽을 수 없는 항목이 있다는 사실만 알린다. 유형, ID, 개수는 서버도 주지 않는다. */
 export const RESTRICTED_ITEMS_TEXT = '접근 제한된 항목 있음';
@@ -149,8 +150,9 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
     }
   };
 
-  const items = list.data?.items ?? [];
-  const restricted = list.data?.hasRestrictedItems ?? false;
+  const shown = useHideDenied(list);
+  const items = shown.data?.items ?? [];
+  const restricted = shown.data?.hasRestrictedItems ?? false;
   const hasTargets = items.length > 0 || restricted;
   const canAdd = canEdit && list.data !== null;
   const gateLabel = STAGE_LABELS[gate.stage];
@@ -176,7 +178,7 @@ export const GatePdmTargets: React.FC<GatePdmTargetsProps> = ({
         </div>
       )}
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
-      <PdmReadError query={list} failed="PDM 대상을 불러오지 못했습니다." />
+      <PdmReadError query={shown} failed="PDM 대상을 불러오지 못했습니다." />
 
       {items.length > 0 && (
         <ul className="space-y-1.5" aria-label={`${gateLabel} PDM 대상 목록`}>
@@ -290,7 +292,7 @@ const AddTargetModal: React.FC<{
             usage: bom.usage,
           })),
   });
-  const revisionsQuery = useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
+  const revisionsQuery = useHideDenied(useScopedQuery<PdmItemsResponse<PdmRevisionView>>({
     scopeId,
     targetId: `gate-pdm-target-revisions:${entityType}:${entityId}`,
     enabled: scopeId !== '' && entityId !== '',
@@ -298,7 +300,7 @@ const AddTargetModal: React.FC<{
       entityType === 'PART'
         ? pdmApi.listPartRevisions(scopeId, entityId, ctx)
         : pdmApi.listBomRevisions(scopeId, entityId, ctx),
-  });
+  }));
   const released = (revisionsQuery.data?.items ?? [])
     .filter((revision) => revision.state === 'RELEASED')
     .reduce<PdmRevisionView | null>((latest, revision) => (latest && latest.sequenceNo > revision.sequenceNo ? latest : revision), null);

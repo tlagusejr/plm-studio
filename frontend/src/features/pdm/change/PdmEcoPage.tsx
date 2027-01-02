@@ -1073,7 +1073,7 @@ const EcoItemPicker: React.FC<{
           variant="tertiary"
           size="sm"
           data-testid="pdm-eco-item-add-btn"
-          disabled={!entityId || !toRevisionId || listLoading}
+          disabled={!entityId || !toRevisionId || listQuery.data === null}
           onClick={add}
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />

@@ -1,6 +1,7 @@
 import { pdmApi } from '../../../api/pdm';
 import type { BomSummary, BomUsage, Part, PdmDocument, PdmItemsResponse, PdmRevisionView } from '../../../api/types';
 import { useScopedQuery } from '../../../hooks';
+import { useHideDenied } from '../common/useHideDenied';
 
 export type ChangeEntityType = 'PART' | 'BOM' | 'DOCUMENT';
 
@@ -22,25 +23,25 @@ export type ChangeTargetRevision = PdmRevisionView & { fileAttached?: boolean };
  * 어떤 개정을 고를 수 있는지는 ECO(변경 전과 후)와 ECR(발행된 개정)이 달라 화면이 정한다.
  */
 export function useChangeTargets(scopeId: string, entityType: ChangeEntityType, entityId: string) {
-  const partsQuery = useScopedQuery<PdmItemsResponse<Part>>({
+  const partsQuery = useHideDenied(useScopedQuery<PdmItemsResponse<Part>>({
     scopeId,
     targetId: 'change-target-parts',
     enabled: entityType === 'PART',
     load: (ctx) => pdmApi.listParts(scopeId, '', ctx),
-  });
-  const bomsQuery = useScopedQuery<PdmItemsResponse<BomSummary>>({
+  }));
+  const bomsQuery = useHideDenied(useScopedQuery<PdmItemsResponse<BomSummary>>({
     scopeId,
     targetId: 'change-target-boms',
     enabled: entityType === 'BOM',
     load: (ctx) => pdmApi.listBoms(scopeId, null, ctx, 'ALL'),
-  });
-  const docsQuery = useScopedQuery<PdmItemsResponse<PdmDocument>>({
+  }));
+  const docsQuery = useHideDenied(useScopedQuery<PdmItemsResponse<PdmDocument>>({
     scopeId,
     targetId: 'change-target-docs',
     enabled: entityType === 'DOCUMENT',
     load: (ctx) => pdmApi.listDocuments(scopeId, '', ctx),
-  });
-  const revisionsQuery = useScopedQuery<ChangeTargetRevision[]>({
+  }));
+  const revisionsQuery = useHideDenied(useScopedQuery<ChangeTargetRevision[]>({
     scopeId,
     targetId: `change-target-rev:${entityType}:${entityId || 'none'}`,
     enabled: !!entityId,
@@ -49,7 +50,7 @@ export function useChangeTargets(scopeId: string, entityType: ChangeEntityType, 
       if (entityType === 'BOM') return (await pdmApi.listBomRevisions(scopeId, entityId, ctx)).items;
       return (await pdmApi.listDocumentVersions(scopeId, entityId, ctx)).items.map((v) => ({ ...v.revision, fileAttached: v.file != null }));
     },
-  });
+  }));
 
   const listQuery = entityType === 'PART' ? partsQuery : entityType === 'BOM' ? bomsQuery : docsQuery;
   const targets: ChangeTarget[] =

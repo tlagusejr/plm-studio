@@ -275,6 +275,81 @@ describe('고르기와 창', () => {
   });
 });
 
+describe('나중에 읽기를 거절당하면 앞서 받은 내용을 감춘다', () => {
+  it.each([ECO, ECR])('$name 대상 고르기', async (target) => {
+    const { state } = server();
+    open(target, `&${target.path}=${target.id}`);
+    const picker = await screen.findByTestId(`pdm-${target.path}-item-picker`);
+    const type = screen.getByTestId(`pdm-${target.path}-item-type`);
+    const entity = screen.getByTestId(`pdm-${target.path}-item-entity`);
+    await within(entity).findByRole('option', { name: /P-1001/ });
+    await user().selectOptions(type, 'DOCUMENT');
+    state.fail = /^\/parts$/;
+    state.status = 403;
+    await user().selectOptions(type, 'PART');
+    expect(await within(picker).findByTestId('api-error-banner')).toBeInTheDocument();
+    expect(within(entity).queryByRole('option', { name: /P-1001/ })).toBeNull();
+    expect(entity).not.toHaveTextContent('대상 없음');
+    expect(within(picker).queryByText(STALE)).toBeNull();
+    expect(screen.getByTestId(`pdm-${target.path}-item-add-btn`)).toBeDisabled();
+  });
+
+  it('고르던 대상의 목록을 거절당하면 번호를 모르는 채로 더하지 않는다', async () => {
+    let release!: (response: Response) => void;
+    let hold = false;
+    server((req) => (hold && req.pathname === `${BASE}/parts` ? new Promise<Response>((resolve) => { release = resolve; }) : undefined));
+    open(ECO, '&eco=eco-2');
+    const entity = await screen.findByTestId('pdm-eco-item-entity');
+    await within(entity).findByRole('option', { name: /P-1001/ });
+    await user().selectOptions(screen.getByTestId('pdm-eco-item-type'), 'BOM');
+    hold = true;
+    await user().selectOptions(screen.getByTestId('pdm-eco-item-type'), 'PART');
+    await user().selectOptions(entity, 'part-1');
+    await waitFor(() => expect(screen.getByTestId('pdm-eco-item-add-btn')).toBeEnabled());
+    await act(async () => release(apiErrorResponse(403, 'FORBIDDEN', '권한이 없습니다.')));
+    await waitFor(() => expect(screen.getByTestId('pdm-eco-item-add-btn')).toBeDisabled());
+  });
+
+  it.each([ECO, ECR])('$name 상신 창의 결재자', async (target) => {
+    const { state } = server();
+    open(target, `&${target.path}=${target.id}`);
+    await waitFor(() => expect(screen.getByTestId(`pdm-${target.path}-submit-btn`)).toBeEnabled());
+    await user().click(screen.getByTestId(`pdm-${target.path}-submit-btn`));
+    await screen.findByTestId(`pdm-${target.path}-approver-u-qa`);
+    await user().keyboard('{Escape}');
+    state.fail = /^\/members$/;
+    state.status = 403;
+    await user().click(screen.getByTestId(`pdm-${target.path}-submit-btn`));
+    const modal = await screen.findByTestId(`pdm-${target.path}-submit-modal`);
+    expect(await within(modal).findByTestId('api-error-banner')).toBeInTheDocument();
+    expect(screen.queryByTestId(`pdm-${target.path}-approver-u-qa`)).toBeNull();
+    expect(within(modal).queryByText('지정 가능한 결재자가 없습니다.')).toBeNull();
+    expect(within(modal).queryByText(STALE)).toBeNull();
+  });
+
+  it('소유자 변경 창의 멤버. 그 뒤의 일시적인 실패에도 되살리지 않고, 읽으면 다시 보인다', async () => {
+    const { state } = server();
+    open(ECO, '&eco=eco-1');
+    const reopen = async () => {
+      await user().keyboard('{Escape}');
+      await user().click(await screen.findByTestId('pdm-owner-change-btn'));
+      return within(await screen.findByTestId('pdm-owner-change-modal'));
+    };
+    await (await reopen()).findByRole('option', { name: /박피엠/ });
+    state.fail = /^\/members$/;
+    for (const status of [403, 503]) {
+      state.status = status;
+      const modal = await reopen();
+      expect(await modal.findByTestId('api-error-banner')).toBeInTheDocument();
+      expect(modal.queryByRole('option', { name: /박피엠/ })).toBeNull();
+      expect(modal.queryByText(STALE)).toBeNull();
+      expect(modal.queryByText('넘길 수 있는 멤버 없음')).toBeNull();
+    }
+    state.fail = null;
+    expect(await (await reopen()).findByRole('option', { name: /박피엠/ })).toBeInTheDocument();
+  });
+});
+
 describe('다른 대상을 연 뒤 도착한 저장', () => {
   function held(path: RegExp) {
     let release!: (response: Response) => void;
