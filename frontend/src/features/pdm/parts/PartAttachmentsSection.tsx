@@ -17,6 +17,7 @@ import { useSession } from '../../../context/SessionContext';
 import { useScopedMutation, useScopedQuery } from '../../../hooks';
 import { useEcnReadAccess } from '../change/ecnReadAccess';
 import { lifecycleTone } from '../common/PdmRevisionBadge';
+import { PdmReadError } from './PdmReadError';
 import { formatFileSize, formatPdmRevisionLabel, toDisplayError, triggerBrowserDownload } from '../common/pdmHelpers';
 
 /** 서버와 같이 파일 이름의 확장자로 형식을 가른다. STEP은 미리 보지 않고 내려받기만 한다. */
@@ -41,23 +42,28 @@ export function usePartAttachmentWrites({
   scopeId,
   partId,
   revisionId,
+  watchSaved,
   onLateScopeChange,
 }: {
   scopeId: string;
   partId: string;
   revisionId: string;
+  /** 저장된 버전을 상세가 기억하게 한다. */
+  watchSaved: <R>(answer: Promise<R>) => Promise<R>;
   onLateScopeChange: () => void;
 }) {
   const unlink = useScopedMutation<string, PdmWriteResponse<PdmDeletedResult>>({
     scopeId,
     targetId: `part-attachment-unlink:${partId}:${revisionId}`,
-    send: (attachmentId, version, ctx) => pdmApi.unlinkPartAttachment(scopeId, partId, revisionId, attachmentId, version, ctx),
+    send: (attachmentId, version, ctx) =>
+      watchSaved(pdmApi.unlinkPartAttachment(scopeId, partId, revisionId, attachmentId, version, ctx)),
     onLateScopeChange,
   });
   const link = useScopedMutation<PartAttachmentLink, PdmWriteResponse<PartAttachment>>({
     scopeId,
     targetId: `part-attachment-link:${partId}:${revisionId}`,
-    send: (payload, version, ctx) => pdmApi.linkPartAttachment(scopeId, partId, revisionId, payload, version, ctx),
+    send: (payload, version, ctx) =>
+      watchSaved(pdmApi.linkPartAttachment(scopeId, partId, revisionId, payload, version, ctx)),
     onLateScopeChange,
   });
   return { unlink, link };
@@ -235,7 +241,7 @@ const Attachments: React.FC<Props> = ({
           onFocusLost={() => sectionRef.current?.focus()}
         />
       ) : (
-        <ErrorBanner error={toDisplayError(query.error)} onReload={() => void query.reload()} />
+        <PdmReadError query={query} />
       )}
       <ErrorBanner
         error={toDisplayError(actionError)}
@@ -475,8 +481,8 @@ const LinkForm: React.FC<{
         }}
         onDismiss={link.clearError}
       />
-      <ErrorBanner error={toDisplayError(documentsQuery.error)} onReload={() => void documentsQuery.reload()} />
-      <ErrorBanner error={toDisplayError(versionsQuery.error)} onReload={() => void versionsQuery.reload()} />
+      <PdmReadError query={documentsQuery} />
+      <PdmReadError query={versionsQuery} />
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-[200px] flex-1">
           <label htmlFor="pdm-part-attachment-document" className="block text-xs text-carbon-ink-muted mb-1">
@@ -493,7 +499,7 @@ const LinkForm: React.FC<{
             }}
             className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
-            <option value="">문서 선택</option>
+            <option value="">{documentsQuery.error && !documentsQuery.data ? '문서를 불러오지 못함' : '문서 선택'}</option>
             {candidates.map((doc) => (
               <option key={doc.id} value={doc.id}>
                 {doc.number} — {doc.title}
@@ -516,7 +522,7 @@ const LinkForm: React.FC<{
             }}
             className="h-8 w-full bg-carbon-canvas border border-carbon-hairline-control px-2 text-xs"
           >
-            <option value="">개정 선택</option>
+            <option value="">{versionsQuery.error && !versionsQuery.data ? '개정을 불러오지 못함' : '개정 선택'}</option>
             {versions.map((item) => (
               <option key={item.revision.revisionId} value={item.revision.revisionId}>
                 {formatPdmRevisionLabel(item.revision.revisionLabel, item.revision.iteration)} · {item.file?.fileName} ·{' '}

@@ -688,6 +688,10 @@ export const koMessages = {
   'ecoCancel.previous': '취소한 이전 ECO',
   'ecoCancel.readOnly': '취소한 ECO는 변경할 수 없습니다.',
 
+  'pdmRead.failed': '최신 내용을 불러오지 못했습니다.',
+  'pdmRead.saved': '변경은 저장했지만 최신 내용을 불러오지 못했습니다.',
+  'pdmRead.outdated': '아래는 앞서 불러온 내용이라 최신이 아닐 수 있습니다.',
+  'pdmRead.retry': '다시 시도',
   'pdmList.label': '목록 쪽 이동',
   'pdmList.range': '총 {total}건 중 {from}–{to}',
   'pdmList.page': '{page} / {pages}쪽',

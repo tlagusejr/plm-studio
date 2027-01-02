@@ -36,6 +36,7 @@ import { BomRevisionRefresh, useBomRevisionRefresh, type BomRefreshTarget } from
 import { BomContainer, type EbomImportState } from './BomContainer';
 import { BomRevisionOptions } from './BomRevisionOptions';
 import { translate, useCurrentLocale } from '../../../i18n/I18nContext';
+import { PdmOutdatedNote, PdmReadError } from '../parts/PdmReadError';
 import { PdmBulkImportModal, useSentImports } from './PdmBulkImportModal';
 import { useListedBomOwner } from './useListedBomOwner';
 import { useVanishedFocus } from '../../pms/wbs/useWbsVisit';
@@ -176,6 +177,7 @@ const BomWorkspace: React.FC<{
   View: React.ComponentType<BomViewProps>;
   onOpenPart: (partId: string, partRevisionId: string) => void;
 }> = ({ scope, View, onOpenPart, onReadDenied, onScopeBehind }) => {
+  const locale = useCurrentLocale();
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
@@ -309,6 +311,7 @@ const BomWorkspace: React.FC<{
         </div>
 
         <PdmListError query={listQuery} />
+        <PdmOutdatedNote query={listQuery} locale={locale} className="px-3 pb-3" />
 
         {listQuery.status === 'loading' ? (
           <div className="p-3">
@@ -532,12 +535,10 @@ const CreateBomModal: React.FC<{
   return (
     <Modal open={open} title="새 BOM" subtitle={scope.name} onClose={onClose} testId="pdm-create-bom-modal">
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
-        <ErrorBanner
-          error={toDisplayError(
-            partsQuery.error || sourceBomsQuery.error || sourceRevisionsQuery.error || create.error || listQuery.error,
-          )}
-          onReload={reloadLatest}
-        />
+        <ErrorBanner error={toDisplayError(create.error)} onReload={reloadLatest} />
+        <PdmReadError query={listQuery} />
+        <PdmReadError query={usage === 'MBOM' ? sourceBomsQuery : partsQuery} />
+        <PdmReadError query={sourceRevisionsQuery} />
         {formError && (
           <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-bom-error">
             {formError}
@@ -582,6 +583,8 @@ const CreateBomModal: React.FC<{
                 <option value="">
                   {sourceBomsQuery.status === 'loading'
                     ? 'EBOM 불러오는 중...'
+                    : !sourceBomsQuery.data
+                      ? 'EBOM을 불러오지 못함'
                     : sourceBoms.length === 0
                       ? '등록된 EBOM 없음'
                       : '원본 EBOM 선택'}
@@ -612,6 +615,8 @@ const CreateBomModal: React.FC<{
                       ? '원본 EBOM을 먼저 선택'
                       : sourceRevisionsQuery.status === 'loading'
                         ? '개정 불러오는 중...'
+                        : !sourceRevisionsQuery.data
+                          ? '개정을 불러오지 못함'
                         : '발행된 개정 없음 — 먼저 ECO로 발행하세요'}
                   </option>
                 )}
@@ -638,6 +643,8 @@ const CreateBomModal: React.FC<{
               <option value="">
                 {partsQuery.status === 'loading'
                   ? '품목 불러오는 중...'
+                  : !partsQuery.data
+                    ? '품목을 불러오지 못함'
                   : parts.length === 0
                     ? '등록된 품목 없음 — 먼저 품목을 만드세요'
                     : '루트 품목 선택'}

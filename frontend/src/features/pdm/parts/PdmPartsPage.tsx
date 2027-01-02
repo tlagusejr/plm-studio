@@ -51,6 +51,7 @@ import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { usePdmPagedList } from '../common/usePdmPagedList';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
+import { PdmOutdatedNote, PdmReadError, useSavedUnread } from './PdmReadError';
 import { PartAttachmentsSection, usePartAttachmentWrites } from './PartAttachmentsSection';
 
 interface PartFormValue {
@@ -87,6 +88,7 @@ export const PdmPartsPage: React.FC = () => {
 };
 
 const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
+  const locale = useCurrentLocale();
   const { currentUser, userDisplayName, sessionEpoch } = useSession();
   const [searchParams, setSearchParams] = useSearchParams();
   const permissions = useMemo(() => pdmPermissions(scope, currentUser?.id), [scope, currentUser?.id]);
@@ -211,6 +213,7 @@ const PartsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         )}
 
         <PdmListError query={listQuery} />
+        <PdmOutdatedNote query={listQuery} locale={locale} className="px-3 pb-3" />
 
         {listQuery.status === 'loading' ? (
           <div className="p-3">
@@ -364,7 +367,8 @@ const CreatePartModal: React.FC<{
   return (
     <Modal open={open} title="새 품목" subtitle={scope.name} onClose={onClose} testId="pdm-create-part-modal">
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
-        <ErrorBanner error={toDisplayError(create.error || listQuery.error)} onReload={reloadLatest} />
+        <ErrorBanner error={toDisplayError(create.error)} onReload={reloadLatest} />
+        <PdmReadError query={listQuery} />
         {formError && (
           <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-part-error">
             {formError}
@@ -468,13 +472,29 @@ const UnitSuggestions: React.FC<{
   const items = query.data?.items.filter((item) => item.active && item.code.length <= 16) ?? [];
   if (!items.length) {
     return (
-      <p role="status" className="mt-1 text-xs text-carbon-ink-muted">
-        {query.status === 'loading'
-          ? '추천 단위를 불러오는 중입니다. 직접 입력할 수도 있습니다.'
-          : query.status === 'error'
-            ? '추천 단위를 불러오지 못했습니다. 단위를 직접 입력하세요.'
-            : '추천 단위가 없습니다. 단위를 직접 입력하세요.'}
-      </p>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <p role="status" className="text-xs text-carbon-ink-muted">
+          {query.status === 'loading'
+            ? '추천 단위를 불러오는 중입니다. 직접 입력할 수도 있습니다.'
+            : query.status === 'error'
+              ? '추천 단위를 불러오지 못했습니다. 단위를 직접 입력하세요.'
+              : '추천 단위가 없습니다. 단위를 직접 입력하세요.'}
+        </p>
+        {query.status === 'error' && (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="pdm-part-unit-retry"
+            onClick={() => {
+              // 단추는 누르면 사라진다. 직접 입력할 수 있는 단위 칸으로 초점을 옮긴다.
+              document.getElementById('pdm-part-unit-input')?.focus();
+              void query.reload();
+            }}
+          >
+            추천 단위 다시 불러오기
+          </Button>
+        )}
+      </div>
     );
   }
   return (
@@ -548,6 +568,10 @@ const PartDetailPanel: React.FC<{
   useEcnReadAccess(whereUsedQuery.error);
 
   const item = detailQuery.data?.item ?? null;
+  const { savedUnread, watchSaved } = useSavedUnread(
+    JSON.stringify([sessionEpoch, scoped.id, partId]),
+    detailQuery.data?.scopeVersion,
+  );
   const isLatest = item ? item.revision.revisionId === item.latestRevisionId : false;
   const lockedReason = revisionLockedReason(permissions, item);
   const editable = lockedReason === null;
@@ -562,6 +586,7 @@ const PartDetailPanel: React.FC<{
     scopeId: scoped.id,
     partId,
     revisionId: item?.revision.revisionId ?? '',
+    watchSaved,
     onLateScopeChange,
   });
 
@@ -580,7 +605,7 @@ const PartDetailPanel: React.FC<{
       description: value.description.trim() || null,
       unit: value.unit.trim(),
     }),
-    send: (payload, version, ctx) => pdmApi.putPart(scoped.id, partId, payload, version, ctx),
+    send: (payload, version, ctx) => watchSaved(pdmApi.putPart(scoped.id, partId, payload, version, ctx)),
     reloadAfterSave: async () => {
       await detailQuery.reload();
       await revisionsQuery.reload();
@@ -603,7 +628,7 @@ const PartDetailPanel: React.FC<{
   const revisionMutation = useScopedMutation<PdmRevisionCreate, PdmWriteResponse<Part>>({
     scopeId: scoped.id,
     targetId: `part-revision:${partId}`,
-    send: (payload, version, ctx) => pdmApi.createPartRevision(scoped.id, partId, payload, version, ctx),
+    send: (payload, version, ctx) => watchSaved(pdmApi.createPartRevision(scoped.id, partId, payload, version, ctx)),
     onLateScopeChange,
   });
   const canIterate = editable && isLatest && item?.revision.state === 'IN_WORK';
@@ -655,6 +680,7 @@ const PartDetailPanel: React.FC<{
         <LoadingState label="품목 상세를 불러오는 중입니다..." />
       ) : detailQuery.data && item ? (
         <>
+          <PdmReadError query={detailQuery} saved={savedUnread} />
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -690,6 +716,7 @@ const PartDetailPanel: React.FC<{
                   await detailQuery.reload();
                   await listQuery.reload();
                 }}
+                watchAnswer={watchSaved}
               />
               {canIterate && (
                 <Button
@@ -861,14 +888,14 @@ const PartDetailPanel: React.FC<{
                 </Button>
               )}
             </div>
-            <ErrorBanner error={toDisplayError(revisionsQuery.error)} onReload={() => void revisionsQuery.reload()} />
+            <PdmReadError query={revisionsQuery} />
             {revisionsQuery.status === 'loading' ? (
               <LoadingState label="개정 이력을 불러오는 중입니다..." />
-            ) : (revisionsQuery.data?.items.length ?? 0) === 0 ? (
+            ) : !revisionsQuery.data ? null : revisionsQuery.data.items.length === 0 ? (
               <EmptyState title="개정 이력이 없습니다." />
             ) : (
               <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-part-revisions-list">
-                {revisionsQuery.data?.items.map((rev) => {
+                {revisionsQuery.data.items.map((rev) => {
                   const isCurrent = rev.revisionId === item.revision.revisionId;
                   const isLatestRev = rev.revisionId === item.latestRevisionId;
                   return (
@@ -939,10 +966,10 @@ const PartDetailPanel: React.FC<{
             </div>
             {whereUsedOpen && (
               <div className="space-y-2" data-testid="pdm-where-used-panel">
-                <ErrorBanner error={toDisplayError(whereUsedQuery.error)} onReload={() => void whereUsedQuery.reload()} />
+                <PdmReadError query={whereUsedQuery} />
                 {whereUsedQuery.status === 'loading' ? (
                   <LoadingState label="역조회 경로를 찾는 중입니다..." />
-                ) : (whereUsedQuery.data?.items.length ?? 0) === 0 ? (
+                ) : !whereUsedQuery.data ? null : whereUsedQuery.data.items.length === 0 ? (
                   <EmptyState
                     title={
                       whereUsedUsage === 'MBOM' ? '이 품목을 사용하는 MBOM이 없습니다.' : '이 품목을 사용하는 BOM이 없습니다.'
@@ -950,7 +977,7 @@ const PartDetailPanel: React.FC<{
                   />
                 ) : (
                   <ol className="space-y-2">
-                    {whereUsedQuery.data?.items.map((path, index) => (
+                    {whereUsedQuery.data.items.map((path, index) => (
                       <li
                         key={path.steps.map((s) => `${s.bomRevisionId}:${s.lineKey}`).join('>')}
                         data-testid={`pdm-where-used-path-${index}`}
@@ -987,7 +1014,7 @@ const PartDetailPanel: React.FC<{
         </>
       ) : (
         <div className="space-y-3">
-          <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
+          <PdmReadError query={detailQuery} saved={savedUnread} />
           {fixedNotFound && (
             <p
               role="alert"

@@ -689,6 +689,10 @@ export const enMessages: Record<MessageKey, string> = {
   'ecoCancel.previous': 'Earlier cancelled ECOs',
   'ecoCancel.readOnly': 'A cancelled ECO cannot be changed.',
 
+  'pdmRead.failed': 'The latest content could not be loaded.',
+  'pdmRead.saved': 'Your change was saved, but the latest content could not be loaded.',
+  'pdmRead.outdated': 'The content below was loaded earlier and may be out of date.',
+  'pdmRead.retry': 'Try again',
   'pdmList.label': 'List pages',
   'pdmList.range': '{from}–{to} of {total}',
   'pdmList.page': 'Page {page} of {pages}',

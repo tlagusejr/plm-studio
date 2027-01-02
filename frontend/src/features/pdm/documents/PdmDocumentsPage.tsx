@@ -45,6 +45,7 @@ import { usePdmReadDenial } from '../common/usePdmReadDenial';
 import { pdmPermissions, usePdmScope } from '../common/usePdmScope';
 import { usePdmPagedList } from '../common/usePdmPagedList';
 import { useResetSelectionOnUserSwitch } from '../common/useResetSelectionOnUserSwitch';
+import { PdmOutdatedNote, PdmReadError, useSavedUnread } from '../parts/PdmReadError';
 import { useDocumentWrite, type DocumentWriteKind } from './documentWrites';
 import { PdmOwnerChange } from '../common/PdmOwnerChange';
 import { MissingFileNotice } from '../common/MissingFileNotice';
@@ -219,6 +220,7 @@ const DocumentsWorkspace: React.FC<{ scope: PdmScope }> = ({ scope }) => {
         )}
 
         <PdmListError query={listQuery} />
+        <PdmOutdatedNote query={listQuery} locale={locale} className="px-3 pb-3" />
 
         {listQuery.status === 'loading' ? (
           <div className="p-3">
@@ -363,7 +365,8 @@ const CreateDocumentModal: React.FC<{
   return (
     <Modal open={open} title="새 문서" subtitle={scope.name} onClose={onClose} testId="pdm-create-doc-modal">
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
-        <ErrorBanner error={toDisplayError(create.error || listQuery.error)} onReload={reloadLatest} />
+        <ErrorBanner error={toDisplayError(create.error)} onReload={reloadLatest} />
+        <PdmReadError query={listQuery} />
         {formError && (
           <p role="alert" className="text-xs text-carbon-error" data-testid="pdm-create-doc-error">
             {formError}
@@ -566,6 +569,10 @@ const DocumentDetailPanel: React.FC<{
   useEcnReadAccess(versionsQuery.error);
 
   const item = detailQuery.data?.item ?? null;
+  const { savedUnread, watchSaved } = useSavedUnread(
+    JSON.stringify([sessionEpoch, scoped.id, documentId]),
+    detailQuery.data?.scopeVersion,
+  );
   const isLatest = item ? item.revision.revisionId === item.latestRevisionId : false;
   const lockedReason = revisionLockedReason(permissions, item);
   const editable = lockedReason === null;
@@ -589,7 +596,7 @@ const DocumentDetailPanel: React.FC<{
     toPayload: (value) => ({ title: value.title.trim() }),
     send: (payload, version, ctx) => {
       clearActionErrors();
-      return pdmApi.putDocument(scoped.id, documentId, payload, version, ctx);
+      return watchSaved(pdmApi.putDocument(scoped.id, documentId, payload, version, ctx));
     },
     reloadAfterSave: () => reloadDetailAndList(),
     onLateScopeChange: () => {
@@ -620,7 +627,7 @@ const DocumentDetailPanel: React.FC<{
     scopeId: scoped.id,
     targetId: `doc-revision:${documentId}`,
     send: (payload, version, ctx) =>
-      documentWrite.watchAnswer(pdmApi.createDocumentRevision(scoped.id, documentId, payload, version, ctx)),
+      watchWrite(pdmApi.createDocumentRevision(scoped.id, documentId, payload, version, ctx)),
   });
   const downloadMutation = useScopedMutation<{ revisionId: string; fallbackName: string }, DocumentDownload>({
     scopeId: scoped.id,
@@ -669,6 +676,9 @@ const DocumentDetailPanel: React.FC<{
     ({ kind, saved, returned }) => void settleWrite(kind, saved, returned),
     () => void readAfterOtherSave(),
   );
+
+  /** 개정과 소유자 변경처럼 위의 세 쓰기가 아닌 것의 답. 떠난 뒤의 저장과, 저장 뒤 읽지 못한 것을 함께 안다. */
+  const watchWrite = <R,>(answer: Promise<R>) => watchSaved(documentWrite.watchAnswer(answer));
 
   const actionError =
     (!editable ? editor.saveError : null) ??
@@ -899,6 +909,8 @@ const DocumentDetailPanel: React.FC<{
         <div lang={locale}><LoadingState label={t('pdmDoc.loading')} /></div>
       ) : detailQuery.data && item ? (
         <>
+          {/* 체크아웃 상태를 확인하지 못했으면 아래의 알림이 이유와 다시 읽기를 보인다. */}
+          {!checkoutUnread && <PdmReadError query={detailQuery} locale={locale} saved={savedUnread} />}
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-carbon-hairline pb-3">
             <div className="min-w-0">
               <div lang={locale} className="flex flex-wrap items-center gap-2">
@@ -934,7 +946,7 @@ const DocumentDetailPanel: React.FC<{
                   clearActionErrors();
                   return reloadDetailAndList();
                 }}
-                watchAnswer={documentWrite.watchAnswer}
+                watchAnswer={watchWrite}
               />
               {canRevise && (
                 <Button
@@ -1285,18 +1297,14 @@ const DocumentDetailPanel: React.FC<{
                 {t('pdmDoc.history.refresh')}
               </Button>
             </div>
-            {!!versionsQuery.error && (
-              <div lang="ko">
-                <ErrorBanner error={toDisplayError(versionsQuery.error)} onReload={() => void versionsQuery.reload()} />
-              </div>
-            )}
+            <PdmReadError query={versionsQuery} locale={locale} />
             {versionsQuery.status === 'loading' ? (
               <LoadingState label={t('pdmDoc.history.loading')} />
-            ) : (versionsQuery.data?.items.length ?? 0) === 0 ? (
+            ) : !versionsQuery.data ? null : versionsQuery.data.items.length === 0 ? (
               <EmptyState title={t('pdmDoc.history.empty')} />
             ) : (
               <ul className="divide-y divide-carbon-hairline border border-carbon-hairline" data-testid="pdm-doc-versions-list">
-                {versionsQuery.data?.items.map((version) => {
+                {versionsQuery.data.items.map((version) => {
                   const rev = version.revision;
                   const isCurrent = rev.revisionId === item.revision.revisionId;
                   const isLatestRev = rev.revisionId === item.latestRevisionId;
@@ -1374,7 +1382,11 @@ const DocumentDetailPanel: React.FC<{
       ) : (
         <div className="space-y-3">
           {checkoutNotice && <div lang={locale}>{checkoutNotice}</div>}
-          <ErrorBanner error={toDisplayError(detailQuery.error)} onReload={() => void detailQuery.reload()} />
+          {checkoutNotice ? (
+            <ErrorBanner error={toDisplayError(detailQuery.error)} />
+          ) : (
+            <PdmReadError query={detailQuery} locale={locale} saved={savedUnread} />
+          )}
           {fixedNotFound && (
             <p
               lang={locale}
