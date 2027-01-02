@@ -267,7 +267,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </div>
 
       <div className="border-t border-carbon-hairline bg-carbon-inverse text-carbon-on-fill px-4 py-3 text-xs">
-        <p className="font-semibold">PLM Studio v1.2</p>
+        <p className="font-semibold">PLM Studio v1.3</p>
         <p className="text-carbon-inverse-muted mt-0.5">IBM Carbon Design System</p>
       </div>
     </nav>
