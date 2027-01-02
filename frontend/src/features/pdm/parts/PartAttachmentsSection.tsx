@@ -399,6 +399,9 @@ const RemovedUnread: React.FC<{
         data-testid="pdm-part-attachment-removed-retry"
         aria-disabled={busy || undefined}
         className={busy ? 'opacity-60 cursor-not-allowed' : ''}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        }}
         onClick={() => {
           if (!busy) onRetry();
         }}

@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { PartAttachment } from '../../src/api/types';
@@ -156,6 +156,15 @@ describe('첨부를 해제한 뒤 목록을 읽지 못하면', () => {
     if (count === 1) expect(screen.getByText('첨부한 PDF가 없습니다.')).toBeInTheDocument();
     else expect(screen.getByTestId('pdm-part-attachment-unlink-att-2')).toBeEnabled();
     expect(calls.writes).toEqual(['DELETE /parts/part-1/revisions/rev-1/attachments/att-1 "5"']);
+  });
+
+  it('다시 불러오기 단추에서 누른 채인 Enter는 다시 읽지 않는다', async () => {
+    const { state, user } = await open();
+    state.listFailure = 503;
+    await user.click(screen.getByTestId('pdm-part-attachment-unlink-att-1'));
+    const retry = await screen.findByTestId('pdm-part-attachment-removed-retry');
+    expect(fireEvent.keyDown(retry, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(retry, { key: 'Enter' })).toBe(true);
   });
 
   it('해제가 거절되면 첨부를 그대로 두고 해제했다고 하지 않는다', async () => {
