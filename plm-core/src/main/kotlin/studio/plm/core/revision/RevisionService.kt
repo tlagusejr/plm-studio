@@ -50,9 +50,7 @@ class RevisionService(
     @Transactional(propagation = Propagation.MANDATORY)
     fun create(command: CreateRevisionCommand): RevisionView {
         val owner = command.owner.withoutRevision()
-        if ((command.note?.length ?: 0) > MAX_NOTE_LENGTH) {
-            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "note", "개정 사유는 ${MAX_NOTE_LENGTH}자 이하입니다.")
-        }
+        validateNote(command.note)
         command.file?.let(::validateFile)
         val latest = findLatestEntity(owner)
         if (latest?.lifecycleState == LifecycleState.IN_REVIEW) {
@@ -80,15 +78,21 @@ class RevisionService(
         return revision.toView(file)
     }
 
-    /** 아직 파일 메타가 없는 IN_WORK 리비전에 한 건을 붙인다. 교체는 허용하지 않는다. */
+    /**
+     * 아직 파일 메타가 없는 IN_WORK 리비전에 한 건을 붙인다. 교체는 허용하지 않는다.
+     *
+     * @param note 리비전의 메모를 이 값으로 바꾼다. null이면 그대로 둔다.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
-    fun attachFile(revisionId: String, scope: ScopeRef, input: FileMetaInput, actor: Actor): RevisionView {
+    fun attachFile(revisionId: String, scope: ScopeRef, input: FileMetaInput, actor: Actor, note: String? = null): RevisionView {
         validateFile(input)
+        validateNote(note)
         val revision = findEntity(revisionId)
         if (revision.lifecycleState != LifecycleState.IN_WORK) {
             throw PlmException.invalidTransition("작성 중인 리비전에만 파일 정보를 등록할 수 있습니다.")
         }
         if (files.existsByRevisionId(revisionId)) throw PlmException.duplicate("이미 파일 정보가 등록된 리비전입니다.")
+        note?.let(revision::writeNote)
         val file = files.saveAndFlush(input.toEntity(revisionId))
         audit.record(actor.userId, scope, revision.ownerRef, "REVISION_FILE_ATTACHED", afterState = file.fileName)
         return revision.toView(file)
@@ -216,6 +220,12 @@ class RevisionService(
 
     private fun FileMetaInput.toEntity(revisionId: String) =
         CoreFileMeta(revisionId, fileName.trim(), sizeBytes, sha256, mimeType, storageKey)
+
+    private fun validateNote(note: String?) {
+        if ((note?.length ?: 0) > MAX_NOTE_LENGTH) {
+            throw PlmException.invalidInput(ViolationCode.OUT_OF_RANGE, "note", "개정 사유는 ${MAX_NOTE_LENGTH}자 이하입니다.")
+        }
+    }
 
     private fun validateFile(file: FileMetaInput) {
         val violations = buildList {

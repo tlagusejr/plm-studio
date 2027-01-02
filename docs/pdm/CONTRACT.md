@@ -223,7 +223,8 @@ ECO 저장은 형식이 맞는 대상의 `entityId`·`fromRevisionId`·`toRevisi
 
 **B**: `pdm_document`(범위 내 번호 유일), `pdm_document_checkout`(PK `document_id`), 파일 메타는 core의 파일 메타를 쓴다. `pdm_eco`(범위 내 번호 유일), `pdm_eco_item`(UNIQUE `eco_id, entity_type, entity_id`), `pdm_ecn`(UNIQUE `eco_id`). `pdm_eco_item`은 A의 테이블이 아니라 `core_revision`만 FK로 참조한다.
 
-- 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만든다.
+- 문서를 만들면 파일 없는 A.1이 생긴다. 첫 체크인은 A.1에 파일을 붙이고, 다음 체크인부터 새 반복을 만든다. 릴리스 뒤에는 `NEW_REVISION`을 먼저 만들고, 첫 체크인은 그 개정에 파일을 붙인다.
+- 체크인 메모는 파일이 들어간 개정의 `note`에 남는다. 첫 체크인에서 개정에 이미 메모가 있으면 그 메모 뒤에 줄을 바꿔 덧붙이고, 둘이 같으면 한 번만 적는다. 체크인 메모가 없으면 개정 메모를 그대로 둔다. 합친 길이가 1,000자를 넘으면 파일을 저장하기 전에 400 `INVALID_INPUT`과 위반 `OUT_OF_RANGE`(`field=note`)로 거절한다.
 - 로컬 저장소는 `PdmVaultProperties`만 쓴다. 기존대로 local·test에서만 켤 수 있고 prod에서는 금지한다.
 - 별도 공유 저장소는 기본 비활성이다. 로컬을 끄고 `plm.pdm.volume.provider=shared`, 전용 마운트 루트와 운영자가 준비한 식별자를 모두 지정한다. prod(자동 포함 mysql)와 실제 MySQL에서만 운영한다. 격리 시험은 test 단독과 `isolated-test=true`, 전용 임시 볼륨이 필요하다. [운영 조건과 대조 절차](../guide/operations.md#shared-volume)를 따른다. 동기화한 새 원본만 덮어쓰기 없이 원자적으로 게시한다. DB 롤백이 확정된 경우에만 해당 요청의 게시본을 정리하고 결과가 불명확하면 보존한다.
 - 두 저장소가 모두 꺼져 있으면 문서 쓰기와 다운로드, 첨부 연결과 본문 조회는 404다. 첨부 목록과 해제는 가능하다. `storageKey`와 저장 경로는 응답·로그에 넣지 않는다. 파일은 20MB까지이며 넘으면 400 `FILE_TOO_LARGE`다. 다운로드는 저장 파일을 한 번 열어 길이와 해시를 확인한 뒤 스트림으로 보내고, 기록한 해시와 다르면 보내지 않고 500이다. 보내던 중에 파일을 읽지 못하면 오류를 덧붙이지 않고 연결을 끊는다.

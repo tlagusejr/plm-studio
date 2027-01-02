@@ -5,10 +5,15 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.mock.web.MockMultipartFile
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import studio.plm.core.revision.LifecycleState
+import studio.plm.core.revision.RevisionService
 import studio.plm.core.user.SystemRole
 import studio.plm.it.pdm.PdmFixture
 import studio.plm.it.pdm.PdmIntegrationTest
 import studio.plm.it.pdm.PdmReply
+import studio.plm.pdm.api.PdmRefs
 import studio.plm.pdm.shared.PdmVaultProperties
 import java.nio.file.Files
 import java.nio.file.Path
@@ -21,6 +26,12 @@ import java.util.UUID
 class DocumentHttpTest : PdmFixture() {
     @Autowired
     lateinit var vaultProperties: PdmVaultProperties
+
+    @Autowired
+    lateinit var revisions: RevisionService
+
+    @Autowired
+    lateinit var transactions: PlatformTransactionManager
 
     private lateinit var scope: Scope
 
@@ -100,6 +111,63 @@ class DocumentHttpTest : PdmFixture() {
         assertThat(history["items"]).hasSize(2)
         assertThat(history["items"].map { it["revision"]["iteration"].asInt() }).containsExactly(2, 1)
         assertThat(history["items"].first()["file"]["fileName"].asText()).isEqualTo("two.txt")
+    }
+
+    @Test
+    fun `첫 체크인의 메모는 메모가 없는 개정에 남고 다음 체크인이 바꾸지 않는다`() {
+        val documentId = createDocument()["id"].asText()
+        assertThat(checkinWithNote(documentId, " 고객 승인본 ")).isEqualTo("고객 승인본")
+        assertThat(checkinWithNote(documentId, "치수 수정")).isEqualTo("치수 수정")
+        assertThat(notes(documentId)).containsExactly("치수 수정", "고객 승인본")
+
+        assertThat(checkinWithNote(newRevision(note = null), "개정 뒤 첫 파일")).isEqualTo("개정 뒤 첫 파일")
+    }
+
+    @Test
+    fun `메모 없이 체크인하면 개정에 있던 메모를 그대로 둔다`() {
+        listOf(null, "  ").forEach { note ->
+            val documentId = newRevision(note = "규격 변경")
+            assertThat(checkinWithNote(documentId, note)).isEqualTo("규격 변경")
+            assertThat(notes(documentId)).containsExactly("규격 변경", null)
+        }
+    }
+
+    @Test
+    fun `개정과 첫 체크인에 모두 메모가 있으면 개정 메모 뒤에 줄을 바꿔 함께 남긴다`() {
+        val documentId = newRevision(note = "규격 변경")
+        assertThat(checkinWithNote(documentId, "고객 승인본")).isEqualTo("규격 변경\n고객 승인본")
+        assertThat(notes(documentId)).containsExactly("규격 변경\n고객 승인본", null)
+    }
+
+    @Test
+    fun `개정과 첫 체크인의 메모가 같으면 한 번만 남긴다`() {
+        assertThat(checkinWithNote(newRevision(note = "규격 변경"), " 규격 변경 ")).isEqualTo("규격 변경")
+        // 브라우저는 multipart로 보내는 글의 줄바꿈을 CRLF로 바꾼다.
+        assertThat(checkinWithNote(newRevision(note = "규격 변경\n도면 3장"), "규격 변경\r\n도면 3장")).isEqualTo("규격 변경\n도면 3장")
+    }
+
+    @Test
+    fun `합친 메모가 1000자를 넘으면 아무것도 저장하지 않고 체크인을 거절한다`() {
+        val existing = "가".repeat(600)
+        val documentId = newRevision(note = existing)
+        write(scope, "POST", "/documents/$documentId/checkout", null)
+        val files = storedFileCount()
+        fun state() = listOf(get(scope, "/documents/$documentId"), get(scope, "/documents/$documentId/revisions"), get(scope, "/audit"))
+        val before = state()
+
+        val refused = checkin(scope, documentId, scope.editor, "long.txt", "x".toByteArray(), note = "나".repeat(400)).expect(400, "INVALID_INPUT")
+        val violation = refused["violations"].single()
+        assertThat(violation["code"].asText()).isEqualTo("OUT_OF_RANGE")
+        assertThat(violation["field"].asText()).isEqualTo("note")
+        assertThat(violation["message"].asText()).contains("1000자", "이미 있는 메모 600자")
+        assertThat(state()).isEqualTo(before)
+        assertThat(before.first()["scopeVersion"].asLong()).isEqualTo(scope.version)
+        assertThat(before.first()["item"]["file"].isNull).isTrue()
+        assertThat(before.first()["item"]["revision"]["note"].asText()).isEqualTo(existing)
+        assertThat(storedFileCount()).isEqualTo(files)
+
+        val accepted = checkin(scope, documentId, scope.editor, "long.txt", "x".toByteArray(), note = "나".repeat(399)).expect(200)
+        assertThat(accepted["result"]["revision"]["note"].asText()).hasSize(1000).startsWith(existing + "\n나")
     }
 
     @Test
@@ -259,6 +327,33 @@ class DocumentHttpTest : PdmFixture() {
     private fun checkin(scope: Scope, documentId: String, login: String, name: String, bytes: ByteArray, note: String? = null): PdmReply {
         val file = MockMultipartFile("file", name, "text/plain", bytes)
         return upload(scope.path + "/documents/$documentId/checkin", login, scope.version, file, if (note == null) emptyMap() else mapOf("note" to note))
+    }
+
+    /** 체크아웃하고 체크인한 뒤 그 개정의 메모를 돌려준다. */
+    private fun checkinWithNote(documentId: String, note: String?): String? {
+        write(scope, "POST", "/documents/$documentId/checkout", null)
+        val saved = checkin(scope, documentId, scope.editor, "note.txt", "x".toByteArray(), note).expect(200)
+        assertThat(saved["scopeVersion"].asLong()).isEqualTo(++scope.version)
+        return saved["result"]["revision"]["note"].textValue()
+    }
+
+    /** 최신순 메모. */
+    private fun notes(documentId: String): List<String?> =
+        get(scope, "/documents/$documentId/revisions")["items"].map { it["revision"]["note"].textValue() }
+
+    /** 메모 없는 A.1을 발행하고 파일 없는 B.1을 만든 문서. */
+    private fun newRevision(note: String?): String {
+        val doc = createDocument()
+        val documentId = doc["id"].asText()
+        val actor = users.findActiveActor(scope.editor)!!
+        TransactionTemplate(transactions).executeWithoutResult {
+            listOf(LifecycleState.IN_REVIEW, LifecycleState.RELEASED).forEach {
+                revisions.transition(doc["latestRevisionId"].asText(), it, PdmRefs.scope(scope.id), actor)
+            }
+        }
+        val created = write(scope, "POST", "/documents/$documentId/revisions", mapOf("change" to "NEW_REVISION", "note" to note), status = 201)
+        assertThat(created["revision"]["note"].textValue()).isEqualTo(note)
+        return documentId
     }
 
     private fun storedFiles(): List<Path> {
