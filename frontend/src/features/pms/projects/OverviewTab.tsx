@@ -8,7 +8,11 @@ import { useSession } from '../../../context/SessionContext';
 import { useMemberChoices } from '../../../hooks';
 import { useProjectQuery } from '../common/useProjectQuery';
 import { useProjectSave } from '../common/useProjectSave';
+import { RESTRICTED_ITEMS_TEXT } from '../gates/GatePdmTargets';
 import { PdmLinkCard } from '../../../slots/pdm/PdmLinkCard';
+
+/** 감사 기록 표에 그리는 최대 행 수. */
+const AUDIT_ROWS = 50;
 
 interface OverviewTabProps {
   project: Project;
@@ -125,7 +129,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     reloadKey: `${project.projectVersion}:${reloadToken}`,
     load: async (ctx) => {
       const [audit, link] = await Promise.all([plmApi.listAudit(project.id, ctx), plmApi.listLinks(project.id, ctx)]);
-      return { audits: audit.items, links: link.items, projectVersion: Math.max(audit.projectVersion, link.projectVersion) };
+      return { audits: audit.items, restricted: audit.hasRestrictedItems, links: link.items, projectVersion: Math.max(audit.projectVersion, link.projectVersion) };
     },
     onLoaded: (res) => {
       // Never silently overwrite editable snapshot projectVersion from auxiliary GETs!
@@ -133,6 +137,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     },
   });
   const audits = trace?.audits ?? [];
+  const auditsRestricted = trace?.restricted ?? false;
   const links = trace?.links ?? [];
 
   const handleSaveMeta = (e: React.FormEvent) => {
@@ -471,7 +476,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           <div className="p-4">
             <LoadingState label="감사 기록을 불러오는 중입니다..." />
           </div>
-        ) : audits.length === 0 ? (
+        ) : audits.length === 0 && auditsRestricted ? null : audits.length === 0 ? (
           <div className="p-4">
             <EmptyState title="감사 기록이 없습니다." />
           </div>
@@ -489,7 +494,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {audits.slice(0, 50).map((a) => (
+                {audits.slice(0, AUDIT_ROWS).map((a) => (
                   <tr key={a.id} className="border-b border-carbon-hairline hover:bg-carbon-hover">
                     <td className="py-2 px-3 font-mono-num whitespace-nowrap text-carbon-ink-muted">
                       {formatUtcDateTime(a.occurredAt)}
@@ -512,6 +517,16 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               </tbody>
             </table>
           </TableScroll>
+        )}
+        {!loadingTrace && (audits.length > AUDIT_ROWS || auditsRestricted) && (
+          <div className="px-5 py-3 space-y-1 text-xs text-carbon-ink-muted">
+            {audits.length > AUDIT_ROWS && (
+              <p>
+                {audits.length}건 중 최근 {AUDIT_ROWS}건
+              </p>
+            )}
+            {auditsRestricted && <p>{RESTRICTED_ITEMS_TEXT}</p>}
+          </div>
         )}
       </section>
 
