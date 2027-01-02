@@ -15,6 +15,9 @@ const STORAGE_KEY = 'plm_studio_demo_user';
 const SESSION_EXPIRED_MESSAGE = '세션이 만료되었거나 종료되었습니다. 다시 로그인해 주세요.';
 const LOGOUT_FAILED_MESSAGE = '로그아웃하지 못했습니다. 다시 시도하세요.';
 
+/** 프로젝트 목록을 읽은 상태. 한 번 읽은 목록을 다시 읽는 동안에는 ready로 둔다. */
+export type ProjectsStatus = 'loading' | 'ready' | 'error';
+
 export interface SessionContextValue {
   demoUsers: User[];
   demoAvailable: boolean;
@@ -33,7 +36,11 @@ export interface SessionContextValue {
   /** 지금 사용자의 역할과 프로젝트 목록을 다시 읽는다. */
   refreshMe: () => void;
   sessionEpoch: number;
+  /** 읽지 못했을 때도 비어 있다. 없다고 말하기 전에 projectsStatus를 본다. */
   projects: Project[];
+  projectsStatus: ProjectsStatus;
+  /** projectsStatus가 error일 때의 까닭. 앞서 읽은 projects는 남아 있을 수 있다. */
+  projectsError: ApiError | null;
   refreshProjects: () => Promise<Project[]>;
   switchUser: (login: string) => void;
   loginWithPassword: (login: string, password: string) => Promise<AuthUser>;
@@ -44,6 +51,8 @@ export interface SessionContextValue {
   /** 비활성으로 확인된 사용자인지. 서버가 비활성 목록을 주지 않으면 아무도 비활성으로 보지 않는다. */
   isInactiveUser: (userId: string) => boolean;
 }
+
+const PROJECTS_UNREAD: { status: ProjectsStatus; error: ApiError | null } = { status: 'loading', error: null };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
@@ -80,6 +89,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const [meReadCount, setMeReadCount] = useState<number>(0);
   const [sessionEpoch, setSessionEpoch] = useState<number>(0);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsRead, setProjectsRead] = useState(PROJECTS_UNREAD);
 
   const abortControllerRef = useRef<AbortController>(new AbortController());
   const epochRef = useRef<number>(0);
@@ -87,6 +97,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
   const currentUserRef = useRef<User | null>(null);
   const demoAvailableRef = useRef<boolean>(true);
   const hasExplicitLoginRef = useRef<boolean>(fromStorage);
+  const projectsRequestRef = useRef<number>(0);
   const demoRequestRef = useRef<number>(0);
   const demoAppliedRef = useRef<number>(0);
   const skipNextAuthFetchRef = useRef<boolean>(false);
@@ -148,6 +159,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       setCurrentUser(null);
       setMustChangePassword(false);
       setProjects([]);
+      setProjectsRead(PROJECTS_UNREAD);
       setDemoUsers([]);
       setInactiveUsers([]);
       setMeError(null);
@@ -204,14 +216,19 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
 
   const refreshProjects = useCallback(async (): Promise<Project[]> => {
     const epoch = epochRef.current;
+    const request = ++projectsRequestRef.current;
     const ctx = getRequestContext();
+    setProjectsRead((prev) => (prev.status === 'ready' ? prev : PROJECTS_UNREAD));
     try {
       const res = await plmApi.listProjects(ctx);
       if (epochRef.current !== epoch) return [];
       setProjects(res.items);
+      setProjectsRead({ status: 'ready', error: null });
       return res.items;
     } catch (err) {
       if (isAbortError(err) || epochRef.current !== epoch) return [];
+      // 뒤에 보낸 조회가 있으면 그 결과로 정한다.
+      if (projectsRequestRef.current === request) setProjectsRead({ status: 'error', error: toApiError(err) });
       return [];
     }
   }, [getRequestContext]);
@@ -250,6 +267,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
           setCurrentUser(null);
           setMustChangePassword(false);
           setProjects([]);
+          setProjectsRead(PROJECTS_UNREAD);
           setDemoUsers([]);
           setInactiveUsers([]);
           const apiErr = toApiError(err);
@@ -319,6 +337,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     // 3. Clear cached project list & user immediately
     currentUserRef.current = null;
     setProjects([]);
+    setProjectsRead(PROJECTS_UNREAD);
     setCurrentUser(null);
     setMustChangePassword(false);
     setMeError(null);
@@ -349,6 +368,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       setCurrentLogin(user.login);
       setCurrentUser(user);
       setMustChangePassword(Boolean(user.mustChangePassword));
+      setProjectsRead(PROJECTS_UNREAD);
       setAuthNotice(null);
       setMeError(null);
       setMeLoading(false);
@@ -382,6 +402,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
     skipNextAuthFetchRef.current = true;
     currentUserRef.current = null;
     setProjects([]);
+    setProjectsRead(PROJECTS_UNREAD);
     setDemoUsers([]);
     setInactiveUsers([]);
     setCurrentUser(null);
@@ -430,6 +451,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       refreshMe,
       sessionEpoch,
       projects,
+      projectsStatus: projectsRead.status,
+      projectsError: projectsRead.error,
       refreshProjects,
       switchUser,
       loginWithPassword,
@@ -455,6 +478,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode; initialLogin
       refreshMe,
       sessionEpoch,
       projects,
+      projectsRead,
       refreshProjects,
       switchUser,
       loginWithPassword,
