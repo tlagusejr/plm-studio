@@ -130,8 +130,8 @@ const Attachments: React.FC<Props> = ({
 }) => {
   const { userDisplayName } = useSession();
   const sectionRef = useRef<HTMLElement | null>(null);
-  /** 해제가 저장된 첨부와 그때의 버전. 그 버전 이상의 목록을 읽기 전까지 화면의 목록은 해제 전의 것이다. */
-  const [removed, setRemoved] = useState<{ id: string; version: number; readFailed: boolean } | null>(null);
+  /** 저장된 해제나 연결과 그때의 버전. 그 버전 이상의 목록을 읽기 전까지 화면의 목록은 저장 전의 것이다. */
+  const [saved, setSaved] = useState<{ removedId: string | null; version: number; readFailed: boolean } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -168,10 +168,9 @@ const Attachments: React.FC<Props> = ({
       ),
   });
 
-  const unconfirmed = removed !== null && (listVersion ?? 0) < removed.version ? removed : null;
-  if (unconfirmed && !unconfirmed.readFailed && query.status === 'error') setRemoved({ ...unconfirmed, readFailed: true });
-  const removedUnread = unconfirmed?.readFailed === true;
-  const attachments = (query.data?.items ?? []).filter((item) => item.id !== unconfirmed?.id);
+  const unconfirmed = saved !== null && (listVersion ?? 0) < saved.version ? saved : null;
+  if (unconfirmed && !unconfirmed.readFailed && query.status === 'error') setSaved({ ...unconfirmed, readFailed: true });
+  const attachments = (query.data?.items ?? []).filter((item) => item.id !== unconfirmed?.removedId);
 
   const afterWrite = async () => {
     await query.reload();
@@ -184,7 +183,7 @@ const Attachments: React.FC<Props> = ({
     const pressed = document.activeElement === button;
     const outcome = await unlink.run(attachmentId, listVersion);
     if (outcome.kind === 'applied') {
-      setRemoved({ id: attachmentId, version: outcome.result.scopeVersion, readFailed: false });
+      setSaved({ removedId: attachmentId, version: outcome.result.scopeVersion, readFailed: false });
       // 누른 단추는 첨부와 함께 사라진다. 그사이 사용자가 옮긴 초점은 건드리지 않는다.
       const active = document.activeElement;
       if (pressed && (!active || active === document.body || active === button)) sectionRef.current?.focus();
@@ -234,8 +233,9 @@ const Attachments: React.FC<Props> = ({
         </Button>
       </div>
 
-      {removedUnread ? (
-        <RemovedUnread
+      {unconfirmed?.readFailed ? (
+        <SavedUnread
+          kind={unconfirmed.removedId === null ? 'linked' : 'removed'}
           busy={query.status === 'refreshing'}
           onRetry={() => void query.reload()}
           onFocusLost={() => sectionRef.current?.focus()}
@@ -342,6 +342,7 @@ const Attachments: React.FC<Props> = ({
           blockedReason={blockedReason}
           link={link}
           disabled={query.status !== 'ready'}
+          onLinked={(version) => setSaved({ removedId: null, version, readFailed: false })}
           onSettled={afterWrite}
         />
       )}
@@ -369,13 +370,14 @@ const Attachments: React.FC<Props> = ({
   );
 };
 
-/** 해제는 저장됐지만 목록을 읽지 못했다는 알림. 다시 읽는 동안에도 단추를 남겨 초점을 지킨다. */
-const RemovedUnread: React.FC<{
+/** 해제나 연결은 저장됐지만 목록을 읽지 못했다는 알림. 다시 읽는 동안에도 단추를 남겨 초점을 지킨다. */
+const SavedUnread: React.FC<{
+  kind: 'removed' | 'linked';
   busy: boolean;
   onRetry: () => void;
   /** 초점이 안에 있는 채로 알림이 사라질 때 불린다. */
   onFocusLost: () => void;
-}> = ({ busy, onRetry, onFocusLost }) => {
+}> = ({ kind, busy, onRetry, onFocusLost }) => {
   const noticeRef = useRef<HTMLDivElement | null>(null);
   const lostRef = useRef(onFocusLost);
   lostRef.current = onFocusLost;
@@ -389,14 +391,14 @@ const RemovedUnread: React.FC<{
     <div
       ref={noticeRef}
       role="alert"
-      data-testid="pdm-part-attachment-removed-unread"
+      data-testid={`pdm-part-attachment-${kind}-unread`}
       className="flex flex-wrap items-center justify-between gap-2 border border-carbon-hairline-strong border-l-4 border-l-carbon-error bg-carbon-surface-1 px-3 py-2 text-xs text-carbon-ink"
     >
-      <p>첨부 연결을 해제했지만 최신 첨부 목록을 불러오지 못했습니다.</p>
+      <p>{kind === 'linked' ? '문서를 연결했지만' : '첨부 연결을 해제했지만'} 최신 첨부 목록을 불러오지 못했습니다.</p>
       <Button
         variant="tertiary"
         size="sm"
-        data-testid="pdm-part-attachment-removed-retry"
+        data-testid={`pdm-part-attachment-${kind}-retry`}
         aria-disabled={busy || undefined}
         className={busy ? 'opacity-60 cursor-not-allowed' : ''}
         onKeyDown={(e) => {
@@ -421,8 +423,10 @@ const LinkForm: React.FC<{
   blockedReason: string | null;
   link: Props['writes']['link'];
   disabled: boolean;
+  /** 연결이 저장된 범위 버전을 알린다. */
+  onLinked: (version: number) => void;
   onSettled: () => Promise<void>;
-}> = ({ scopeId, version, attached, blockedReason, link, disabled, onSettled }) => {
+}> = ({ scopeId, version, attached, blockedReason, link, disabled, onLinked, onSettled }) => {
   const [documentId, setDocumentId] = useState('');
   const [documentRevisionId, setDocumentRevisionId] = useState('');
 
@@ -463,6 +467,7 @@ const LinkForm: React.FC<{
     if (!selected || attachedIds.has(documentId)) return;
     const outcome = await link.run({ documentId, documentRevisionId }, version);
     if (outcome.kind === 'applied') {
+      onLinked(outcome.result.scopeVersion);
       setDocumentId('');
       setDocumentRevisionId('');
     }

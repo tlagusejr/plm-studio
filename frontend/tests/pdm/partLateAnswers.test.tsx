@@ -67,7 +67,7 @@ async function open(count = 2) {
   renderWithProviders(<PdmPartsPage />, { entries: ['/pdm/parts?scope=scope-1&part=part-1'] });
   const user = userEvent.setup();
   await user.click(await screen.findByTestId('pdm-part-attachments-open'));
-  await screen.findByTestId('pdm-part-attachment-att-1');
+  await screen.findByTestId(count ? 'pdm-part-attachment-att-1' : 'pdm-part-attachment-link-form');
   const hold = () => {
     let release!: () => void;
     state.write = new Promise<void>((resolve) => { release = resolve; });
@@ -176,5 +176,47 @@ describe('첨부를 해제한 뒤 목록을 읽지 못하면', () => {
     await quiet();
     expect(screen.getByTestId('pdm-part-attachment-att-1')).toBeInTheDocument();
     expect(screen.queryByTestId('pdm-part-attachment-removed-unread')).not.toBeInTheDocument();
+  });
+});
+
+describe('문서를 연결한 뒤 목록을 읽지 못하면', () => {
+  it.each([1, 0])('첨부 %i건이 있던 목록에서 연결했다고 알리고 다시 읽게 한다', async (count) => {
+    const { state, calls, user } = await open(count);
+    const form = within(screen.getByTestId('pdm-part-attachment-link-form'));
+    await form.findByRole('option', { name: /DOC-009/ });
+    await user.selectOptions(form.getByTestId('pdm-part-attachment-document'), 'doc-9');
+    await form.findByRole('option', { name: /a\.pdf/ });
+    await user.selectOptions(form.getByTestId('pdm-part-attachment-revision'), 'doc-rev-9');
+    state.listFailure = 503;
+    await user.click(form.getByTestId('pdm-part-attachment-link-btn'));
+    const notice = await screen.findByTestId('pdm-part-attachment-linked-unread');
+    expect(notice).toHaveAttribute('role', 'alert');
+    expect(notice).toHaveTextContent('문서를 연결했지만 최신 첨부 목록을 불러오지 못했습니다.');
+    expect(screen.queryAllByTestId('pdm-part-attachment-att-1')).toHaveLength(count);
+    // 방금 연결한 것이 있으므로 첨부가 없다고 하지 않는다.
+    expect(screen.queryByText('첨부한 PDF가 없습니다.')).not.toBeInTheDocument();
+    expect(form.getByTestId('pdm-part-attachment-link-btn')).toBeDisabled();
+
+    state.listFailure = 0;
+    state.attachments = [...state.attachments, attachment(9)];
+    await user.click(within(notice).getByRole('button', { name: '첨부 다시 불러오기' }));
+    expect(await screen.findByTestId('pdm-part-attachment-att-9')).toBeInTheDocument();
+    expect(screen.queryByTestId('pdm-part-attachment-linked-unread')).not.toBeInTheDocument();
+    expect(calls.writes).toEqual(['POST /parts/part-1/revisions/rev-1/attachments "5"']);
+  });
+
+  it('연결이 거절되면 연결했다고 하지 않는다', async () => {
+    const { state, user } = await open(1);
+    const form = within(screen.getByTestId('pdm-part-attachment-link-form'));
+    await form.findByRole('option', { name: /DOC-009/ });
+    await user.selectOptions(form.getByTestId('pdm-part-attachment-document'), 'doc-9');
+    await form.findByRole('option', { name: /a\.pdf/ });
+    await user.selectOptions(form.getByTestId('pdm-part-attachment-revision'), 'doc-rev-9');
+    state.version = 6;
+    state.listFailure = 503;
+    await user.click(form.getByTestId('pdm-part-attachment-link-btn'));
+    expect(await screen.findByTestId('stale-version-banner')).toBeInTheDocument();
+    await quiet();
+    expect(screen.queryByTestId('pdm-part-attachment-linked-unread')).not.toBeInTheDocument();
   });
 });
