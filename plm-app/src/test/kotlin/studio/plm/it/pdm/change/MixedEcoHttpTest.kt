@@ -142,7 +142,6 @@ class MixedEcoHttpTest(
         assertThat(failed.json["code"].asText()).isIn("DUPLICATE", "INTERNAL_ERROR")
 
         val after = snapshot(ecoId, approvalId, revisionIds)
-        println("collision before=$before after=$after control=$control")
         assertThat(after).isEqualTo(before)
         assertThat(get(scope, "/ecos/$otherEcoId")["item"]["ecnId"].isNull).isTrue()
         assertThat(get(scope, "/ecos/$control")["item"]["ecnId"]).isEqualTo(visible.single()["id"])
